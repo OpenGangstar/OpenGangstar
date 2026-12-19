@@ -10441,8 +10441,13 @@ void dumpMenuImage(const Image& image, const char* name)
 // OG-508: those pins are the pre-OG-508 480 x 320 screen's (aspect 0x3fc00000 = 1.5, sWindowWidth 480: drawAll unsorted),
 // kept for OPENGANGSTAR_OG508_LEGACY_480. On the device screen the camera's aspect is 569 / 320 (0x3fe3999a) and
 // sWindowWidth 854 heapsorts drawAll's lists (the compile stream of the OG-144 / OG-237 sorted-stream oracle, 110
-// batches): its draw list and billboard pose are port regression pins (identical in Release and Debug) until the
-// og137 oracle is rerun for this camera (OG-508 open item).
+// batches).
+// OG-516: the draw list is an original-oracle pin. og137_oracle.py executed the original CBatchGridSceneNode
+// compile / OnRegisterSceneNode / render on a `retail_batch_grid_test --width 854 --dump` of that grid with this
+// camera (`opening508`): 110 batches, 1354 segments, 256 cells and 40 cameras, 0 mismatches; og516_frustum.py
+// executed recalculateProjectionMatrix 0x25696d / OnRegisterSceneNode 0x256fbd for its frustum, 33 words, 0
+// mismatches (port/build/reviews/OG-516/oracle). tests/retail_batch_grid.cpp checks the same digest on the sorted
+// grid. The billboard pose stays a port regression pin (identical in Release and Debug).
 constexpr std::array<uint32_t, 10> openingCameraBitsLegacy480{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
                                                            0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
 constexpr uint64_t openingDrawListDigestLegacy480 = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
@@ -10452,7 +10457,7 @@ constexpr uint64_t openingBillboardPoseDigestLegacy480 = 0x8742c517af531b05ull;
 constexpr size_t openingBillboardDrawsLegacy480 = 11;
 constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
                                                   0x4460d266, 0x3fe3999a, 0x3f5f66f3, 0x42480000, 0x460ca000};
-constexpr uint64_t openingDrawListDigest = 0xe42c482f7a1422bfull; // 1 registration, 7 batch draws, 3498 indices
+constexpr uint64_t openingDrawListDigest = 0xe42c482f7a1422bfull; // 1 registration, 7 batch draws, 3498 indices (OG-516 oracle)
 constexpr uint64_t openingBillboardPoseDigest = 0x8b320333f8fb96faull;
 constexpr size_t openingBillboardDraws = 11;
 
@@ -10504,15 +10509,14 @@ void checkOpeningStaticFrame(const CityRender& city)
     if (frame.cameraBits != (legacy ? openingCameraBitsLegacy480 : openingCameraBits))
         throw std::runtime_error("The opening camera changed; the draw-list pin does not apply.");
     if (frame.drawListDigest != (legacy ? openingDrawListDigestLegacy480 : openingDrawListDigest))
-        throw std::runtime_error(legacy ? "The opening static city draw list differs from the original-oracle registration order."
-                                        : "The opening static city draw list differs from its OG-508 regression pin.");
+        throw std::runtime_error("The opening static city draw list differs from the original-oracle registration order.");
     if (frame.billboardDraws != (legacy ? openingBillboardDrawsLegacy480 : openingBillboardDraws) ||
         frame.billboardDigest != (legacy ? openingBillboardPoseDigestLegacy480 : openingBillboardPoseDigest))
         throw std::runtime_error("The opening billboard pose differs from its regression pin.");
     if (!frame.registrations || !frame.draws)
         throw std::runtime_error("The opening camera registered no static city batches.");
     std::cout << (legacy ? "Opening static city draw list matches the original-oracle registration order.\n"
-                         : "Opening static city draw list matches its OG-508 regression pin (sorted stream, device aspect).\n");
+                         : "Opening static city draw list matches the original-oracle registration order (sorted stream, device aspect).\n");
 }
 
 std::string cityFrameTimingSummary(const CityRender& city)

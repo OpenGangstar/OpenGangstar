@@ -375,6 +375,13 @@ compiled material, so the equality relation is the same, and frame digests hold 
 words. The construction digests change with the material words: 0xc477dc28dae76ffd (was
 0x50b4abcaf69d36dc) and, sorted, 0xaeabec9bc7a07470 (was 0x32c184729e353000).
 
+OG-516 reran og137_oracle.py (unicorn 2.1.4) on a `--width 854` dump that adds camera `opening508`, the
+OG-508 device-screen opening camera (`opening148` with aspect 569 / 320, 0x3fe3999a): 110 batches, 1,354
+segments, 256 cells, 40 cameras, 0 mismatches. `opening508` draws 1 registration, 7 batch draws, 3,498 indices,
+digest 0xe42c482f7a1422bf. og516_frustum.py (a copy of og148_frustum.py with that aspect) matched its 33 frustum
+words. Evidence: port/build/reviews/OG-516/oracle. The test checks `opening508` on the sorted grid; the 480 grid's
+39 fixtures are unchanged.
+
 ## Unsupported (throws instead of approximating)
 
 The component throws on:

@@ -583,6 +583,10 @@ sprite drawing. The HUD canvas is the device screen:
 - sWindowWidth (854) drives CCustomSceneManager::drawAll's `> 800` heapsort (CityStaticBatches; the load step-4
   compile stream of both paths, 110 batches, the OG-144 / OG-237 oracle's sorted stream), ScriptManager::setup's
   cinematics_hud choice and CHudManager's sprite (`retailHudSpritePath`, `./huds.bsprite` above 800).
+- The opening smoke's first static frame (camera words 0x3fe3999a aspect, the sorted grid) has the draw list
+  0xe42c482f7a1422bf (1 registration, 7 batch draws, 3,498 indices). OG-516 confirmed it with the original code: og137_oracle.py
+  on a `--width 854` dump with camera `opening508` (40 cameras, 0 mismatches) and og516_frustum.py for its frustum (33
+  words, 0 mismatches), port/build/reviews/OG-516/oracle. It is an original-oracle pin (vulkan.cpp, tests/retail_batch_grid.cpp).
 - **Port deviation (tracked open item):** the retail session's *runtime* drawAll sort gate reads 480 (unsorted,
   `RetailWorldSessionOwners::drawAllWindowWidth`). Sorting there runs SDefaultNodeEntry::operator< 0x29f205 /
   STransparentNodeEntry::operator< 0x29f005, whose SMaterial::operator< 0x29ef81 compares the hash word (+0) and the

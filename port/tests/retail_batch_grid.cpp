@@ -341,6 +341,15 @@ std::vector<Camera> cameras(const CityAssets& city) {
     s.camera.target = {word(0xc74c5463), word(0xc70b9d70), word(0x4460d266)};
     s.camera.aspect = word(0x3fc00000);
     out.push_back(s);
+    // OG-516: the OG-508 device-screen opening camera (vulkan.cpp openingCameraBits): the OG-148 node with
+    // CCameraSceneNode's aspect from the device screen, 569 / 320 (0x3fe3999a). The opening smoke draws it on the
+    // sorted (sWindowWidth 854) grid; retail() checks it there, not on the 480 grid of the 39 cameras above.
+    Camera d{"opening508", {}};
+    d.camera.position = s.camera.position;
+    d.camera.target = s.camera.target;
+    d.camera.aspect = word(0x3fe3999a);
+    require(d.camera.aspect == 569.f / 320.f, "device-screen aspect 569 / 320");
+    out.push_back(d);
     return out;
 }
 
@@ -535,10 +544,13 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         out << "]},\"cameras\":[";
     }
     const auto list = cameras(city);
-    require(list.size() == 39, "37 OG-118 cameras, the OG-138 opening camera and the OG-148 opening camera");
+    require(list.size() == 40, "37 OG-118 cameras, the OG-138, OG-148 and OG-508 opening cameras");
+    // OG-516: dump mode writes every camera (the oracle replays them on the dumped grid); the check mode runs the 39
+    // cameras with 480-grid fixtures here and the device-screen opening camera on the sorted grid below.
+    const size_t frameCount = out.is_open() ? list.size() : originalFrameFixtures.size();
     std::uint32_t checked = 0, registered = 0, draws = 0, culled = 0;
     std::uint64_t drawnIndices = 0;
-    for (size_t k = 0; k < list.size(); ++k) {
+    for (size_t k = 0; k < frameCount; ++k) {
         const auto frustum = retailVisibilityFrustum(list[k].camera);
         const auto tick = static_cast<std::uint32_t>(k + 1);
         const auto& frame = grid.frame(frustum, tick);
@@ -586,9 +598,9 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         }
     }
     if (out.is_open()) out << "]}";
-    std::cout << "Cameras " << list.size() << ": culled " << culled << ", registrations " << registered
+    std::cout << "Cameras " << frameCount << ": culled " << culled << ", registrations " << registered
               << ", batch draws " << draws << ", drawn indices " << drawnIndices << "; original fixtures checked "
-              << checked << "/" << list.size() << "\n";
+              << checked << "/" << frameCount << "\n";
     if (out.is_open()) return;
     require(construction == originalConstructionFixture, "original-execution batch construction fixture");
     // OG-144: sWindowWidth > 800 heapsorts drawAll's lists. The original compile traversal
@@ -603,8 +615,25 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
                 "sorted (sWindowWidth 854) compile stream");
         std::cout << "Sorted compile (sWindowWidth 854): " << sortedGrid.batches().size() << " batches ("
                   << sortedGrid.opaqueBatchCount() << " opaque)\n";
+        // OG-516: the device-screen opening camera on the sorted grid, the first static frame of the opening smoke.
+        // og137_oracle.py executed the original CBatchGridSceneNode::OnRegisterSceneNode / render for it on a
+        // `--width 854 --dump` of this grid (port/build/reviews/OG-516/oracle: 40 cameras, 0 mismatches) and
+        // og516_frustum.py the original recalculateProjectionMatrix / OnRegisterSceneNode for its frustum words.
+        // vulkan.cpp openingDrawListDigest pins the same value.
+        const auto& opening = list[39];
+        require(opening.name == "opening508", "OG-508 opening camera");
+        const auto& frame = sortedGrid.frame(retailVisibilityFrustum(opening.camera), 1);
+        std::uint32_t openingDraws = 0;
+        std::uint64_t openingIndices = 0;
+        for (const auto& r : frame.registrations)
+            for (const auto& d : r.draws) { ++openingDraws; openingIndices += d.indices.size(); }
+        require(frame.registrations.size() == 1 && openingDraws == 7 && openingIndices == 3498 &&
+                    frameDigest(frame) == 0xe42c482f7a1422bfull,
+                "original-execution frame fixture opening508 (sorted grid, device aspect)");
+        std::cout << "Opening508 (sorted grid): 1 registration, 7 batch draws, 3498 indices, digest 0x" << std::hex
+                  << frameDigest(frame) << std::dec << "\n";
     }
-    require(checked == list.size(), "all original frame fixtures checked");
+    require(checked == frameCount, "all original frame fixtures checked");
     require(grid.batches().size() == 715 && grid.opaqueBatchCount() == 701 && stream.draws.size() == 1354 &&
                 stream.registeredNodes.size() == 969 && stream.filteredGraphNodes.size() == 414 &&
                 stream.billboardMeshNodes.size() == 801,

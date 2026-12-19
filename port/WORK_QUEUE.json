@@ -10793,9 +10793,9 @@
     },
     {
       "id": "OG-516",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Rerun the og137 unicorn oracle (port/build/reviews/OG-148/oracle/og137_oracle.py; unicorn 2.1.4 now installed for the user) on a native dump of the device-screen opening camera (aspect 569/320, camera word 0x3fe3999a, sorted step-4 stream); confirm or replace openingDrawListDigest 0xe42c482f7a1422bf and make it an original-oracle pin in checkOpeningStaticFrame.",
-      "notes": ""
+      "notes": "DONE BATCH181: og137 unicorn oracle on camera opening508 (aspect 0x3fe3999a): 110 batches / 1354 segments / 256 cells 0 mismatches, 40/40 cameras 0 mismatching; og516_frustum 33/33 words. openingDrawListDigest 0xe42c482f7a1422bf is now an original-oracle pin, checked by ctest retail_batch_grid_assets. Follow-ups: oracle does not compare culled/range; billboard pose 0x8b320333f8fb96fa still a port regression pin."
     },
     {
       "id": "OG-517",
