@@ -609,6 +609,21 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // OG-286b: the names of the texture identities past the compile stream's table (retailBatchCityTextureIdentity's
     // extension: identity 0x0A000000 + 0x40 * (stream size + i) is name i).
     const std::vector<std::string> &cityTextureExtensionNames() const { return cityTextureExtension; }
+    // OG-515: the SMaterial word image of an actor CMaterial's SMaterial (retailActorMaterialWords) for the session's
+    // drawAll sorts (RetailSceneDrawAllHost::actorMaterialWords). Its texture words are the session's texture identities,
+    // retailBatchCityTextureIdentity's numbering: the compile stream's table, then cityTextureExtension. They stand for
+    // the original's ITexture pointers (CTextureManager::getTexture 0x2b8665 / addTexture 0x2b8279 allocations):
+    //   - one identity per texture name: findTexture 0x2b852d answers an already loaded name with the same ITexture, so
+    //     an actor image named as a city image is the city's identity;
+    //   - the first time a resource (RetailActorMaterial::sourceResource, one CResFileManager load) reaches a sort, every
+    //     name of its image table is numbered in record order (CResFileManager::updateExternalResources 0x2adb90 loads
+    //     the whole table, in order, when the BRES loads), each name not yet numbered taking the next identity;
+    //   - a layer SMaterial::setTexture wrote (Vehicle::repair's driver textures, RetailVideoDriverTextures records) is
+    //     the identity of that record's name, unless CMaterial::get re-stores the effect image there (layer 0 of a
+    //     material with an effect image: retailActorMaterialWords).
+    // The order of resources is the order they first reach a sort, a port stand-in for the order of their loads; the
+    // original's sort order follows heap addresses the port cannot reproduce (HUD.md "OG-515").
+    RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &material);
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
     // when it has none.
@@ -772,4 +787,6 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::map<const CityMesh *, std::vector<std::optional<std::uint8_t>>> cityByte9;
     // Texture identities past the compile stream's table (retailBatchCityTextureIdentity).
     std::vector<std::string> cityTextureExtension;
+    // OG-515: the resources whose image tables actorMaterialWords numbered (held, so an address is never reused).
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> textureSources;
 };

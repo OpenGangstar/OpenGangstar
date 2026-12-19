@@ -1,7 +1,9 @@
 #include "retail_actor_material.h"
 #include "filesystem.h"
 #include "retail_actor_graph.h"
+#include "retail_batch_grid.h"
 #include "retail_material_renderer.h"
+#include "retail_scene_manager.h"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +12,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <functional>
 #include <map>
 #include <stdexcept>
 
@@ -636,10 +639,241 @@ void textureLayers() {
         require(bare.texture(layer) == std::optional<const void *>(nullptr), "an untextured material's words are NULL");
 }
 
+// OG-515: an actor CMaterial's SMaterial word image (retailActorMaterialWords) and the session's texture identity rule:
+// the resource's image table numbered in record order on first sight, one identity per name (a city name keeps the
+// compile stream's), a setTexture store through `stored`.
+void og515WordImage() {
+    auto source = fixture();
+    source->model.images = {"lightmap.tga", "", "body.tga", "unused.tga"};
+    for (auto &entry : source->model.materialCatalog) {
+        entry.material.texture = "body.tga";
+        entry.material.additionalTextures = {"", "lightmap.tga"};
+    }
+    source->model.materialCatalog[3].material.texture.clear(); // "shadow": untextured
+    source->model.materialCatalog[3].material.additionalTextures.clear();
+    source->model.materialCatalog[1].material.textureTransforms[0] = {2, 0, 0.5f, 0, 3, 0.25f};
+    auto actor = std::make_shared<RetailActorScene>(source);
+    auto *body = actor->root().findUid("body-node")->children().front();
+    auto &material = *body->materialOwner(0);  // catalog 1
+    auto &shadow = *body->materialOwner(1);    // catalog 3
+    RetailBatchCityStream stream;
+    stream.textures = {"city.tga", "body.tga"};
+    std::vector<std::string> extension;
+    std::vector<std::string> asked;
+    const auto identity = [&](const std::string &name) {
+        asked.push_back(name);
+        return retailBatchCityTextureIdentity(stream, extension, name);
+    };
+    const int driverRecord = 0;
+    const auto stored = [&](const void *word) -> std::uint32_t {
+        require(word == &driverRecord, "OG-515: a setTexture store reaches `stored` with the stored word");
+        return 0x0B000000u;
+    };
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> numbered;
+    material.state().flags = 0x1387;
+    material.state().ambient = 0x01020304;
+    material.state().emissive = 0x05060708;
+    material.state().specular = 0x090a0b0c;
+    material.state().diffuse = 0x0d0e0f10;
+    material.state().vertexColorControl = 0x00000001;
+    material.state().dirtyFlags = 0xfc;
+    material.setType(13);
+    auto m = retailActorMaterialWords(material, numbered, identity, stored);
+    require(extension == std::vector<std::string>{"lightmap.tga", "unused.tga"},
+            "OG-515: the resource's image table is numbered in record order on first sight (empty uri skipped; a city "
+            "name keeps the stream's identity)");
+    require(asked.size() >= 3 && asked[0] == "lightmap.tga" && asked[1] == "body.tga" && asked[2] == "unused.tga",
+            "OG-515: the image table goes through the identity owner before the layers");
+    require(m.texture[0] == 0x0A000040u && m.texture[1] == 0 && m.texture[2] == 0x0A000080u && m.texture[3] == 0,
+            "OG-515: layer words are the identities of the decoded names (the city's for body.tga), NULL when unbound");
+    require(m.word0 == 1 && m.type == 13 && m.flags == 0x1387 && m.ambient == 0x01020304 && m.emissive == 0x05060708 &&
+                m.specular == 0x090a0b0c && m.diffuse == 0x0d0e0f10,
+            "OG-515: word0, type, flags and colours are the live state's");
+    require(m.dirty == (0xfcu | 1u | 2u), "OG-515: dirty mask = live (setType's bit 0) | CMaterial::get's first-use bit 1");
+    require(m.word2c == 3 && m.word3c == 0 && m.word40 == 0x3f800000u && m.words44 == std::array<std::uint32_t, 4>{},
+            "OG-515: the words the CMaterial never writes keep the SMaterial ctor's");
+    require(m.textureMatrix[0] && !m.textureMatrix[0]->identity && m.textureMatrix[0]->m[0] == 2 &&
+                m.textureMatrix[0]->m[4] == 0 && m.textureMatrix[0]->m[8] == 0.5f && m.textureMatrix[0]->m[5] == 3 &&
+                m.textureMatrix[0]->m[9] == 0.25f && !m.textureMatrix[1],
+            "OG-515: a non-identity texture transform is the layer's texture matrix (OG-137's layout)");
+    // A second material of the same resource: no renumbering.
+    asked.clear();
+    const auto s = retailActorMaterialWords(shadow, numbered, identity, stored);
+    require(asked.empty() && extension.size() == 2 && numbered.size() == 1,
+            "OG-515: a resource's image table is numbered once");
+    require(s.texture == std::array<std::uint32_t, 4>{} && s.dirty == 0xfc,
+            "OG-515: an untextured material has NULL words and no first-use bit 1");
+    // A second resource: its new names continue the numbering; a shared name keeps its identity.
+    auto otherSource = fixture();
+    otherSource->model.images = {"car.tga", "lightmap.tga"};
+    for (auto &entry : otherSource->model.materialCatalog)
+        entry.material.texture = "car.tga";
+    auto other = std::make_shared<RetailActorScene>(otherSource);
+    const auto o = retailActorMaterialWords(*other->root().findUid("body-node")->children().front()->materialOwner(0),
+                                            numbered, identity, stored);
+    require(extension == std::vector<std::string>{"lightmap.tga", "unused.tga", "car.tga"} && o.texture[0] == 0x0A000100u,
+            "OG-515: a later resource's new names take the next identities");
+    // setTexture stores: a texture through `stored`, NULL as 0; but CMaterial::get 0x2a2625 re-stores the effect image
+    // into layer 0 before every registration, so a store on layer 0 of a material with an effect image is not what the
+    // sort reads (OG-515 review).
+    material.setTexture(0, &driverRecord);
+    material.setTexture(2, nullptr);
+    material.setTexture(3, &driverRecord);
+    m = retailActorMaterialWords(material, numbered, identity, stored);
+    require(m.texture[0] == 0x0A000040u && (m.dirty & 2u),
+            "OG-515: CMaterial::get re-stores the effect image (body.tga) over a layer-0 setTexture store");
+    require(m.texture[2] == 0 && m.texture[3] == 0x0B000000u,
+            "OG-515: a setTexture store on another layer is `stored`'s identity, a NULL store 0");
+    // Layer 0 without an effect image (CMaterial::get's +0x18 NULL: no sync): the store is the sorted word.
+    shadow.setTexture(0, &driverRecord);
+    const auto storedShadow = retailActorMaterialWords(shadow, numbered, identity, stored);
+    require(storedShadow.texture[0] == 0x0B000000u && (storedShadow.dirty & 2u),
+            "OG-515: a layer-0 store on a material without an effect image is `stored`'s identity (setTexture's bit 1)");
+}
+
+struct SortNode final : RetailSceneRenderNode {
+    std::string name;
+    std::int32_t vertices = 0;
+    float z = 0;
+    std::vector<std::string> *log = nullptr;
+    std::int32_t automaticCulling() override { return 0; }
+    RetailBatchVector absoluteTranslation() override { return {0.f, 0.f, z}; }
+    float cameraOffset() override { return 0.f; }
+    std::int32_t renderingLayer() override { return 0; }
+    void render(void *) override { log->push_back(name); }
+    std::int32_t renderVertexCount(void *) override { return vertices; }
+};
+struct SortHost : RetailSceneDrawAllHost {
+    std::int32_t width = 854;
+    bool hasVideoDriver() override { return true; }
+    void setDepthRange(float, float) override {}
+    void setOption(std::uint32_t, bool) override {}
+    void drawStencilShadow(bool, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override {}
+    void registerSceneNodes(RetailSceneManager &) override {}
+    std::int32_t windowWidth() override { return width; }
+};
+struct WordsHost final : SortHost {
+    std::function<RetailBatchMaterial(const RetailActorMaterial &)> words;
+    std::size_t calls = 0;
+    RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &m) override {
+        ++calls;
+        return words(m);
+    }
+};
+
+// OG-515: CCustomSceneManager::drawAll's sorts over a mixed list (batch SMaterials and actor CMaterials): every actor
+// entry's word image is asked once per sort and the order is the oracle-checked OG-144 sort (retailHeapsort over
+// RetailSolidEntry / RetailTransparentEntry) of the same images.
+void og515Sort() {
+    auto source = fixture();
+    source->model.images = {"body.tga", "skin.tga"};
+    source->model.materialCatalog[0].material.texture = "skin.tga";
+    source->model.materialCatalog[1].material.texture = "body.tga";
+    source->model.materialCatalog[2].material.texture = "body.tga";
+    source->model.materialCatalog[2].material.mode = static_cast<CityMaterialMode>(2);
+    auto actor = std::make_shared<RetailActorScene>(source);
+    auto *body = actor->root().findUid("body-node")->children().front();
+    auto *alias = actor->root().findUid("alias")->children().front();
+    auto *caseNode = actor->root().findUid("case")->children().front();
+    const RetailActorMaterial *materials[] = {body->materialOwner(0).get(), body->materialOwner(1).get(),
+                                              alias->materialOwner(0).get(), caseNode->materialOwner(0).get()};
+    RetailBatchCityStream stream;
+    stream.textures = {"city.tga", "body.tga"};
+    std::vector<std::string> extension;
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> numbered;
+    const auto words = [&](const RetailActorMaterial &m) {
+        return retailActorMaterialWords(
+            m, numbered, [&](const std::string &n) { return retailBatchCityTextureIdentity(stream, extension, n); },
+            [](const void *) -> std::uint32_t { throw std::logic_error("no store"); });
+    };
+    // A city batch SMaterial equal to the body material's image (same words, the shared body.tga identity), so the two
+    // entries compare by getRenderVertexCount.
+    RetailBatchMaterial city = words(*materials[0]);
+    RetailBatchMaterial cityOther;
+    cityOther.texture[0] = 0x0A000000u; // city.tga
+    cityOther.dirty = 0xfe;
+    struct Row { const char *name; std::int32_t vertices; const RetailActorMaterial *actor; RetailBatchMaterial *batch; };
+    const std::vector<Row> rowsIn{{"actor-body", 3, materials[0], nullptr},  {"city-equal", 9, nullptr, &city},
+                                  {"actor-shadow", 5, materials[1], nullptr}, {"city-other", 7, nullptr, &cityOther},
+                                  {"actor-alias", 2, materials[2], nullptr},  {"actor-case", 4, materials[3], nullptr},
+                                  {"no-material", 1, nullptr, nullptr}};
+    const auto run = [&](SortHost &host, std::vector<std::string> &log, bool transparent) {
+        RetailSceneManager manager;
+        std::vector<std::unique_ptr<SortNode>> nodes;
+        for (std::size_t k = 0; k < rowsIn.size(); ++k) {
+            auto node = std::make_unique<SortNode>();
+            node->name = rowsIn[k].name;
+            node->vertices = rowsIn[k].vertices;
+            node->z = transparent ? 10.f : 0.f; // one distance: the transparent order is decided by the SMaterials
+            node->log = &log;
+            if (rowsIn[k].actor)
+                manager.registerNodeForRendering(*node, *rowsIn[k].actor, nullptr, transparent ? 6 : 4);
+            else
+                manager.registerNodeForRendering(*node, rowsIn[k].batch, nullptr, transparent ? 6 : 4);
+            nodes.push_back(std::move(node));
+        }
+        manager.drawAll(host);
+    };
+    // The expected orders: the same images through the OG-144 sorts.
+    std::vector<RetailBatchMaterial> images;
+    images.reserve(rowsIn.size());
+    std::vector<RetailBatchMaterial *> imagePointers;
+    for (const auto &row : rowsIn)
+        imagePointers.push_back(row.actor ? &images.emplace_back(words(*row.actor)) : row.batch);
+    std::vector<RetailSolidEntry> solid;
+    std::vector<RetailTransparentEntry> trans;
+    for (std::uint32_t k = 0; k < rowsIn.size(); ++k) {
+        solid.push_back({k, rowsIn[k].vertices, imagePointers[k]});
+        trans.push_back({k, 100.f, 0, imagePointers[k]});
+    }
+    retailHeapsort(solid);
+    retailHeapsort(trans);
+    std::vector<std::string> expectedSolid, expectedTransparent;
+    for (const auto &e : solid)
+        expectedSolid.push_back(rowsIn[e.id].name);
+    for (const auto &e : trans)
+        expectedTransparent.push_back(rowsIn[e.id].name);
+    const auto at = [](const std::vector<std::string> &v, const char *n) {
+        return std::find(v.begin(), v.end(), n) - v.begin();
+    };
+    require(at(expectedSolid, "actor-body") < at(expectedSolid, "city-equal"),
+            "OG-515 fixture: the equal city / actor SMaterials are ordered by their vertex counts");
+    WordsHost host;
+    host.words = words;
+    std::vector<std::string> log;
+    run(host, log, false);
+    require(log == expectedSolid, "OG-515: the sorted solid list is the OG-144 sort of the actor word images");
+    require(host.calls == 4, "OG-515: drawAll asks every actor entry's word image once per sort");
+    log.clear();
+    host.calls = 0;
+    run(host, log, true);
+    require(log == expectedTransparent, "OG-515: the sorted transparent list compares the actor word images on a tie");
+    require(host.calls == 4, "OG-515: the transparent sort asks every actor entry's word image once");
+    // sWindowWidth 800 or less: no sort, registration order, no word image.
+    log.clear();
+    host.calls = 0;
+    host.width = 800;
+    run(host, log, false);
+    std::vector<std::string> registration;
+    for (const auto &row : rowsIn)
+        registration.push_back(row.name);
+    require(log == registration && host.calls == 0, "OG-515: an unsorted drawAll asks no word image");
+    // A host without a texture identity owner throws only when a sort compares an actor entry.
+    SortHost bare;
+    log.clear();
+    rejects([&] { run(bare, log, false); });
+    bare.width = 480;
+    log.clear();
+    run(bare, log, false);
+    require(log == registration, "OG-515: the unsorted drawAll needs no word image owner");
+}
+
 int main(int argc, char **argv) {
     try {
         controls();
         textureLayers();
+        og515WordImage();
+        og515Sort();
         typeOracle();
         readerFixture();
         if (argc > 1) {

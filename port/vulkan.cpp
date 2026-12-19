@@ -14980,11 +14980,13 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     mainMenu.gameContinue = gameContinue;
     const auto screenSize = app.screenDimensions();
     // OG-508: sWindowWidth (the surface width: ScriptManager::setup's cinematics_hud choice), not the device width
-    // GetScreenDimensions returns; the step-4 compile stream sorts by it. The runtime drawAll's sort gate reads 480
-    // (unsorted) until an actor node's CMaterial SMaterial has a native word image (RetailWorldSessionOwners::
-    // drawAllWindowWidth, OG-390): a port deviation and tracked open item.
+    // GetScreenDimensions returns; the step-4 compile stream and (OG-515) the runtime drawAll's sort gate read it, so at
+    // the default 854 the session's drawAll sorts its lists, actor entries included (their SMaterial word images,
+    // RetailWorldSessionBoundary::actorMaterialWords). OPENGANGSTAR_OG515_UNSORTED_480=1 (diagnostic only) gives the
+    // gate alone 480, OG-508's former port deviation.
     const std::int32_t windowWidth = retailProcessDeviceScreen().windowWidth;
-    constexpr std::int32_t retailSessionDrawAllWindowWidth = 480;
+    const std::optional<std::int32_t> diagnosticDrawAllWindowWidth =
+        retailOg515Unsorted480() ? std::optional<std::int32_t>(480) : std::nullopt;
     world = std::make_unique<RetailWorldSession>(RetailWorldSessionOwners{
         files, windowWidth, driverOptions, targetFrameRate, audio, camera, mainMenu, menu.materialRenderers(),
         applicationMaterialRenderer, menu.menuManager(), touch, hud, hudInCutscene, hudControls, randomizer, random,
@@ -14993,7 +14995,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
         RetailWorldSessionMissionOwners{hudSprite, [this] { return app.screenDimensions(); },
                                         [this](bool visible) { menu.setDialogArrow(visible); }},
         app.stateMachine(), app.loadingScreen(), deviceClock, app.drawAllWord(), &virtualTimer,
-        &app.scriptManagerTutorials(), &app.strings(), &menu.achievementManager(), retailSessionDrawAllWindowWidth});
+        &app.scriptManagerTutorials(), &app.strings(), &menu.achievementManager(), diagnosticDrawAllWindowWidth});
     current = world.get();
     playerRespawn.owners.bind(*world);
     hudControls.bind(hudSprite, touch, world->host().events(), world->host().controlManager().driving());
@@ -20630,11 +20632,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-508: every 3D frame below is drawn through the CameraManager camera at the device screen's aspect
                 // (569 / 320, GetScreenDimensions) where the earlier pins (OPENGANGSTAR_OG508_LEGACY_480) had 480 / 320's,
                 // from load step 4's sorted compile stream (sWindowWidth 854 > 800: 110 batches, the OG-144 / OG-237
-                // oracle's stream; the runtime drawAll stays unsorted, RetailWorldSessionOwners::drawAllWindowWidth): the
-                // wider frustum moves each digest and brings the first actor frames into view earlier.
+                // oracle's stream): the wider frustum moves each digest and brings the first actor frames into view
+                // earlier.
+                // OG-515: the runtime drawAll sorts too (sWindowWidth 854): CCustomSceneManager::drawAll 0x2d87a9 heapsorts
+                // its solid and transparent lists, so a frame's city mesh, batch and actor draws come in SMaterial order
+                // (actor entries through their word images, RetailWorldSessionBoundary::actorMaterialWords; the og515
+                // drawAll sort oracle, port/build/reviews/OG-515/oracle). The command digests move where a frame holds two
+                // or more sorted entries; the counts and updates do not. OPENGANGSTAR_OG515_UNSORTED_480=1 (diagnostic)
+                // keeps the gate at 480 and restores OG-508's pins.
                 const bool legacy480 = retailProcessDeviceScreen().legacy480;
-                const uint64_t expectedSessionFrame37 = legacy480 ? 0x19f2e91478d27796ull : 0x30dd29eac25ee998ull;
-                const uint64_t expectedLastSessionFrame = legacy480 ? 0x34cf3e141d84bb0eull : 0x2992523fe2c1246aull;
+                const bool unsorted480 = !legacy480 && retailOg515Unsorted480();
+                const auto pin = [&](uint64_t legacy, uint64_t og508, uint64_t sorted) {
+                    return legacy480 ? legacy : unsorted480 ? og508 : sorted;
+                };
+                const uint64_t expectedSessionFrame37 =
+                    pin(0x19f2e91478d27796ull, 0x30dd29eac25ee998ull, 0x298b58325522ed5cull);
+                const uint64_t expectedLastSessionFrame =
+                    pin(0x34cf3e141d84bb0eull, 0x2992523fe2c1246aull, 0x6925457854642cc6ull);
                 constexpr size_t expectedSessionFrames = 369;
                 std::cout << "Retail session 3D frames: " << sessionFrames << ", update 37 digest 0x" << std::hex
                           << sessionFrame37.value_or(0) << ", update "
@@ -20646,7 +20660,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("The retail session's switch-on 3D frames differ from the pinned digests.");
                 // OG-405: the first natural actor frame is update 481's (no actor draw in updates 401 to 480): 5 actor
                 // mesh draws, no skin draw.
-                const uint64_t expectedNaturalActorFrame = legacy480 ? 0xefc4d7260c38a8e7ull : 0xa7ced45b173a2f33ull;
+                const uint64_t expectedNaturalActorFrame =
+                    pin(0xefc4d7260c38a8e7ull, 0xa7ced45b173a2f33ull, 0x1fc8580173443b45ull);
                 const int32_t expectedNaturalActorUpdate = legacy480 ? 481 : 485; // OG-508
                 if (!naturalActorFrame || naturalActorFrame->first != expectedNaturalActorUpdate ||
                     naturalActorFrame->second.actorMeshDraws != 5 || naturalActorFrame->second.actorSkinDraws ||
@@ -20662,7 +20677,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // the switch-on frame, which the retired OG-286c actor probe frame used to force.
                 // OG-508: on the device screen's wider frustum the SpawnPoint car's body is in view at update 597, with 5
                 // actor mesh draws.
-                const uint64_t expectedNaturalSkinFrame = legacy480 ? 0x94f1407db1f14e7full : 0x664a713a30447a1eull;
+                const uint64_t expectedNaturalSkinFrame =
+                    pin(0x94f1407db1f14e7full, 0x664a713a30447a1eull, 0x1ac9a11e02315772ull);
                 const int32_t expectedNaturalSkinUpdate = legacy480 ? 665 : 597;
                 const size_t expectedNaturalSkinMeshDraws = legacy480 ? 10 : 5;
                 if (!naturalSkinFrame || naturalSkinFrame->first != expectedNaturalSkinUpdate ||
@@ -20678,11 +20694,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     size_t actorMeshDraws, actorSkinDraws;
                     uint64_t digest;
                 };
-                const std::array<PlayerFrame, 2> expectedPlayerFrames =
-                    legacy480 ? std::array<PlayerFrame, 2>{{{685, 4, 2, 0xec63681a3579b393ull},
-                                                            {686, 11, 2, 0x151ca60e0b765c32ull}}}
-                              : std::array<PlayerFrame, 2>{{{685, 4, 2, 0xc0f92009a9480b62ull},
-                                                            {686, 11, 2, 0xdc47a110dffa6178ull}}};
+                const std::array<PlayerFrame, 2> expectedPlayerFrames{
+                    {{685, 4, 2, pin(0xec63681a3579b393ull, 0xc0f92009a9480b62ull, 0xa4895ce8b656b45full)},
+                     {686, 11, 2, pin(0x151ca60e0b765c32ull, 0xdc47a110dffa6178ull, 0xa52166cc06d12c9eull)}}};
                 for (const auto& expected : expectedPlayerFrames) {
                     const auto found = playerFrames.find(expected.update);
                     if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||

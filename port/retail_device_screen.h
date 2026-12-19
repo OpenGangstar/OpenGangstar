@@ -91,3 +91,26 @@ inline const RetailDeviceScreen& retailProcessDeviceScreen()
                                                  : retailDeviceScreen(retailDefaultWindowWidth, retailDefaultWindowHeight);
     return screen;
 }
+
+// OG-515: OPENGANGSTAR_OG515_UNSORTED_480=1 (diagnostic only, off in every normal run) makes the retail session's runtime
+// CCustomSceneManager::drawAll 0x2d87a9 read sWindowWidth 480 for its `> 800` sort gate (unsorted lists), OG-508's
+// former PORT DEVIATION, while every other sWindowWidth reader keeps the process's surface. It exists only to show which
+// pins OG-515's sorted drawAll moves (RetailWorldSessionOwners::diagnosticDrawAllWindowWidth).
+inline bool retailOg515Unsorted480()
+{
+    static const bool unsorted = [] {
+        char* value = nullptr;
+        std::size_t length = 0;
+#ifdef _MSC_VER
+        if (_dupenv_s(&value, &length, "OPENGANGSTAR_OG515_UNSORTED_480") != 0 || !value) return false;
+        const bool on = std::string_view(value) == "1";
+        std::free(value);
+        return on;
+#else
+        (void)length;
+        value = std::getenv("OPENGANGSTAR_OG515_UNSORTED_480");
+        return value && std::string_view(value) == "1";
+#endif
+    }();
+    return unsorted;
+}

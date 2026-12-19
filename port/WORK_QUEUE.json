@@ -10787,9 +10787,9 @@
     },
     {
       "id": "OG-515",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port the retail-session runtime CCustomSceneManager::drawAll sort (0x2d87a9, sWindowWidth > 800): give actor materials an SMaterial word image and actor textures an identity order consistent with retailBatchCityTextureIdentity (oracle evidence), then drop RetailWorldSessionOwners::drawAllWindowWidth and re-pin. See port/build/reviews/OG-508/review/review.md.",
-      "notes": ""
+      "notes": "DONE BATCH186: drawAll 0x2d87a9 heapsorts at sWindowWidth 854; actor SMaterial word images (retailActorMaterialWords; CMaterial::get 0x2a2625 dirty |= 2 and layer-0 effect image re-sync), one texture identity per name via retailBatchCityTextureIdentity, real getRenderVertexCount 0x2a26cd; og515 unicorn oracle 277 sorts 0 mismatches. New retail pins 0x298b58325522ed5c / 0x6925457854642cc6; OPENGANGSTAR_OG515_UNSORTED_480=1 restores the OG-508 pins. Matrix b186 = b185."
     },
     {
       "id": "OG-516",
@@ -10897,6 +10897,18 @@
       "id": "OG-534",
       "status": "TODO",
       "description": "Put SpawnPoint pedestrians into the getAttackableTarget list-0 walk (MeleeNpc::attackableTarget; COMBAT.md OG-423) (OG-524 review 4).",
+      "notes": ""
+    },
+    {
+      "id": "OG-535",
+      "status": "TODO",
+      "description": "Texture identities: make the CTextureManager model the single owner (number a BRES image table at load, NULL identity for a texture that fails to open / decode, route the sun glow and Vehicle::repair textures through it), rerun og515 / OG-144 / OG-516 oracles and re-pin (OG-515 review FU-1).",
+      "notes": ""
+    },
+    {
+      "id": "OG-536",
+      "status": "TODO",
+      "description": "Retail-session smoke with a damaged car so the OG-515 layer-0 re-sync after setTexture is exercised end to end (OG-515 review FU-2).",
       "notes": ""
     }
   ],

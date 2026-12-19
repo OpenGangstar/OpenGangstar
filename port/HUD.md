@@ -587,13 +587,11 @@ sprite drawing. The HUD canvas is the device screen:
   0xe42c482f7a1422bf (1 registration, 7 batch draws, 3,498 indices). OG-516 confirmed it with the original code: og137_oracle.py
   on a `--width 854` dump with camera `opening508` (40 cameras, 0 mismatches) and og516_frustum.py for its frustum (33
   words, 0 mismatches), port/build/reviews/OG-516/oracle. It is an original-oracle pin (vulkan.cpp, tests/retail_batch_grid.cpp).
-- **Port deviation (tracked open item):** the retail session's *runtime* drawAll sort gate reads 480 (unsorted,
-  `RetailWorldSessionOwners::drawAllWindowWidth`). Sorting there runs SDefaultNodeEntry::operator< 0x29f205 /
-  STransparentNodeEntry::operator< 0x29f005, whose SMaterial::operator< 0x29ef81 compares the hash word (+0) and the
-  texture words, both computed from ITexture pointer values, on actor nodes' CMaterial SMaterials (CMaterial::get
-  0x2a2625). Those have no native word image yet (OG-390, retail_scene_manager.cpp throws rather than guess), so the
-  sorted drawAll would stop at the first actor frame (update 485). Lifting it needs an actor-material word image with
-  a texture identity order consistent with the city stream's (`retailBatchCityTextureIdentity`). CityRender's own HUD loads require the wide-screen sprites (`requireCityWideScreenSprites`).
+- **OG-515: the retail session's runtime drawAll sorts too.** Its `> 800` gate reads sWindowWidth (854), so
+  CCustomSceneManager::drawAll 0x2d87a9 heapsorts the solid list (SDefaultNodeEntry::operator< 0x29f205) and the
+  transparent list (STransparentNodeEntry::operator< 0x29f005) every frame, actor entries included. OG-508's port
+  deviation (the gate kept at 480) is gone; `OPENGANGSTAR_OG515_UNSORTED_480=1` (diagnostic only) restores it and
+  OG-508's pins. See "OG-515: actor SMaterial word images" below. CityRender's own HUD loads require the wide-screen sprites (`requireCityWideScreenSprites`).
   Application::LogoDraw paints at sWindowWidth / 3.
 - The HUD is painted and touched 1:1: `RetailHudElement::touchRegion` is the region every test reads, and
   `ApplicationWorld::paintHud` paints the draw list unchanged. huds.bsprite's 568 canvas fits on 569 with nothing
@@ -841,3 +839,72 @@ swipe, attack and exit results and the `OG-525:` counter line before and after.
   the translation and the GL_LINEAR filtering.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing
   convention for AnimObject. It is not a measured Application update rate.
+
+## OG-515: actor SMaterial word images (the retail session's sorted drawAll)
+
+**The original.** SMaterial::operator< 0x29ef81 runs updateHashValue on both operands (GOT callee) and compares word0
+(the hash cache: bits 28..31 hash the type, bits 24..27 are flags bits 1..4, bits 12..23 hash the four texture words'
+bytes, bits 1..11 the other flags and the colours), then `type << 4 | flags & 0x1f`, then each texture word (only "below" decides), then memcmp from +0x28
+(0x2c bytes when flags bit 2, else 0x30). The texture words are ITexture pointers, so both the hash and the texture
+compare follow heap addresses. collada::CMaterial::get 0x2a2625 (called by CColladaMeshSceneNode::OnRegisterSceneNode
+0x2a2b1a and CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6278 before each registration) re-references the effect
+image into layer 0 when it differs (0x2a263a..0x2a2640: +0x58 |= 2). ITextures are created by
+CTextureManager::getTexture 0x2b8665 / addTexture 0x2b8279, which CResFileManager::updateExternalResources 0x2adb90
+calls for the whole image table of a BRES, in record order, when it loads; findTexture 0x2b852d answers an already
+loaded name with the same ITexture. SDefaultNodeEntry::operator< 0x29f205 compares getRenderVertexCount (vt+0x20) when
+the materials are equal (operator!= 0x20e969 false); for every actor class that registers solid entries
+(CColladaMeshSceneNode, collada::CSkinnedMeshSceneNode, CustomSkinnedMeshSceneNode: vtables 0x49cbf0 / 0x4a13b8 /
+0x4ab390) it is CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd: getMeshBuffer(data - 1)'s getVertexCount
+(CColladaMeshBuffer 0x2a1679, or a skin's CMeshBufferProxy 0x2a2035 forwarding to its source), the mesh's source stream
+vertex count.
+
+**The port.**
+
+- `retailActorMaterialWords` (retail_actor_material.h): the SMaterial word image (RetailBatchMaterial) of an actor
+  CMaterial: word0 / dirty / flags / colours from the live state, the type, the layer words (layer 0 of a material with
+  an effect image is that image's identity even after a setTexture store, because CMaterial::get re-stores it before
+  every registration; any other layer a setTexture store, else the decoded image name's identity; NULL for an unbound
+  layer), CMaterial::get's dirty bit 1 for a textured layer 0, the non-identity texture matrices, the SMaterial ctor's
+  other words (the same derivation as the city CMaterials', retailCityMeshMaterialWords, without loadCityPart's flags
+  and SetMaterialTypeCondition).
+- `RetailSceneDrawAllHost::actorMaterialWords` (retail_scene_manager.h): drawAll's sorts ask it once per sort for every
+  actor entry, then run the unchanged heapsorts (the default host throws: no texture identity owner).
+- `RetailWorldSessionBoundary::actorMaterialWords`: the session's texture identities are retailBatchCityTextureIdentity's
+  numbering (0x0A000000 + 0x40 * k: the compile stream's table, then `cityTextureExtension`). One identity per name (an
+  actor image named as a city image is the city's identity, as findTexture). The first time a resource reaches a sort its
+  whole image table is numbered in record order (updateExternalResources). A setTexture store that CMaterial::get does
+  not overwrite is its RetailVideoDriverTextures record's name's identity (Vehicle::repair's car_texture /
+  car_texture_damage stores land on layer 0 of the repairMaterial node's material 0: with an effect image its sorted
+  layer 0 stays the effect image's, OG-515 review).
+- `RetailActorSceneRenderNode::renderVertexCount`: getRenderVertexCount 0x2a26cd (the mesh's positions; data 0 or past
+  the buffers throws).
+
+**Stand-ins (documented, not claimed as the device's order).** The identity values stand for heap addresses the port
+cannot reproduce; the city's compile-table order is OG-144's stand-in already (BATCH_GRID.md). Actor resources are
+numbered in the order they first reach a sort, not the order they loaded, and an image whose file is missing still gets
+an identity (the original's getTexture returns NULL there), as for the city stream's textures.
+
+**Evidence.**
+
+- og515_drawall_sort.py (port/build/reviews/OG-515/oracle, a new script on the og118 emulator base): the original
+  heapsort<SDefaultNodeEntry> 0x29f32d / heapsort<STransparentNodeEntry> 0x29f149 with operator< 0x29f205 / 0x29f005,
+  SMaterial::operator!= / operator< / updateHashValue, under unicorn, over every native retail-session sort holding an
+  actor entry (`OPENGANGSTAR_OG515_SORT_DUMP`, diagnostic only) of `--opening-smoke-test --retail-session`: 277 sorts
+  (139 solid, 138 transparent, all mixed with city / batch SMaterials; 764 actor entries), the order and every SMaterial
+  word after the sort, 0 mismatches.
+- tests/retail_actor_material.cpp (`og515WordImage`, `og515Sort`), tests/retail_actor_scene_draw.cpp
+  (`og515RenderVertexCount`).
+- Pins (vulkan.cpp, retail session; `OPENGANGSTAR_OG515_UNSORTED_480=1` restores the OG-508 column;
+  `OPENGANGSTAR_OG508_LEGACY_480=1` still restores b178's, whose 480-wide gate never sorts):
+
+  | Frame | OG-508 (unsorted) | OG-515 (sorted) |
+  | --- | --- | --- |
+  | update 37 | 0x30dd29eac25ee998 | 0x298b58325522ed5c |
+  | update 400 | 0x2992523fe2c1246a | 0x6925457854642cc6 |
+  | natural actor 485 | 0xa7ced45b173a2f33 | 0x1fc8580173443b45 |
+  | skin 597 | 0x664a713a30447a1e | 0x1ac9a11e02315772 |
+  | Player 685 | 0xc0f92009a9480b62 | 0xa4895ce8b656b45f |
+  | Player 686 | 0xdc47a110dffa6178 | 0xa52166cc06d12c9e |
+
+  The updates, the frame count (369), the draw counts and the HUD MiniMap pin do not move: only the order of the draws
+  inside a frame does.

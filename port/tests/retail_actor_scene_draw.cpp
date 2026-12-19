@@ -1243,6 +1243,32 @@ void skinnedMeshRenderOracle() {
     std::cout << "OG-402 CSkinnedMeshSceneNode::render matches the original rows\n";
 }
 
+// OG-515: CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd on an actor node (SDefaultNodeEntry::operator< 0x29f205's
+// tie): getMeshBuffer(data - 1)'s getVertexCount, the mesh's shared source stream (its positions), for every buffer.
+void og515RenderVertexCount() {
+    const auto data = [](std::size_t value) { return reinterpret_cast<void*>(value); };
+    auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(fixture(CityMaterialMode::solid)));
+    std::size_t checked = 0;
+    for (const auto& live : scene->nodes()) {
+        RetailActorSceneRenderNode render(*live);
+        const auto type = live->type();
+        if ((type == retailSceneMeshType || type == retailSceneSkinnedMeshType) && live->mesh()) {
+            const auto& geometry = live->mesh()->geometry();
+            require(!geometry.buffers.empty() && !geometry.positions.empty(), "OG-515 fixture: a mesh with buffers");
+            for (std::size_t b = 1; b <= geometry.buffers.size(); ++b)
+                require(render.renderVertexCount(data(b)) == static_cast<std::int32_t>(geometry.positions.size()),
+                        "OG-515: getRenderVertexCount is the mesh's source stream vertex count for every buffer");
+            rejects([&] { render.renderVertexCount(data(0)); }, "getRenderVertexCount(data 0): getMeshBuffer(-1)");
+            rejects([&] { render.renderVertexCount(data(geometry.buffers.size() + 1)); },
+                    "getRenderVertexCount past the mesh's buffers");
+            ++checked;
+        } else if (type != retailSceneEmptyType && type != retailSceneMeshType && type != retailSceneSkinnedMeshType) {
+            rejects([&] { render.renderVertexCount(data(1)); }, "getRenderVertexCount on a class with no solid entry");
+        }
+    }
+    require(checked >= 2, "OG-515: the fixture's mesh and skin nodes were checked");
+}
+
 int main(int argc, char** argv) {
     try {
         contracts();
@@ -1250,6 +1276,7 @@ int main(int argc, char** argv) {
         cityMeshRegistrationOracle();
         colladaMeshRenderOracle();
         skinnedMeshRenderOracle();
+        og515RenderVertexCount();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "RetailActorScene draw-list checks passed.\n";
         return 0;

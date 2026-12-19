@@ -419,16 +419,13 @@ struct RetailWorldSessionOwners {
     // GSLoading::s_bGameLoaded word, so the menu's progress carries into the game (the reverse of OG-478's
     // MenuRuntime::adoptAchievements). NULL (no application): a fresh manager over the retail catalogue.
     const RetailAchievementState *achievements = nullptr;
-    // OG-508: the sWindowWidth that the runtime CCustomSceneManager::drawAll 0x2d87a9's `> 800` sort gate
-    // (retailDrawAllSortGate, 0x2d88e4..0x2d88ec and the transparent pass) reads, when it is not `windowWidth`. Unset:
-    // `windowWidth`. The step-4 compile stream (retailBatchCityStream) always reads `windowWidth`: it holds city
-    // meshes only, and its sorted stream is the oracle-checked one (tests/retail_batch_grid.cpp). PORT DEVIATION: the
-    // windowed retail session sets 480 (unsorted) because SDefaultNodeEntry::operator< 0x29f205 /
-    // STransparentNodeEntry::operator< 0x29f005 call SMaterial::operator< 0x29ef81 on an actor node's CMaterial
-    // SMaterial (CMaterial::get 0x2a2625), which has no native word image yet (OG-390; its hash word +0 and texture
-    // words are ITexture pointer values): the sorted drawAll would stop at the first actor frame. A tracked open item
-    // (HUD.md "OG-508: Device screen").
-    std::optional<std::int32_t> drawAllWindowWidth;
+    // OG-515: DIAGNOSTIC ONLY (OPENGANGSTAR_OG515_UNSORTED_480=1, vulkan.cpp): an sWindowWidth for the runtime
+    // CCustomSceneManager::drawAll 0x2d87a9's `> 800` sort gate (retailDrawAllSortGate, 0x2d88e4..0x2d88ec and the
+    // transparent pass) other than `windowWidth`. Unset in every normal run: the gate reads `windowWidth` (854 at the
+    // default: both lists sort, the actor entries through their SMaterial word images, retailActorMaterialWords /
+    // RetailWorldSessionBoundary::actorMaterialWords). OG-508's PORT DEVIATION (the gate kept at 480) is gone; the
+    // diagnostic shows which pins the sorted drawAll moves. The step-4 compile stream always reads `windowWidth`.
+    std::optional<std::int32_t> diagnosticDrawAllWindowWidth;
 };
 
 class RetailWorldSession;

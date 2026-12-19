@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -75,6 +76,13 @@ class RetailActorMaterial {
     // The layer word: NULL for an unbound decoded layer, the setTexture store once written, empty while
     // the layer is a bound decoded image. layer < 4.
     std::optional<const void *> texture(std::uint32_t layer) const;
+    // OG-515: the decoded resource (the CResFileManager load of the material's BRES) this CMaterial was built from.
+    // Its image table (model.images, record order) is the order CResFileManager::updateExternalResources 0x2adb90
+    // created the resource's ITextures in (retailActorMaterialWords' texture identities).
+    const std::shared_ptr<const RetailActorSceneSource> &sourceResource() const { return source; }
+    // OG-515: the image name of a layer this setter has not written (texture(layer) empty): layer 0 the effect / base
+    // image (current().texture), layers 1..3 additionalTextures[0..2]; empty for an unbound layer. layer < 4.
+    const std::string &decodedTextureName(std::uint32_t layer) const;
 
   private:
     friend class RetailActorScene;
@@ -86,6 +94,44 @@ class RetailActorMaterial {
     bool decodedBound(std::uint32_t layer) const;
     std::array<std::optional<const void *>, 4> layers{}; // SMaterial +8 + 8 * i (setTexture stores)
 };
+
+// OG-515: the SMaterial word image (RetailBatchMaterial: SMaterial::operator< 0x29ef81 / operator!= 0x20e969's operand,
+// as retail_batch_grid.h lays it out) of an actor CMaterial's SMaterial (CMaterial +0x20) as CMaterial::get 0x2a2625
+// answers it at registration (CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2b1a / CParticleSystemSceneNode::
+// OnRegisterSceneNode 0x2a6278 call get before registerNodeForRendering). collada::CMaterial's ctor 0x29d2c1 and
+// prepareMaterial 0x2a0905 are the code that built every city CMaterial too, so the words follow
+// retailCityMeshMaterialWords without loadCityPart's flags and SetMaterialTypeCondition (the actor scenes are not city
+// parts; their own SetMaterialType / setFlag calls are already in the live state):
+//   +0 word0 (hash cache; bit 0 the vertex colour control) and +0x58 the dirty mask: the live state's
+//     (RetailMaterialState::vertexColorControl / dirtyFlags);
+//   +4 type: type() (setType's live word);
+//   +8 + 8i the layer texture words: layer 0 of a material with an effect image (a non-empty decoded layer-0 name) is
+//     that image's identity through `texture` even after a setTexture store, because CMaterial::get's sync
+//     (0x2a262e..0x2a2668: effect image != layer-0 word ORs +0x58 |= 2 and re-stores the effect's ITexture) runs before
+//     every registration; it gives such a material dirty bit 1 (as the city words'). Any other layer setTexture wrote
+//     is `stored(word)` (0 for NULL); otherwise the decoded image name through `texture` (an empty name, an unbound
+//     layer, is NULL: `texture` is not called);
+//   +0x0c + 8i the texture matrices of current().textureTransforms that are not the identity (OG-137's layout);
+//   +0x28 flags, +0x30 ambient, +0x34 emissive, +0x38 specular, +0x54 diffuse: the live state's;
+//   +0x2c, +0x3c..+0x50: the SMaterial ctor's (RetailBatchMaterial's defaults), as for every collada CMaterial (the
+//     OG-144 oracle's compile SMaterial words).
+// The image is a copy: operator< runs updateHashValue on it, not on the live state. The live dirty bits are never
+// cleared natively, so the recomputed hash is the one the original's cache holds for the same words (every SMaterial
+// setter the port models dirties the component it changes).
+struct RetailBatchMaterial;
+RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material,
+                                             const std::function<std::uint32_t(const std::string &)> &texture,
+                                             const std::function<std::uint32_t(const void *)> &stored);
+// OG-515: retailActorMaterialWords with the session's texture identity rule (RetailWorldSessionBoundary::
+// actorMaterialWords): the first time `numbered` sees the material's resource (sourceResource, one CResFileManager
+// load), every non-empty name of its image table (model.images, record order: CResFileManager::updateExternalResources
+// 0x2adb90's loads) goes through `identity` in order, so a name not yet numbered takes the next identity there; the
+// resource is then held in `numbered`. A material without a resource throws.
+RetailBatchMaterial retailActorMaterialWords(
+    const RetailActorMaterial &material,
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> &numbered,
+    const std::function<std::uint32_t(const std::string &)> &identity,
+    const std::function<std::uint32_t(const void *)> &stored);
 
 // Original traversal contracts differ: recognized color/alpha nodes stop at
 // material0; flags visit every own material and then every actual child.

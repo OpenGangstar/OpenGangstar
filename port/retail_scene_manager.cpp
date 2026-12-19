@@ -199,6 +199,12 @@ std::uint32_t retailLightOnRegisterSceneNode(RetailLightSceneNodeState &light, c
     return manager.registerNodeForRendering(node, nullptr, nullptr, 1); // 0x25935e vt+0xbc(this, 0, 0, 1)
 }
 
+RetailBatchMaterial RetailSceneDrawAllHost::actorMaterialWords(const RetailActorMaterial &) {
+    throw std::logic_error("SMaterial::operator< 0x29ef81 (CCustomSceneManager::drawAll 0x2d87a9 sorts) on a CMaterial's "
+                           "SMaterial (CMaterial::get 0x2a2625, an actor node's material): this drawAll host has no "
+                           "texture identity owner for its word image.");
+}
+
 const RetailVisibilityFrustum &RetailSceneActiveCamera::viewFrustum() {
     throw std::logic_error("ICameraSceneNode vt+0x150 getViewFrustum (CSceneManager::isCulled 0x219d2d): this camera has "
                            "no native ViewArea.");
@@ -333,21 +339,60 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
     cameras.clear();
 
     pass = RetailSceneRenderPass::solid; // 0x2d88da
-    retailDrawAllSortGate(host.windowWidth(), solidIsSorted, solids.size(), [this] {
+    retailDrawAllSortGate(host.windowWidth(), solidIsSorted, solids.size(), [this, &host] {
         // irr::core::heapsort<SDefaultNodeEntry> 0x29f32d with SDefaultNodeEntry::operator< 0x29f205:
         // unequal materials by SMaterial::operator<, else getRenderVertexCount (vt+0x20) of a then b.
-        retailIrrHeapsort(solids, [](const RetailSceneDefaultEntry &a, const RetailSceneDefaultEntry &b) {
-            if ((!a.material && !a.actorMaterial) || (!b.material && !b.actorMaterial))
+        // OG-515: an actor entry's SMaterial is its CMaterial's word image (the host's actorMaterialWords), made once
+        // per sort; the batch buffers' images are the entries' own (updateHashValue mutates them, as the original).
+        struct Keyed {
+            RetailSceneDefaultEntry entry;
+            RetailBatchMaterial *material = nullptr;
+            std::size_t index = 0;
+        };
+        std::vector<RetailBatchMaterial> images;
+        images.reserve(solids.size());
+        std::vector<Keyed> keyed;
+        keyed.reserve(solids.size());
+        for (const auto &entry : solids) {
+            RetailBatchMaterial *material = entry.material;
+            if (!material && entry.actorMaterial)
+                material = &images.emplace_back(host.actorMaterialWords(*entry.actorMaterial));
+            keyed.push_back({entry, material, keyed.size()});
+        }
+        RetailSceneSortRecord record;
+        if (sortObserver)
+            for (const auto &k : keyed) {
+                RetailSceneSortRecord::Entry e;
+                e.node = k.entry.node;
+                e.data = k.entry.data;
+                e.actor = k.entry.actorMaterial != nullptr;
+                if (k.material)
+                    e.before = *k.material;
+                try {
+                    e.vertices = k.entry.node->renderVertexCount(k.entry.data);
+                } catch (const std::exception &) {
+                    e.vertices.reset(); // a node with no native vertex count: the oracle's stub refuses it too
+                }
+                record.entries.push_back(std::move(e));
+            }
+        retailIrrHeapsort(keyed, [](const Keyed &a, const Keyed &b) {
+            if (!a.material || !b.material) // 0x29f214 / 0x29f218
                 return false;
-            if (a.actorMaterial || b.actorMaterial) // OG-390
-                throw std::logic_error("SDefaultNodeEntry::operator< 0x29f205 (CCustomSceneManager::drawAll 0x2d88ee "
-                                       "solid sort): SMaterial::operator< on a CMaterial's SMaterial (CMaterial::get "
-                                       "0x2a2625, an actor node's material) has no native SMaterial word image.");
-            if (retailBatchMaterialNotEqual(*b.material, *a.material))
-                return retailBatchMaterialLess(*a.material, *b.material);
-            const std::int32_t left = a.node->renderVertexCount(a.data);
-            return left < b.node->renderVertexCount(b.data);
+            if (retailBatchMaterialNotEqual(*b.material, *a.material)) // 0x29f222: operator!=(b, a)
+                return retailBatchMaterialLess(*a.material, *b.material); // 0x29f230
+            const std::int32_t left = a.entry.node->renderVertexCount(a.entry.data); // 0x29f242
+            return left < b.entry.node->renderVertexCount(b.entry.data);             // 0x29f24e, bge
         });
+        for (std::size_t k = 0; k < keyed.size(); ++k)
+            solids[k] = keyed[k].entry;
+        if (sortObserver) {
+            for (const auto &k : keyed) {
+                record.order.push_back(k.index);
+                if (k.material)
+                    record.entries[k.index].after = *k.material;
+            }
+            sortObserver(record);
+        }
     });
     renderList(solids);
     drawn = static_cast<std::int32_t>(solids.size()); // 0x2d8980 setAttribute("drawn", used)
@@ -366,19 +411,43 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
     shadows.clear();
 
     pass = RetailSceneRenderPass::transparent; // 0x2d89f4
-    retailDrawAllSortGate(host.windowWidth(), transparentIsSorted, transparents.size(), [this] {
+    retailDrawAllSortGate(host.windowWidth(), transparentIsSorted, transparents.size(), [this, &host] {
         // irr::core::heapsort<STransparentNodeEntry> 0x29f149 with operator< 0x29f005 (retailHeapsort).
-        retailSortTransparentList(transparents, [](const RetailSceneTransparentEntry &e, std::size_t) {
-            // OG-390: operator< 0x29f005 compares the SMaterials of entries at an equal distance and layer; an actor
-            // node's CMaterial SMaterial has no native word image, so a sort over one stops here.
-            if (e.actorMaterial)
-                throw std::logic_error("irr::core::heapsort<STransparentNodeEntry> 0x29f149 (CCustomSceneManager::"
-                                       "drawAll 0x2d8a0c transparent sort) over an entry whose SMaterial is a "
-                                       "CMaterial's (CMaterial::get 0x2a2625, an actor node's material): "
-                                       "STransparentNodeEntry::operator< 0x29f005's SMaterial::operator< has no "
-                                       "native SMaterial word image for it.");
-            return RetailTransparentEntry{0, e.distance, e.layer, e.material};
-        });
+        // OG-515: operator< 0x29f005 compares the SMaterials of entries at an equal distance and layer; an actor entry's
+        // is its CMaterial's word image (the host's actorMaterialWords), made once per sort.
+        std::vector<RetailBatchMaterial> images;
+        images.reserve(transparents.size());
+        std::vector<RetailBatchMaterial *> materials;
+        materials.reserve(transparents.size());
+        RetailSceneSortRecord record;
+        record.transparent = true;
+        const auto key = [&](const RetailSceneTransparentEntry &entry, std::size_t) {
+            RetailBatchMaterial *material = entry.material;
+            if (!material && entry.actorMaterial)
+                material = &images.emplace_back(host.actorMaterialWords(*entry.actorMaterial));
+            materials.push_back(material);
+            if (sortObserver) {
+                RetailSceneSortRecord::Entry e;
+                e.node = entry.node;
+                e.data = entry.data;
+                e.actor = entry.actorMaterial != nullptr;
+                if (material)
+                    e.before = *material;
+                e.distance = entry.distance;
+                e.layer = entry.layer;
+                record.entries.push_back(std::move(e));
+            }
+            return RetailTransparentEntry{0, entry.distance, entry.layer, material};
+        };
+        const auto order = retailSortTransparentList(transparents, key);
+        if (sortObserver) {
+            for (const auto k : order) {
+                record.order.push_back(k);
+                if (materials[k])
+                    record.entries[k].after = *materials[k];
+            }
+            sortObserver(record);
+        }
     });
     renderList(transparents);
     transparents.clear();

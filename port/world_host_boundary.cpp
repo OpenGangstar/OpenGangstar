@@ -10,7 +10,9 @@
 #include "retail_billboard.h"
 #include "world_host_visibility.h"
 
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <set>
@@ -615,6 +617,9 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
                                    "lent to the session boundary.");
         return *b.o.windowWidth;
     }
+    RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &material) override { // OG-515
+        return b.actorMaterialWords(material);
+    }
 };
 
 namespace {
@@ -921,6 +926,81 @@ RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionB
     // OG-400: +0x22c (the active camera) is NULL until load step 5's first CameraManager::getInstance 0x2dfee6
     // (addCameraNode): CameraManager::getInstance 0x332539 is the only constructor of the manager, and no caller of it
     // runs before that one on a first load.
+    // OG-515: DIAGNOSTIC ONLY. OPENGANGSTAR_OG515_SORT_DUMP=<file> writes every drawAll heapsort whose list holds an
+    // actor entry, one JSON record per line, for the og515 drawAll sort oracle (port/build/reviews/OG-515/oracle).
+    // Unset in every normal run.
+    char *dump = nullptr;
+    std::size_t dumpLength = 0;
+    if (_dupenv_s(&dump, &dumpLength, "OPENGANGSTAR_OG515_SORT_DUMP") == 0 && dump) {
+        auto file = std::make_shared<std::ofstream>(dump, std::ios::binary | std::ios::trunc);
+        const std::string path(dump);
+        std::free(dump);
+        if (!*file)
+            throw std::runtime_error("OPENGANGSTAR_OG515_SORT_DUMP: could not open " + path + ".");
+        auto sorts = std::make_shared<std::size_t>(0);
+        scene.sortObserver = [path, file, sorts](const RetailSceneSortRecord &record) {
+            const std::size_t sort = (*sorts)++;
+            bool actor = false;
+            for (const auto &e : record.entries)
+                actor |= e.actor;
+            if (!actor)
+                return;
+            const auto words = [](const std::optional<RetailBatchMaterial> &m) {
+                if (!m)
+                    return std::string("null");
+                const std::array<std::uint32_t, 23> w{m->word0, m->type, m->texture[0], 0, m->texture[1], 0,
+                                                      m->texture[2], 0, m->texture[3], 0, m->flags, m->word2c,
+                                                      m->ambient, m->emissive, m->specular, m->word3c, m->word40,
+                                                      m->words44[0], m->words44[1], m->words44[2], m->words44[3],
+                                                      m->diffuse, m->dirty};
+                std::string out = "[";
+                for (std::size_t k = 0; k < w.size(); ++k)
+                    out += (k ? "," : "") + std::to_string(w[k]);
+                return out + "]";
+            };
+            // The texture matrices (+0x0c + 8i: NULL, or the CMatrix4's 16 floats as their bits and its +0x40
+            // definitelyIdentity byte), which SMaterial::operator!= 0x20e969 compares (0x20ea46..0x20ea7c).
+            const auto matrices = [](const std::optional<RetailBatchMaterial> &m) {
+                if (!m)
+                    return std::string("null");
+                std::string out = "[";
+                for (std::size_t t = 0; t < m->textureMatrix.size(); ++t) {
+                    out += t ? "," : "";
+                    const auto &tm = m->textureMatrix[t];
+                    if (!tm) {
+                        out += "null";
+                        continue;
+                    }
+                    out += "[";
+                    for (std::size_t k = 0; k < tm->m.size(); ++k) {
+                        std::uint32_t bits;
+                        std::memcpy(&bits, &tm->m[k], sizeof bits);
+                        out += std::to_string(bits) + ",";
+                    }
+                    out += std::string(tm->identity ? "1" : "0") + "]";
+                }
+                return out + "]";
+            };
+            std::string out = std::string("{\"sort\":") + std::to_string(sort) + ",\"list\":\"" +
+                              (record.transparent ? "transparent" : "solid") + "\",\"entries\":[";
+            for (std::size_t k = 0; k < record.entries.size(); ++k) {
+                const auto &e = record.entries[k];
+                std::uint32_t distance;
+                std::memcpy(&distance, &e.distance, sizeof distance);
+                out += std::string(k ? "," : "") + "{\"actor\":" + (e.actor ? "true" : "false") +
+                       ",\"vertices\":" + (e.vertices ? std::to_string(*e.vertices) : "null") +
+                       ",\"distance\":" + std::to_string(distance) + ",\"layer\":" + std::to_string(e.layer) +
+                       ",\"before\":" + words(e.before) + ",\"after\":" + words(e.after) +
+                       ",\"matrices\":" + matrices(e.before) + "}";
+            }
+            out += "],\"order\":[";
+            for (std::size_t k = 0; k < record.order.size(); ++k)
+                out += (k ? "," : "") + std::to_string(record.order[k]);
+            *file << out << "]}\n" << std::flush;
+            if (!*file)
+                throw std::runtime_error("OPENGANGSTAR_OG515_SORT_DUMP: could not write " + path + ".");
+        };
+    }
 }
 
 RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
@@ -1528,6 +1608,28 @@ void RetailWorldSessionBoundary::cityMeshOnRegisterSceneNode(std::uint32_t node,
         throw std::logic_error(std::string(error.what()) + " [CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 on " +
                                where + "]");
     }
+}
+
+RetailBatchMaterial RetailWorldSessionBoundary::actorMaterialWords(const RetailActorMaterial &material) {
+    const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
+    if (!nodes)
+        throw std::logic_error("SMaterial::operator< 0x29ef81 (CCustomSceneManager::drawAll 0x2d87a9 sorts) on the actor "
+                               "CMaterial '" + material.uid() + "' before load step 4's compile stream (the texture "
+                               "identities' table) exists.");
+    const auto &stream = nodes->cityStream();
+    const auto identity = [&](const std::string &name) {
+        return retailBatchCityTextureIdentity(stream, cityTextureExtension, name);
+    };
+    const auto stored = [&](const void *word) -> std::uint32_t {
+        // A setTexture store is a video driver texture record (RetailVideoDriverTextures::texture).
+        auto &textures = o.driver.textures;
+        for (std::uint64_t id = 1; id <= textures.size(); ++id)
+            if (const auto *record = textures.texture(id); record == word)
+                return identity(record->name);
+        throw std::logic_error("SMaterial::setTexture on the actor CMaterial '" + material.uid() +
+                               "' stored a texture that is not one of the video driver's (CTextureManager) records.");
+    };
+    return retailActorMaterialWords(material, textureSources, identity, stored);
 }
 
 const RetailWorldSessionBoundary::CityMeshNode *RetailWorldSessionBoundary::cityMeshNode(std::uint32_t node) const {

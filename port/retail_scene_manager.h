@@ -38,6 +38,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -102,6 +103,12 @@ class RetailSceneDrawAllHost {
     // node of the collectAllNodes list (+0x3ac) in order, each node's vt+0x10.
     virtual void registerSceneNodes(RetailSceneManager &) = 0;
     virtual std::int32_t windowWidth() = 0;              // sWindowWidth (drawAll sorts when > 800)
+    // OG-515: the SMaterial word image of an entry's CMaterial SMaterial (an actor node's material, CMaterial::get
+    // 0x2a2625; retailActorMaterialWords) that the sorts' SMaterial::operator< 0x29ef81 / operator!= 0x20e969 read.
+    // Its texture words stand for the original's ITexture pointers (the owner's texture identities). drawAll asks it
+    // once per sort for every entry with an actor material, before the heapsort. A host that has no texture identity
+    // owner throws (the default).
+    virtual RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &material);
 };
 
 // OG-358: CCustomSceneManager::update 0x2d7179's calls outside the manager: the device's virtual timer and the
@@ -165,9 +172,9 @@ template <class Sort> bool retailDrawAllSortGate(std::int32_t windowWidth, bool 
 
 // irr::core::heapsort<STransparentNodeEntry> 0x29f149 (operator< 0x29f005, retailHeapsort) over a list whose
 // entries `key(entry, index)` maps to their STransparentNodeEntry words (distance, layer, material); the list
-// is permuted into the sorted order. Shared by RetailSceneManager::drawAll and CityRender's transparent list
-// (vulkan.cpp flushTransparent).
-template <class T, class Key> void retailSortTransparentList(std::vector<T> &list, Key &&key) {
+// is permuted into the sorted order, which is returned as the entries' pre-sort indices. Shared by
+// RetailSceneManager::drawAll and CityRender's transparent list (vulkan.cpp flushTransparent).
+template <class T, class Key> std::vector<std::size_t> retailSortTransparentList(std::vector<T> &list, Key &&key) {
     std::vector<RetailTransparentEntry> keys;
     keys.reserve(list.size());
     for (std::size_t k = 0; k < list.size(); ++k) {
@@ -177,14 +184,42 @@ template <class T, class Key> void retailSortTransparentList(std::vector<T> &lis
     }
     retailHeapsort(keys);
     std::vector<T> sorted;
+    std::vector<std::size_t> order;
     sorted.reserve(keys.size());
-    for (const auto &entry : keys)
+    order.reserve(keys.size());
+    for (const auto &entry : keys) {
         sorted.push_back(list[entry.id]);
+        order.push_back(entry.id);
+    }
     list = std::move(sorted);
+    return order;
 }
+
+// OG-515: DIAGNOSTIC ONLY (the og515 drawAll sort oracle, OPENGANGSTAR_OG515_SORT_DUMP): one drawAll heapsort as the
+// sorted list's entries saw it. `entries` is the pre-sort (registration) order; `before` / `after` are each entry's
+// SMaterial words when the sort started / ended (nullopt: a NULL material; an actor entry's are its word image's);
+// `vertices` is the node's getRenderVertexCount(data) for a solid entry (nullopt when the node has none); `order` is
+// the sorted order as indices into `entries`.
+struct RetailSceneSortRecord {
+    bool transparent = false;
+    struct Entry {
+        RetailSceneRenderNode *node = nullptr;
+        void *data = nullptr;
+        bool actor = false;
+        std::optional<RetailBatchMaterial> before, after;
+        std::optional<std::int32_t> vertices;
+        float distance = 0;
+        std::int32_t layer = 0;
+    };
+    std::vector<Entry> entries;
+    std::vector<std::size_t> order;
+};
 
 class RetailSceneManager {
   public:
+    // OG-515: DIAGNOSTIC ONLY: called after every drawAll heapsort with its record (unset in every normal run).
+    std::function<void(const RetailSceneSortRecord &)> sortObserver;
+
     // The video driver's material renderers pass 3 asks through getMaterialRenderer (CNullDriver
     // 0x2c077d, OG-168's registry); NULL: a pass-3 registration with a material throws.
     explicit RetailSceneManager(const RetailMaterialRendererRegistry *driverRenderers = nullptr)
@@ -204,9 +239,8 @@ class RetailSceneManager {
     std::uint32_t registerNodeForRendering(RetailSceneRenderNode &node, RetailBatchMaterial *material, void *data,
                                            std::int32_t pass);
     // OG-390: the same call with a CMaterial's SMaterial (an actor node's material, CMaterial::get 0x2a2625). Pass 3
-    // reads its type word (RetailActorMaterial::type, SMaterial +4). drawAll's sorts throw when they would compare
-    // it: SMaterial::operator< over a CMaterial's SMaterial has no native word image (RetailActorMaterial keeps
-    // the decoded material, not the SMaterial words operator< reads).
+    // reads its type word (RetailActorMaterial::type, SMaterial +4). OG-515: drawAll's sorts compare its SMaterial word
+    // image (RetailSceneDrawAllHost::actorMaterialWords, retailActorMaterialWords).
     std::uint32_t registerNodeForRendering(RetailSceneRenderNode &node, const RetailActorMaterial &material, void *data,
                                            std::int32_t pass);
     // CCustomSceneManager::drawAll 0x2d87a9 (not compiling):

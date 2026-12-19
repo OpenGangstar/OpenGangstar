@@ -1591,7 +1591,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         // OG-381: the option word's CNullDriver part (the boundary's CCommonGLDriver::setOption owns the 0x80 flush),
         // getOption, the driver's material renderers and the device's TickCount (the batch grid's registration).
         [this](std::uint32_t option, bool value) { o.driverOptions.setNullDriverOption(option, value); },
-        o.drawAllWindowWidth.value_or(o.windowWidth), // OG-508: drawAll's sort gate
+        o.diagnosticDrawAllWindowWidth.value_or(o.windowWidth), // OG-515: drawAll's sort gate (854)
         o.mission.screenDimensions, &o.materialRenderers,
         [this](std::uint32_t option) { return o.driverOptions.getOption(option); },
         [this] { return virtualTimer().tickCount(); },

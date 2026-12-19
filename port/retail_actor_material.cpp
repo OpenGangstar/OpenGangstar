@@ -1,5 +1,6 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
+#include "retail_batch_grid.h"
 #include "retail_material_renderer.h"
 
 #include <stdexcept>
@@ -75,6 +76,83 @@ std::optional<const void *> RetailActorMaterial::texture(std::uint32_t layer) co
     if (!layers[layer] && !decodedBound(layer))
         return nullptr;
     return layers[layer];
+}
+
+const std::string &RetailActorMaterial::decodedTextureName(std::uint32_t layer) const {
+    static const std::string none;
+    if (layer > 3)
+        throw std::out_of_range("SMaterial has four texture layers.");
+    if (layer == 0)
+        return prepared.texture;
+    const auto &more = prepared.additionalTextures;
+    return layer - 1 < more.size() ? more[layer - 1] : none;
+}
+
+RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material,
+                                             const std::function<std::uint32_t(const std::string &)> &texture,
+                                             const std::function<std::uint32_t(const void *)> &stored) {
+    RetailBatchMaterial m;
+    const auto &state = material.state();
+    m.word0 = state.vertexColorControl; // +0
+    m.type = material.type();           // +4
+    m.flags = state.flags;              // +0x28
+    m.ambient = state.ambient;          // +0x30
+    m.emissive = state.emissive;        // +0x34
+    m.specular = state.specular;        // +0x38
+    m.diffuse = state.diffuse;          // +0x54
+    m.dirty = state.dirtyFlags;         // +0x58
+    for (std::uint32_t layer = 0; layer < 4; ++layer) { // +8 + 8 * layer
+        const auto &name = material.decodedTextureName(layer);
+        if (layer == 0 && !name.empty()) {
+            // CMaterial::get 0x2a2625 (run by OnRegisterSceneNode before every registration): with an effect image
+            // (+0x18 non-NULL, 0x2a262e) whose ITexture (+0x18 -> +0x18) differs from the layer-0 word (+0x28,
+            // 0x2a2636), +0x58 |= 2 (0x2a263a..0x2a2640) and the effect's ITexture is stored there (0x2a2668). So the
+            // sorted layer 0 is the effect image's whether or not setTexture (Vehicle::repair's getMaterial(0).
+            // setTexture(0, ...)) stored another texture since: the first get, or the first get after such a store,
+            // sets bit 1 (a store equal to the effect image set it in setTexture 0x21d7fe already).
+            m.texture[0] = texture(name);
+            if (m.texture[0])
+                m.dirty |= 2u;
+            continue;
+        }
+        const auto word = material.texture(layer);
+        if (word) {
+            // A setTexture store on a layer CMaterial::get does not re-sync (layers 1..3, or layer 0 without an effect
+            // image: 0x2a2630 beq).
+            m.texture[layer] = *word ? stored(*word) : 0u;
+            continue;
+        }
+        m.texture[layer] = name.empty() ? 0u : texture(name);
+    }
+    const auto &current = material.current();
+    for (std::size_t t = 0; t < current.textureTransforms.size(); ++t) { // +0x0c + 8 * t
+        const auto &tt = current.textureTransforms[t];
+        if (tt == cityIdentityTextureTransform)
+            continue;
+        RetailBatchMatrix tm;
+        tm.m[0] = tt[0]; tm.m[4] = tt[1]; tm.m[8] = tt[2];
+        tm.m[1] = tt[3]; tm.m[5] = tt[4]; tm.m[9] = tt[5];
+        tm.identity = false;
+        m.textureMatrix[t] = tm;
+    }
+    return m;
+}
+
+RetailBatchMaterial retailActorMaterialWords(
+    const RetailActorMaterial &material,
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> &numbered,
+    const std::function<std::uint32_t(const std::string &)> &identity,
+    const std::function<std::uint32_t(const void *)> &stored) {
+    const auto &source = material.sourceResource();
+    if (!source)
+        throw std::logic_error("The actor CMaterial '" + material.uid() + "' has no decoded resource.");
+    // CResFileManager::updateExternalResources 0x2adb90: the resource's whole image table, in record order, when it
+    // loads (an empty uri loads nothing).
+    if (numbered.emplace(source.get(), source).second)
+        for (const auto &image : source->model.images)
+            if (!image.empty())
+                identity(image);
+    return retailActorMaterialWords(material, identity, stored);
 }
 
 bool RetailActorMaterial::decodedBound(std::uint32_t layer) const {

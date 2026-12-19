@@ -641,7 +641,8 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   the probe is retired (the smoke's natural frames now draw actor mesh and skin records, below) and
   `setActorCullingProbe` is removed; actor registration always answers CSceneManager::isCulled.
 * **Still open.** CParticleSystemSceneNode::render 0x2ab179 (no particle driver record; it stops in drawAll). The
-  drawAll sorts with an actor entry (window wider than 800). The readback (above) is still a CPU round trip.
+  readback (above) is still a CPU round trip. (OG-515: the drawAll sorts with an actor entry are ported, HUD.md
+  "OG-515".)
 
 ## OG-405: the smoke's actor culling is the original's
 
@@ -780,9 +781,9 @@ driver / mesh / buffer vtables and CMaterial::get recorded; `tests/retail_actor_
   skin draw); the post-switch walk registers the pthug skin node and renders it in drawAll order with no stop
   (OG-387 block); tests/retail_script_manager_draw.cpp requires the pthug actorSkin draw.
 * **Still throws (reachability).** CParticleSystemSceneNode::render 0x2ab179: no particle entry is registered on
-  the session paths (the rigs' and smokes' drawAll complete with no particle registration). The drawAll sorts
-  0x29f205 / 0x29f149 / 0x29f005: the rigs' window is 480 wide (sorts need sWindowWidth > 800) and the smokes'
-  lists hold no actor entry. ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
+  the session paths (the rigs' and smokes' drawAll complete with no particle registration). (OG-515: the drawAll
+  sorts 0x29f205 / 0x29f149 / 0x29f005 over actor entries no longer throw: RetailSceneDrawAllHost::actorMaterialWords,
+  HUD.md "OG-515".) ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
 * **Review.** The session's actor driver (a boundary member) holds a skin's scene composition for that render only,
   so no scene outlives its owner's release (SceneNodeManager::tearDown 0x3221ad) through the driver. A proxy buffer
   with no current position stream (a disabled skin over a deferred, unprepared source) stops the session record as it
@@ -921,3 +922,12 @@ unicorn; `tests/retail_scene_manager.cpp` replays its 48 rows: 13 box, 8 render,
   the bullet traces' are: CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5's own branch (the 0x2c9144 CBatchBuffer
   append while option 0x80 is set and the count is under +0x4e0, which setMaterial's setCurrentMaterial 0x2c7ff0
   rewrites) is not run. The switch-on 3D frame draws them (OG-286b, below).
+
+## OG-515: the sorted drawAll over actor entries
+
+CCustomSceneManager::drawAll 0x2d87a9's sorts compare an actor entry's CMaterial SMaterial through its word image
+(`RetailSceneDrawAllHost::actorMaterialWords`, asked once per sort for every actor entry; the session's is
+`RetailWorldSessionBoundary::actorMaterialWords` over `retailActorMaterialWords`), and SDefaultNodeEntry::operator<
+0x29f205's tie reads the actor node's getRenderVertexCount 0x2a26cd (`RetailActorSceneRenderNode::renderVertexCount`).
+The retail session's gate reads sWindowWidth 854, so both lists sort every frame. `RetailSceneManager::sortObserver`
+(diagnostic only) records each sort for the og515 drawAll sort oracle. Details, evidence and pins: HUD.md "OG-515".

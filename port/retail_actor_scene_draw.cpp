@@ -721,10 +721,28 @@ void retailActorSceneNodeRender(RetailActorSceneNode& node, void* data, RetailAc
     retailColladaMeshRender(render, data);
 }
 
-std::int32_t RetailActorSceneRenderNode::renderVertexCount(void*)
+std::int32_t RetailActorSceneRenderNode::renderVertexCount(void* data)
 {
-    throw std::logic_error("CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd (SDefaultNodeEntry::operator< "
-                           "0x29f205) on actor node '" + actor->uid() + "' is not ported.");
+    // OG-515: CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd, vt+0x20 of every class that registers solid entries
+    // here (CColladaMeshSceneNode, collada::CSkinnedMeshSceneNode and CustomSkinnedMeshSceneNode share it; vtables
+    // 0x49cbf0 / 0x4a13b8 / 0x4ab390): +0x14c (the mesh) vt+4 getMeshBuffer(data - 1) (0x2a26d6..0x2a26dc), then its
+    // vt+0x24 getVertexCount (0x2a26e2): CColladaMeshBuffer::getVertexCount 0x2a1679, or for a skin's CMeshBufferProxy
+    // 0x2a2035 its source buffer's (+0xc): the vertex count of the mesh's shared source stream, its positions (the city
+    // mesh nodes' rule, world_host_boundary.cpp, oracle-checked by OG-144 on the compile's 1,354 draws).
+    const auto type = actor->type();
+    if (type != retailSceneMeshType && type != retailSceneSkinnedMeshType && type != retailSceneEmptyType)
+        throw std::logic_error("SDefaultNodeEntry::operator< 0x29f205 getRenderVertexCount (vt+0x20) on actor node '" +
+                               actor->uid() + "': its class registers no solid entry.");
+    const auto* mesh = actor->mesh();
+    if (!mesh)
+        throw std::logic_error("CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd on actor node '" + actor->uid() +
+                               "': getMeshBuffer through a NULL mesh (+0x14c).");
+    const auto buffer = reinterpret_cast<std::uintptr_t>(data);
+    if (buffer == 0 || buffer > mesh->geometry().buffers.size())
+        throw std::logic_error("CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd on actor node '" + actor->uid() +
+                               "': getMeshBuffer(data - 1) past the mesh's buffers (data " + std::to_string(buffer) +
+                               ").");
+    return static_cast<std::int32_t>(mesh->geometry().positions.size());
 }
 
 RetailBatchBox RetailActorSceneRenderNode::transformedBoundingBox()
