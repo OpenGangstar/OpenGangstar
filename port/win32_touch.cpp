@@ -167,10 +167,65 @@ bool Win32TouchInput::insideRegion(const std::optional<std::array<float, 4>>& re
     return x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
 }
 
+// OG-525: the driving IHud's routed elements and their key / gamepad fingers.
+void Win32TouchInput::setDrivingButtons(std::vector<HudButtonRegion> buttons)
+{
+    drivingButtons = std::move(buttons);
+}
+
+const HudButtonRegion* Win32TouchInput::drivingButton(int32_t type) const
+{
+    for (const auto& button : drivingButtons)
+        if (button.type == type) return &button;
+    return nullptr;
+}
+
+bool Win32TouchInput::insideDrivingButton(Point2D<short> point) const
+{
+    for (const auto& button : drivingButtons)
+        if (insideRegion(button.region, point)) return true;
+    return false;
+}
+
+std::optional<long> Win32TouchInput::fingerSlot(int key) const
+{
+    for (const auto& [owner, slot] : fingers)
+        if (owner == key) return slot;
+    return std::nullopt;
+}
+
+bool Win32TouchInput::fingerDown(int key, int32_t type)
+{
+    if (menuPointer || fingerSlot(key) || !isEnabled()) return false;
+    const auto* button = drivingButton(type);
+    if (!button) return false;
+    const long slot = getID(0x200 + key);
+    if (slot < 0) return false;
+    // The finger lands at the region's centre (TouchScreenBase's region test: x1 <= x < x2, y1 <= y < y2).
+    const auto& r = button->region;
+    const Point2D<short> centre(static_cast<short>(std::floor((r[0] + r[2]) / 2)),
+                                static_cast<short>(std::floor((r[1] + r[3]) / 2)));
+    update(double(GetTickCount64()) / 1000);
+    touchBegan(centre, slot);
+    fingers.emplace_back(key, slot);
+    return true;
+}
+
+void Win32TouchInput::fingerUp(int key)
+{
+    for (auto it = fingers.begin(); it != fingers.end(); ++it) {
+        if (it->first != key) continue;
+        const auto* point = getTouchPoint(it->second);
+        touchEnded(point ? *point : Point2D<short>{}, it->second);
+        fingers.erase(it);
+        return;
+    }
+}
+
 std::vector<Point2D<short>> Win32TouchInput::fpsTouchPoints()
 {
     std::vector<Point2D<short>> list;
-    if (menuPointer || sniperAttackTouch || sniperExitTouch || weaponTouch) return list;
+    if (menuPointer || sniperAttackTouch || sniperExitTouch || weaponTouch || drivingTouch) return list;
     const auto ids = getTouchIDList();
     for (unsigned i = 0; i < ids.count; ++i)
         if (const auto* point = getTouchPoint(ids.ids[i])) list.push_back(*point);
@@ -215,7 +270,7 @@ std::vector<CameraTouchRelease> Win32TouchInput::takeCameraTouchReleases()
 // element claimed to its default receiver's processTouch (0x3245fc) in every frame it is active.
 std::optional<CameraTouchHold> Win32TouchInput::takeCameraTouchHold()
 {
-    if (mouseSlot < 0 || menuPointer || weaponTouch) return std::nullopt;
+    if (mouseSlot < 0 || menuPointer || weaponTouch || drivingTouch) return std::nullopt;
     leftTouch.held = true;
     return CameraTouchHold{leftTouch.sequence, leftTouchLast.x, leftTouchLast.y,
                            std::exchange(leftTouchDisplacement, {})};
@@ -259,6 +314,8 @@ void Win32TouchInput::pollGamepad(HWND window)
         // OG-479: a gamepad key held when the window lost the foreground is released (the game window only).
         if (androidKeys && (gamepad.wButtons & XINPUT_GAMEPAD_B)) androidKey(4, false);
         if (androidKeys && (gamepad.wButtons & XINPUT_GAMEPAD_START)) androidKey(82, false);
+        fingerUp(padFingerAttack); // OG-525: the gamepad's fingers lift with it
+        fingerUp(padFingerRadio);
         gamepad = {};
     }
 }
@@ -274,7 +331,17 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
         if (released & XINPUT_GAMEPAD_START) androidKey(82, false);
     }
     const bool padBack = !androidKeys && (pressed & XINPUT_GAMEPAD_B);
-    if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_Y)) punchReleased = true;
+    // OG-525: gamepad Y on the driving attack button and D-pad up on the radio toggle are fingers (setDrivingButtons).
+    const auto released = gamepad.wButtons & ~state.wButtons;
+    bool padAttackFinger = false;
+    if ((released & XINPUT_GAMEPAD_Y) && fingerSlot(padFingerAttack)) {
+        padAttackFinger = true;
+        fingerUp(padFingerAttack);
+    }
+    if (released & XINPUT_GAMEPAD_DPAD_UP) fingerUp(padFingerRadio);
+    if (!menuPointer && (pressed & XINPUT_GAMEPAD_DPAD_UP)) fingerDown(padFingerRadio, 8);
+    if (!menuPointer && (pressed & XINPUT_GAMEPAD_Y) && fingerDown(padFingerAttack, 0)) padAttackFinger = true;
+    if (!menuPointer && !padAttackFinger && (released & XINPUT_GAMEPAD_Y)) punchReleased = true;
     // OG-497: the weapon button's finger lifts with RB (Released).
     if (!menuPointer && (gamepad.wButtons & ~state.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER)) ++weaponReleases;
     // OG-504: the sniper exit button's finger lifts with LB while the sniper HUD shows it.
@@ -290,7 +357,7 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
     } else {
         if (pressed & XINPUT_GAMEPAD_A) vehiclePressed = true;
         if (pressed & XINPUT_GAMEPAD_X) targetLockPressed = true;
-        if (pressed & XINPUT_GAMEPAD_Y) punchPressed = true;
+        if ((pressed & XINPUT_GAMEPAD_Y) && !padAttackFinger) punchPressed = true;
         if (padBack) cutsceneSkip = true;
         if (pressed & XINPUT_GAMEPAD_RIGHT_THUMB) cameraRecenter = true;
         if (pressed & XINPUT_GAMEPAD_DPAD_LEFT) --radioStep;
@@ -341,7 +408,9 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             } else if (key == VK_ESCAPE) cutsceneSkip = true;
             if (key == 'E') vehiclePressed = true;
             if (!menuPointer && key == 'Q') targetLockPressed = true;
-            if (!menuPointer && key == 'F') punchPressed = true;
+            // OG-525: F on the visible driving attack button is its finger, not the on-foot attack key.
+            if (!menuPointer && key == 'F' && !fingerDown('F', 0)) punchPressed = true;
+            if (!menuPointer && key == 'R') fingerDown('R', 8); // OG-525: a finger on the radio toggle
             if (!menuPointer && key == VK_TAB) weaponKeyHeld = true; // OG-497: a finger on the weapon button
             if (key == VK_OEM_4) radioStep = -1;
             if (key == VK_OEM_6) radioStep = 1;
@@ -353,7 +422,10 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
              key == VK_UP || key == VK_RIGHT || key == VK_DOWN))
             sniperKeys.push_back(int(key));
         if (type == WM_KEYUP && key == 'X' && std::exchange(exitKeyHeld, false) && !menuPointer) ++exitSightReleases;
-        if (type == WM_KEYUP && keys[key] && !menuPointer && key == 'F') punchReleased = true;
+        // OG-525: the key's finger lifts (wherever the key went down; the menus do not hold it).
+        const bool fingerKey = type == WM_KEYUP && (key == 'F' || key == 'R') && fingerSlot(int(key));
+        if (fingerKey) fingerUp(int(key));
+        if (type == WM_KEYUP && keys[key] && !menuPointer && key == 'F' && !fingerKey) punchReleased = true;
         // OG-497: the weapon button's Released when Tab, pressed outside the menus, lifts outside them.
         if (type == WM_KEYUP && key == VK_TAB && std::exchange(weaponKeyHeld, false) && !menuPointer) ++weaponReleases;
         keys[key] = type == WM_KEYDOWN;
@@ -376,6 +448,10 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         exitKeyHeld = false;
         sniperKeys.clear();
         radioStep = 0;
+        // OG-525: every key / gamepad finger is cancelled (touchCancelled: no Released for a VirtualButton that sees it
+        // gone, which is Canceled at the next routing pass when it was used).
+        for (const auto& [owner, slot] : fingers) touchCancelled({}, slot);
+        fingers.clear();
         cameraTaps.clear();
         cameraTouchReleases.clear();
         cameraRecenter = false;
@@ -399,6 +475,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             weaponTouch = false; // OG-497: a cancelled touch raises no Released
             sniperAttackTouch = false; // OG-504: VirtualButton's Canceled (no handler takes it)
             sniperExitTouch = false;
+            drivingTouch = false; // OG-525: the routing pass sees the touch gone
             recordPointer({-1, -1, false, false});
             if (type != WM_CAPTURECHANGED && GetCapture() == window)
                 ReleaseCapture();
@@ -476,6 +553,9 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         sniperExitTouch = !menuPointer && !sniperAttackTouch && insideRegion(sniperExitRegion, point);
         if (sniperAttackTouch) punchPressed = true;
         if (sniperAttackTouch || sniperExitTouch) return true;
+        // OG-525: a touch begun on a visible driving IHud element is the routing pass's (no camera touch).
+        drivingTouch = !menuPointer && insideDrivingButton(point);
+        if (drivingTouch) return true;
         leftTouch = {GetTickCount64(), 0, point.x, point.y, {}, ++cameraTouchCount, false};
         leftTouchFirst = leftTouchLast = point;
         leftTouchDisplacement = {};
@@ -492,6 +572,13 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         }
         if (std::exchange(sniperExitTouch, false)) {
             if (!menuPointer && valid && insideRegion(sniperExitRegion, point)) ++exitSightReleases;
+            recordPointer({point.x, point.y, false, false});
+            if (GetCapture() == window) ReleaseCapture();
+            return true;
+        }
+        if (std::exchange(drivingTouch, false)) {
+            // OG-525: touchEnded above: the routing pass's VirtualButton::processTouchRelease 0x32c68d raises Released
+            // (the touch was in the region the frame before) or Canceled.
             recordPointer({point.x, point.y, false, false});
             if (GetCapture() == window) ReleaseCapture();
             return true;
@@ -517,7 +604,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     } else if (mouseSlot >= 0) {
         touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
-        if (weaponTouch || sniperAttackTouch || sniperExitTouch) return true; // OG-497 / OG-504: no camera move
+        if (weaponTouch || sniperAttackTouch || sniperExitTouch || drivingTouch)
+            return true; // OG-497 / OG-504 / OG-525: no camera move
         leftTouchDisplacement[0] += point.x - leftTouchLast.x;
         leftTouchDisplacement[1] += point.y - leftTouchLast.y;
         leftTouch.x = point.x;

@@ -493,7 +493,8 @@ void originalScenarios(const RetailSprite& sprite)
 struct QuietHost final : RetailControlHost {
     std::vector<Row> calls;
     RetailControlObject vehicle = 0;
-    bool inCinematic() override { return false; }
+    bool cinematic = false, toggled = true; // OG-525: ScriptManager::isInCinematic, ToggleButton +0x40
+    bool inCinematic() override { return cinematic; }
     bool raceStarting() override { return false; }
     bool tutorialsEnabled() override { return false; }
     void skipCutscene() override {}
@@ -529,13 +530,14 @@ struct QuietHost final : RetailControlHost {
     void hudSniping() override {}
     void minimapFollow(RetailControlCameraTarget) override {}
     void setRadioToggle(bool) override {}
-    bool radioToggleToggled() override { return true; }
+    bool radioToggleToggled() override { return toggled; }
     bool vehicleRadioOn(RetailControlObject) override { return false; }
-    void setVehicleRadioOn(RetailControlObject, bool) override {}
-    void vehicleAccelerate(RetailControlObject, float) override {}
-    void vehicleBrake(RetailControlObject, float) override {}
+    // OG-525: the driving handler's calls (300 radio store, 301 accelerate, 302 brake, 303 shoot, 304 / 305 play / stop).
+    void setVehicleRadioOn(RetailControlObject v, bool on) override { calls.push_back({300, uint32_t(v), on}); }
+    void vehicleAccelerate(RetailControlObject v, float a) override { calls.push_back({301, uint32_t(v), uint32_t(a)}); }
+    void vehicleBrake(RetailControlObject v, float a) override { calls.push_back({302, uint32_t(v), uint32_t(a)}); }
     void vehicleTurn(RetailControlObject, bool, float) override {}
-    void vehicleShoot(RetailControlObject) override {}
+    void vehicleShoot(RetailControlObject v) override { calls.push_back({303, uint32_t(v)}); }
     void setVehicleControl(RetailControlObject, int32_t, float) override {}
     bool vehicleExitBlocked(RetailControlObject) override { return false; }
     bool vehicleCanExit(RetailControlObject, bool) override { return true; }
@@ -546,8 +548,8 @@ struct QuietHost final : RetailControlHost {
     int32_t orientation() override { return 0; }
     void pauseAllSounds() override {}
     void pushInGameMenu() override {}
-    void playRadio(int32_t) override {}
-    void stopRadio() override {}
+    void playRadio(int32_t station) override { calls.push_back({304, uint32_t(station)}); }
+    void stopRadio() override { calls.push_back({305}); }
     void nextRadioStation() override {}
     void setTutorialIds(int32_t, int32_t) override {}
     int32_t menuDepth() override { return 0; }
@@ -592,6 +594,59 @@ void nativeHandlers()
         threw = true;
     }
     require(threw, "a driving event without a vehicle throws");
+}
+
+// OG-525: CDrivingControlHandler over an owner other than RetailControlManager (RetailDrivingControls, as the CityRender
+// player's): activate 0x32d98d reads the owner's host's player vehicle and attaches to the owner's EventManager; onEvent
+// 0x32da91 drops every button under the owner's isLocked and the host's cinematic; buttons 4 / 5 reach
+// Vehicle::accelerate / brake on every action, 0 Vehicle::shoot on Pressed / Held, 8 the radio on Released.
+struct DrivingOwner final : RetailDrivingControls {
+    QuietHost host;
+    RetailEventManager events;
+    bool locked = false;
+    RetailControlHost& drivingHost() override { return host; }
+    RetailEventManager& drivingEvents() override { return events; }
+    bool isLocked() const override { return locked; }
+};
+
+void drivingControlsOwner()
+{
+    const auto owner = std::make_unique<DrivingOwner>(); // heap fixture (EventManager's group table)
+    RetailDrivingControlHandler handler(*owner);
+    owner->host.vehicle = 0x20;
+    handler.activate();
+    require(handler.vehicle == 0x20, "activate stores the owner's player vehicle");
+    using Button = RetailVirtualButtonEvent;
+    const auto press = [&](int32_t action, int32_t type) {
+        owner->host.calls.clear();
+        owner->events.raise(Button(action, type));
+        return owner->host.calls;
+    };
+    for (const int32_t action : {Button::pressed, Button::held, Button::released, Button::canceled}) {
+        require(press(action, RetailButtonType::accelerate) == std::vector<Row>{{301, 0x20, 1}},
+                "button 4 accelerates on action " + std::to_string(action));
+        require(press(action, RetailButtonType::brake) == std::vector<Row>{{302, 0x20, 1}},
+                "button 5 brakes on action " + std::to_string(action));
+    }
+    require(press(Button::pressed, RetailButtonType::attack) == std::vector<Row>{{303, 0x20}}, "attack Pressed shoots");
+    require(press(Button::held, RetailButtonType::attack) == std::vector<Row>{{303, 0x20}}, "attack Held shoots");
+    require(press(Button::released, RetailButtonType::attack).empty(), "attack Released does nothing");
+    owner->host.toggled = false;
+    require(press(Button::released, RetailButtonType::radioToggle) == std::vector<Row>{{305}, {300, 0x20, 0}},
+            "the radio toggle off stops the radio and clears bit 23");
+    owner->host.toggled = true;
+    require(press(Button::released, RetailButtonType::radioToggle) == std::vector<Row>{{304, uint32_t(-1)}, {300, 0x20, 1}},
+            "the radio toggle on plays the radio and sets bit 23");
+    require(press(Button::pressed, RetailButtonType::radioToggle).empty(), "the radio toggle acts on Released only");
+    owner->locked = true;
+    require(press(Button::pressed, RetailButtonType::accelerate).empty(), "the owner's lock drops the pedal");
+    owner->locked = false;
+    owner->host.cinematic = true;
+    require(press(Button::released, RetailButtonType::radioToggle).empty(), "a cinematic drops the radio toggle");
+    owner->host.cinematic = false;
+    handler.deactivate();
+    owner->events.refresh();
+    require(press(Button::pressed, RetailButtonType::accelerate).empty(), "deactivate detaches from the owner's events");
 }
 
 void platformMapping()
@@ -929,6 +984,7 @@ int wmain(int argc, wchar_t** argv)
 {
     try {
         nativeHandlers();
+        drivingControlsOwner();
         platformMapping();
         cameraReleasePoint(nullptr);
         controlHudInput();

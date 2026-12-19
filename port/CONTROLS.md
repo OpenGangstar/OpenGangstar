@@ -305,9 +305,43 @@ under CControlManager::isLocked and ScriptManager::isInCinematic, and the weapon
 CDrivingControlHandler::handleWeaponSwitched 0x32d911, the same `PlayerTest::switchWeapon(false)` (0x32d91a). The gun is
 not drawn while seated (the player's mesh is hidden: PlayerTest::startDriving's hideMesh 0x303b26). The press is counted
 as "in a car" in the `OG-497:` line. Not modelled: onEvent's third drop, `Race::getState() == 1` (the race countdown,
-0x32dacc): CityRender's race keeps no Race state word. The driving HUD's attack button (VirtualButton +100, frame 173,
-type 0: CDrivingControlHandler::handleAttackPressed / Held 0x32d935 / 0x32d925, Vehicle::shoot 0x310909, the drive-by)
-is neither drawn nor routed on CityRender, as no VirtualButton but the weapon button is (open item).
+0x32dacc): CityRender's race keeps no Race state word. OG-525 draws and routes the driving HUD's other buttons (below).
+
+### Driving controls on the default Play path (OG-525)
+
+In a car on the default Play path, the driving IHud's touch controls are drawn and routed by the original code:
+CHudManager::update 0x324399's routing pass (`retailHudRouteTouches`) runs once per frame, before the frame's vehicle
+update, over the accelerate and brake pedals (VirtualButtons +60 / +64, frames 175 / 176, types 4 / 5: CDrivingHud bit 3),
+the exit and attack buttons (+96 / +100, frames 174 / 173, types 2 / 0: bit 22), the radio ToggleButton +0x68 (145 / 147,
+type 8) and the Radio +0x6c (SwipeButton 144: bit 24). Their VirtualButton / ToggleButton / Radio code is the shared
+`RetailHudVirtualButton` / `RetailHudToggleButton` / `RetailHudRadio`, reading the Win32-patched TouchScreenBase through
+`CityHudInput`. Each EvVirtualButton goes to the CityRender player's CDrivingControlHandler (`RetailDrivingControlHandler`,
+the world session's code, over the `RetailDrivingControls` owner interface; `CityDrivingControls` in vulkan.cpp):
+
+| Button | Original | CityRender |
+| --- | --- | --- |
+| Accelerate (4) | onEvent 0x32ddbc: Vehicle::accelerate 0x307d31 (1.0) on every action | the frame's throttle +1 for CityPlayback::drive (replaces the keyboard / gamepad throttle for the frame) |
+| Brake / reverse (5) | onEvent 0x32ddb2: Vehicle::brake 0x307d49 (1.0) on every action | the frame's throttle -1 (CityVehiclePhysics brakes, then reverses) |
+| Attack (0) | Pressed / Held: handleAttackPressed / Held 0x32d935 / 0x32d925, Vehicle::shoot 0x310909 | Fists (Weapon type 0): Vehicle::shoot's return (getWeaponType test 0x310950, return 0x310954), counted. A gun: the drive-by is not ported (open item); each press / hold is an unbound call (`Vehicle::shoot 0x310909 with weapon type N` in the mission unbound counts), not a silent drop |
+| Radio toggle (8) | Released: playRadio(-1) and Vehicle +344 bit 23 set, or stopRadio and bit 23 clear (0x32dd5a..) | RetailAudio::playRadio / stopRadio; the CityPlayback car's Vehicle flags344 bit 23 (read again at the next entry: Vehicle::onCameraEnter 0x30a379) |
+| Radio swipe | Radio::processTouch 0x32a88d: getSwipeDirection 1 / 2, last / nextRadioStation | RadioPlayback::change(-1 / +1) |
+| Exit (2) | Released: the car button (onEvent's car branch, stopDriving / exitVehicleToSidewalk) | the E key's car press (CityPlayback::drive's `interact`, its exit stand-in); the faithful car branch is an open item |
+
+onEvent drops every button under CControlManager::isLocked (CityPlayback's lock word) and ScriptManager::isInCinematic;
+those drops are counted. Race::getState() == 1 is not modelled (as for the weapon button). Under GSBlockingTutorial
+(CHudManager::lock) and the repair / weapon shop menus the pass does not run. The pass and the drawing are off under
+`OPENGANGSTAR_OG508_LEGACY_480`.
+
+| Input | Effect |
+| --- | --- |
+| Left click begun on a shown driving button (regions in device-screen units: accelerate (499, 239)..(564, 320), brake (1, 250)..(65, 320), exit (430, 197)..(494, 261), attack (496, 146)..(565, 216), radio toggle (252, 2)..(291, 50), Radio (102, 2)..(252, 50)) | A TouchScreenBase touch the routing pass reads (Pressed, Held each frame, Released inside the region or Canceled), not the camera's. A drag of 12 units or more across the Radio is its swipe (right: next station). |
+| F / gamepad Y with the attack button shown | A finger on the attack button (a touch at its region's centre from the press to the release); not the on-foot attack key then. |
+| R / gamepad D-pad up with the radio toggle shown | A finger on the radio toggle. |
+| W / S, gamepad triggers, E / gamepad A, [ / ], D-pad left / right | Unchanged port-only input (throttle, car button, station steps). |
+
+Focus loss cancels the key and gamepad fingers (Canceled). Smoke evidence: `--driving-controls-smoke-test` with a
+script 19 checkpoint (matrix case 19) touches every button through the window's own left-button messages and prints the
+`OG-525:` lines (CityDrivingControlsSummary).
 
 ### Steering sign (OG-421)
 

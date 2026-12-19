@@ -750,7 +750,7 @@ void RetailOnFootControlHandler::onEvent(const RetailEvent& event, RetailEventMa
 }
 
 // ================================================================ CDrivingControlHandler
-RetailDrivingControlHandler::RetailDrivingControlHandler(RetailControlManager& owner) : manager(owner) { init(); }
+RetailDrivingControlHandler::RetailDrivingControlHandler(RetailDrivingControls& owner) : manager(owner) { init(); }
 
 void RetailDrivingControlHandler::init()
 {
@@ -763,20 +763,20 @@ void RetailDrivingControlHandler::init()
 
 void RetailDrivingControlHandler::activate()
 {
-    vehicle = manager.host.playerVehicle();
-    for (const int32_t id : {9, 11, 14, 13, 0, 6}) manager.events.attach(id, this);
+    vehicle = manager.drivingHost().playerVehicle();
+    for (const int32_t id : {9, 11, 14, 13, 0, 6}) manager.drivingEvents().attach(id, this);
 }
 
 void RetailDrivingControlHandler::deactivate()
 {
-    for (const int32_t id : {9, 11, 14, 13, 0, 6}) manager.events.detach(id, this);
+    for (const int32_t id : {9, 11, 14, 13, 0, 6}) manager.drivingEvents().detach(id, this);
 }
 
 void RetailDrivingControlHandler::releaseKeyboardKeys()
 {
     if (vehicle) {
-        manager.host.setVehicleControl(vehicle, 0, 0.0f);
-        manager.host.setVehicleControl(vehicle, 1, 0.0f);
+        manager.drivingHost().setVehicleControl(vehicle, 0, 0.0f);
+        manager.drivingHost().setVehicleControl(vehicle, 1, 0.0f);
     }
 }
 
@@ -784,8 +784,8 @@ void RetailDrivingControlHandler::disableAccelerometer()
 {
     accelerometer = false;
     releaseKeyboardKeys();
-    if (vehicle) manager.host.setVehicleControl(vehicle, 2, 0.0f);
-    manager.host.cameraUpdateUpVector(0.0f);
+    if (vehicle) manager.drivingHost().setVehicleControl(vehicle, 2, 0.0f);
+    manager.drivingHost().cameraUpdateUpVector(0.0f);
 }
 
 RetailControlObject RetailDrivingControlHandler::requireVehicle() const
@@ -797,7 +797,7 @@ RetailControlObject RetailDrivingControlHandler::requireVehicle() const
 
 void RetailDrivingControlHandler::onEvent(const RetailEvent& event, RetailEventManager&)
 {
-    auto& host = manager.host;
+    auto& host = manager.drivingHost();
     if (manager.isLocked() || host.inCinematic() || host.raceStarting()) {
         lockedButton(host, event);
         return;

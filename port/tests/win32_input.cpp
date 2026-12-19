@@ -1,4 +1,5 @@
 #include "win32_touch.h"
+#include "../core/Rect.h"
 
 #include <cmath>
 #include <iostream>
@@ -123,6 +124,87 @@ void verifyDeviceScreenTouch()
         refused = true;
     }
     require(refused, "An empty device screen was accepted.");
+    DestroyWindow(window);
+}
+
+// OG-525: the driving IHud's routed elements (setDrivingButtons). A left touch begun in one stays a TouchScreenBase
+// touch the routing pass reads (initiated in / in the region, swipe direction) and is no camera touch; F / gamepad Y
+// are fingers on the attack button (type 0) and R / D-pad up on the radio toggle (type 8) while those are shown, and
+// are then not the on-foot attack key; focus loss cancels the fingers.
+void verifyDrivingButtons()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    const auto rect = [](const std::array<float, 4>& r) { return irr::core::rect<float>(r[0], r[1], r[2], r[3]); };
+    const std::array<float, 4> accelerate{400, 200, 460, 300}, attack{300, 100, 360, 160}, toggle{100, 0, 140, 40},
+        radio{0, 0, 100, 40};
+    auto input = std::make_unique<Win32TouchInput>(480, 320); // heap fixture (TouchScreenBase's slot table)
+    input->setDrivingButtons({{4, accelerate}, {0, attack}, {8, toggle}, {-1, radio}});
+    // A touch on the accelerate pedal: the routing pass's touch, no camera touch.
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(860, 500)); // (430, 250)
+    const long pedal = input->getTouchIDInitiatedInRegion(rect(accelerate));
+    require(pedal >= 0 && input->getTouchIDInRegion(rect(accelerate)) == pedal && input->drivingButtonTouched() &&
+                !input->takeCameraTouchHold() && input->fpsTouchPoints().empty(),
+            "A touch on a driving button was not the routing pass's (or was a camera touch).");
+    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(700, 500)); // slid off: initiated in, no longer in
+    require(input->getTouchIDInitiatedInRegion(rect(accelerate)) == pedal &&
+                input->getTouchIDInRegion(rect(accelerate)) == -1 && !input->takeCameraTouchHold(),
+            "A driving button touch slid off its region was not initiated in / out of it.");
+    input->message(window, WM_LBUTTONUP, 0, at(700, 500));
+    require(input->getTouchIDInitiatedInRegion(rect(accelerate)) == -1 && input->takeCameraTouchReleases().empty() &&
+                !input->drivingButtonTouched(),
+            "A driving button touch's release left the touch or reported a camera touch.");
+    // A swipe right across the Radio: getSwipeDirection 2.
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(40, 40)); // (20, 20)
+    const long swipe = input->getTouchIDInitiatedInRegion(rect(radio));
+    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(80, 40)); // 20 units right
+    require(swipe >= 0 && input->getSwipeDirection(swipe) == 2, "A swipe right on the Radio was not direction 2.");
+    input->message(window, WM_LBUTTONUP, 0, at(80, 40));
+    // Outside every region the left touch is the camera's.
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 400));
+    require(!input->drivingButtonTouched() && input->takeCameraTouchHold(), "A touch outside the buttons was not a camera hold.");
+    input->message(window, WM_LBUTTONUP, 0, at(400, 400));
+    require(input->takeCameraTouchReleases().size() == 1, "A camera touch beside the driving buttons was not released.");
+    // F: a finger on the attack button from the press to the release, not the on-foot attack key.
+    input->message(nullptr, WM_KEYDOWN, 'F', 0);
+    const long finger = input->getTouchIDInitiatedInRegion(rect(attack));
+    require(finger >= 0 && input->getTouchIDInRegion(rect(attack)) == finger && !input->takePunchPress() &&
+                !input->punchHeld(),
+            "F with the attack button shown was not a finger on it (or was the on-foot attack key).");
+    input->message(nullptr, WM_KEYDOWN, 'F', 0); // auto-repeat: the same finger
+    input->message(nullptr, WM_KEYUP, 'F', 0);
+    require(input->getTouchIDInitiatedInRegion(rect(attack)) == -1 && !input->takePunchRelease(),
+            "F's lift left the finger down or raised the on-foot release.");
+    // R: a finger on the radio toggle; focus loss cancels it.
+    input->message(nullptr, WM_KEYDOWN, 'R', 0);
+    require(input->getTouchIDInitiatedInRegion(rect(toggle)) >= 0, "R was not a finger on the radio toggle.");
+    input->message(nullptr, WM_KILLFOCUS, 0, 0);
+    require(input->getTouchIDInitiatedInRegion(rect(toggle)) == -1, "Focus loss kept the radio toggle finger.");
+    input->message(nullptr, WM_KEYUP, 'R', 0);
+    // Gamepad Y / D-pad up: the same fingers.
+    XINPUT_GAMEPAD pad{};
+    pad.wButtons = XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_DPAD_UP;
+    input->updateGamepad(pad);
+    require(input->getTouchIDInitiatedInRegion(rect(attack)) >= 0 && input->getTouchIDInitiatedInRegion(rect(toggle)) >= 0 &&
+                !input->takePunchPress() && !input->punchHeld(),
+            "Gamepad Y / D-pad up were not fingers on the attack button and the radio toggle.");
+    pad.wButtons = 0;
+    input->updateGamepad(pad);
+    require(input->getTouchIDInitiatedInRegion(rect(attack)) == -1 && input->getTouchIDInitiatedInRegion(rect(toggle)) == -1 &&
+                !input->takePunchRelease(),
+            "Gamepad Y / D-pad up's release left a finger down or raised the on-foot release.");
+    // Hidden (no regions): F is the on-foot attack key again and no finger lands; a touch there is the camera's.
+    input->setDrivingButtons({});
+    input->message(nullptr, WM_KEYDOWN, 'F', 0);
+    require(input->takePunchPress() && input->getTouchIDInitiatedInRegion(rect(attack)) == -1,
+            "F with the attack button hidden was not the on-foot attack key.");
+    input->message(nullptr, WM_KEYUP, 'F', 0);
+    require(input->takePunchRelease(), "F's lift with the attack button hidden was not the on-foot release.");
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(860, 500));
+    require(!input->drivingButtonTouched() && input->takeCameraTouchHold(),
+            "A touch on a hidden driving button was not a camera touch.");
+    input->message(window, WM_LBUTTONUP, 0, at(860, 500));
     DestroyWindow(window);
 }
 
@@ -278,6 +360,7 @@ int main() try {
     }
     verifyCameraTouchReleases();
     verifyWeaponButton();
+    verifyDrivingButtons();
     verifyDeviceScreenTouch();
     return 0;
 } catch (const std::exception& error) {

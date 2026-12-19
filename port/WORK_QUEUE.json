@@ -10832,6 +10832,48 @@
       "status": "TODO",
       "description": "Check RetailFpsCamera::update rotation sign against FPSCamera::update (W +1 lowers the sight in the port; limits +30 / -55) (OG-504 review).",
       "notes": ""
+    },
+    {
+      "id": "OG-524",
+      "status": "TODO",
+      "description": "CityRender police response: with a wanted level, cops on foot and in cars pursue, aim and shoot / arrest the player as the original WantedLevelManager / NativeCops / cop controllers do; aggressive pedestrians and guards react to attacks (no reaction today).",
+      "notes": ""
+    },
+    {
+      "id": "OG-525",
+      "status": "DONE",
+      "description": "CityRender driving controls: route the in-car touch pedals (accelerate / brake-reverse), exit-car, radio and attack (drive-by) buttons through the original CInCarControlHandler / CHudManager driving components on the device screen; keyboard / gamepad mappings as port-only input.",
+      "notes": "DONE BATCH184: shared RetailDrivingControls; CityRender CDrivingControlHandler::onEvent 0x32da91 routing (pedals 4/5, attack 0, radio toggle 8 with +344 bit 23), CHudManager::update 0x324399 routing pass, Radio swipe 0x32a88d, exit button through the drive() stand-in; gun drive-by recorded as unbound (OG-526). Matrix b184 = b183, no pin moved."
+    },
+    {
+      "id": "OG-526",
+      "status": "TODO",
+      "description": "CityRender drive-by: run retailVehicleShoot (Vehicle::shoot 0x310909 gun tail after 0x310962) over a CityRender RetailPlayerAttackWorld with the car as shooter (OG-525 review A).",
+      "notes": ""
+    },
+    {
+      "id": "OG-527",
+      "status": "TODO",
+      "description": "Faithful car button: port CDrivingControlHandler::onEvent button 2 (+510 exit-blocked, canGoToPoint door tests, stopDriving(6, left), exitVehicleToSidewalk) to replace CityPlayback::drive interact stand-in for the button and E (OG-525 review B).",
+      "notes": ""
+    },
+    {
+      "id": "OG-528",
+      "status": "TODO",
+      "description": "Route keyboard / gamepad driving through CDrivingControlHandler so lock and cinematic drops apply (OG-525 review C; decide keyboard-event vs stick semantics, pins move).",
+      "notes": ""
+    },
+    {
+      "id": "OG-529",
+      "status": "TODO",
+      "description": "Radio button +128 press: SideMissionManager type 11 (OG-525 review D).",
+      "notes": ""
+    },
+    {
+      "id": "OG-530",
+      "status": "TODO",
+      "description": "Fold the weapon (OG-497) and sniper (OG-504) buttons into the CityRender HUD routing pass (OG-525 review E).",
+      "notes": ""
     }
   ],
   "orchestrator_resources": [

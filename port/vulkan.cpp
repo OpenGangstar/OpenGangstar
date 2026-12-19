@@ -749,6 +749,7 @@ struct CityCinematicRun {
 };
 
 struct CityRender;
+struct CityDrivingControls; // OG-525: the CDrivingControlHandler on the CityRender player
 
 // OG-294: the production mission car's Vehicle explosion stage (RetailVehicleExplosionStage, the one
 // RetailVehicle::explode / postExplosion share): Vehicle +900 / +901 and the car's loadExplosion
@@ -1360,6 +1361,28 @@ struct CityRender : CityMaterialPipelines {
     // car at the enter press and leaves it at the exit press): with the native PlayerTest inside its door sequence
     // (+372 != 0: the entry before case 5's enterCar, the exit before finishedStopDriving's exitCar), and otherwise.
     uint64_t hudSeatDiffersInDoorSequence = 0, hudSeatDiffersOtherwise = 0;
+    // OG-525: the driving IHud's controls. `drivingControls` is the CDrivingControlHandler with its EventManager on the
+    // CityRender player (cityDrivingControls); `hudTouchScreen` the TouchScreenBase (Application +0x2c) CityHudInput reads
+    // during the routing pass (cityDrivingHudRouting) and null outside it; `drivingThrottle` the frame's last
+    // Vehicle::accelerate / brake amount the handler gave (brake negative), which the frame's CityPlayback::drive takes
+    // as its throttle; `exitButtonReleases` the exit button's Released events (the car button, CityPlayback::drive's
+    // `interact`).
+    std::shared_ptr<CityDrivingControls> drivingControls; // shared_ptr: CityRender is complete before it
+    TouchScreenBase* hudTouchScreen = nullptr;
+    std::optional<float> drivingThrottle;
+    int exitButtonReleases = 0;
+    // OG-525 smoke evidence: routing passes, EvVirtualButton raises by type (0 attack, 2 exit, 4 / 5 pedals, 8 radio
+    // toggle), the raises onEvent dropped under a CControlManager lock or a cinematic, the handler's Vehicle::accelerate /
+    // brake calls and the throttles drive() took from them, Vehicle::shoot (Fists: the original's return at 0x310954; a
+    // gun: the drive-by tail, not ported on CityRender), the radio toggle's playRadio / stopRadio and Vehicle +344 bit 23
+    // stores (and those without RetailAudio or a Vehicle), the Radio swipe's station changes (and those without the
+    // radio), and the raises that would have reached a NULL CDrivingControlHandler +8 vehicle (the original's NULL
+    // dereference, dropped).
+    uint64_t drivingRoutingPasses = 0, drivingAttackRaises = 0, drivingExitRaises = 0, drivingAccelerateRaises = 0,
+             drivingBrakeRaises = 0, drivingRadioToggleRaises = 0, drivingRaisesDropped = 0, drivingAccelerates = 0,
+             drivingBrakes = 0, drivingThrottlesTaken = 0, driveByFists = 0, driveByUnported = 0, drivingRadioPlays = 0,
+             drivingRadioStops = 0, drivingRadioVehicleStores = 0, drivingRadioNoAudio = 0, drivingRadioNoVehicle = 0,
+             drivingRadioSwipes = 0, drivingRadioSwipesNoRadio = 0, drivingNullVehicle = 0, drivingHudFrames = 0;
     bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
     // OG-497: the weapon button's Released events (Win32TouchInput::takeWeaponButtonRelease) by outcome: a
     // PlayerTest::switchWeapon run, +0x1f8 set (switchWeapon returned), the button hidden (no VirtualButton to touch),
@@ -2216,14 +2239,38 @@ void updateVehicleEffects(CityRender& city, double deltaMs, bool playbackEffects
 // audio device none, so the ctor's 0 / 0 are read and the read is counted). CityRender runs no VirtualButton / Radio
 // touch path and no CHudManager::update routing over this HUD, and draws its Cash itself, so the TouchScreenBase,
 // EventManager, station change and StringManager calls refuse (unreachable on CityRender).
+void cityDrivingButtonRaise(CityRender& city, int32_t action, int32_t buttonType); // OG-525
+void cityRadioStationSwipe(CityRender& city, int direction);                      // OG-525
+
 class CityHudInput final : public RetailHudInput {
 public:
     explicit CityHudInput(CityRender& owner) : city(owner) {}
-    int32_t touchInitiatedIn(const std::array<float, 4>&) override { refuse("TouchScreenBase vt+0x38"); }
-    int32_t touchIn(const std::array<float, 4>&) override { refuse("TouchScreenBase vt+0x3c"); }
-    int32_t swipeDirection(int32_t) override { refuse("TouchScreenBase vt+0x50"); }
-    void clearTouchPoint(int32_t) override { refuse("TouchScreenBase::clearTouchPoint 0x34c3b9"); }
-    void raiseVirtualButton(int32_t, int32_t) override { refuse("EventManager::raise 0x35494d (EvVirtualButton)"); }
+    // OG-525: the TouchScreenBase (Application +0x2c) reads of the routing pass over the driving IHud's elements
+    // (cityDrivingHudRouting binds CityRender::hudTouchScreen for it): the original TouchScreenBase queries
+    // (RetailControlHudInput's, over the Win32-patched matched source). Outside the pass no element reads it.
+    int32_t touchInitiatedIn(const std::array<float, 4>& region) override
+    {
+        return RetailControlHudInput(screen("TouchScreenBase vt+0x38"), unusedEvents).touchInitiatedIn(region);
+    }
+    int32_t touchIn(const std::array<float, 4>& region) override
+    {
+        return RetailControlHudInput(screen("TouchScreenBase vt+0x3c"), unusedEvents).touchIn(region);
+    }
+    int32_t swipeDirection(int32_t id) override
+    {
+        return RetailControlHudInput(screen("TouchScreenBase vt+0x50"), unusedEvents).swipeDirection(id);
+    }
+    void clearTouchPoint(int32_t id) override
+    {
+        RetailControlHudInput(screen("TouchScreenBase::clearTouchPoint 0x34c3b9"), unusedEvents).clearTouchPoint(id);
+    }
+    // OG-525: EventManager::raise 0x35494d of EvVirtualButton from a routed driving element: the CityRender player's
+    // CDrivingControlHandler (cityDrivingButtonRaise).
+    void raiseVirtualButton(int32_t action, int32_t buttonType) override
+    {
+        screen("EventManager::raise 0x35494d (EvVirtualButton)");
+        cityDrivingButtonRaise(city, action, buttonType);
+    }
     uint32_t soundFlags() override // SoundManager +0x38
     {
         if (city.audio) return city.audio->managerFlags();
@@ -2236,18 +2283,36 @@ public:
         ++city.missionUnboundCalls["Radio::show 0x32a661 (SoundManager +0x34 without CityRender's RetailAudio)"];
         return 0;
     }
-    void lastRadioStation() override { refuse("SoundManager::lastRadioStation 0x353a35"); }
-    void nextRadioStation() override { refuse("SoundManager::nextRadioStation 0x353a55"); }
+    // OG-525: Radio::processTouch 0x32a88d's SoundManager::lastRadioStation 0x353a35 / nextRadioStation 0x353a55 (a
+    // swipe on the routed Radio +0x6c): CityRender's radio (RadioPlayback::change).
+    void lastRadioStation() override
+    {
+        screen("SoundManager::lastRadioStation 0x353a35");
+        cityRadioStationSwipe(city, -1);
+    }
+    void nextRadioStation() override
+    {
+        screen("SoundManager::nextRadioStation 0x353a55");
+        cityRadioStationSwipe(city, 1);
+    }
     std::string formatAmount(int32_t, bool, bool) override { refuse("StringManager::formatAmount 0x34b3c5"); }
     std::vector<int32_t> touchIds() override { refuse("TouchScreenBase vt+0x54"); }
 
 private:
     [[noreturn]] static void refuse(const char* callee)
     {
-        throw std::logic_error(std::string("OG-502: ") + callee + " through CityRender's CHudManager, which runs no HUD "
-                               "touch routing, Radio touch or Cash::draw2d.");
+        throw std::logic_error(std::string("OG-502: ") + callee + " through CityRender's CHudManager, which routes only "
+                               "the driving IHud's elements (OG-525) and runs no Cash::draw2d.");
+    }
+    TouchScreenBase& screen(const char* callee) const
+    {
+        if (!city.hudTouchScreen)
+            throw std::logic_error(std::string("OG-525: ") + callee + " through CityRender's CHudManager outside its "
+                                   "routing pass (cityDrivingHudRouting).");
+        return *city.hudTouchScreen;
     }
     CityRender& city;
+    RetailEventManager unusedEvents; // RetailControlHudInput's EventManager, which its touch reads do not use
 };
 std::unique_ptr<RetailHudInput> makeCityHudInput(CityRender& city) { return std::make_unique<CityHudInput>(city); }
 
@@ -2856,6 +2921,24 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             // attack): HudElement::draw2d's PaintFrame(frame, 0, 0, 0).
             for (const uint16_t slot : {hudSniperSight, hudButton120, hudButton124})
                 addWeaponFrame(city.hud->component(slot)->frame, 0, cityHudLegacyShift(slot));
+            // OG-525: the driving IHud's routed elements: VirtualButtons +60 / +64 / +96 / +100 (HudElement::draw2d's
+            // PaintFrame(frame, 0, 0, 0)), ToggleButton +0x68's frame and inactive frame (ToggleButton::draw2d 0x32c328),
+            // Radio +0x6c's SwipeButton frame, off frame and the AFrames of its station animations (+0x40 + station) and
+            // +0x50 animation (Radio::show / processTouch's SetAnim, AnimObject::Draw).
+            for (const uint16_t slot : {hudButton60, hudButton64, hudButton96, hudButton100, hudRadioToggle, hudRadio})
+                addWeaponFrame(city.hud->component(slot)->frame, 0, cityHudLegacyShift(slot));
+            addWeaponFrame(city.hud->radioToggle.inactiveFrame, 0, cityHudLegacyShift(hudRadioToggle));
+            addWeaponFrame(city.hud->radio.offFrame, 0, cityHudLegacyShift(hudRadio));
+            for (int32_t animation = city.hud->radio.stationAnimation; animation <= city.hud->radio.animation50;
+                 ++animation) {
+                if (animation < 0 || size_t(animation) >= sprite.animations.size())
+                    throw std::runtime_error("Radio animation " + std::to_string(animation) + " is outside huds.bsprite.");
+                const auto& entry = sprite.animations[size_t(animation)];
+                for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
+                    const auto& record = sprite.animationFrames.at(i);
+                    addWeaponFrame(record.frame, (record.parameters.back() & 15) << 4, cityHudLegacyShift(hudRadio));
+                }
+            }
         }
         const auto frameNamed = [&](const std::string& name) {
             const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
@@ -4278,8 +4361,9 @@ void cityHudDriving(CityRender& city)
 
 // OG-506: Vehicle +344 bit 23 (0x800000) of the CityPlayback car, CControlManager::enterCar's radio read (0x32d3be..
 // 0x32d3c8): its Vehicle's flags344 (CityVehiclePose::physics, RetailVehicle), else the Vehicle(int) 0x30a955 value
-// (retailVehicleCtorFlags344) for a car whose Vehicle CityPlayback::drive has not created yet. No CityRender code
-// writes bit 23 (the driving radio toggle's setVehicleRadioOn is not routed: CityRender draws no ToggleButton).
+// (retailVehicleCtorFlags344) for a car whose Vehicle CityPlayback::drive has not created yet. OG-525: the driving radio
+// toggle's onEvent stores (CityDrivingControls::Host::setVehicleRadioOn) write it; Vehicle::onCameraEnter 0x30a379 reads
+// it at the next entry (the radio block's RadioPlayback::start).
 bool cityVehicleRadioOn(const CityRender& city)
 {
     const auto& car = city.playback.vehicle;
@@ -5351,6 +5435,353 @@ std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& cit
     region[0] += shift;
     region[2] += shift;
     return region;
+}
+
+// ---------------------------------------------------------------- OG-525: the driving IHud's controls on CityRender
+// The CDrivingControlHandler (RetailDrivingControlHandler, the world session's code) on the CityRender player, over its own
+// EventManager (Application +0x38's driving part). CControlManager's lock word is CityPlayback's (controlLock /
+// controlsLocked). The handler is activated and deactivated with the driving IHud, which CControlManager::enterCar /
+// exitCar switch together with it (HUD.md "OG-506": the driving IHud stands for the active handler): the routing pass
+// syncs it before it raises (cityDrivingHudRouting). The callees outside CControlManager are the rows below; the rows
+// of the events CityRender does not raise here throw naming the original (the keyboard, the stick, slide and wheel
+// events, the accelerometer, the car (2) and weapon (6) buttons, which keep their CityRender paths, the pause (7) and
+// next-station (9) buttons, which the driving IHud does not show).
+struct CityDrivingControls final : RetailDrivingControls {
+    explicit CityDrivingControls(CityRender& owner) : city(owner), handler(*this) {}
+    CityDrivingControls(const CityDrivingControls&) = delete;
+    CityDrivingControls& operator=(const CityDrivingControls&) = delete;
+
+    RetailControlHost& drivingHost() override { return host; }
+    RetailEventManager& drivingEvents() override { return events; }
+    bool isLocked() const override { return city.playback.controlsLocked(); } // CControlManager::isLocked 0x32d1e9
+
+    // The Vehicle a handler call names: the CityPlayback car while it is the token CDrivingControlHandler::activate
+    // stored (PlayerTest::getVehicle then); nullptr once the car the token named is gone.
+    CityVehiclePose* car(RetailControlObject token)
+    {
+        auto& vehicle = city.playback.vehicle;
+        return token && vehicle && token == reinterpret_cast<RetailControlObject>(&*vehicle) ? &*vehicle : nullptr;
+    }
+
+    struct Host final : RetailControlHost {
+        CityDrivingControls& c;
+        explicit Host(CityDrivingControls& controls) : c(controls) {}
+        [[noreturn]] static void unbound(const char* what)
+        {
+            throw std::logic_error(std::string("OG-525: unbound CityRender control host (driving): ") + what + ".");
+        }
+        CityRender& city() { return c.city; }
+
+        bool inCinematic() override { return cityInCinematic(city()); } // ScriptManager::isInCinematic 0x33d04d
+        // onEvent 0x32dacc: getRace() && Race::getState() == 1. CityRender's race (CityRace) keeps no Race state word and
+        // has no window where the original's Race is in state 1 (its countdown is not played: HUD.md "OG-506").
+        bool raceStarting() override { return false; }
+        bool tutorialsEnabled() override { unbound("ScriptManager +78 (the sniping code)"); }
+        void skipCutscene() override { unbound("ScriptManager::skipCutscene (the skip button 18, not routed here)"); }
+        uint32_t realTime() override { unbound("the device timer (the on-foot and sniper handlers)"); }
+        bool playerExists() override { unbound("PlayerTest::GetPlayer (the on-foot keyboard)"); }
+        uint32_t playerFlags240() override { unbound("PlayerTest +240 (CControlManager::update)"); }
+        int32_t playerHealth() override { unbound("Character::getHealth (CControlManager::update)"); }
+        bool playerIsDown() override { unbound("Character::isDown (CControlManager::update)"); }
+        bool playerTargetLocked() override { unbound("PlayerTest +0x162 (the on-foot handler)"); }
+        bool playerCombatMode() override { unbound("PlayerTest +0x164 (the on-foot handler)"); }
+        void setPlayerCombatMode(bool) override { unbound("PlayerTest +0x164 (the on-foot handler)"); }
+        int32_t playerWeaponType() override { unbound("Weapon::getWeaponType (the on-foot handler)"); }
+        int32_t currentWeaponType() override { unbound("WeaponManager::getCurrentWeapon (the on-foot handler)"); }
+        // CDrivingControlHandler::activate 0x32d98d's PlayerTest::GetPlayer()->getVehicle (SavePrimaryInterface vt+0xbc):
+        // the CityPlayback car while the Player holds its vehicle word (cityPlayerHoldsVehicleWord), else NULL.
+        RetailControlObject playerVehicle() override
+        {
+            auto& vehicle = city().playback.vehicle;
+            return cityPlayerHoldsVehicleWord(city()) && vehicle ? reinterpret_cast<RetailControlObject>(&*vehicle) : 0;
+        }
+        void goFromCombatToIdle() override { unbound("Character::goFromCombatToIdle (the sniping code)"); }
+        void goToCombatIdle() override { unbound("Character::goToCombatIdle (the sniping code)"); }
+        void startDriving() override { unbound("PlayerTest::startDriving (CControlManager::enterCar)"); }
+        void setMovementKey(int32_t, bool) override { unbound("PlayerTest movement keys (the on-foot handler)"); }
+        void stopMoving(bool) override { unbound("PlayerTest::stopMoving (the on-foot handler)"); }
+        void resumeAttacking() override { unbound("PlayerTest::resumeAttacking (the on-foot handler)"); }
+        void move(float, float) override { unbound("PlayerTest::move (the on-foot handler)"); }
+        void attack(bool) override { unbound("PlayerTest::attack (the on-foot handler)"); }
+        void toggleLock() override { unbound("PlayerTest::toggleLock (the on-foot handler)"); }
+        void initDriving(bool) override { unbound("PlayerTest::initDriving (the on-foot handler)"); }
+        void switchWeapon(bool) override
+        {
+            unbound("PlayerTest::switchWeapon (the weapon button 6 keeps cityWeaponButtonReleased)");
+        }
+        bool hasClosestShop() override { unbound("PlayerTest closestShop (the on-foot handler)"); }
+        void triggerClosestShop() override { unbound("Shop::trigger (the on-foot handler)"); }
+        void stopDriving(int32_t, bool) override
+        {
+            unbound("PlayerTest::stopDriving (the car button 2 is CityPlayback::drive's interact)");
+        }
+        void exitVehicleToSidewalk(RetailControlObject) override
+        {
+            unbound("the no-door exit (the car button 2 is CityPlayback::drive's interact)");
+        }
+        void rotatePlayer(float) override { unbound("PlayerTest::SetRotation (the sniping code)"); }
+        void hudWalking() override { unbound("CHudManager::walking (CControlManager::exitCar)"); }
+        void hudDriving() override { unbound("CHudManager::driving (CControlManager::enterCar)"); }
+        void hudSniping() override { unbound("CHudManager::sniping (the sniping code)"); }
+        void minimapFollow(RetailControlCameraTarget) override { unbound("MiniMap::setFollowedObject"); }
+        void setRadioToggle(bool) override { unbound("ToggleButton +0x40 (CControlManager::enterCar)"); }
+        // onEvent's radio toggle (0x32dd5a): CHudManager +0x68 ToggleButton +0x40, which the routing pass's
+        // ToggleButton::processTouchRelease 0x32c369 flipped before its Released.
+        bool radioToggleToggled() override { return city().hud->radioToggleToggled(); }
+        bool vehicleRadioOn(RetailControlObject) override { unbound("Vehicle +344 bit 23 (CControlManager::enterCar)"); }
+        // onEvent 0x32dd7e (orr 0x800000) / 0x32e146 (and 0xff7fffff) on PlayerTest::getVehicle() +344: the CityPlayback
+        // car's Vehicle (CityVehiclePose::physics' RetailVehicle, whose flags cityVehicleRadioOn reads at the next entry).
+        void setVehicleRadioOn(RetailControlObject token, bool on) override
+        {
+            auto* vehicle = c.car(token);
+            if (!vehicle || !vehicle->physics) {
+                ++city().drivingRadioNoVehicle; // no Vehicle object holds +344 (the original's NULL getVehicle faults)
+                return;
+            }
+            auto& flags = vehicle->physics->vehicle().aiFlags();
+            flags = on ? flags | 0x800000u : flags & 0xff7fffffu;
+            ++city().drivingRadioVehicleStores;
+        }
+        // Button 4 (0x32ddbc) / 5 (0x32ddb2): Vehicle::accelerate 0x307d31 / brake 0x307d49 on every action (Pressed, Held,
+        // Released, Canceled). The amount is the frame's throttle drive() hands the car's Vehicle (accelerate > 0,
+        // brake < 0, as CityVehiclePhysics::advance's events), the last call winning as Vehicle +344 bits 1 / 2 do.
+        void vehicleAccelerate(RetailControlObject token, float amount) override
+        {
+            if (!c.car(token)) {
+                ++city().drivingNullVehicle;
+                return;
+            }
+            city().drivingThrottle = amount;
+            ++city().drivingAccelerates;
+        }
+        void vehicleBrake(RetailControlObject token, float amount) override
+        {
+            if (!c.car(token)) {
+                ++city().drivingNullVehicle;
+                return;
+            }
+            city().drivingThrottle = -amount;
+            ++city().drivingBrakes;
+        }
+        void vehicleTurn(RetailControlObject, bool, float) override
+        {
+            unbound("Vehicle::turn (the stick / wheel / slide events; CityRender steers through CityPlayback::drive)");
+        }
+        // Button 0 Pressed / Held: handleAttackPressed 0x32d935 / handleAttackHeld 0x32d925, Vehicle::shoot 0x310909.
+        // Its driver +0x2b8 is the Player while seated; Character vt+0xd8 getWeapon (PlayerTest::getWeapon 0x301745) is
+        // the WeaponManager's current Weapon: NULL returns (0x31094a), Weapon type 0 (Fists) returns (the test at
+        // 0x310950, the return at 0x310954). A gun's tail (isReady, the Lock / getAttackableTarget aim, CastRay from the
+        // car, Weapon::shootFromCar, onObjectKilled,
+        // EvPlayer(22, 2), the reload) is retailVehicleShoot's (world_host_player_attack.cpp), which has no CityRender
+        // world (RetailPlayerAttackWorld over the CityRender objects). OG-525 review: reachable in normal play (a gun
+        // made current by the weapon button, then the attack button or F while seated), so each such press / hold is an
+        // unbound call in CityRender::missionUnboundCalls (as OG-496's unbound gun attacks on foot), not a silent drop;
+        // the drive-by port is the open follow-up (HUD.md "OG-525" open items).
+        void vehicleShoot(RetailControlObject token) override
+        {
+            auto& r = city();
+            if (!c.car(token)) {
+                ++r.drivingNullVehicle;
+                return;
+            }
+            auto* weapon = r.playerWeapons && r.playerWeapons->loaded() ? r.playerWeapons->manager().getCurrentWeapon()
+                                                                        : nullptr;
+            if (!weapon || weapon->weaponType() == 0) {
+                ++r.driveByFists;
+                return;
+            }
+            ++r.driveByUnported;
+            ++r.missionUnboundCalls["Vehicle::shoot 0x310909 with weapon type " + std::to_string(weapon->weaponType()) +
+                                    " (the drive-by tail after 0x310962: no CityRender RetailPlayerAttackWorld)"];
+        }
+        void setVehicleControl(RetailControlObject, int32_t, float) override
+        {
+            unbound("Vehicle +984 / +988 / +992 (the driving keyboard and the accelerometer)");
+        }
+        bool vehicleExitBlocked(RetailControlObject) override { unbound("Vehicle +510 (the car button 2)"); }
+        bool vehicleCanExit(RetailControlObject, bool) override { unbound("LevelObject::canGoToPoint (the car button 2)"); }
+        void cameraEnterMode(int32_t, RetailControlCameraTarget, float, int32_t) override
+        {
+            unbound("CameraManager::enterMode (CControlManager::enterCar / exitCar)");
+        }
+        void cameraUpdateUpVector(float) override
+        {
+            unbound("CameraManager::updateUpVector (the car button 2, disableAccelerometer)");
+        }
+        void fpsZoom(int32_t) override { unbound("FPSCamera::zoom (the sniping code)"); }
+        void fpsIncVerticalAngle(float) override { unbound("FPSCamera::incVerticalAngle (the sniping code)"); }
+        int32_t orientation() override { unbound("GS3DStuff::s_orientation (the accelerometer)"); }
+        void pauseAllSounds() override { unbound("SoundManager::pauseAll (the pause button 7)"); }
+        void pushInGameMenu() override { unbound("StateMachine::pushState<GSInGameMenu> (the pause button 7)"); }
+        // onEvent's radio toggle: SoundManager::playRadio(-1) 0x352f21 / stopRadio 0x353389 on CityRender's RetailAudio,
+        // whose radio catalogue RadioPlayback attached (no radio: counted).
+        void playRadio(int32_t station) override
+        {
+            auto& r = city();
+            if (!r.audio || !r.radio) {
+                ++r.drivingRadioNoAudio;
+                return;
+            }
+            try {
+                r.audio->playRadio(station);
+            } catch (const std::runtime_error& error) {
+                // As the CityRender radio's own updates: a radio stream error stops the radio and is reported.
+                r.radio->stop();
+                std::cerr << error.what() << '\n';
+            }
+            ++r.drivingRadioPlays;
+        }
+        void stopRadio() override
+        {
+            auto& r = city();
+            if (!r.audio) {
+                ++r.drivingRadioNoAudio;
+                return;
+            }
+            r.audio->stopRadio();
+            ++r.drivingRadioStops;
+        }
+        void nextRadioStation() override { unbound("SoundManager::nextRadioStation (the next-station button 9)"); }
+        void setTutorialIds(int32_t, int32_t) override { unbound("MenuManager::setTutorialIds (the sniping code)"); }
+        int32_t menuDepth() override { unbound("MenuManager::getDepth (the sniping code)"); }
+        void popAllMenus(bool) override { unbound("MenuManager::popAll (the sniping code)"); }
+        void pushMenu(const char*, bool) override { unbound("MenuManager::push (the sniping code)"); }
+        void debugKey(RetailControlHandlerKind, int32_t key, bool) override
+        {
+            throw std::logic_error("OG-525: CDrivingControlHandler development key " + std::to_string(key) +
+                                   " reached the CityRender player (CityRender raises no driving key event).");
+        }
+    };
+
+    CityRender& city;
+    RetailEventManager events; // the CDrivingControlHandler's EventManager (Application +0x38's driving part)
+    Host host{*this};
+    RetailDrivingControlHandler handler;
+    bool active = false; // CControlManager +0 == +8 (the driving handler is the active one)
+};
+
+CityDrivingControls& cityDrivingControls(CityRender& city)
+{
+    if (!city.drivingControls) city.drivingControls = std::make_shared<CityDrivingControls>(city);
+    return *city.drivingControls;
+}
+
+// OG-525: the driving IHud's elements CityRender routes (resetElements order, retailHudResetElements): the accelerate /
+// brake VirtualButtons +60 / +64 (frames 175 / 176, types 4 / 5: flag bit 3), the exit / attack VirtualButtons +96 / +100
+// (174 / 173, types 2 / 0: bit 22), ToggleButton +0x68 (145 / 147, type 8) and Radio +0x6c (SwipeButton 144: bit 24).
+// The weapon button +0xbc keeps its own path (cityWeaponButtonReleased) and the radio button +128 (type 11, the
+// SideMissionManager's) is not routed (open item). Under OPENGANGSTAR_OG508_LEGACY_480 (the pre-OG-508 pins) none is
+// routed or drawn: retailHudLegacy480Shift has no shift for them.
+constexpr std::array<uint16_t, 6> cityDrivingHudSlots{hudButton60, hudButton64, hudButton96, hudButton100, hudRadioToggle,
+                                                      hudRadio};
+
+// One EvVirtualButton raise of a routed driving element (CityHudInput::raiseVirtualButton, EventManager::raise
+// 0x35494d). Button 2 (the exit button +96) is the car button, CityPlayback::drive's `interact` (the E key's): its
+// Released is counted into CityRender::exitButtonReleases, which the frame takes with the key press. The others reach the
+// CDrivingControlHandler: onEvent 0x32da91 drops every button under CControlManager::isLocked and
+// ScriptManager::isInCinematic (counted here, as the handler drops them), then buttons 0 (Vehicle::shoot on Pressed /
+// Held), 4 / 5 (accelerate / brake on every action) and 8 (the radio toggle on Released). A raise that would reach the
+// handler's NULL +8 vehicle (the original dereferences it) is dropped and counted.
+void cityDrivingButtonRaise(CityRender& city, int32_t action, int32_t buttonType)
+{
+    switch (buttonType) {
+    case RetailButtonType::attack: ++city.drivingAttackRaises; break;
+    case RetailButtonType::car: ++city.drivingExitRaises; break;
+    case RetailButtonType::accelerate: ++city.drivingAccelerateRaises; break;
+    case RetailButtonType::brake: ++city.drivingBrakeRaises; break;
+    case RetailButtonType::radioToggle: ++city.drivingRadioToggleRaises; break;
+    default:
+        throw std::logic_error("OG-525: a routed driving element raised button type " + std::to_string(buttonType) + ".");
+    }
+    if (buttonType == RetailButtonType::car) {
+        if (action == RetailVirtualButtonEvent::released) ++city.exitButtonReleases;
+        return;
+    }
+    auto& controls = cityDrivingControls(city);
+    if (!controls.active)
+        throw std::logic_error("OG-525: a driving element raised while the on-foot handler is active (the driving IHud "
+                               "and the handler switch together).");
+    const bool dropped = city.playback.controlsLocked() || cityInCinematic(city);
+    if (dropped) ++city.drivingRaisesDropped;
+    else if (!controls.handler.vehicle && buttonType != RetailButtonType::radioToggle) {
+        ++city.drivingNullVehicle;
+        return;
+    }
+    controls.events.raise(RetailVirtualButtonEvent(action, buttonType));
+}
+
+// OG-525: Radio::processTouch 0x32a88d's station change (getSwipeDirection 1: lastRadioStation, 2: nextRadioStation) on
+// CityRender's radio, RadioPlayback::change (the [ / ] keys' and the gamepad D-pad's path).
+void cityRadioStationSwipe(CityRender& city, int direction)
+{
+    if (!city.radio) {
+        ++city.drivingRadioSwipesNoRadio;
+        return;
+    }
+    try {
+        city.radio->change(direction);
+    } catch (const std::runtime_error& error) {
+        city.radio->stop();
+        std::cerr << error.what() << '\n';
+    }
+    ++city.drivingRadioSwipes;
+}
+
+// OG-525: CHudManager::update 0x324399 for the driving IHud's elements, once per frame before the frame's object pass
+// (Application::_Update runs CHudManager::update before stateMachine->update's GS3DStuff::update): the radio +0x54 bit 0
+// from the toggle (0x3243aa..0x3243ee, RetailHud::updateRadioFlags), then, unless CHudManager::lock holds (the
+// GSBlockingTutorial caption, cityGs3dUpdateBlocked, as the weapon button's drop) the resetElements routing pass
+// (retailHudRouteTouches) over cityDrivingHudSlots through the Win32-patched TouchScreenBase: each element's
+// processTouch / processTouchRelease (VirtualButton 0x32c729 / 0x32c68d, ToggleButton 0x32c249 / 0x32c369, Radio
+// 0x32a88d) raises through CityHudInput. The touches no driving element takes are CityRender's own (the camera finger, the
+// weapon button): no default receiver here. The CDrivingControlHandler is activated / deactivated with the driving IHud
+// first. Then the visible elements' regions go to the touch screen for the coming frame's touches.
+void cityDrivingHudRouting(CityRender& city, Win32TouchInput& touch, double deltaMs)
+{
+    city.drivingThrottle.reset();
+    if (!city.hud || !city.hudSprite || cityScreen().legacy480) {
+        touch.setDrivingButtons({});
+        return;
+    }
+    auto& controls = cityDrivingControls(city);
+    const bool driving = city.hud->drivingActive();
+    if (driving && !controls.active) {
+        controls.handler.activate(); // CControlManager::enterCar 0x32d41a
+        controls.active = true;
+    } else if (!driving && controls.active) {
+        controls.handler.deactivate(); // CControlManager::exitCar 0x32d501
+        controls.active = false;
+    }
+    city.hud->updateRadioFlags();
+    if (!city.hud->isLocked() && !cityGs3dUpdateBlocked(city)) {
+        std::vector<RetailHudElement*> elements;
+        for (const auto slot : cityDrivingHudSlots) elements.push_back(city.hud->component(slot));
+        struct Binding {
+            CityRender& city;
+            Binding(CityRender& c, TouchScreenBase& screen) : city(c) { city.hudTouchScreen = &screen; }
+            ~Binding() { city.hudTouchScreen = nullptr; }
+        } binding(city, touch);
+        RetailControlHudScreen screen(touch);
+        retailHudRouteTouches(elements, screen, nullptr, std::clamp(deltaMs, 0., 250.));
+        ++city.drivingRoutingPasses;
+    }
+    std::vector<HudButtonRegion> regions;
+    for (const auto slot : cityDrivingHudSlots) {
+        const auto* element = city.hud->component(slot);
+        if (!element->isVisible()) continue;
+        const auto* button = slot == hudRadio ? nullptr : static_cast<const RetailHudVirtualButton*>(element);
+        regions.push_back({button ? button->buttonType : -1, element->touchRegion});
+    }
+    touch.setDrivingButtons(std::move(regions));
+}
+
+// OG-525: the routed driving elements' regions while visible (smoke evidence): slot -> region.
+std::optional<std::array<float, 4>> cityDrivingElementRegion(const CityRender& city, uint16_t slot)
+{
+    if (!city.hud) return std::nullopt;
+    const auto* element = city.hud->component(slot);
+    if (!element || !element->isVisible()) return std::nullopt;
+    return element->touchRegion;
 }
 
 // OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
@@ -7294,6 +7725,160 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
               << (carCheckpoint ? "disabled" : "enabled") << " on foot; one press re-entered the car, the checkpoint "
               << (carCheckpoint ? "enabled again " : "stayed enabled, the player seated ") << entryFrames
               << " frames later.\n" << std::flush;
+}
+
+// OG-525 smoke summary: the driving IHud's routing passes, the EvVirtualButton raises by button, the CDrivingControlHandler's
+// calls and the drive() frames that took a pedal throttle (printed by --driving-controls-smoke-test only).
+std::string cityDrivingControlsSummary(const CityRender& city)
+{
+    return "OG-525: " + std::to_string(city.drivingRoutingPasses) + " driving IHud routing passes, " +
+           std::to_string(city.drivingHudFrames) + " HUD passes drew a driving button; EvVirtualButton raises: " +
+           std::to_string(city.drivingAccelerateRaises) + " accelerate, " + std::to_string(city.drivingBrakeRaises) +
+           " brake, " + std::to_string(city.drivingExitRaises) + " exit, " + std::to_string(city.drivingAttackRaises) +
+           " attack, " + std::to_string(city.drivingRadioToggleRaises) + " radio toggle (" +
+           std::to_string(city.drivingRaisesDropped) + " dropped by onEvent's lock / cinematic test, " +
+           std::to_string(city.drivingNullVehicle) + " with no vehicle); Vehicle::accelerate " +
+           std::to_string(city.drivingAccelerates) + ", brake " + std::to_string(city.drivingBrakes) + ", " +
+           std::to_string(city.drivingThrottlesTaken) + " drive() frames took the pedal throttle; Vehicle::shoot " +
+           std::to_string(city.driveByFists) + " Fists returns, " + std::to_string(city.driveByUnported) +
+           " gun drive-bys (not ported); playRadio " + std::to_string(city.drivingRadioPlays) + ", stopRadio " +
+           std::to_string(city.drivingRadioStops) + ", Vehicle +344 bit 23 stores " +
+           std::to_string(city.drivingRadioVehicleStores) + " (" + std::to_string(city.drivingRadioNoAudio) +
+           " without the radio, " + std::to_string(city.drivingRadioNoVehicle) + " without a Vehicle); Radio swipes " +
+           std::to_string(city.drivingRadioSwipes) + " (" + std::to_string(city.drivingRadioSwipesNoRadio) +
+           " without the radio).\n";
+}
+
+// OG-525 (--driving-controls-smoke-test, with a script 19 checkpoint): the driving IHud's touch controls while script 19's
+// drive waits in WaitCheckpointCar, through the window's own left-button messages on the elements' touch regions (the
+// harness's touches; `touchAt(x, y, message)` sends one at touch-screen units): the accelerate pedal held, the brake pedal
+// held, the radio toggle off and on again, a swipe across the Radio, the attack button, then the exit button. The exit
+// leaves the car (CityPlayback::drive's car-button exit); after the exit's unlock one E press re-enters it, as the
+// leave-car smoke does, so the script continues seated.
+void cityDrivingControlsSmoke(CityRender& render, const std::function<void(double)>& update,
+                              const std::function<void(float, float, UINT)>& touchAt,
+                              const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (!playback.vehicle) throw std::runtime_error("Driving-controls smoke: script 19 has no mission car.");
+    auto& car = *playback.vehicle;
+    const auto seated = [&] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    const auto unlocked = [&] { return !playback.controlsLocked() && !car.doorAction; };
+    for (int frame = 0; frame < 400 && !unlocked(); ++frame) update(16);
+    if (!render.missionCarDriveScript || !car.occupied || !seated() || !unlocked() || !render.hud->drivingActive())
+        throw std::runtime_error("Driving-controls smoke: script 19's drive is not waiting with the player seated.");
+    update(16); // one routing pass with the driving IHud shown publishes the regions
+    const auto region = [&](uint16_t slot, const char* name) {
+        const auto r = cityDrivingElementRegion(render, slot);
+        if (!r) throw std::runtime_error(std::string("Driving-controls smoke: the ") + name + " is not shown.");
+        std::cout << "OG-525: the " << name << " (CHudManager +" << slot << ") touch region " << (*r)[0] << ','
+                  << (*r)[1] << ".." << (*r)[2] << ',' << (*r)[3] << ".\n";
+        return std::array<float, 2>{std::floor(((*r)[0] + (*r)[2]) / 2), std::floor(((*r)[1] + (*r)[3]) / 2)};
+    };
+    const auto accelerate = region(hudButton60, "accelerate pedal");
+    const auto brake = region(hudButton64, "brake pedal");
+    const auto exitButton = region(hudButton96, "exit button");
+    const auto attack = region(hudButton100, "attack button");
+    const auto toggle = region(hudRadioToggle, "radio toggle");
+    const auto radio = region(hudRadio, "Radio");
+    const auto hold = [&](const std::array<float, 2>& at, int frames) {
+        touchAt(at[0], at[1], WM_LBUTTONDOWN);
+        for (int frame = 0; frame < frames; ++frame) update(16);
+        touchAt(at[0], at[1], WM_LBUTTONUP);
+        update(16);
+    };
+    const auto snapshot = [&] { return cityDrivingControlsSummary(render); };
+    std::cout << "Before the touches: " << snapshot() << std::flush;
+    // The accelerate pedal: Pressed, Held each frame, Released; each a Vehicle::accelerate the frame's drive() takes.
+    const auto startPosition = car.position;
+    const auto accelerates = render.drivingAccelerates, throttles = render.drivingThrottlesTaken;
+    hold(accelerate, 60);
+    const float driven = std::hypot(car.position[0] - startPosition[0], car.position[1] - startPosition[1]);
+    const float speedAfterAccelerate = car.speed;
+    std::cout << "OG-525: the accelerate pedal held 60 frames: " << render.drivingAccelerates - accelerates
+              << " Vehicle::accelerate, " << render.drivingThrottlesTaken - throttles << " pedal throttles; the car "
+              << "moved " << driven << " cm, speed " << speedAfterAccelerate << ".\n";
+    if (render.drivingAccelerates - accelerates < 60 || driven < 50)
+        throw std::runtime_error("Driving-controls smoke: the accelerate pedal did not drive the car.");
+    const auto brakes = render.drivingBrakes;
+    hold(brake, 60);
+    std::cout << "OG-525: the brake pedal held 60 frames: " << render.drivingBrakes - brakes
+              << " Vehicle::brake; speed " << speedAfterAccelerate << " -> " << car.speed << ".\n";
+    if (render.drivingBrakes - brakes < 60 || !(car.speed < speedAfterAccelerate))
+        throw std::runtime_error("Driving-controls smoke: the brake pedal did not slow the car.");
+    // The radio toggle: ToggleButton::processTouchRelease flips +0x40, then Released: stopRadio and bit 23 clear; the
+    // second tap plays the radio again and sets it.
+    const auto radioOn = [&] { return cityVehicleRadioOn(render); };
+    const auto stops = render.drivingRadioStops + render.drivingRadioNoAudio, plays = render.drivingRadioPlays;
+    // The Radio +0x54 bit 0 follows at the next CHudManager::update (0x3243aa, before its routing pass): one more frame.
+    const auto radioState = [&] {
+        return std::string(render.hud->radioToggleToggled() ? "1" : "0") + (radioOn() ? "1" : "0") +
+               ((render.hud->radio.radioFlags & 1u) ? "1" : "0");
+    };
+    hold(toggle, 2);
+    update(16);
+    const auto afterFirst = radioState();
+    hold(toggle, 2);
+    update(16);
+    const auto afterSecond = radioState();
+    const bool offAfterFirst = afterFirst == "001", onAfterSecond = afterSecond == "110";
+    std::cout << "OG-525: the radio toggle tapped twice (ToggleButton +0x40, Vehicle +344 bit 23, Radio +0x54 bit 0): "
+              << afterFirst << " then " << afterSecond << "; "
+              << render.drivingRadioStops + render.drivingRadioNoAudio - stops << " stopRadio, "
+              << render.drivingRadioPlays - plays << " playRadio(-1).\n";
+    if (!offAfterFirst || !onAfterSecond)
+        throw std::runtime_error("Driving-controls smoke: the radio toggle did not switch the radio off and on.");
+    // A swipe right across the Radio: getSwipeDirection 2, SoundManager::nextRadioStation.
+    const auto swipes = render.drivingRadioSwipes + render.drivingRadioSwipesNoRadio;
+    const int32_t stationBefore = render.audio ? render.audio->radioStationIndex() : -1;
+    touchAt(radio[0], radio[1], WM_LBUTTONDOWN);
+    update(16);
+    touchAt(radio[0] + 20, radio[1], WM_MOUSEMOVE);
+    update(16);
+    touchAt(radio[0] + 20, radio[1], WM_LBUTTONUP);
+    update(16);
+    std::cout << "OG-525: a swipe right across the Radio: " << render.drivingRadioSwipes + render.drivingRadioSwipesNoRadio - swipes
+              << " station change (station " << stationBefore << " -> "
+              << (render.audio ? render.audio->radioStationIndex() : -1) << ").\n";
+    if (render.drivingRadioSwipes + render.drivingRadioSwipesNoRadio - swipes != 1)
+        throw std::runtime_error("Driving-controls smoke: the Radio swipe changed no station.");
+    // OG-525 review: a swipe right is getSwipeDirection 2, SoundManager::nextRadioStation 0x353a55 (+1, wrapping to 0).
+    if (render.audio && render.radio && stationBefore >= 0) {
+        const int32_t count = render.audio->getNumRadioStations();
+        if (count > 1 && render.audio->radioStationIndex() != (stationBefore + 1) % count)
+            throw std::runtime_error("Driving-controls smoke: the Radio swipe right did not select the next station.");
+    }
+    // The attack button: Pressed and Held reach Vehicle::shoot (the Player's weapon: Fists return, a gun is counted).
+    const auto shots = render.driveByFists + render.driveByUnported;
+    hold(attack, 3);
+    std::cout << "OG-525: the attack button held 3 frames: " << render.driveByFists + render.driveByUnported - shots
+              << " Vehicle::shoot.\n";
+    if (render.driveByFists + render.driveByUnported - shots < 2)
+        throw std::runtime_error("Driving-controls smoke: the attack button did not reach Vehicle::shoot.");
+    // Stop the car, then the exit button: Released is the car button (drive()'s exit at a speed under 90).
+    for (int frame = 0; frame < 300 && std::fabs(car.speed) >= 1; ++frame) hold(brake, 0);
+    touchAt(exitButton[0], exitButton[1], WM_LBUTTONDOWN);
+    update(16);
+    touchAt(exitButton[0], exitButton[1], WM_LBUTTONUP);
+    update(16);
+    std::cout << "OG-525: the exit button (speed " << car.speed << "): " << render.drivingExitRaises
+              << " exit raises in all; car occupied " << (car.occupied ? "yes" : "no") << ".\n";
+    if (car.occupied) throw std::runtime_error("Driving-controls smoke: the exit button did not leave the car.");
+    int lockedFrames = 0;
+    for (; lockedFrames < 400 && !unlocked(); ++lockedFrames) update(16);
+    for (int frame = 0; frame < 30; ++frame) update(16);
+    if (render.hud->drivingActive() || cityDrivingElementRegion(render, hudButton60))
+        throw std::runtime_error("Driving-controls smoke: the driving IHud stayed after the exit.");
+    // Back in (the leave-car smoke's E press), seated again for the script's drive.
+    placeSmokePlayer(render, car.position);
+    key('E', true);
+    update(16);
+    key('E', false);
+    for (int frame = 0; frame < 400 && !seated(); ++frame) update(16);
+    if (!car.occupied || !seated())
+        throw std::runtime_error("Driving-controls smoke: the player did not get back into the car.");
+    std::cout << "OG-525: left the car by the exit button (exit lock " << lockedFrames << " frames), re-entered by E.\n"
+              << snapshot() << std::flush;
 }
 
 // OG-511: a SpawnPoint car's wreck as presentCity last drew it: its pool nodes' words and particles, the explode
@@ -12634,11 +13219,34 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 drawWeaponHud(button, slot, "A sniper button");
             }
         }
+        // OG-525: the driving IHud's routed elements in resetElements order (CHudManager::draw2d's drawables): the
+        // VirtualButtons +60 / +64 / +96 / +100 (HudElement::draw2d 0x3288a1), then, between +0xbc and +0xb8,
+        // ToggleButton +0x68 (0x32c328) and Radio +0x6c (0x32a7e1). Each draws nothing while hidden.
+        const bool drivingHud = !cityScreen().legacy480;
+        if (drivingHud) {
+            bool drawn = false;
+            for (const uint16_t slot : {hudButton60, hudButton64, hudButton96, hudButton100}) {
+                RetailHudDrawList button;
+                city.hud->component(slot)->draw2d(button);
+                drawWeaponHud(button, slot, "A driving button");
+                drawn |= !button.empty();
+            }
+            city.drivingHudFrames += drawn;
+        }
+        RetailHudDrawList extra, selector;
         if (weaponHud) {
-            RetailHudDrawList extra, selector;
             city.hud->weaponSelectorExtra.draw2d(*city.hudSprite, extra); // resetElements: +0xbc before +0xb8
             city.hud->weaponSelector.draw2d(*city.hudSprite, selector);
             drawWeaponHud(extra, hudWeaponSelectorExtra, "The weapon button");
+        }
+        if (drivingHud) {
+            RetailHudDrawList toggle, radio;
+            city.hud->radioToggle.draw2d(toggle);
+            city.hud->radio.draw2d(*city.hudSprite, radio);
+            drawWeaponHud(toggle, hudRadioToggle, "The radio toggle");
+            drawWeaponHud(radio, hudRadio, "The Radio");
+        }
+        if (weaponHud) {
             drawWeaponHud(selector, hudWeaponSelector, "The weapon button");
             city.hudDrivingWeaponFrames += city.hud->drivingActive(); // OG-506: the driving IHud's bit 8
         }
@@ -14712,7 +15320,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
-                   bool leaveCarTest = false)
+                   bool leaveCarTest = false, bool drivingControlsTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -15118,8 +15726,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // dismissed) is not a camera touch.
             cityCameraFingerFrameStart(cityRender->cameraFinger, touch->cameraTouchSequence());
             bool skip = touch->takeCutsceneSkip();
-            const bool interact = touch->takeVehiclePress();
+            // OG-525: CHudManager::update's pass over the driving IHud's elements (Application::_Update runs it before
+            // this frame's GS3DStuff::update). Under GSCarRepairMenu / GSWeaponShopMenu the HUD takes no touch.
             using RepairShop = CityRender::RepairShop;
+            if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing ||
+                cityRender->weaponShopOpen) {
+                touch->setDrivingButtons({});
+                cityRender->drivingThrottle.reset();
+                cityRender->exitButtonReleases = 0;
+            } else {
+                cityDrivingHudRouting(*cityRender, *touch, delta);
+            }
+            // The exit button's Released (button 2, the car button) is the E key's car press (drive()'s interact).
+            const bool interact = touch->takeVehiclePress() | (std::exchange(cityRender->exitButtonReleases, 0) > 0);
             if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing) {
                 const auto navigation = touch->takeMenuNavigation();
                 touch->clearMenuPointerEvents();
@@ -15308,8 +15927,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
                 // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
                 // frame after a press pops the state without a GS3DStuff::update.
-                const auto doorSounds = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender)
-                    ? playback.drive(cityRender->opening, cityRender->terrain, driveInput, delta, driveInteract)
+                // OG-525: the CDrivingControlHandler's Vehicle::accelerate / brake of this frame's routing pass (the
+                // pedals) is the car's throttle (+344 bits 1 / 2 and the amount, which Vehicle::update reads after
+                // CHudManager::update): it replaces the keyboard / gamepad throttle for the frame.
+                auto frameInput = driveInput;
+                const bool pedalThrottle = cityRender->drivingThrottle.has_value() && seatedBeforeDrive;
+                if (pedalThrottle) frameInput[1] = *cityRender->drivingThrottle;
+                const bool driveRuns = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender);
+                if (driveRuns && pedalThrottle) ++cityRender->drivingThrottlesTaken;
+                const auto doorSounds = driveRuns
+                    ? playback.drive(cityRender->opening, cityRender->terrain, frameInput, delta, driveInteract)
                     : CityDoorSounds{};
                 // OG-469: the AI traffic cars' world frame when drive() stepped none (no playback car, or drive skipped).
                 stepCityAiTrafficWorld(*cityRender, trafficWorldFrames, delta);
@@ -17925,7 +18552,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (occupied != nowOccupied) {
                             if (nowOccupied) {
                                 const auto& vehicle = cityRender->opening.actors[*cityRender->opening.vehicleActor];
-                                if (vehicle.radioStation) cityRender->radio->start(*vehicle.radioStation);
+                                // OG-525: Vehicle::onCameraEnter 0x30a379 plays nothing with flags344 bit 23 clear
+                                // (the radio toggle switched it off in this car).
+                                if (vehicle.radioStation && cityVehicleRadioOn(*cityRender))
+                                    cityRender->radio->start(*vehicle.radioStation);
                             } else {
                                 cityRender->radio->stop();
                             }
@@ -19885,6 +20515,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (leaveCarTest && (!postVan || postScript33 || (postScript20 && !postScript32)))
                         throw std::runtime_error("The leave-car smoke test needs the script 19, 20 or 33 checkpoint "
                                                  "(matrix case 19, 20 or 33).");
+                    if (drivingControlsTest && (!postVan || postScript19))
+                        throw std::runtime_error("The driving-controls smoke test needs the script 19 checkpoint "
+                                                 "(matrix case 19).");
                     if (cityRender->playback.openingMissionsPaid[12] != postScript36 ||
                         cityRender->playback.openingMissionsPaid[11] != postScript33 ||
                         cityRender->playback.openingMissionsPaid[10] != postScript32 ||
@@ -22260,6 +22893,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityLeaveCarDuringDriveSmoke(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
                                 touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
                             }, "Script 19", route.script19DriveCheckpoint->name);
+                        if (drivingControlsTest) // OG-525
+                            cityDrivingControlsSmoke(render, [&](double ms) { update(ms); },
+                                [&](float x, float y, UINT message) {
+                                    RECT client{};
+                                    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
+                                        throw std::runtime_error("Driving-controls smoke: the window has no client area.");
+                                    const POINT at = touch->clientPoint(x, y, client);
+                                    touch->message(window, message, message == WM_LBUTTONUP ? 0 : MK_LBUTTON,
+                                                   MAKELPARAM(at.x, at.y));
+                                },
+                                [&](WPARAM key, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0); });
                         const auto& drive = *route.script19DriveCheckpoint;
                         if (drive.name != "Checkpoint_C2M1001")
                             throw std::runtime_error("Script 19 selected the wrong drive checkpoint.");
@@ -24784,12 +25428,12 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
-                    bool leaveCarTest)
+                    bool leaveCarTest, bool drivingControlsTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
-                  leaveCarTest);
+                  leaveCarTest, drivingControlsTest);
 }
 
 bool retailSessionRequested()

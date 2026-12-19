@@ -7,6 +7,7 @@
 #include <xinput.h>
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -59,6 +60,14 @@ struct AndroidKeyEvent {
     bool operator==(const AndroidKeyEvent& other) const { return key == other.key && down == other.down; }
 };
 
+// OG-525: one element of the driving IHud that CityRender's CHudManager routing pass reads from the touch screen: its
+// EvVButton type (VirtualButton +0x2c / ToggleButton 8; -1 for the Radio SwipeButton, which has none) and its touch region
+// (HudElement +0x18..+0x24, touch-screen units).
+struct HudButtonRegion {
+    int32_t type = -1;
+    std::array<float, 4> region{};
+};
+
 struct TouchIDList {
     std::array<long, 8> ids{};
     unsigned count = 0;
@@ -89,8 +98,21 @@ public:
     // (COnFootControlHandler::handleAttackHeld 0x32e6f9). Never during the menu pointer.
     bool punchHeld() const
     {
-        return !menuPointer && (keys['F'] || (gamepad.wButtons & XINPUT_GAMEPAD_Y) || sniperAttackTouch);
+        return !menuPointer && ((keys['F'] && !fingerSlot('F')) ||
+                                ((gamepad.wButtons & XINPUT_GAMEPAD_Y) && !fingerSlot(padFingerAttack)) ||
+                                sniperAttackTouch);
     }
+    // OG-525: the driving IHud's routed elements (CityRender's CHudManager::update 0x324399 routing pass over the
+    // accelerate / brake / exit / attack VirtualButtons +60 / +64 / +96 / +100, ToggleButton +0x68 and Radio +0x6c) while
+    // they are visible, in resetElements order. A left-button touch begun inside one is the HUD's, not the camera's: it
+    // stays a TouchScreenBase touch (touchBegan / touchMoved / touchEnded) that the routing pass reads
+    // (getTouchIDInitiatedInRegion / getTouchIDInRegion / getSwipeDirection), and no camera drag, tap or hold. Keys and
+    // gamepad buttons are fingers on the original controls (CONTROLS.md "Platform adaptation"): F and gamepad Y on the
+    // attack button (type 0), R and gamepad D-pad up on the radio toggle (type 8), each a TouchScreenBase touch at the
+    // region's centre from the press to the release (external ids 0x200 + key). While F or Y is such a finger it is not
+    // the on-foot attack key (takePunchPress / takePunchRelease / punchHeld).
+    void setDrivingButtons(std::vector<HudButtonRegion> buttons);
+    bool drivingButtonTouched() const { return drivingTouch; }
     // OG-504: the sniper HUD's VirtualButtons (CSniperHud: +0x7c hudButton124, type 0 attack; +0x78 hudButton120,
     // type 10 exit sight) while CHudManager::sniping's IHud shows them: setSniperButtonRegions gives their touch regions
     // (VirtualButton's frame rectangle, touch-screen units) or nullopt. A left-button touch begun inside the attack
@@ -180,6 +202,17 @@ private:
     bool sniperAttackTouch = false, sniperExitTouch = false, exitKeyHeld = false;
     int exitSightReleases = 0;
     std::vector<int> sniperKeys;
+    // OG-525: the driving IHud's routed elements and their fingers.
+    std::vector<HudButtonRegion> drivingButtons;
+    bool drivingTouch = false; // the left-button touch began on a driving IHud element
+    static constexpr int padFingerAttack = 0x100 + 0x8000, padFingerRadio = 0x100 + 0x0001; // gamepad Y / D-pad up
+    std::vector<std::pair<int, long>> fingers; // (key or pad finger, touch slot)
+    std::optional<long> fingerSlot(int key) const;
+    const HudButtonRegion* drivingButton(int32_t type) const;
+    bool insideDrivingButton(Point2D<short> point) const;
+    // A finger on the driving element of `type`: true when the key's touch began (the element is shown).
+    bool fingerDown(int key, int32_t type);
+    void fingerUp(int key);
     static bool insideRegion(const std::optional<std::array<float, 4>>& region, Point2D<short> point);
     bool menuPointer = false;
     MenuNavigation navigation;

@@ -753,11 +753,10 @@ presses "in a car" (was "seated (driving HUD: open item)").
 
 Open items:
 
-- Not drawn on CityRender (it draws no VirtualButton but the weapon button, on foot or in a car): the driving IHud's
-  accelerate / brake (+60 / +64), exit (+96) and attack (+100) buttons, the ToggleButton +0x68 and Radio +0x6c (bit 24).
-  The attack button's drive-by (Vehicle::shoot 0x310909) is not ported on CityRender; the radio toggle's
-  setVehicleRadioOn (Vehicle +344 bit 23) and Radio's station swipe are not routed. The radio button's press
-  (SideMissionManager) is not routed either.
+- OG-525 draws and routes the driving IHud's accelerate / brake (+60 / +64), exit (+96) and attack (+100) buttons, the
+  ToggleButton +0x68 and Radio +0x6c ("OG-525" below). Still open: the attack button's gun drive-by (Vehicle::shoot
+  0x310909's tail after 0x310962; reachable with a gun current while seated, each press / hold an unbound call in
+  CityRender::missionUnboundCalls) and the radio button's press (SideMissionManager).
 - CDrivingControlHandler::onEvent's Race::getState() == 1 drop of the weapon button (the race countdown) is not
   modelled: CityRender's race keeps no Race state word. (Review: CityRender has no window where the original's Race is
   in state 1 either: script 33's StartRace 102, whose Race::ready starts the 3 s countdown, is read as the race intro's
@@ -766,6 +765,29 @@ Open items:
 - AnalogStick::switchMode (0 / 2) stays CityRender's touch layout (Win32TouchInput::movement(occupied)), switched from
   the occupancy, not from CHudManager::driving / walking.
 - The CarBar fill clip is module-local, as the other CityRender gauges (HUD.md "Clip rectangle in the renderer").
+
+## OG-525: CityRender's driving controls
+
+CityRender runs CHudManager::update 0x324399's routing pass (`retailHudRouteTouches`, the retail session's code) over the
+driving IHud's +60, +64, +96, +100, +0x68 and +0x6c elements once per frame (`cityDrivingHudRouting`, before the frame's
+GS3DStuff::update, as Application::_Update orders them): first the Radio +0x54 bit 0 from the toggle (0x3243aa,
+`RetailHud::updateRadioFlags`), then, unless CHudManager::lock holds, each element's processTouch / processTouchRelease /
+blink timer and wasInRegionLastFrame through `CityHudInput`, which now reads the Win32-patched TouchScreenBase during the
+pass (its touch queries are RetailControlHudInput's) and hands EvVirtualButton raises to the CityRender player's
+CDrivingControlHandler and Radio swipes to RadioPlayback (CONTROLS.md "Driving controls on the default Play path
+(OG-525)"). The weapon button +0xbc keeps its OG-497 path and the radio button +128 is not routed.
+
+presentCity draws the six elements in resetElements order: the four VirtualButtons (HudElement::draw2d 0x3288a1: the hand
+tint while not pressed, the blink tint), then, between +0xbc and +0xb8, ToggleButton::draw2d 0x32c328 (frame 145 on, 147
+off) and Radio::draw2d 0x32a7e1 (frame 144 and the station animation 26 + SoundManager +0x34, or the off frame 146).
+Their frames are rastered with the weapon button's (`weaponHudFrames`, origin 0: `retailHudLegacy480Shift` gives 0 for
+these slots; CityRender neither routes nor draws them under the legacy diagnostic).
+
+CityRender's radio start on entry now honours Vehicle +344 bit 23 (`cityVehicleRadioOn`, Vehicle::onCameraEnter
+0x30a379's test): a car whose radio the toggle switched off stays silent at the next entry.
+
+Smoke evidence: `--driving-controls-smoke-test` (script 19 checkpoint) prints the elements' regions, the pedal, toggle,
+swipe, attack and exit results and the `OG-525:` counter line before and after.
 
 ## Limitations
 

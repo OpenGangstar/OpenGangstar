@@ -360,6 +360,19 @@ public:
     void updateSniping();
 };
 
+// OG-525: the CControlManager side CDrivingControlHandler reads (0x32d8bd..0x32e4b9): the handler's owner (+0xc), whose
+// isLocked 0x32d1e9 onEvent 0x32da91 tests first (0x32dab2), the Application +0x38 EventManager its activate 0x32d98d /
+// deactivate 0x32d9e5 attach to and detach from, and the callees outside CControlManager. Those statements have one
+// implementation (RetailDrivingControlHandler); its owners are RetailControlManager (the world session's CControlManager)
+// and the CityRender player (vulkan.cpp CityDrivingControls, over CityPlayback's CControlManager lock word).
+class RetailDrivingControls {
+public:
+    virtual ~RetailDrivingControls() = default;
+    virtual RetailControlHost& drivingHost() = 0;     // the callees outside CControlManager (`host`)
+    virtual RetailEventManager& drivingEvents() = 0;  // Application +0x38 EventManager (activate / deactivate)
+    virtual bool isLocked() const = 0;                // CControlManager::isLocked 0x32d1e9 (+0x14)
+};
+
 // IControlHandler: an IEventReceiver with activate/deactivate/releaseKeyboardKeys.
 class RetailControlHandler : public RetailEventReceiver {
 public:
@@ -399,7 +412,8 @@ private:
 
 class RetailDrivingControlHandler final : public RetailControlHandler {
 public:
-    explicit RetailDrivingControlHandler(RetailControlManager& manager);  // 0x32da55
+    // OG-525: over the CControlManager side of driving (RetailControlManager or the CityRender player's).
+    explicit RetailDrivingControlHandler(RetailDrivingControls& manager);  // 0x32da55
     ~RetailDrivingControlHandler() override { deactivate(); }              // 0x32e4b9
     void init();                                                           // 0x32da31
     void onEvent(const RetailEvent& event, RetailEventManager&) override;  // 0x32da91
@@ -416,7 +430,7 @@ public:
 
 private:
     RetailControlObject requireVehicle() const;
-    RetailControlManager& manager;
+    RetailDrivingControls& manager;
 };
 
 class RetailSniperControlHandler final : public RetailControlHandler {
@@ -442,7 +456,7 @@ private:
     RetailSnipingControls& manager;
 };
 
-class RetailControlManager final : public RetailSnipingControls {
+class RetailControlManager final : public RetailSnipingControls, public RetailDrivingControls {
 public:
     // CControlManager::CControlManager 0x32d235: the three handlers, then init().
     RetailControlManager(RetailControlHost& host, RetailEventManager& events);
@@ -485,6 +499,9 @@ public:
     RetailControlHost& snipingHost() override { return host; }
     RetailEventManager& snipingEvents() override { return events; }
     void setCombatTimestamp(uint32_t now) override { combatTimestamp = now; }
+    // ---- RetailDrivingControls (OG-525)
+    RetailControlHost& drivingHost() override { return host; }
+    RetailEventManager& drivingEvents() override { return events; }
     bool snipingActive() const override { return activeHandler == sniperHandler.get(); }
     void switchToSniper() override;
     void switchToOnFoot() override;

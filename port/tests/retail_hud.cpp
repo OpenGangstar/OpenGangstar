@@ -599,7 +599,8 @@ void deviceScreen()
     }
     expectEqual("legacy shift, HitWarning", retailHudLegacy480Shift(hudHitWarning, true), -44);
     expectEqual("device shift, HitWarning", retailHudLegacy480Shift(hudHitWarning, false), 0);
-    for (const uint16_t slot : {hudSpyGauge, hudRadioButton}) {
+    for (const uint16_t slot : {hudSpyGauge, hudRadioButton, hudButton60, hudButton64, hudButton96, hudButton100,
+                                hudRadioToggle, hudRadio}) {
         expectEqual("legacy shift, left-anchored", retailHudLegacy480Shift(slot, true), 0);
         expectEqual("device shift, left-anchored", retailHudLegacy480Shift(slot, false), 0);
     }

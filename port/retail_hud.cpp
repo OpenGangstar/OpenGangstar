@@ -900,6 +900,10 @@ int32_t retailHudLegacy480Shift(uint16_t slot, bool legacy480)
     // OG-504: the sniper IHud's sight and buttons, first drawn on the device screen (no pre-OG-508 position to keep).
     case hudSpyGauge: case hudRadioButton: case hudSniperSight: case hudButton120: case hudButton124:
         return 0;
+    // OG-525: the driving IHud's pedals, exit and attack buttons, radio toggle and Radio: drawn on the device screen
+    // only (CityRender neither routes nor draws them under the legacy diagnostic).
+    case hudButton60: case hudButton64: case hudButton96: case hudButton100: case hudRadioToggle: case hudRadio:
+        return 0;
     default:
         throw std::logic_error("retailHudLegacy480Shift: CityRender draws no CHudManager component +" +
                                std::to_string(slot) + ".");
