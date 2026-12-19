@@ -54,8 +54,8 @@
 // itself (RetailCityExplosionWorldQuery: the same b2World::Query box over PhysicAttributes::s_world, each Vehicle once
 // per shape); a pedestrian takes NPC::applyDamage 0x2fed91 (+4 bit 2: +0xdc -= amount, then notifyAttacked(NULL): EvNPC
 // 9; its NPC::Update's Character::Update death test then runs NPC::die), a Vehicle its Vehicle::applyDamage 0x30a2e1.
-// A car the blast leaves dead (+0x398 <= 0) is Vehicle::isDead; the explode its Vehicle::Update dead timer runs after
-// 5000 ms (0x313b01, `hasNode(repairLight) && isDead()`) is not CityRender's for a SpawnPoint car (VEHICLE.md "OG-427").
+// A car the blast leaves dead (+0x398 <= 0) is Vehicle::isDead; OG-509: its own Vehicle::Update dead timer explodes it
+// after 5000 ms (0x313b01, `hasNode(repairLight) && isDead()`; VEHICLE.md "OG-509"), with this same applyExplosionDamage.
 
 #include <array>
 #include <cstddef>
@@ -108,10 +108,19 @@ struct RetailCityExplosionVictim {
     const void* identity = nullptr;
     // OG-427: a world pedestrian's NPC::notifyAttacked 0x2fed45 with a NULL source: no SetTarget (0x2fed4e), then
     // EventManager::raise 0x35494d of EvNPC {16, 9, this} to every receiver of the application EventManager.
+    // OG-509 review: a live script NPC's (npc, +4 bit 2) as well: the raise through the AIManager's EventManager reaches
+    // the WantedLevelManager and its own NPC controller (NPCController::onEvent 0x34228d); the StayBetween conditions
+    // take it from the receivers.
     std::function<void()> notifyAttacked;
     // OG-427: a world Vehicle's vt+0x84 Vehicle::applyDamage 0x30a2e1 with (amount, NULL, true): +4 bit 2 or a driver
     // that is GetPlayer() + 4, then health (+0x398) -= amount, unclamped (the Vehicle's own test and store).
+    // OG-509 review: also a CityRender car pose's whose Vehicle CityRender has not built (vehicleShapes).
     std::function<void(std::int32_t amount)> vehicleApplyDamage;
+    // OG-509 review: a Vehicle without `worldBody` (a CityRender car pose whose Vehicle CityRender builds only later: the
+    // CityPlayback car before its first drive, the Cooper before its chase): how many of the shapes Vehicle::CreateBody
+    // 0x30fac9 gives it at its pose b2World::Query 0x32f7e4 returns for the box (lower, upper, in metres; the caller
+    // builds them in a scratch world). Empty: such a Vehicle within reach stops the explosion (OG-424).
+    std::function<std::size_t(float lowerX, float lowerY, float upperX, float upperY)> vehicleShapes;
 };
 
 // OG-427: b2World::Query 0x32f7e4 of the CityRender world over the box (lower, upper, in metres), for the victims with
@@ -149,6 +158,8 @@ inline constexpr float retailCityExplosionVehicleReachCm = 1000.0f;
 // first: each victim's damage changes only its own words and raises (EvNPC 9 of an NPC victim; a Vehicle raises
 // nothing), so the order between a scratch victim and a world victim is not observable. Victims with `worldBody` and
 // no `world` throw std::logic_error.
+// OG-509 review: a Vehicle without `worldBody` but with `vehicleShapes` (harmed: inside the radius) is returned once per
+// shape that count gives, after the scratch Characters (the same order argument).
 std::vector<std::size_t> retailCityExplosionQuery(const std::vector<RetailCityExplosionVictim>& victims,
                                                   const std::array<float, 3>& position, float radius,
                                                   const RetailCityExplosionWorldQuery& world = {});
@@ -159,9 +170,11 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<RetailCityEx
 //    pedestrian whose +236 has bit 0x10000 (the dead-in-vehicle branch) is a stop, one without its health word or
 //    (with +4 bit 2) its notifyAttacked a std::logic_error;
 //  * OG-427: a world Vehicle without its vehicleApplyDamage (std::logic_error);
-//  * a live NPC whose +4 has bit 2 (its EvNPC 9 reaches its own NPC controller, NPCController::onEvent
-//    0x34228d, which the CityPlayback melee AI does not keep; a dead NPC's controller is gone: AIManager::onEvent
-//    0x340741 removes it at EvNPCDeath);
+//  * OG-509 review: a live NPC whose +4 has bit 2 without its notifyAttacked (std::logic_error: its EvNPC 9 reaches its
+//    own NPC controller, NPCController::onEvent 0x34228d; a dead NPC's controller is gone: AIManager::onEvent 0x340741
+//    removes it at EvNPCDeath, so the receivers take a dead one's);
+//  * OG-509 review: a Vehicle without `worldBody` whose vehicleShapes is bound but not its vehicleApplyDamage
+//    (std::logic_error);
 //  * an NPC whose +236 has bit 0x10000 (the dead-in-vehicle branch 0x32f8fe: +4, scene / shadow nodes, Lock).
 void retailCityExplosionPreflight(const std::vector<RetailCityExplosionVictim>& victims,
                                   const std::array<float, 3>& position, float radius,

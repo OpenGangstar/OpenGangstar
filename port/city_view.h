@@ -528,7 +528,9 @@ struct CitySpawnCenters {
     // car that is the player's (PlayerTest +312 / +316 / +368, 0x2dd29c..0x2dd2c2) is kept; a dead one (vt+0x54 isDead,
     // 0x2dd1b4) skips every keep (0x2dd1bc) and despawns by its distance like any car. The cop keeps (+428 3 with +356
     // 0x200, +240 3 with +344 0x1000) need controllers no SpawnPoint object has here (VEHICLE.md "OG-473").
-    bool checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar, bool dead) const;
+    // OG-509: `flags4` the object's LevelObject +4 (bit 0x800 despawns at once, 0x2dd10e).
+    bool checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar, bool dead,
+                         uint32_t flags4 = 0) const;
 };
 
 // OG-480: one object of GameObjectManager list 0 on CityRender's path, in the list's Add order. GameObjectList::Add
@@ -1072,6 +1074,20 @@ struct CityPlayback {
     // pedestrian in `slot`: no SetTarget (0x2fed4e), EvNPC {16, 9, the pedestrian} through the session's AIManager (the
     // WantedLevelManager first, as a car hit's notifyAttacked). Throws for a slot without a body entry.
     void pedestrianNotifyAttacked(size_t slot);
+    // OG-509 review: NPC::notifyAttacked 0x2fed45 with a NULL source (Explosion::applyExplosionDamage's NPC::applyDamage)
+    // of the fight NPC or payphone attacker `name`: the CityPlayback melee AI's (meleeNotifyAttacked: no SetTarget, EvNPC
+    // {16, 9, the NPC} through the session's AIManager, its WantedLevelManager and the NPC's own controller). Throws for
+    // a name that is no fight body.
+    void fightNpcNotifyAttacked(const CityOpening& opening, const CityTerrain& terrain, std::string_view name);
+    // OG-509 review: how many shapes of the Vehicle `actor`'s car would have at the pose (Vehicle::Load 0x30ff41's
+    // CreateBody 0x30fac9 in a scratch PhysicAttributes::s_world with a scratch CityVehicleWorld, nothing of the
+    // terrain's world touched) b2World::Query 0x32f7e4 returns for the box (metres): a CityRender car pose whose Vehicle
+    // CityRender has not built (the CityPlayback car before its first drive, the Cooper before its chase). Throws as
+    // CityVehicleBody::attach does without the terrain's heightmap or the actor's records.
+    static size_t scratchVehicleShapes(const CityActor& actor, const CityTerrain& terrain,
+                                       const std::array<float, 3>& position, float yaw,
+                                       std::optional<size_t> groundTriangle, int32_t health, float lowerX, float lowerY,
+                                       float upperX, float upperY);
     // OG-427: Explosion::applyExplosionDamage 0x32f769's world-body victims (retail_mission_car_explosion.h) of an
     // explosion whose source Vehicle is `source` (NULL: a source with no Vehicle in the world), appended to `victims`:
     // each SpawnPoint pedestrian with a live body (its NPC words from `pedestrian`: health, +4, +236, +428, and
@@ -1096,6 +1112,15 @@ struct CityPlayback {
     // OG-442: AchievementManager::recordRanOverPed 0x345a49 (NPC::setHitByCar(true) 0x2fef75): the renderer binds its
     // AchievementManager. Empty: reached, throws.
     std::function<void()> recordRanOverPed;
+    // OG-509: the Explosion callees of a CityRender car whose own Vehicle::explode 0x3130a1 runs (a world car's dead
+    // timer, CityVehicleCallees): Explosion::applyExplosionDamage 0x32f769 and its owner check over the CityRender
+    // LevelObjects, and Explosion::drawExplosion 0x32f6dd. The renderer binds them; empty: reached, throws.
+    std::function<void(RetailVehicle&, const std::array<float, 3>&, float, int32_t)> worldCarExplosionDamage;
+    std::function<void(RetailVehicle&, const std::array<float, 3>&, float)> worldCarExplosionPreflight;
+    std::function<void(const std::array<float, 3>&, const std::array<float, 3>&)> drawExplosion;
+    // OG-509: CityVehicleCallees with this playback's world callees (the application lrand48 / Randomizer, SoundManager,
+    // the driver's death, EvPlayer, getVehicle's cinematic NULL and the explosion callees above).
+    struct CityVehicleCallees worldCallees();
     // OG-489: AchievementManager::recordDeath 0x345ba5 of an NPC (Character::die 0x2f2d95's last call): NPC +428 and, for
     // +428 5 and 6 only, NPC::isCop 0x2fd635 (RetailAchievementState::recordNpcDeath). Empty: reached, throws.
     std::function<void(std::int32_t category, bool cop)> recordNpcDeath;
@@ -2234,6 +2259,9 @@ RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening
 // before the port destroys it (CityVehicleWorld::setVehicleReleased); kept for a vehicle world created later. No
 // heightmap: no vehicle world and no Vehicle yet, nothing is bound.
 void cityBindVehicleReleased(const CityTerrain& terrain, std::function<void(RetailVehicle&)> released);
+// OG-509: CColladaDatabase::constructAnimator for Vehicle::loadExplosion 0x309045 of the cars of the terrain's vehicle
+// world created from now on (CityVehicleWorld::setExplosionAnimators; the renderer's one animator database).
+void cityBindExplosionAnimators(const CityTerrain& terrain, RetailColladaAnimatorDatabase* database);
 void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicle,
                                   const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain,
                                   double deltaMs);

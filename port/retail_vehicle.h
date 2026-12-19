@@ -288,6 +288,13 @@ class RetailVehicleHost {
     virtual bool blockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
     virtual void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) = 0; // 0x32f6dd
     virtual void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) = 0; // 0x32f769
+    // OG-509: whether every object Explosion::applyExplosionDamage 0x32f769 would reach from the car's position has a native
+    // owner, asked by explode's callee check before any callee runs (retail_vehicle_explosion.h: nothing is applied
+    // partially); a host may throw the victim's stop itself. Default: owned.
+    virtual bool explosionDamageOwned(RetailVehicle &, float radius) {
+        (void)radius;
+        return true;
+    }
     // notifyHitNPCofDespawn0x30a311: the Character +196 (+0xc4) of every GameObjectManager::GetFirst(0)
     // object whose s_type is 5, in list order, then GetPlayer()'s (+0xc8, its Character base's +196).
     virtual std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() = 0;
@@ -591,7 +598,8 @@ class RetailVehicle : public RetailLevelObject,
     // OG-356: Vehicle::explode 0x3130a1's callees (RetailStageExplodeHost): +900 (0x3130b2); every callee
     // owned; call runs the one callee (retail_vehicle_explosion.h order).
     bool exploding() override { return vehicleState.exploding; }
-    bool owns(RetailStageExplodeCallee) override { return true; }
+    // OG-509: applyExplosionDamage asks the host (explosionDamageOwned, radius 700; the host reads GetPosition itself).
+    bool owns(RetailStageExplodeCallee callee) override;
     void call(RetailStageExplodeCallee) override;
     void repair();                            // repair0x30b9a5
     void notifyHitNPCofDespawn();             // 0x30a311
@@ -718,6 +726,9 @@ class RetailVehicle : public RetailLevelObject,
     }
     const RetailLevelObject *driverObject() const { return driver; }
     void setHealth(std::int32_t value) { health = value; }
+    // OG-509: +924 (Vehicle::Update's dead timer), for the CityRender hand-over of one Vehicle between the CityPlayback
+    // car's timer (CityVehiclePose::destroyedMs) and its own.
+    void setDeathTimer(std::int32_t value) { deathTimer = value; }
     std::int32_t getHealth() const { return health; }       // OG-487: Vehicle::getHealth 0x307b69 (+0x398)
     std::int32_t getMaxHealth() const { return maxHealth; } // OG-487: Vehicle::getMaxHealth 0x307b61
     // OG-157 Load tail owners: loadExplosion0x309045's explosionAnimator (+952,

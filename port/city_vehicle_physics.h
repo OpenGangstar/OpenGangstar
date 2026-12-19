@@ -48,6 +48,7 @@ class RetailEventReceiver;
 class RetailLevelObject;
 class RetailHeightController;
 struct RetailPhysicsOwnerState;
+class RetailColladaAnimatorDatabase;
 
 // OG-463: the AIManager singleton (AIManager::getInstance 0x2dbae9, AIManager() 0x340129) of one CityRender session and
 // the application EventManager its controllers attach to. The original has one AIManager for every AI object: its NPC
@@ -209,6 +210,10 @@ class CityVehicleWorld {
     // hold controllers in another manager throws.
     void bindAi(std::shared_ptr<CityAiManager> manager);
     CityAiManager &aiManager();
+    // OG-509: CColladaDatabase::constructAnimator 0x298068 for Vehicle::loadExplosion 0x309045 (the "./anim_car_explode.bdae"
+    // animator, +952 / +956) of the cars created after this bind (the renderer's one animator database; NULL: none, the
+    // explosion timeline stays NULL as for a missing resource). The database must outlive the world's cars.
+    void setExplosionAnimators(RetailColladaAnimatorDatabase *database);
     // OG-472: called with each Vehicle of this world just before ~CityVehiclePhysics destroys it (the port frees
     // a car the original keeps: RetailWorldDriveWellVehicles::release). Empty: nothing is told.
     void setVehicleReleased(std::function<void(RetailVehicle &)> released);
@@ -384,6 +389,19 @@ struct CityVehicleCallees {
     // OG-435: EventManager::raise(EvPlayer(state)) 0x35494d of ContactListener::Add 0x32099e..0x3209c2 (state 4: a
     // metatype-38 car touched the player's car); required when reached.
     std::function<void(std::int32_t)> raisePlayerEvent;
+    // OG-509: the parts of Vehicle::explode 0x3130a1 that reach other objects, for a car whose own explode runs
+    // (CityVehiclePhysics::setOwnsExplosion; Vehicle::Update 0x313b01's dead timer, 0x313c32..0x313c60):
+    //  - Explosion::applyExplosionDamage 0x32f769 (0x31325a: the source, its GetPosition, radius 700, damage 800) over the
+    //    CityRender LevelObjects; `explosionPreflight` first answers whether every victim the query returns has an owner
+    //    (Vehicle::explode's callees are checked before any of them runs, retail_vehicle_explosion.h): it throws the
+    //    victim's RetailScriptError stop itself;
+    //  - Explosion::drawExplosion 0x32f6dd (0x313240: the position and (50, 50, 50)): the one explosion node and
+    //    Explosion::s_cameraShakeTimer = 1000.
+    // Required when reached (an exploding world car without them throws std::logic_error).
+    std::function<void(RetailVehicle &source, const std::array<float, 3> &position, float radius, std::int32_t damage)>
+        applyExplosionDamage;
+    std::function<void(RetailVehicle &source, const std::array<float, 3> &position, float radius)> explosionPreflight;
+    std::function<void(const std::array<float, 3> &position, const std::array<float, 3> &size)> drawExplosion;
     // OG-484: PlayerTest::getVehicle 0x301231 returns NULL in this frame: ScriptManager::isInCinematic (0x301238), the
     // player's +0x178 clear (0x301244; PlayerTest::stopDriving clears it, finishedStopDriving and setVehicle set it
     // again) and no skipped blocking commands (0x301254). Every getVehicle read of the world frame (Vehicle::Update's
@@ -493,6 +511,42 @@ class CityVehiclePhysics {
 
     RetailVehicle &vehicle();
     const RetailVehicle &vehicle() const;
+
+    // ---- OG-509: the car's own dead timer and explode (VEHICLE.md "OG-509"). A CityRender car that is not the
+    // CityPlayback car (a SpawnPoint traffic or parked car, the race rival, the Cooper's car) runs Vehicle::Update
+    // 0x313b01's damage and dead branches and Vehicle::explode 0x3130a1 itself: its repairGlass (+816, p_smoke_00) and
+    // repairLight (+896, p_fire_00) nodes exist when its model has dummy_p_smoke_00-node (Vehicle::grabSceneNode
+    // 0x310499's pool grabs), so hasNode(repairLight) answers true and the 5000 ms timer explodes the dead car. The
+    // CityPlayback car's are CityVehiclePose::updateExplosion / CityMissionCarExplosion (vulkan.cpp): false.
+    void setOwnsExplosion(bool value);
+    bool ownsExplosion() const;
+    // SpawnPoint::spawn 0x3067d5's tail (0x306904..0x306916): LevelObject +28 delete[] (an unnamed object; Vehicle::Update's fade
+    // 0x313b1e tests it).
+    void releaseName();
+    // The node and scene words Vehicle::Update and explode wrote (the renderer draws from them).
+    struct EffectNode {
+        bool visible = false;           // ISceneNode vt+0x50 setVisible
+        bool lighting = true;           // GS3DStuff::SetMaterialFlag(node, 2 EMF_LIGHTING, value) 0x2dc0ed
+        std::int32_t materialType = 0;  // GS3DStuff::SetMaterialType 0x2dc0a5
+        std::int32_t timelineMs = 0;    // ITimelineController::jumpTo (vt+0xc)
+        float timelineScale = 0;        // ITimelineController::setScale (vt+0x48)
+        std::uint32_t jumps = 0;        // jumpTo calls (each one restarts the node's animation there)
+    };
+    struct Effects {
+        EffectNode glass, light;           // repairGlass (p_smoke_00) / repairLight (p_fire_00); none: no smoke dummy
+        bool hasEffectNodes = false;       // the model's dummy_p_smoke_00-node (grabSceneNode +816 / +896 exist)
+        bool sceneLighting = true;         // SetMaterialFlag(scene, 2, false) of explode's effects (0x3130d8)
+        std::optional<std::uint32_t> sceneColor, interiorColor; // GS3DStuff::SetColor (explode: 0xff231919)
+        std::int32_t sceneMaterialType = 0; // Update's fade: SetMaterialType(scene, 25)
+        std::optional<std::uint8_t> sceneAlpha; // Update's fade: GS3DStuff::SetAlpha(scene, alpha, 0)
+        bool wheelsHidden = false;         // Vehicle::hideWheels 0x3090b0 (postExplosion)
+        bool skinning = false, interiorShown = false, backfaceCulling = true; // explode / repair's scene toggles
+        bool explosionAnimation = false;   // the +952 animator added to the scene (explode's 0x31312a)
+        std::uint32_t fireSounds = 0;      // SoundManager::playEx(119, loop) calls (the dead branch's fire sound)
+    };
+    const Effects &effects() const;
+    // The +4 word (bit 0x800: Vehicle::Update's fade end, checkForDespawn despawns at once).
+    std::uint32_t flags4() const;
 
     struct Impl;
 

@@ -6,6 +6,7 @@
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
 #include "retail_audio.h"
+#include "retail_collada_animator.h"
 #include "retail_contacts.h"
 #include "retail_events.h"
 #include "retail_game_object_list.h"
@@ -21,6 +22,7 @@
 #include "retail_randomizer.h"
 #include "retail_scene.h"
 #include "retail_scene_pool.h"
+#include "retail_timeline.h"
 #include "retail_trail.h"
 #include "retail_vehicle.h"
 #include "retail_world.h"
@@ -147,6 +149,13 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     std::uint32_t collisionCount = 0;
     RetailVehiclePoint shadowPosition{};
     RetailSceneQuaternion shadowRotation{0, 0, 0, 1};
+    // OG-509: the car's own dead timer and explode (CityVehiclePhysics::setOwnsExplosion), the node and scene words they
+    // wrote, the "./anim_car_explode.bdae" animator Vehicle::loadExplosion 0x309045 constructed (NULL: none) and whether
+    // explode added it to the scene (0x31312a; its timeline's end calls postExplosion 0x30a2ad).
+    bool ownsExplosion = false;
+    CityVehiclePhysics::Effects effects;
+    std::shared_ptr<RetailColladaAnimator> explosion;
+    bool explosionAttached = false;
 
     Impl(CityVehicleWorld &c, b2World &w, RetailHeightTerrain &t)
         : contacts(c), world(w), terrain(t),
@@ -228,16 +237,29 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
                          {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
                           root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
                          root.findUid("car_body-node"));
+        // OG-509: Vehicle::setupSceneNode 0x309a1d's parameters[16] (dummy_p_smoke_00-node) decides whether
+        // Vehicle::grabSceneNode 0x310499 grabs the p_smoke_00 / p_fire_00 pool nodes (+816 repairGlass, +896
+        // repairLight; CGameFactory pools of 5 that grow on demand, so a grab never fails) and gives them their first
+        // words: SetMaterialFlag(glass, 2, false), SetMaterialType(glass, 25), SetMaterialType(light, 13), both
+        // setVisible(false). The CityRender car loads unpooled (OG-425), so its words are those grabs' here.
+        if (root.findUid("dummy_p_smoke_00-node")) {
+            effects.hasEffectNodes = true;
+            effects.glass.lighting = false;
+            effects.glass.materialType = 25;
+            effects.light.materialType = 13;
+        }
     }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
         // enableSkinning(false) / enableBackfaceCulling / toggleInterior(false) / the shadow addChild: the
         // CityRender car draws from its own actor (vehicleTransform), not this scene.
     }
-    // The car's explosion is CityRender's (CityVehiclePose::updateExplosion, updateCityMissionCarExplosion):
-    // constructAnimator answers NULL (the Collada animator database has no CityRender owner), so
-    // explosionAnimator stays NULL as for a missing resource.
-    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override { return nullptr; }
-    const void *animatorTimeline(RetailActorSceneAnimator &) override { unreachable("explosion animator timeline"); }
+    // OG-509: CColladaDatabase::constructAnimator 0x298068 through the world's animator database
+    // (CityVehicleWorld::setExplosionAnimators; none: NULL, as for a missing resource). The CityPlayback car's explosion
+    // stays CityRender's (CityVehiclePose::updateExplosion, updateCityMissionCarExplosion): its explode never runs here.
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &name) override;
+    const void *animatorTimeline(RetailActorSceneAnimator &animator) override {
+        return retailColladaAnimatorTimeline(animator);
+    }
     const void *texture(const std::string &) override { unreachable("Vehicle::setupSceneNode (pooled scene)"); }
     void *rootRecord(RetailActorScene &) override { unreachable("Vehicle::setupSceneNode (pooled scene)"); }
     std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &) override {
@@ -245,31 +267,89 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     RetailScenePoolFactory &gameFactory() override { unreachable("CGameFactory smoke / fire pools"); }
     CarSoundCallbacks &carSoundCallbacks() override { return soundCallbacks; }
-    // Nodes: the CityRender car is drawn from its actor; the Vehicle's repair glass / light / material, shadow,
-    // interior and siren nodes are not built here, so every presence test answers false and the damage
-    // effects stay with CityVehiclePose (damageEffect, updateExplosion: Vehicle::Update's death timer).
-    bool hasNode(RetailVehicle &, RetailVehicleNode) override { return false; }
-    void setVisible(RetailVehicle &, RetailVehicleNode node, bool) override {
-        if (node == RetailVehicleNode::shadow) return; // +672 vt+0x50: the shadow is CityRender's
-        unreachable("ISceneNode::setVisible of a Vehicle node");
+    // Nodes: the CityRender car is drawn from its actor; the Vehicle's repair material, shadow, interior and siren
+    // nodes are not built here, so their presence tests answer false. OG-509: a car whose own explosion runs
+    // (ownsExplosion) has its repairGlass / repairLight nodes when its model has the smoke dummy (loadScene): Vehicle::
+    // Update's damage and dead branches and explode write their words (`effects`, which the renderer draws). The
+    // CityPlayback car's damage effects stay with CityVehiclePose (damageEffect, updateExplosion: its death timer).
+    bool hasNode(RetailVehicle &, RetailVehicleNode node) override {
+        if (node == RetailVehicleNode::repairGlass || node == RetailVehicleNode::repairLight)
+            return ownsExplosion && effects.hasEffectNodes;
+        return false;
     }
-    void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t) override { unreachable("GS3DStuff::SetMaterialType"); }
-    void setMaterialFlag(RetailVehicle &, RetailVehicleNode, std::int32_t, bool) override { unreachable("GS3DStuff::SetMaterialFlag"); }
-    void setAlpha(RetailVehicle &, RetailVehicleNode, std::uint8_t, std::int32_t) override { unreachable("GS3DStuff::SetAlpha"); }
-    void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t, std::int32_t) override { unreachable("GS3DStuff::SetColor"); }
+    // OG-509: the words of the nodes a CityRender car has (the effect nodes only while they exist).
+    CityVehiclePhysics::EffectNode &effectNode(RetailVehicleNode node, const char *callee) {
+        if (node == RetailVehicleNode::repairGlass && effects.hasEffectNodes)
+            return effects.glass;
+        if (node == RetailVehicleNode::repairLight && effects.hasEffectNodes)
+            return effects.light;
+        unreachable(callee);
+    }
+    void setVisible(RetailVehicle &, RetailVehicleNode node, bool visible) override {
+        if (node == RetailVehicleNode::shadow) return; // +672 vt+0x50: the shadow is CityRender's
+        effectNode(node, "ISceneNode::setVisible of a Vehicle node").visible = visible;
+    }
+    void setMaterialType(RetailVehicle &, RetailVehicleNode node, std::int32_t type) override {
+        if (node == RetailVehicleNode::scene) {
+            effects.sceneMaterialType = type; // Vehicle::Update's fade (0x313b4c)
+            return;
+        }
+        effectNode(node, "GS3DStuff::SetMaterialType").materialType = type;
+    }
+    void setMaterialFlag(RetailVehicle &, RetailVehicleNode node, std::int32_t flag, bool value) override {
+        if (flag != 2) unreachable("GS3DStuff::SetMaterialFlag of a flag other than EMF_LIGHTING (2)");
+        if (node == RetailVehicleNode::scene) {
+            effects.sceneLighting = value; // explode's 0x3130d8
+            return;
+        }
+        effectNode(node, "GS3DStuff::SetMaterialFlag").lighting = value;
+    }
+    void setAlpha(RetailVehicle &, RetailVehicleNode node, std::uint8_t alpha, std::int32_t material) override {
+        if (node != RetailVehicleNode::scene || material != 0) unreachable("GS3DStuff::SetAlpha of a Vehicle node");
+        effects.sceneAlpha = alpha; // Vehicle::Update's fade (0x313b56)
+    }
+    void setColor(RetailVehicle &, RetailVehicleNode node, std::uint32_t color, std::int32_t material) override {
+        if (material != 0) unreachable("GS3DStuff::SetColor of a material other than 0");
+        if (node == RetailVehicleNode::scene) effects.sceneColor = color;            // explode 0x3130ea
+        else if (node == RetailVehicleNode::interior) effects.interiorColor = color; // explode 0x3130fa
+        else unreachable("GS3DStuff::SetColor of a Vehicle node");
+    }
     void setMaterialFiltering(RetailVehicle &, RetailVehicleNode, bool, bool) override { unreachable("GS3DStuff::SetMaterialFiltering"); }
     void setBodyTexture(RetailVehicle &, bool) override { unreachable("Vehicle body texture"); }
     void resetTransform(RetailVehicle &, RetailVehicleNode) override { unreachable("ISceneNode::resetTransform"); }
-    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { return std::nullopt; }
-    void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t) override { unreachable("ITimelineController::jumpTo"); }
-    void setTimelineScale(RetailVehicle &, RetailVehicleNode, float) override { unreachable("ITimelineController::setScale"); }
-    void enableSkinning(RetailVehicle &, bool) override { unreachable("Vehicle::enableSkinning 0x309171"); }
-    void toggleInterior(RetailVehicle &, bool) override { unreachable("Vehicle::toggleInterior 0x307e2d"); }
-    void enableBackfaceCulling(RetailVehicle &, bool) override { unreachable("Vehicle::enableBackfaceCulling 0x308045"); }
-    void startExplosionAnimation(RetailVehicle &) override { unreachable("Vehicle explosion animation"); }
-    void removeExplosionAnimation(RetailVehicle &) override { unreachable("Vehicle explosion animation"); }
+    // OG-509: the p_smoke_00 / p_fire_00 pool roots' first animator timeline ((*getAnimators().begin())->
+    // getTimelineCtrl(), dereferenced unconditionally: 0x313c7e..0x313c8a), from the world's animator database
+    // (CityVehicleWorld::setExplosionAnimators); none bound: NULL, the jump and scale are skipped as for a NULL controller.
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode node) override;
+    void jumpTimeline(RetailVehicle &, RetailVehicleNode node, std::int32_t timeMs) override {
+        auto &effect = effectNode(node, "ITimelineController::jumpTo");
+        effect.timelineMs = timeMs;
+        ++effect.jumps;
+    }
+    void setTimelineScale(RetailVehicle &, RetailVehicleNode node, float scale) override {
+        effectNode(node, "ITimelineController::setScale").timelineScale = scale;
+    }
+    // OG-509: explode's and repair's scene toggles (with the explosion timeline +956): their words (the CityRender car is
+    // drawn from its actor, which keeps its skinning, interior and culling: VEHICLE.md "OG-509").
+    void enableSkinning(RetailVehicle &, bool value) override { effects.skinning = value; }
+    void toggleInterior(RetailVehicle &, bool value) override { effects.interiorShown = value; }
+    void enableBackfaceCulling(RetailVehicle &, bool value) override { effects.backfaceCulling = value; }
+    // explode 0x31312a..0x313160: sceneNode->addAnimator(+952), setClip(0), setLoop(false), jumpTo(start), the
+    // VehicleExplosionAnimCallback 0x30a2d1 (postExplosion at the timeline's end). The scene's OnAnimate is the world
+    // frame's (CityVehicleWorld::Impl::step: applyAnimationValues with the world clock).
+    void startExplosionAnimation(RetailVehicle &) override;
+    void removeExplosionAnimation(RetailVehicle &v) override { // repair 0x30ba04: sceneNode->removeAnimator(+952)
+        if (explosion && explosionAttached) {
+            explosion->timeline()->setCallback(nullptr, nullptr);
+            if (auto *scene = v.sceneNode()) scene->root().removeAnimator(*explosion);
+        }
+        explosionAttached = false;
+        effects.explosionAnimation = false;
+    }
     void resetLights(RetailVehicle &) override { unreachable("Vehicle::_resetLights 0x30805d"); }
-    void setWheelsVisible(RetailVehicle &, bool) override { unreachable("Vehicle::showWheels / hideWheels"); }
+    void setWheelsVisible(RetailVehicle &, bool visible) override {
+        effects.wheelsHidden = !visible; // OG-509: Vehicle::hideWheels 0x3090b0 (postExplosion) / showWheels
+    }
     void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override { unreachable("Vehicle door sound suppression"); }
     // The doors: CityPlayback::drive's door animation (CityVehiclePose::doorAction) plays the door clips and
     // closes them; the Vehicle's own door words stay closed (no door animators), as isDoorOpened reads them.
@@ -282,6 +362,7 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         return audio && audio->isSoundPlaying(id);
     }
     std::int32_t playSound(std::int32_t id, bool loop, bool) override {
+        if (id == 119) ++effects.fireSounds; // OG-509: Vehicle::Update's dead branch (0x313ccc)
         if (auto *audio = callees ? callees->audio : nullptr) {
             audio->setUnknown140(true);
             audio->play(static_cast<unsigned>(id), loop);
@@ -340,9 +421,34 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         ++stats("AchievementManager::recordDestroyedVehicle 0x345ae5").destroyedVehicles;
     }
     bool blockingCommandsSkipped() override { return false; } // ScriptManager +0x14: no skipped commands
-    void drawExplosion(const RetailVehiclePoint &, const RetailVehiclePoint &) override { unreachable("Explosion::drawExplosion"); }
-    void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float, std::int32_t) override {
-        unreachable("Explosion::applyExplosionDamage");
+    // OG-509: an exploding car's Explosion::drawExplosion 0x32f6dd / applyExplosionDamage 0x32f769 (and the latter's
+    // owner check before explode's first callee) through the world frame's callees; only a car whose own explode runs
+    // reaches them.
+    const CityVehicleCallees &explosionCallees(const char *callee) {
+        if (!ownsExplosion) unreachable(callee);
+        if (!callees)
+            throw std::logic_error(std::string("OG-509: ") + callee + " outside a CityRender Vehicle world frame.");
+        return *callees;
+    }
+    void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) override {
+        const auto &c = explosionCallees("Explosion::drawExplosion 0x32f6dd");
+        if (!c.drawExplosion)
+            throw std::logic_error("OG-509: Explosion::drawExplosion 0x32f6dd without the renderer's explosion node.");
+        c.drawExplosion(position, size);
+    }
+    bool explosionDamageOwned(RetailVehicle &v, float radius) override {
+        const auto &c = explosionCallees("Explosion::applyExplosionDamage 0x32f769");
+        if (!c.explosionPreflight)
+            throw std::logic_error("OG-509: Explosion::applyExplosionDamage 0x32f769 without the renderer's victims.");
+        c.explosionPreflight(v, v.getPosition(), radius); // the position 0x313244 reads for the call
+        return true;
+    }
+    void applyExplosionDamage(RetailVehicle &v, const RetailVehiclePoint &position, float radius,
+                              std::int32_t damage) override {
+        const auto &c = explosionCallees("Explosion::applyExplosionDamage 0x32f769");
+        if (!c.applyExplosionDamage)
+            throw std::logic_error("OG-509: Explosion::applyExplosionDamage 0x32f769 without the renderer's victims.");
+        c.applyExplosionDamage(v, position, radius, damage);
     }
     std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override { unreachable("Character +196 lastHitVehicle"); }
     RetailCharacterLastHitVehicle &playerLastHitVehicle() override { unreachable("PlayerTest +196 lastHitVehicle"); }
@@ -489,6 +595,10 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
     std::uint32_t lastMs = 0;
     std::uint64_t frames = 0; // OG-441: world frames stepped (CityVehiclePhysics::worldFrames)
     std::function<void(RetailVehicle &)> vehicleReleased; // OG-472: CityVehicleWorld::setVehicleReleased
+    // OG-509: CityVehicleWorld::setExplosionAnimators, and the p_smoke_00 / p_fire_00 pool roots' first animator
+    // timelines (their constructAnimator's CTimelineController range; none: the database has no animation of them).
+    RetailColladaAnimatorDatabase *explosionAnimators = nullptr;
+    std::optional<RetailVehicleTimeline> smokeTimeline, fireTimeline;
     // OG-485: PlayerTest::GetPlayer()'s one Box2DUserInfo owner (LevelObject::s_type category 8): the player's body
     // (CityCharacterBody) and every car's setDriver identity while the player drives it.
     RetailPhysicsOwnerState playerIdentity{8, 0, 0, 0};
@@ -1166,6 +1276,40 @@ RetailVehicle *CityVehiclePhysics::Impl::playerVehicle() {
     return c ? c->car.get() : nullptr;
 }
 
+// OG-509: Vehicle::loadExplosion 0x309045's CColladaDatabase::constructAnimator 0x298068.
+std::shared_ptr<RetailActorSceneAnimator> CityVehiclePhysics::Impl::constructAnimator(const std::string &name) {
+    auto *database = contacts.impl().explosionAnimators;
+    if (!database)
+        return nullptr;
+    explosion = database->constructAnimator(name);
+    return explosion;
+}
+
+std::optional<RetailVehicleTimeline> CityVehiclePhysics::Impl::timeline(RetailVehicle &, RetailVehicleNode node) {
+    (void)effectNode(node, "(*getAnimators().begin())->getTimelineCtrl() of a Vehicle node");
+    auto &part = contacts.impl();
+    return node == RetailVehicleNode::repairGlass ? part.smokeTimeline : part.fireTimeline;
+}
+
+void CityVehiclePhysics::Impl::startExplosionAnimation(RetailVehicle &v) {
+    if (!explosion || !explosion->timeline())
+        throw std::logic_error("OG-509: Vehicle::explode's explosion animation without the +952 animator.");
+    auto *scene = v.sceneNode();
+    if (!scene)
+        throw std::logic_error("OG-509: Vehicle::explode's addAnimator on a Vehicle without its scene node (+16).");
+    scene->root().addAnimator(explosion); // 0x31312a vt+0x7c
+    RetailVehicleExplosionStage::startTimeline(
+        *explosion->timeline(),
+        [](RetailTimeline &, void *data) {
+            // VehicleExplosionAnimCallback 0x30a2d1: postExplosion 0x30a2ad of the callback's Vehicle.
+            if (!data) throw std::invalid_argument("VehicleExplosionAnimCallback 0x30a2d1 with NULL callbackData.");
+            static_cast<CityVehiclePhysics::Impl *>(data)->car->postExplosion();
+        },
+        this);
+    explosionAttached = true;
+    effects.explosionAnimation = true;
+}
+
 void CityVehiclePhysics::Impl::vehicleDestroyed(RetailVehicle &v) {
     if (auto &part = contacts.impl(); part.ai)
         part.ai->owner->raise(RetailAiEvent(20, 0, &v)); // EvVehicleDestroyed(this): AIManager::onEvent case 20
@@ -1206,6 +1350,23 @@ void CityVehicleWorld::bindAi(std::shared_ptr<CityAiManager> manager) {
 CityAiManager &CityVehicleWorld::aiManager() { return state->aiManager(); }
 void CityVehicleWorld::setVehicleReleased(std::function<void(RetailVehicle &)> released) {
     state->vehicleReleased = std::move(released);
+}
+void CityVehicleWorld::setExplosionAnimators(RetailColladaAnimatorDatabase *database) {
+    auto &s = *state;
+    s.explosionAnimators = database;
+    s.smokeTimeline.reset();
+    s.fireTimeline.reset();
+    if (!database)
+        return;
+    // The pool roots' constructScene(true) animator (VEHICLE.md OG-246): its timeline range.
+    const auto range = [database](const char *name) -> std::optional<RetailVehicleTimeline> {
+        const auto animator = database->constructAnimator(name);
+        if (!animator || !animator->timeline())
+            return std::nullopt;
+        return RetailVehicleTimeline{animator->timeline()->startTime(), animator->timeline()->endTime()};
+    };
+    s.smokeTimeline = range("./p_smoke_00.bdae");
+    s.fireTimeline = range("./p_fire_00.bdae");
 }
 
 CityVehicleWorld::CityVehicleWorld() : state(std::make_unique<Impl>()) {}
@@ -1742,6 +1903,11 @@ CityVehiclePhysics::~CityVehiclePhysics() {
 }
 
 RetailVehicle &CityVehiclePhysics::vehicle() { return *state->car; }
+void CityVehiclePhysics::setOwnsExplosion(bool value) { state->ownsExplosion = value; }
+bool CityVehiclePhysics::ownsExplosion() const { return state->ownsExplosion; }
+void CityVehiclePhysics::releaseName() { state->car->releaseName(); }
+const CityVehiclePhysics::Effects &CityVehiclePhysics::effects() const { return state->effects; }
+std::uint32_t CityVehiclePhysics::flags4() const { return state->car->flags(); }
 const RetailVehicle &CityVehiclePhysics::vehicle() const { return *state->car; }
 std::array<float, 2> CityVehiclePhysics::deformation() const { return state->deformationWords; }
 void CityVehiclePhysics::setDeformation(const std::array<float, 2> &value) { state->deformationWords = value; }

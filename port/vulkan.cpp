@@ -1227,6 +1227,12 @@ struct CityRender : CityMaterialPipelines {
     std::optional<RetailVideoDriverFog> fog;
     CitySurface sunGlowSurface{};
     std::array<CityVehicleEffect, 3> vehicleEffects;
+    // OG-509: Explosion::drawExplosion 0x32f6dd of a world car's explode: the one global explosion node
+    // (Explosion::loadExplosion's s_explosion, vehicleEffects[2]) moves to that position and restarts its timeline; the
+    // CityPlayback car's own explosion (CityVehiclePose::exploded) takes it back. `playbackBurstSeen`: that car's exploded
+    // as the last updateVehicleEffects read it.
+    std::optional<std::array<float, 3>> worldExplosionBurst;
+    bool playbackBurstSeen = false;
     std::vector<CityWheelRange> wheels;
     std::vector<CityVehicleMorphRange> vehicleMorphs;
     std::optional<CityVehicleGeometry> nextVehicleGeometry, postBasketballVehicleGeometry, vanGeometry, lincolnGeometry, raceRivalGeometry, pickupGeometry;
@@ -1974,8 +1980,15 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
     const auto& actor = city.opening.actors[*city.opening.vehicleActor];
     const auto damage = vehicle.damageEffect();
     const auto anchor = cityVehicleSmokeFrame(actor, vehicle);
+    // OG-509: the CityPlayback car's drawExplosion moves the one explosion node back to it, restarted.
+    if (vehicle.exploded && !city.playbackBurstSeen) {
+        city.worldExplosionBurst.reset();
+        city.vehicleEffects[2].elapsedMs = 0;
+    }
+    city.playbackBurstSeen = vehicle.exploded;
     const std::array active{anchor.has_value() && damage != CityVehiclePose::DamageEffect::none,
-                            anchor.has_value() && damage == CityVehiclePose::DamageEffect::fire, vehicle.exploded};
+                            anchor.has_value() && damage == CityVehiclePose::DamageEffect::fire,
+                            vehicle.exploded || city.worldExplosionBurst.has_value()};
     const auto ms = static_cast<float>(std::clamp(deltaMs, 0., 50.));
     for (size_t i = 0; i < active.size(); ++i) {
         auto& effect = city.vehicleEffects[i];
@@ -1986,7 +1999,7 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
         if (!burst && effect.elapsedMs >= duration) effect.elapsedMs = std::fmod(effect.elapsedMs, duration);
         const auto animation = std::min(effect.elapsedMs, duration);
         const bool emit = active[i] && (!burst || animation < duration);
-        const CityParticleFrame vehicleRoot{vehicle.position};
+        const CityParticleFrame vehicleRoot{burst && city.worldExplosionBurst ? *city.worldExplosionBurst : vehicle.position};
         const auto frame = cityParticleFrame(effect.scene, effect.node, effect.clip, animation,
                                              burst ? vehicleRoot : anchor.value_or(vehicleRoot));
         effect.surface.node->origin = frame.origin;
@@ -4204,7 +4217,9 @@ std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
             units.emplace_back(pose->listZeroAdded, pose->motion.position);
         } else if (pose->objectType == 3 && pose->groupType == 3 && pose->body.physics) {
             auto& vehicle = pose->body.physics->vehicle();
-            if (vehicle.kind240() != 3 || vehicle.exploding()) continue;
+            // OG-509: +421 (explode's 0x3132b2 store, kept until repair): postExplosion clears +900 at the timeline's
+            // end, while the controller stays removed.
+            if (vehicle.kind240() != 3 || vehicle.exploding() || vehicle.state().explosionFlag) continue;
             units.emplace_back(pose->listZeroAdded, pose->motion.position);
         }
     }
@@ -5988,18 +6003,18 @@ void syncCitySpawnPlaybackCar(CityRender& city)
 // One world frame stepped by an AI car's own advance (no input: the car does not drive).
 void advanceCityAiVehicleWorld(CityRender& city, CityVehiclePhysics& physics, double deltaMs)
 {
-    CityVehicleCallees callees;
-    callees.random48 = city.random48;
-    callees.audio = city.audio.get();
-    callees.randomizer = &retailApplicationRandomizer();
-    callees.raisePlayerEvent = city.playback.playerEvent;
-    callees.playerVehicleHidden = city.playback.playerVehicleHidden; // OG-484: getVehicle 0x301231's cinematic NULL
-    CityVehicleStatistics statistics;
     // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
     bindCityAiManager(city);
+    city.playback.random48 = city.random48;
+    city.playback.audio = city.audio.get();
+    // OG-509: the playback's world callees (as its own frames'), the explosion callees of a world car included.
+    const auto callees = city.playback.worldCallees();
+    CityVehicleStatistics statistics;
     city.playback.bindAiWorld(city.terrain);
     CityPlayback::AiScope scope(city.playback, city.opening, city.terrain);
     physics.advance(deltaMs, 0, 0, callees, statistics);
+    // OG-509: a world car's death water or explode (AchievementManager::recordDestroyedVehicle 0x345ae5).
+    city.playback.destroyedVehicles += statistics.destroyedVehicles;
 }
 
 // OG-441: GS3DStuff::update steps every Vehicle each frame. The CityPlayback car's advance (CityPlayback::drive) is
@@ -6202,7 +6217,9 @@ unsigned walkCitySpawns(CityRender& city, const CitySpawnCenters& centers, uint3
         auto& pose = city.spawnPoses[slot];
         const bool playerCar = citySpawnSlotIsPlaybackCar(city, slot);
         const bool dead = playerCar && cityPlaybackCarDead(city); // Vehicle vt+0x54 isDead 0x307b71 (OG-480)
-        if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead)) return false;
+        // OG-509: a car's LevelObject +4 (Vehicle::Update's fade after its explosion sets 0x800).
+        const auto flags4 = pose->objectType == 3 && pose->body.physics ? pose->body.physics->flags4() : 0u;
+        if (!centers.checkForDespawn(pose->objectType, pose->motion.position, playerCar, dead, flags4)) return false;
         despawnCitySpawnSlot(city, slot, "GS3DStuff::checkForDespawn 0x2dd0c1");
         return true;
     };
@@ -6410,6 +6427,22 @@ const std::vector<CityWheelRange>& cityPlaybackWheels(const CityRender& city)
     return city.spawnPlaybackCar && city.opening.vehicleActor == city.spawnPlaybackCar->actor ? none : city.wheels;
 }
 
+// OG-435 / OG-441: the CityPlayback car's Vehicle goes back to its SpawnPoint slot (a parked SpawnPoint car again) when
+// another car takes the CityPlayback car's place. OG-509: one Vehicle, one +924 dead timer: the CityPlayback car's
+// (CityVehiclePose::destroyedMs) goes on as the car's own Vehicle::Update timer. A car the CityPlayback path already
+// exploded keeps that explosion (its +421 / +900 are CityVehiclePose's words): its own explode does not run again.
+void returnCityPlaybackVehicle(CityVehiclePose& car, CityRender::SpawnPose& slot)
+{
+    slot.body.context = std::move(car.physicsContext);
+    slot.body.physics = std::move(car.physics);
+    slot.body.physics->setDriving(false);
+    slot.body.physics->setFollowing(false);
+    if (!car.exploded && !car.explosionFinished) {
+        slot.body.physics->vehicle().setDeathTimer(static_cast<int32_t>(car.destroyedMs));
+        slot.body.physics->setOwnsExplosion(true);
+    }
+}
+
 // OG-332: SpawnPoint slot `slot` becomes the CityPlayback car, before CityPlayback::drive takes the same enter press.
 // Its CityActor (loadCitySpawnCars: the spawn model with Vehicle::Load's Structs::Car fields) is the playback car
 // actor at the SpawnPose (SpawnPoint::spawn's rotation and SetPosition), with the player's car clips; its health
@@ -6437,12 +6470,7 @@ void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
         binding.previousFootprint = previous.previousFootprint;
         // OG-435: the replaced car keeps its Vehicle (a parked SpawnPoint car again).
         auto& left = city.spawnPoses.at(previous.slot);
-        if (left && playback.vehicle && playback.vehicle->physics) {
-            left->body.context = std::move(playback.vehicle->physicsContext);
-            left->body.physics = std::move(playback.vehicle->physics);
-            left->body.physics->setDriving(false);
-            left->body.physics->setFollowing(false);
-        }
+        if (left && playback.vehicle && playback.vehicle->physics) returnCityPlaybackVehicle(*playback.vehicle, *left);
     }
     auto& actor = opening.actors.at(found->second.actor);
     actor.position = pose.motion.position;
@@ -6458,6 +6486,10 @@ void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
         car.physicsContext = std::move(pose.body.context);
         car.physics = std::move(pose.body.physics);
         car.physics->setFollowing(false);
+        // OG-509: the CityPlayback car's dead timer and explosion are CityVehiclePose's (updateExplosion,
+        // CityMissionCarExplosion): the Vehicle's own +924 carries over to CityVehiclePose::destroyedMs.
+        car.physics->setOwnsExplosion(false);
+        car.destroyedMs = car.physics->vehicle().state().deathTimer;
         car.position = frame.position;
         car.yaw = frame.yawDegrees;
         car.health = frame.health;
@@ -7032,6 +7064,135 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         }
         return std::nullopt;
     };
+    // OG-509: a world car's own chain explosion, before the player's car explodes below. Labelled harness shortcuts: two
+    // SpawnPoint cars (their Vehicles teleported) are placed 1100 cm and 1550 cm from the Hummer, out of its reach, and
+    // the first is left dead with its Vehicle::Update dead timer (+924) at 4900 ms; a live pedestrian is placed beside the
+    // second just before that car's own timer fires. Everything after is the game's own path: the first car's Vehicle::
+    // Update explode (0x313c32..0x313c60 -> Vehicle::explode 0x3130a1), whose Explosion::applyExplosionDamage wrecks the
+    // second car; the second car's own timer explodes it about 5 s later and its blast damages the pedestrian.
+    {
+        const auto worldCar = [&](std::optional<size_t> other) -> std::optional<size_t> {
+            for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+                const auto& pose = render.spawnPoses[slot];
+                if (slot == other || !pose || pose->objectType != 3 || !pose->body.physics ||
+                    citySpawnSlotIsPlaybackCar(render, slot) || !pose->body.physics->ownsExplosion())
+                    continue;
+                auto& vehicle = pose->body.physics->vehicle();
+                // A cop follower (OG-469) is placed by its mover each frame: not teleported here.
+                if (vehicle.kind240() == 3 || vehicle.state().health <= 0 || !(vehicle.flags() & 4u)) continue;
+                return slot;
+            }
+            return std::nullopt;
+        };
+        std::optional<size_t> first, second;
+        for (int frame = 0; frame < 1200 && !((first = worldCar(std::nullopt)) && (second = worldCar(first))); ++frame)
+            update(16);
+        if (!first || !second) throw std::runtime_error("Chain-explosion smoke: no two SpawnPoint cars spawned in 19 s.");
+        const auto groundAt = [&](float dx, float dy) -> std::optional<std::pair<std::array<float, 3>, size_t>> {
+            std::array<float, 3> at{car.position[0] + dx, car.position[1] + dy, car.position[2]};
+            const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+            if (!ground || ground->triangle >= render.terrain.groundNavigation.size()) return std::nullopt;
+            at[2] = ground->height;
+            return std::pair{at, ground->triangle};
+        };
+        std::optional<std::pair<std::array<float, 3>, size_t>> firstAt, secondAt;
+        std::array<float, 2> direction{};
+        // The directions ahead of the camera first (SpawnPoint::UpdateSpawnCenters' outer centres lie ahead of it: a
+        // pedestrian placed behind it despawns by distance).
+        std::vector<std::array<float, 2>> directions{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        const auto& cameraNode = render.camera.manager.node;
+        const std::array<float, 2> forward{cameraNode.target[0] - cameraNode.position[0],
+                                           cameraNode.target[1] - cameraNode.position[1]};
+        std::stable_sort(directions.begin(), directions.end(), [&](const auto& l, const auto& r) {
+            return l[0] * forward[0] + l[1] * forward[1] > r[0] * forward[0] + r[1] * forward[1];
+        });
+        for (const auto& d : directions) {
+            firstAt = groundAt(d[0] * 1100, d[1] * 1100);
+            secondAt = groundAt(d[0] * 1550, d[1] * 1550);
+            if (firstAt && secondAt) {
+                direction = d;
+                break;
+            }
+        }
+        if (!firstAt || !secondAt) throw std::runtime_error("Chain-explosion smoke: no ground for the two cars.");
+        auto& firstPose = *render.spawnPoses[*first];
+        auto& secondPose = *render.spawnPoses[*second];
+        const auto firstBody = firstPose.body.physics; // kept: the despawn below releases the slot's reference
+        auto& firstVehicle = firstBody->vehicle();
+        auto& secondVehicle = secondPose.body.physics->vehicle();
+        for (auto* entry : {&firstPose, &secondPose}) {
+            const auto& at = entry == &firstPose ? *firstAt : *secondAt;
+            entry->body.physics->teleport(at.first, entry->body.physics->frame().yawDegrees,
+                                          render.terrain.groundNavigation[at.second]); // the harness shortcut
+            entry->motion.position = at.first;
+        }
+        firstBody->setHealth(0); // the harness shortcut (a dead car)
+        firstVehicle.setDeathTimer(4900);
+        const auto secondHealth = secondVehicle.state().health;
+        // AchievementManager::recordDestroyedVehicle 0x345ae5's incrementStat(12, 1) (the frame drains the playback's count).
+        if (!render.achievements) throw std::runtime_error("Chain-explosion smoke: no AchievementManager.");
+        const auto destroyedVehicles = [&] { return render.achievements->stat(12); };
+        const auto destroyed = destroyedVehicles();
+        int frames = 0;
+        for (; frames < 30 && !firstVehicle.state().explosionFlag; ++frames) update(16);
+        if (!firstVehicle.state().explosionFlag)
+            throw std::runtime_error("Chain-explosion smoke: the dead SpawnPoint car's own timer did not explode it.");
+        const auto burst = render.worldExplosionBurst;
+        std::cout << "OG-509: SpawnPoint car " << *first << " exploded after " << frames << " frames at ("
+                  << firstVehicle.getPosition()[0] << ", " << firstVehicle.getPosition()[1] << "): explosion node "
+                  << (burst ? "at (" + std::to_string((*burst)[0]) + ", " + std::to_string((*burst)[1]) + ")" : "not moved")
+                  << ", camera shake " << playback.cameraShakeTimer << ", destroyed vehicles +"
+                  << destroyedVehicles() - destroyed << "; car " << *second << " health " << secondHealth << " -> "
+                  << secondVehicle.state().health << ".\n" << std::flush;
+        if (!burst || !secondVehicle.isDead() || destroyedVehicles() != destroyed + 1)
+            throw std::runtime_error("Chain-explosion smoke: the explosion did not draw, record, or wreck the second car.");
+        if (!car.occupied || car.health <= 0)
+            throw std::runtime_error("Chain-explosion smoke: the blast reached the player's car.");
+        // The second car's own timer; a live pedestrian placed beside it just before the timer fires.
+        std::optional<size_t> victim;
+        int chainFrames = 0;
+        for (; chainFrames < 400 && secondVehicle.state().deathTimer < 4800 && !secondVehicle.state().explosionFlag;
+             ++chainFrames) {
+            update(16);
+        }
+        victim = livePedestrian(); // one held now (an earlier one may have despawned by distance)
+        if (!victim) throw std::runtime_error("Chain-explosion smoke: no live pedestrian for the second blast.");
+        auto& walker = *render.spawnPoses[*victim];
+        // Between the two cars, 300 cm from the second (the first wreck is 250 cm away).
+        const auto victimAt = groundAt(direction[0] * 1250 + direction[1] * 150, direction[1] * 1250 + direction[0] * 150);
+        if (!victimAt) throw std::runtime_error("Chain-explosion smoke: no ground beside the second car.");
+        walker.motion.position = victimAt->first; // the harness shortcut (labelled above)
+        walker.motion.groundTriangle = victimAt->second;
+        const auto walkerHealth = walker.npc->health;
+        for (; chainFrames < 420 && !secondVehicle.state().explosionFlag; ++chainFrames) {
+            update(16);
+            if (!secondVehicle.state().explosionFlag && !(render.spawnPoses[*victim] && render.spawnPoses[*victim]->npc))
+                throw std::runtime_error("Chain-explosion smoke: the placed pedestrian despawned before the second blast.");
+        }
+        if (!secondVehicle.state().explosionFlag)
+            throw std::runtime_error("Chain-explosion smoke: the wrecked car's own timer did not explode it.");
+        const auto walkerAfter = render.spawnPoses[*victim] && render.spawnPoses[*victim]->npc
+            ? std::optional<int32_t>(render.spawnPoses[*victim]->npc->health) : std::nullopt;
+        std::cout << "OG-509: SpawnPoint car " << *second << " exploded " << chainFrames << " frames ("
+                  << chainFrames * 16 << " ms) after the first; pedestrian slot " << *victim << " health " << walkerHealth
+                  << " -> " << (walkerAfter ? std::to_string(*walkerAfter) : "despawned") << ", destroyed vehicles +"
+                  << destroyedVehicles() - destroyed << ".\n" << std::flush;
+        if (!walkerAfter || *walkerAfter >= walkerHealth || destroyedVehicles() != destroyed + 2)
+            throw std::runtime_error("Chain-explosion smoke: the second blast did not damage the pedestrian or record.");
+        // The first wreck (an unnamed SpawnPoint car): its explosion animation's end (postExplosion), the 3000 ms fade to
+        // +4 0x800, then GS3DStuff::checkForDespawn's despawn of the slot.
+        int fadeFrames = 0;
+        const auto released = [&] {
+            return !render.spawnPoses[*first] || render.spawnPoses[*first]->body.physics != firstBody;
+        };
+        for (; fadeFrames < 1200 && !released(); ++fadeFrames) update(16);
+        std::cout << "OG-509: the first wreck " << (firstVehicle.state().explosionFinished ? "finished its explosion" : "")
+                  << ", alpha " << (firstBody->effects().sceneAlpha ? std::to_string(*firstBody->effects().sceneAlpha) : "-")
+                  << ", +4 0x" << std::hex << firstBody->flags4() << std::dec
+                  << (released() ? ", despawned " : ", still held ") << fadeFrames << " frames later.\n" << std::flush;
+        if (!released())
+            throw std::runtime_error("Chain-explosion smoke: the faded wreck was not despawned (+4 0x800).");
+    }
     std::optional<size_t> pedestrianSlot, carSlot, fleeSlot;
     for (int frame = 0; frame < 1200 && !((pedestrianSlot = livePedestrian()) && (carSlot = trafficCar()) &&
                                           (fleeSlot = livePedestrian(pedestrianSlot)));
@@ -7147,7 +7308,7 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
               << (render.failureStateEntered ? "shown" : "not shown") << "): " << playback.pedestrianDeaths - deaths
               << " pedestrian NPC::die" << (held() ? "" : " (the slot was released first)") << ", "
               << playback.droppedItemCount - drops << " dropped Items; the traffic car is "
-              << (trafficDead ? "dead (Vehicle::isDead; its 5000 ms explosion is not CityRender's)" : "alive")
+              << (trafficDead ? "dead (Vehicle::isDead; OG-509: its own 5000 ms timer, unless the retry releases it first)" : "alive")
               << ".\n" << std::flush;
     // OG-501: the fleeing pedestrian over those frames (its NPC::Update runs while the world's object pass does).
     watchFlee();
@@ -8712,6 +8873,8 @@ void rewindCityMissionAttempt(CityRender& city)
         effect.elapsedMs = 0;
         resetVehicleEffect(effect);
     }
+    city.worldExplosionBurst.reset(); // OG-509
+    city.playbackBurstSeen = false;
 }
 
 // OG-424: the CityRender LevelObjects Explosion::applyExplosionDamage 0x32f769 can reach, other than the exploding
@@ -8720,8 +8883,10 @@ void rewindCityMissionAttempt(CityRender& city)
 // body: Character::disable -> clean -> cleanPhysic 0x2f2fe1 destroys it), Cooper's car, the race rival and the SpawnPoint objects (type 5 a
 // pedestrian, any other a Vehicle; the slot bound as the CityPlayback car is the source). An opponent's +4 is
 // the melee AI's (CityMeleeState::flags4 with NPC::tagForKill's bit 2, as Character::punched's victim reads it).
-const RetailVehicle* cityExplosionSource(const CityRender& city);
-std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
+// OG-509: one implementation for every exploding car. `source` is the exploding car's Vehicle (its shapes are left out,
+// 0x32f80e); `worldSource`: a world car's own explode (its Vehicle::Update dead timer), whose victims include the
+// CityPlayback car (its Vehicle in the world like any other; a pose without one keeps the OG-424 Vehicle stop).
+std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city, const RetailVehicle* source, bool worldSource)
 {
     using Victim = RetailCityExplosionVictim;
     auto& playback = city.playback;
@@ -8754,6 +8919,8 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
                                         [&](const CityActor& candidate) { return candidate.name == name; });
         npc.npcCategory = actor != city.opening.actors.end() && actor->npcRecord ? actor->npcRecord->fields[0] : 0;
+        // OG-509 review: a live one's NPC::notifyAttacked(NULL): the melee AI's EvNPC 9 (its controller included).
+        npc.notifyAttacked = [&city, name = name] { city.playback.fightNpcNotifyAttacked(city.opening, city.terrain, name); };
         victims.push_back(std::move(npc));
     }
     if (playback.payphonePursuer && playback.payphoneAttack) { // the payphone attacker (the melee AI's third body)
@@ -8768,6 +8935,9 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         const auto actor = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
                                         [&](const CityActor& candidate) { return candidate.name == npc.name; });
         npc.npcCategory = actor != city.opening.actors.end() && actor->npcRecord ? actor->npcRecord->fields[0] : 0;
+        npc.notifyAttacked = [&city, name = npc.name] {
+            city.playback.fightNpcNotifyAttacked(city.opening, city.terrain, name); // OG-509 review
+        };
         victims.push_back(std::move(npc));
     }
     // OG-427: every Vehicle of the CityRender world (CityVehicleWorld) other than the source and every SpawnPoint
@@ -8776,8 +8946,13 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
     // Vehicle::applyDamage 0x30a2e1). A CityRender car pose without a Vehicle and a pedestrian without a body keep the
     // OG-424 stops.
     std::map<const RetailVehicle*, std::string> carNames;
+    // OG-509 review: a car pose whose Vehicle CityRender has not built yet (`pose`, its CityActor `actor`) is a Vehicle of
+    // the original's world all the same: its shapes are a scratch Vehicle's at the pose (CityPlayback::
+    // scratchVehicleShapes) and its Vehicle::applyDamage 0x30a2e1 the pose's (CityVehiclePose::applyDamage: +4 bit 2 or
+    // the player driving, then health -= amount; its Vehicle, when built, loads that health).
     const auto vehicle = [&](std::string name, const std::array<float, 3>& position,
-                             const std::shared_ptr<CityVehiclePhysics>& physics) {
+                             const std::shared_ptr<CityVehiclePhysics>& physics, CityVehiclePose* pose = nullptr,
+                             const CityActor* actor = nullptr) {
         if (physics) {
             carNames.emplace(&physics->vehicle(), std::move(name));
             return;
@@ -8786,13 +8961,36 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
         car.kind = Victim::Kind::vehicle;
         car.name = std::move(name);
         car.position = position;
+        if (pose && actor) {
+            car.vehicleShapes = [&terrain = city.terrain, actor, at = pose->position, yaw = pose->yaw,
+                                 ground = pose->groundTriangle, health = pose->health](float lowerX, float lowerY,
+                                                                                       float upperX, float upperY) {
+                return CityPlayback::scratchVehicleShapes(*actor, terrain, at, yaw, ground, health, lowerX, lowerY,
+                                                          upperX, upperY);
+            };
+            car.vehicleApplyDamage = [pose](int32_t amount) { pose->applyDamage(amount); };
+        }
         victims.push_back(std::move(car));
+    };
+    const auto actorNamed = [&](std::string_view name) -> const CityActor* {
+        const auto found = std::find_if(city.opening.actors.begin(), city.opening.actors.end(),
+                                        [&](const CityActor& actor) { return actor.name == name; });
+        return found != city.opening.actors.end() ? &*found : nullptr;
     };
     if (city.locoCooper)
         vehicle(city.cooperActor ? city.opening.actors.at(*city.cooperActor).name : "Cooper's car", city.locoCooper->position,
-                city.locoCooperBody.physics);
-    if (playback.script33Race)
-        vehicle("the race rival", playback.script33Race->rival.position, playback.script33Race->rivalBody.physics);
+                city.locoCooperBody.physics, &*city.locoCooper,
+                city.cooperActor ? &city.opening.actors.at(*city.cooperActor) : nullptr);
+    if (playback.script33Race) {
+        const auto* route = city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint
+            ? &*city.opening.payphone->postFight.nextCheckpoint : nullptr;
+        vehicle("the race rival", playback.script33Race->rival.position, playback.script33Race->rivalBody.physics,
+                &playback.script33Race->rival, route ? actorNamed(route->script33Rival) : nullptr);
+    }
+    if (worldSource && playback.vehicle)
+        vehicle(city.opening.vehicleActor ? city.opening.actors.at(*city.opening.vehicleActor).name : "the CityPlayback car",
+                playback.vehicle->position, playback.vehicle->physics, &*playback.vehicle,
+                city.opening.vehicleActor ? &city.opening.actors.at(*city.opening.vehicleActor) : nullptr);
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
         const auto& pose = city.spawnPoses[slot];
         if (!pose || citySpawnSlotIsPlaybackCar(city, slot)) continue;
@@ -8811,7 +9009,7 @@ std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
             vehicle("SpawnPoint vehicle " + std::to_string(slot), pose->motion.position, pose->body.physics);
         }
     }
-    playback.appendExplosionWorldVictims(city.terrain, cityExplosionSource(city), victims,
+    playback.appendExplosionWorldVictims(city.terrain, source, victims,
                                          [&carNames](const RetailVehicle& car) {
                                              const auto named = carNames.find(&car);
                                              return named != carNames.end() ? named->second : std::string();
@@ -8826,10 +9024,116 @@ const RetailVehicle* cityExplosionSource(const CityRender& city)
     return city.playback.vehicle && city.playback.vehicle->physics ? &city.playback.vehicle->physics->vehicle() : nullptr;
 }
 
+// The CityPlayback car's explosion victims (the mission car is the source).
+std::vector<RetailCityExplosionVictim> cityExplosionVictims(CityRender& city)
+{
+    return cityExplosionVictims(city, cityExplosionSource(city), false);
+}
+
 // OG-427: b2World::Query 0x32f7e4 in the CityRender world for cityExplosionVictims' world-body victims.
 RetailCityExplosionWorldQuery cityExplosionWorldQuery(CityRender& city, const std::vector<RetailCityExplosionVictim>& victims)
 {
     return city.playback.explosionWorldQuery(city.terrain, cityExplosionSource(city), victims);
+}
+
+// OG-509 review: the one set of Explosion::applyExplosionDamage 0x32f769 receivers of every exploding CityRender car: the
+// EvNPC receivers (WantedLevelManager::onEvent 0x343141, MissionConditionStayBetween::onEvent 0x337d5c) and PlayerTest::
+// applyDamage's seated branch (`vehicleApplyDamage`, the player's car's Vehicle::applyDamage 0x30a2e1, then
+// AchievementManager::recordDamage 0x345881).
+RetailCityExplosionReceivers cityExplosionReceivers(CityRender& city, std::function<void(int32_t)> vehicleApplyDamage)
+{
+    RetailCityExplosionReceivers receivers;
+    receivers.wantedLevelManager = [&city](std::int32_t word8, std::int32_t category) {
+        city.wanted.onEvent({retailWantedEvNpc, word8, category}); // WantedLevelManager::onEvent 0x343141
+    };
+    receivers.stayBetween = [&city](std::string_view npc) {
+        city.playback.missionConditions.targetRemoved(npc); // MissionConditionStayBetween::onEvent 0x337d5c
+    };
+    receivers.vehicleApplyDamage = std::move(vehicleApplyDamage);
+    receivers.recordDamage = [&city](std::int32_t amount) {
+        city.achievements->recordDamage(amount); // AchievementManager::recordDamage 0x345881 (the owner check's)
+    };
+    return receivers;
+}
+
+// OG-426: whether the query returns a seated player while CityRender::achievements (AchievementManager::recordDamage
+// 0x345881's production owner) is not loaded (OG-509 review: the one test of both owner checks).
+bool cityExplosionSeatedUnrecorded(const CityRender& city, const std::vector<RetailCityExplosionVictim>& victims,
+                                   const std::array<float, 3>& position, float radius,
+                                   const RetailCityExplosionWorldQuery& world)
+{
+    if (city.achievements) return false;
+    for (const auto index : retailCityExplosionQuery(victims, position, radius, world))
+        if (victims[index].kind == RetailCityExplosionVictim::Kind::player && victims[index].seated) return true;
+    return false;
+}
+
+// OG-509: Explosion::applyExplosionDamage 0x32f769's owner check for a world car's own explode (RetailVehicle::owns,
+// before explode's first callee): the same preflight as the CityPlayback car's (CityMissionCarExplosion::owns), the world
+// car the source. A seated player in the query reaches AchievementManager::recordDamage 0x345881 (CityRender::
+// achievements).
+void cityWorldCarExplosionPreflight(CityRender& city, RetailVehicle& source, const std::array<float, 3>& position,
+                                    float radius)
+{
+    const auto victims = cityExplosionVictims(city, &source, true);
+    const auto world = city.playback.explosionWorldQuery(city.terrain, &source, victims);
+    retailCityExplosionPreflight(victims, position, radius, world);
+    if (cityExplosionSeatedUnrecorded(city, victims, position, radius, world))
+        throw RetailScriptError("unbound host: AchievementManager::recordDamage 0x00345881 (the seated player in a world "
+                                "car's explosion without CityRender::achievements)");
+}
+
+// OG-509: Explosion::applyExplosionDamage 0x32f769 of a world car's own explode (0x31325a: GetPosition, radius 700,
+// damage 800), over the same CityRender LevelObjects as the CityPlayback car's (CityMissionCarExplosion::call).
+void cityWorldCarExplosionDamage(CityRender& city, RetailVehicle& source, const std::array<float, 3>& position,
+                                 float radius, int32_t damage)
+{
+    auto victims = cityExplosionVictims(city, &source, true);
+    // PlayerTest::applyDamage's seated branch: +0xc0 (the CityPlayback car) vt+0x84 Vehicle::applyDamage 0x30a2e1, on
+    // its Vehicle (the world's; the pose reads its health back from it) or, without one, on the pose.
+    const auto receivers = cityExplosionReceivers(city, [&city](std::int32_t amount) {
+        auto& car = *city.playback.vehicle;
+        if (car.physics) car.physics->vehicle().applyDamage(amount);
+        else car.applyDamage(amount);
+    });
+    retailCityApplyExplosionDamage(victims, receivers, position, radius, damage,
+                                   city.playback.explosionWorldQuery(city.terrain, &source, victims));
+}
+
+// OG-509: Explosion::drawExplosion 0x32f6dd of a world car's explode: loadExplosion's one node at the position, its
+// timeline restarted (jumpTo(start)), then s_cameraShakeTimer = 1000.0f (0x447a0000).
+void cityWorldCarDrawExplosion(CityRender& city, const std::array<float, 3>& position)
+{
+    city.worldExplosionBurst = position;
+    city.vehicleEffects[2].elapsedMs = 0;
+    city.playback.cameraShakeTimer = 1000;
+}
+
+// OG-509: a world car's material as its Vehicle's scene words leave it: Vehicle::explode's SetMaterialFlag(scene, 2,
+// false) 0x3130d8 and SetColor(scene / interior, 0xff231919, 0) 0x3130ea / 0x3130fa (the CityPlayback car's wreck).
+RetailMaterialState cityWorldCarWreckMaterial(const RetailMaterialState& material, const CityVehiclePhysics::Effects& effects)
+{
+    auto wreck = material;
+    wreck.setFlag(2, effects.sceneLighting);
+    if (effects.sceneColor) wreck.setColor(*effects.sceneColor, 0);
+    return wreck;
+}
+
+// OG-509: the renderer's callees of a world car's own explode (CityPlayback::worldCallees).
+void bindCityWorldCarExplosion(CityRender& city)
+{
+    auto& playback = city.playback;
+    playback.worldCarExplosionPreflight = [&city](RetailVehicle& source, const std::array<float, 3>& position,
+                                                  float radius) {
+        cityWorldCarExplosionPreflight(city, source, position, radius);
+    };
+    playback.worldCarExplosionDamage = [&city](RetailVehicle& source, const std::array<float, 3>& position, float radius,
+                                               int32_t damage) {
+        cityWorldCarExplosionDamage(city, source, position, radius, damage);
+    };
+    playback.drawExplosion = [&city](const std::array<float, 3>& position, const std::array<float, 3>&) {
+        cityWorldCarDrawExplosion(city, position);
+    };
 }
 
 // OG-323: the callees of the car's explode with a production owner: its stage (+900 and the timeline,
@@ -8874,10 +9178,7 @@ bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
         retailCityExplosionPreflight(victims, city.playback.vehicle->position, 700.0f, world);
         // OG-426: a seated player in the query reaches AchievementManager::recordDamage 0x345881, whose production
         // owner is CityRender::achievements (the seated branch's Vehicle::applyDamage is the car's own).
-        if (!city.achievements)
-            for (const auto index : retailCityExplosionQuery(victims, city.playback.vehicle->position, 700.0f, world))
-                if (victims[index].kind == RetailCityExplosionVictim::Kind::player && victims[index].seated) return false;
-        return true;
+        return !cityExplosionSeatedUnrecorded(city, victims, city.playback.vehicle->position, 700.0f, world);
     }
     case RetailStageExplodeCallee::raiseVehicleDestroyed: return true; // OG-424: AIManager holds no controller
     case RetailStageExplodeCallee::stopSiren: return !(flags344 & retailVehicleSirenFlag344);
@@ -8918,20 +9219,11 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
         return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
     case RetailStageExplodeCallee::applyExplosionDamage: { // 0x313244..0x31325a: GetPosition, then the call
         auto victims = cityExplosionVictims(city);
-        RetailCityExplosionReceivers receivers;
-        receivers.wantedLevelManager = [this](std::int32_t word8, std::int32_t category) {
-            city.wanted.onEvent({retailWantedEvNpc, word8, category}); // WantedLevelManager::onEvent 0x343141
-        };
-        receivers.stayBetween = [this](std::string_view npc) {
-            city.playback.missionConditions.targetRemoved(npc); // MissionConditionStayBetween::onEvent 0x337d5c
-        };
         // OG-426: PlayerTest::applyDamage's seated branch. +0xc0 is the CityPlayback car (cityPlayerSeatedInPlaybackCar),
         // whose Vehicle::applyDamage 0x30a2e1 is CityVehiclePose::applyDamage: the player still drives it here
         // (Vehicle::stopDriving runs after applyExplosionDamage, 0x313260), so health -= amount below the effects' 0.
-        receivers.vehicleApplyDamage = [this](std::int32_t amount) { city.playback.vehicle->applyDamage(amount); };
-        receivers.recordDamage = [this](std::int32_t amount) {
-            city.achievements->recordDamage(amount); // AchievementManager::recordDamage 0x345881 (owns)
-        };
+        const auto receivers =
+            cityExplosionReceivers(city, [this](std::int32_t amount) { city.playback.vehicle->applyDamage(amount); });
         // OG-427: the world-body victims (the pedestrians with bodies and the world's Vehicles) through the world query.
         retailCityApplyExplosionDamage(victims, receivers, city.playback.vehicle->position, 700.0f, 800,
                                        cityExplosionWorldQuery(city, victims));
@@ -9252,6 +9544,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     auto& playback = city.playback;
     playback = CityPlayback{};
     playback.bulletTraceView = city.combatDraw.get(); // OG-431
+    bindCityWorldCarExplosion(city); // OG-509: the new playback's world-car explosion callees
     // OG-490: the reload's GameObjectManager::Clear (the Items) and the unloaded NPCs' Character::clean (their puddles).
     if (city.itemWorld) city.itemWorld->clearLevel();
     playback.itemDrops = city.itemWorld.get();
@@ -9436,12 +9729,8 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
         auto& playback = city.playback;
         if (city.spawnPlaybackCar && opening.vehicleActor == city.spawnPlaybackCar->actor && playback.vehicle &&
             playback.vehicle->physics) {
-            if (auto& left = city.spawnPoses.at(city.spawnPlaybackCar->slot)) {
-                left->body.context = std::move(playback.vehicle->physicsContext);
-                left->body.physics = std::move(playback.vehicle->physics);
-                left->body.physics->setDriving(false);
-                left->body.physics->setFollowing(false);
-            }
+            if (auto& left = city.spawnPoses.at(city.spawnPlaybackCar->slot))
+                returnCityPlaybackVehicle(*playback.vehicle, *left);
         }
         city.vehicleFirstVertex = geometry.vehicleFirstVertex;
         const auto first = city.vertices.begin() + geometry.vehicleFirstVertex;
@@ -9595,6 +9884,8 @@ void activateNextMissionVehicle(CityRender& city)
     // OG-148: the production re-stages the player on foot outside a script camera command.
     placeCityFollowCamera(city);
     for (auto& effect : city.vehicleEffects) resetVehicleEffect(effect);
+    city.worldExplosionBurst.reset(); // OG-509
+    city.playbackBurstSeen = false;
     if (city.radio) city.radio->stop();
     playback.nextMissionVehicleActive = true;
     city.hummerRouteMarker.reset();
@@ -11395,6 +11686,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             wreck.setFlag(2, false);
             wreck.setColor(0xff231919, 0);
             fragment = cityFragment(surface, brightness, &wreck);
+        } else if (const auto* body = cooperSurface ? city.locoCooperBody.physics.get() :
+                       rivalSurface ? race->rivalBody.physics.get() : nullptr;
+                   body && body->effects().sceneColor) {
+            // OG-509: the Cooper's / the race rival's own Vehicle::explode (0x3130d8..0x3130fa): flag 2 off, the burned
+            // colour on material 0 (named LevelObjects: no fade, Vehicle::Update 0x313b1e).
+            if (!surface.material) throw std::runtime_error("Missing resolved wreck material state.");
+            const auto wreck = cityWorldCarWreckMaterial(*surface.material, body->effects());
+            fragment = cityFragment(surface, brightness, &wreck);
         }
         if (arrowMarker) fragment.tintAndCutoff[3] = -1;
         queueSurface(surface, fragment, citySurfaceCullBackfaces(surface, city.playback));
@@ -11485,9 +11784,27 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             if (!city.spawnPoses[slot] || !(ambient || citySpawnSlotIsPlaybackCar(city, slot))) continue;
             const auto& mesh = city.spawnMeshes[slot];
             const auto& npc = city.spawnPoses[slot]->npc;
+            // OG-509: a SpawnPoint car's own explode and fade (its Vehicle's scene words), not the CityPlayback car's.
+            const auto* carBody = city.spawnPoses[slot]->body.physics.get();
+            const auto* wreck = carBody && carBody->ownsExplosion() &&
+                    (carBody->effects().sceneColor || carBody->effects().sceneAlpha) ? &carBody->effects() : nullptr;
             std::set<const CitySurfaceNode*> alphaNodes;
             for (size_t index = mesh.firstSurface; index < mesh.firstSurface + mesh.surfaceCount; ++index) {
                 const auto& surface = city.surfaces[index];
+                if (wreck) {
+                    // Vehicle::explode's flag 2 / burned colour; Vehicle::Update 0x313b4c..0x313b56's fade of an unnamed
+                    // car: SetMaterialType(scene, 25) (every material a transparent pass) and SetAlpha(scene, alpha, 0)
+                    // (material 0 of each mesh node), as the pedestrians' fade.
+                    if (!surface.material) throw std::logic_error("OG-509: a SpawnPoint car surface without its material state.");
+                    auto& drawn = fadedSurfaces.emplace_back(surface);
+                    *drawn.material = cityWorldCarWreckMaterial(*surface.material, *wreck);
+                    if (wreck->sceneAlpha) {
+                        drawn.materialMode = CityMaterialMode::textureVertexAlpha;
+                        if (alphaNodes.insert(surface.node.get()).second) drawn.material->setAlpha(*wreck->sceneAlpha, 0);
+                    }
+                    queueSurface(drawn, cityFragment(drawn, brightness));
+                    continue;
+                }
                 if (npc && npc->fadeAlpha) {
                     // OG-490: NPC::Update 0x3007f4's fade: GS3DStuff::SetMaterialType(node, 25) 0x2dc0a5 gives every
                     // material of the Character's scene type 25 (a transparent pass), and SetAlpha(node, alpha, 0)
@@ -17505,6 +17822,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->checkpointMeshes = std::move(geometry.checkpointMeshes);
                     render->vertices = std::move(geometry.vertices);
                     render->terrain = std::move(geometry.terrain);
+                    // OG-509: Vehicle::loadExplosion 0x309045's CColladaDatabase for every CityRender car's Vehicle.
+                    cityBindExplosionAnimators(render->terrain, &*render->animatorDatabase);
+                    bindCityWorldCarExplosion(*render);
                     // OG-320: Vehicle::Load 0x310078 stores the level record's Structs::Vehicle +72 into +240.
                     for (const auto& district : city.districts)
                         for (const auto& record : district.vehicles)

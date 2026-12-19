@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -257,8 +258,6 @@ void strictVictims()
     // The player (owned) first, then the unowned victim: the preflight stops before the player is damaged.
     stops({player({0.f, 100.f, 0.f}, playerHealth), other(Victim::Kind::pedestrian, "pedestrian 3", {200.f, 0.f, 0.f})},
           "pedestrian 3: an ambient pedestrian", "a pedestrian in the box");
-    stops({player({0.f, 100.f, 0.f}, playerHealth), npc("Loco_01", {200.f, 0.f, 0.f}, alive, 0x244)},
-          "Loco_01: EvNPC 9 of a live NPC reaches its NPCController::onEvent 0x0034228d", "a live bit-2 NPC");
     stops({npc("Driver", {200.f, 0.f, 0.f}, riding, 0x244, 0, 0x10000)}, "Driver: an NPC in a vehicle",
           "an NPC with +236 bit 0x10000");
     stops({other(Victim::Kind::vehicle, "aVan_00", {500.f, 300.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle in reach");
@@ -396,6 +395,90 @@ void ambientVictims()
     worldPlayer[0].worldBody = true;
     require(logicError([&] { retailCityExplosionQuery(worldPlayer, car, 700.f, one); }), "a world-body player");
 }
+// OG-509 review: a live script NPC with +4 bit 2 is no stop any more: NPC::applyDamage 0x2fed91, then its
+// notifyAttacked (the melee AI's EvNPC 9 through the AIManager: the WantedLevelManager and its own controller), then the
+// StayBetween conditions; the receivers' WantedLevelManager is not called for it (one raise). A dead one's EvNPC stays
+// the receivers'. Without its notifyAttacked a live one is a logic error before anything is applied.
+bool throwsLogicError(const std::function<void()>& call)
+{
+    try {
+        call();
+    } catch (const std::logic_error&) {
+        return true;
+    }
+    return false;
+}
+
+void liveTaggedNpc()
+{
+    const Point car{0.f, 0.f, 0.f};
+    int32_t alive = 100, dead = 0, untagged = 100;
+    int attacked = 0, deadAttacked = 0;
+    std::vector<Victim> victims{npc("Loco_01", {200.f, 0.f, 0.f}, alive, 0x244, 5),
+                                npc("Loco_02", {0.f, 200.f, 0.f}, dead, 0x244, 5),
+                                npc("Juan_00", {0.f, -200.f, 0.f}, untagged, 0x240, 5)};
+    victims[0].zeroIsDead = victims[1].zeroIsDead = victims[2].zeroIsDead = true;
+    victims[0].notifyAttacked = [&] {
+        require(alive == 0, "notifyAttacked ran before NPC::applyDamage's store");
+        ++attacked;
+    };
+    victims[1].notifyAttacked = [&] { ++deadAttacked; };
+    victims[2].notifyAttacked = [&] { ++deadAttacked; };
+    Events events;
+    retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800);
+    require(alive == 0 && attacked == 1, "the live tagged NPC: the damage (held at 0), then its notifyAttacked once");
+    require(deadAttacked == 0 && untagged == 100, "the dead NPC's and the untagged NPC's notifyAttacked are not called");
+    require(events.wanted == std::vector<std::pair<int32_t, int32_t>>{{9, 5}},
+            "the receivers' WantedLevelManager takes the dead NPC's EvNPC only");
+    require(events.stayBetween == std::vector<std::string>{"Loco_01", "Loco_02"},
+            "the StayBetween conditions take both tagged NPCs' EvNPC");
+    int32_t again = 100;
+    std::vector<Victim> unbound{npc("Loco_03", {200.f, 0.f, 0.f}, again, 0x244)};
+    Events none;
+    require(throwsLogicError([&] { retailCityApplyExplosionDamage(unbound, none.receivers(), car, 700.f, 800); }) && again == 100 &&
+                none.wanted.empty() && none.stayBetween.empty(),
+            "a live tagged NPC without notifyAttacked is a logic error, nothing applied");
+}
+
+// OG-509 review: a Vehicle without `worldBody` whose vehicleShapes is bound (a car pose without its Vehicle): returned
+// once per shape the count gives for the scratch query's box, after the Characters; damaged that many times. At or beyond
+// the radius it is no victim (its count is not asked). Without its vehicleApplyDamage: a logic error.
+void poseVehicle()
+{
+    const Point car{0.f, 0.f, 0.f};
+    int32_t playerHealth = 300;
+    std::vector<int32_t> applied;
+    std::vector<std::array<float, 4>> boxes;
+    Victim pose = other(Victim::Kind::vehicle, "aHummer_00", {500.f, 300.f, 0.f});
+    pose.vehicleShapes = [&](float lx, float ly, float ux, float uy) {
+        boxes.push_back({lx, ly, ux, uy});
+        return size_t{3};
+    };
+    pose.vehicleApplyDamage = [&](int32_t amount) { applied.push_back(amount); };
+    Victim beyond = pose;
+    beyond.name = "aCooper_00";
+    beyond.position = {700.f, 0.f, 0.f};
+    beyond.vehicleShapes = [](float, float, float, float) -> size_t {
+        throw std::runtime_error("the count of a Vehicle beyond the radius was asked");
+    };
+    std::vector<Victim> victims{player({0.f, 100.f, 0.f}, playerHealth), pose, beyond};
+    require(retailCityExplosionQuery(victims, car, 700.f) == std::vector<size_t>{0, 1, 1, 1},
+            "the scratch player, then the pose Vehicle once per shape");
+    require(!boxes.empty() && boxes[0] == std::array<float, 4>{-7.f, -7.f, 7.f, 7.f}, "its count is asked for the query box");
+    Events events;
+    retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800);
+    const auto each = amount({500.f, 300.f, 0.f}, car, 700.f, 800);
+    require(applied == std::vector<int32_t>(3, each), "the pose Vehicle's Vehicle::applyDamage once per shape");
+    std::vector<Victim> noDamage{pose};
+    noDamage[0].vehicleApplyDamage = nullptr;
+    require(throwsLogicError([&] { retailCityApplyExplosionDamage(noDamage, events.receivers(), car, 700.f, 800); }),
+            "a pose Vehicle without its Vehicle::applyDamage");
+    std::vector<Victim> none{pose};
+    none[0].vehicleShapes = [](float, float, float, float) { return size_t{0}; };
+    applied.clear();
+    retailCityApplyExplosionDamage(none, events.receivers(), car, 700.f, 800);
+    require(applied.empty(), "a pose Vehicle none of whose shapes is in the box takes no damage");
+}
 } // namespace
 
 int main()
@@ -407,6 +490,8 @@ int main()
         seatedPlayer();
         strictVictims();
         ambientVictims();
+        liveTaggedNpc();
+        poseVehicle();
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_car_explosion: " << error.what() << '\n';
         return 1;

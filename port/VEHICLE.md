@@ -1428,7 +1428,7 @@ bound it to CityRender's cars.
   0x2000), which this AIManager half does not bind (they throw `unreachable`).
 - A wrecked SpawnPoint car does not explode: `Vehicle::Update`'s 5000 ms dead timer runs only when
   `hasNode(repairLight)`, which CityRender's Vehicle host answers false (its effects are CityVehiclePose's, which a
-  SpawnPoint car does not have).
+  SpawnPoint car does not have). (OG-509: ported, see "OG-509".)
 - `EvPlayer` 9 / 10 (the player getting in / out, VehicleController::onEvent 22 retargeting a state-8 pursuit) is
   not raised by CityRender; `CityVehicleWorld::raisePlayerEvent` is the entry for it. (Resolved by OG-463.)
 - Frame size (OG-441 review, resolved by OG-464): the rival left the course at waypoint 30 / 31 in 100 and 250 ms
@@ -1718,6 +1718,7 @@ lrand48 / Randomizer draws of one frame, in the original's order (per stream: lr
 - Frames that take another presentImages branch (cinematic scenes, the mission title, failure screens) step no
   CityRender world, as before for every CityRender car; the original keeps updating GS3DStuff in its state.
 - A wrecked traffic car keeps its Vehicle where it stopped (no 5000 ms explosion: `hasNode(repairLight)` is false).
+  (OG-509: ported, see "OG-509".)
 - The explosion's EvNPC (`retailCityExplosion`) still goes to the WantedLevelManager alone (OG-463).
 
 ## Evidence (OG-469)
@@ -3403,7 +3404,7 @@ retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death i
 
 - **A wrecked traffic or parked car does not chain-explode.** Its health goes below 0 (Vehicle::isDead) but CityRender's
   Vehicle host answers `hasNode(repairLight)` false, so the 5000 ms timer never fires (the pre-existing gap above: "A
-  wrecked traffic car keeps its Vehicle where it stopped"). Follow-up ticket.
+  wrecked traffic car keeps its Vehicle where it stopped"). Follow-up ticket. (OG-509: ported, see "OG-509".)
 - **The pedestrian's reaction to EvNPC 9 is not ported.** The event reaches the AIManager (`cityPedestrianRaise`), but
   CityRender's pedestrians walk with the stand-in walker, not a CivController, so a hit but living pedestrian does not
   flee. OG-501: ported for the +428 0 / 6 pedestrians (CivPassiveController; see "OG-501").
@@ -3662,7 +3663,8 @@ The wrecked traffic / parked car's 5000 ms chain explosion (the ticket's other h
 
 ## Not ported, or different (open items)
 
-- **A wrecked traffic or parked car still does not chain-explode** (`Vehicle::Update` 0x313b01's 5000 ms dead timer).
+- (OG-509: ported, see "OG-509".) **A wrecked traffic or parked car still does not chain-explode** (`Vehicle::Update`
+  0x313b01's 5000 ms dead timer).
   CityRender's Vehicle host answers `hasNode(repairLight)` false (city_vehicle_physics.cpp), so the timer never runs.
   Porting it needs, per CityRender car: the repairLight / repairGlass nodes and their setVisible / setColor (and fire
   sound 119) as the car's scene; Vehicle::explode's CityRender effects for a car that is not the CityPlayback car (burned
@@ -3716,3 +3718,159 @@ The wrecked traffic / parked car's 5000 ms chain explosion (the ticket's other h
   identical to OG-503's logs except `--pedestrian-hit-smoke-test` (the new segment and the counters after it, and the
   killed pedestrian's GetNextRandomPos lrand48 roll) and `--explosion-victims-smoke-test` (the blast spot's pedestrians
   and the new lines).
+
+# OG-509: a wrecked CityRender car's own 5000 ms explosion (the chain explosion)
+
+A CityRender car that is not the CityPlayback car (a SpawnPoint traffic or parked car, the race rival, the Cooper's car)
+now runs `Vehicle::Update`'s dead timer and `Vehicle::explode` itself, through the shared RetailVehicle and the CityRender
+Vehicle host: a car another blast (or a crash) leaves dead explodes 5000 ms later, its blast damages the Vehicles,
+pedestrians and Characters around it as the CityPlayback car's does, and a car it wrecks explodes 5 s after it in turn.
+The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion path (one owner per Vehicle).
+
+## Original (`build/reviews/OG-509/arm`)
+
+- `Vehicle::Update` 0x313b01: 0x313b16..0x313b1e +901 (explosionFinished) -> the finished branch; 0x313b20..0x313b24 a
+  NULL +28 name -> 0x313ba6, the fade (fadeTimer += elapsed, alpha 255 - 255 * t / 3000, `GS3DStuff::SetMaterialType(scene,
+  25)`, `SetAlpha(scene, alpha, 0)`, alpha 0 -> +4 |= 0x800). Then 0x313c32 `ldr [r7, #0x380]` (+896 repairLight) non-NULL
+  and vt+0x54 isDead: +0x39c (+924) += elapsed, `cmp` with the literal 0x1387 (4999), `bl` 0x314a34 (explode) past it
+  (0x313c5e / 0x313c60); then setVisible(light, true), `SetMaterialFlag(light, 2, true)` 0x313c78, the first animator's
+  timeline jumpTo((start + end) * 0.5) and setScale, `playEx(119, loop)` 0x313ccc unless +792 skid or +421, and the
+  repairGlass (+816 / 0x330) words.
+- `Vehicle::grabSceneNode` 0x310499: with the model's `dummy_p_smoke_00-node` the p_smoke_00 / p_fire_00 pool nodes
+  (CGameFactory pools of 5 that grow on demand: a grab never fails) at +816 / +896, glass flag 2 off and type 25, light
+  type 13.
+- `Vehicle::explode` 0x3130a1 (retail_vehicle_explosion.h, OG-323 / OG-356): +900, the +344 highlight, flag 2 off, the
+  burned colour 0xff231919 on the scene and the interior, the +952 animator added to the scene (0x31312a) with its
+  timeline started (callback VehicleExplosionAnimCallback 0x30a2d1 -> postExplosion 0x30a2ad: +900 = 0, +901 = 1,
+  immobilize, hideWheels), health 0, killPlayer for the player's car, `playEx(110)`, `Explosion::drawExplosion(GetPosition,
+  {50, 50, 50})` 0x32f6dd (loadExplosion's one global node: setVisible, setPosition, flag 2 off, timeline jumpTo(start),
+  `s_cameraShakeTimer = 1000.0f`, literal 0x447a0000 at 0x32f764), `Explosion::applyExplosionDamage(this, position, 700,
+  800)` 0x31325a, stopDriving / Stop, EvVehicleDestroyed (AIManager removes the car's VehicleController), stopSiren,
+  cleanupTargetDetection, +421, hideHighlight, `AchievementManager::recordDestroyedVehicle` 0x3132c2.
+- `SpawnPoint::spawn` 0x3067d5's tail 0x306904..0x306916: `LevelObject::GetMetatype`, then `delete[]` of +28 and +28 = 0:
+  every SpawnPoint object is unnamed, so its wreck fades; the named level cars (the Cooper, the race rival) do not.
+- `GS3DStuff::checkForDespawn` 0x2dd0c1: a dead car goes to the distance part, where +4 0x800 (0x2dd10e) despawns at once.
+- Wanted level: `WantedLevelManager()` attaches EvPlayer 22, EvNPC 16 and EvNPCVehicle 19 only; EvVehicleDestroyed (20)
+  reaches only AIManager. Destroying a car changes no wanted level itself; the blast's EvNPC 9 of a hurt pedestrian
+  reaches the WantedLevelManager as for any NPC (OG-427).
+- Occupants: CityRender traffic cars have no NPC drivers (the original's spawnNPCInVehicle is OG-469's open item), so no
+  occupant dies or ejects here.
+
+## Port
+
+- `retail_vehicle.h/.cpp`: `RetailVehicleHost::explosionDamageOwned` (default owned) and `RetailVehicle::owns`, which asks
+  it for applyExplosionDamage before explode's first callee (the CityRender victims' preflight; nothing applied partially);
+  `RetailVehicle::setDeathTimer` (+924, for the CityPlayback hand-over below).
+- `city_vehicle_physics.h/.cpp` (the CityRender Vehicle host):
+  - `CityVehiclePhysics::setOwnsExplosion` / `ownsExplosion`: `hasNode(repairGlass / repairLight)` answers true for a car
+    that owns its explosion and whose model has `dummy_p_smoke_00-node`; the node words (setVisible, SetMaterialType,
+    SetMaterialFlag 2, jumpTo, setScale) and the scene words (flag 2, SetColor, SetMaterialType, SetAlpha, skinning,
+    interior, culling, hideWheels, sound 119 calls) are recorded in `CityVehiclePhysics::Effects`, which the renderer
+    reads. Any other node or flag stays `unreachable`.
+  - `constructAnimator` / `animatorTimeline`: Vehicle::loadExplosion's "./anim_car_explode.bdae" from the world's animator
+    database (`CityVehicleWorld::setExplosionAnimators`, bound by `cityBindExplosionAnimators`); `timeline` the p_smoke_00 /
+    p_fire_00 first-animator ranges; `startExplosionAnimation` adds the animator to the car's scene root (the world step's
+    `animateRoot` runs it) and starts its timeline with VehicleExplosionAnimCallback -> `RetailVehicle::postExplosion`;
+    `removeExplosionAnimation` removes it.
+  - `drawExplosion` / `explosionDamageOwned` / `applyExplosionDamage` forward to the frame's `CityVehicleCallees`
+    (`drawExplosion`, `explosionPreflight`, `applyExplosionDamage`); unbound: logic_error; a car that does not own its
+    explosion: unreachable.
+  - `releaseName`, `effects`, `flags4`.
+- `city_view.cpp/.h`: `CityVehicleBody::attach` sets `setOwnsExplosion(true)` (SpawnPoint cars, the rival, the Cooper);
+  `CityVehicleBody::spawn` releases the name (SpawnPoint::spawn's tail). `CityPlayback::worldCallees` builds the one set of
+  world callees for every world frame (stepVehiclePhysics, stepCharacterWorld, vulkan.cpp's advanceCityAiVehicleWorld),
+  with the renderer's `worldCarExplosionDamage` / `worldCarExplosionPreflight` / `drawExplosion`; stepCharacterWorld and
+  advanceCityAiVehicleWorld now drain `recordDestroyedVehicle` into `destroyedVehicles` as stepVehiclePhysics did.
+  `CitySpawnCenters::checkForDespawn` takes the object's +4 (0x800 despawns at once). `cityBindExplosionAnimators`.
+- `vulkan.cpp`:
+  - `cityExplosionVictims(city, source, worldSource)`: one victim list for every exploding car (the CityPlayback car's
+    explosion calls it with its own Vehicle as before); a world car's explosion adds the CityPlayback car (its Vehicle is a
+    world victim like any other; the seated player's PlayerTest::applyDamage passes its share to the car's Vehicle).
+    `cityWorldCarExplosionPreflight` / `cityWorldCarExplosionDamage` (the CityMissionCarExplosion receivers: the
+    WantedLevelManager's EvNPC, StayBetween, the seated branch, recordDamage) and `cityWorldCarDrawExplosion` (the one
+    explosion node, vehicleEffects[2], moved to the position and restarted; camera shake 1000), bound by
+    `bindCityWorldCarExplosion` at load and after a checkpoint load's new CityPlayback.
+  - The CityPlayback hand-overs (`bindCitySpawnPlaybackCar`, `returnCityPlaybackVehicle`): a SpawnPoint car the player
+    takes stops owning its explosion and its +924 becomes CityVehiclePose::destroyedMs; a car given back owns it again with
+    destroyedMs as its +924 (unless the CityPlayback path already exploded it).
+  - Drawing: a SpawnPoint wreck's surfaces take the burned colour / flag 2 and, while it fades, the pedestrians' alpha
+    path (material type 25 as textureVertexAlpha, SetAlpha on material 0 of each mesh node); the Cooper's and the rival's
+    wreck take the colour.
+  - `cityNativeCopUnits` leaves out a cop car with +421 (its controller stays removed after postExplosion clears +900).
+  - `walkCitySpawns` passes the car's +4 to checkForDespawn.
+
+## Not ported, or different (open items)
+
+- **The wreck's fire / smoke particles are not drawn.** The repairGlass / repairLight words (visible, flag 2, the timeline
+  jump and scale) are recorded per car but CityRender draws the p_smoke_00 / p_fire_00 particle systems only for the
+  CityPlayback car (`vehicleEffects`, one instance each); a world wreck shows its burned colour and the explosion burst
+  only.
+- **hideWheels is recorded, not drawn**: appendCitySpawnMeshes keeps no wheel ranges for a SpawnPoint car, so its wheels
+  stay drawn after postExplosion.
+- **The anim_car_explode animator runs on the Vehicle's own scene** (the world car's unpooled scene graph); the CityRender
+  car mesh is drawn from its SpawnPoint actor, so the animator's node / material tracks do not reach the drawn mesh.
+- The explosion burst (`vehicleEffects[2]`) is drawn only while the CityPlayback car exists and its effects are loaded
+  (updateVehicleEffects); without them drawExplosion still moves the node and shakes the camera.
+- (OG-509 review: resolved, see "OG-509 review".) Inherited preflight stops (shared with the CityPlayback car's
+  explosion, `retailCityExplosionPreflight`): a live fight NPC with +4 bit 2 in the blast (EvNPC 9 to its NPCController),
+  a pedestrian or NPC in a vehicle (+236 0x10000), a car pose without a Vehicle in reach, and the seated player without
+  CityRender::achievements stop with "unbound host".
+- The race rival and the Cooper explode with this path when wrecked (they own their explosion); their mission scripts'
+  reactions to that (a destroyed rival or Cooper car) are the scripts' own and were not exercised. (OG-509 review: no
+  script condition reads either car's death; see "OG-509 review".)
+
+## OG-509 review
+
+- **A live fight NPC (or the payphone attacker) with +4 bit 2 in a blast** is no stop any more: NPC::applyDamage 0x2fed91
+  (+0xdc -= amount, held at 0 as every fight NPC writer), then NPC::notifyAttacked 0x2fed45 with a NULL source through the
+  CityPlayback melee AI (`CityPlayback::fightNpcNotifyAttacked` -> `meleeNotifyAttacked`: no SetTarget, EvNPC 9 through
+  the session's AIManager, so the WantedLevelManager and the NPC's own controller take it, as a punch's or a shot's), then
+  the StayBetween conditions (receivers). A dead tagged NPC's EvNPC stays the receivers' (its controller was removed at
+  EvNPCDeath). The order of the receivers is not observable (each changes only its own words).
+- **A car pose without its Vehicle** (the CityPlayback car before its first drive: `CityPlayback::drive` builds the
+  Vehicle at the first seated frame; the Cooper before the escape program's chase; the race rival before its first race
+  frame) is a Vehicle of the original's world: its shapes are those of a scratch Vehicle at the pose
+  (`CityPlayback::scratchVehicleShapes`: Vehicle::Load's CreateBody in a scratch PhysicAttributes::s_world and
+  CityVehicleWorld, queried with the blast's box; nothing of the terrain's world is touched) and its Vehicle::applyDamage
+  0x30a2e1 is the pose's (`CityVehiclePose::applyDamage`: +4 bit 2 or the player driving). This replaces the OG-424 stop
+  for every exploding car (the CityPlayback car's explosion included). A SpawnPoint car pose always has its Vehicle
+  (`CityVehicleBody::spawn` attaches it, and without a heightmap no world car exists to explode), so its stop stays.
+- **An NPC or pedestrian in a vehicle** (+236 0x10000) is unreachable on CityRender's path: the bit's writers are
+  Character::getInVehicle 0x2f390d (0x2f3936) and Character::getOutOfVehicle 0x2f4ead (0x2f4ede), and every CityRender
+  NPC body (fight NPC, payphone attacker, SpawnPoint pedestrian: MeleeNpc) throws `meleeUnported` for them and for
+  positionInVehicle / hijacked / throwOutDriver; CityRender traffic has no driver NPC (OG-469). The stop stays as the
+  guard.
+- **The seated player without CityRender::achievements**: the achievements load with the retail data at the world load
+  (`readRetailAchievements`); only an unreadable Achievements asset leaves them out (reported at load), so the stop is a
+  data error, not normal play. Both owner checks share `cityExplosionSeatedUnrecorded`.
+- The two explosion paths share one receiver set (`cityExplosionReceivers`).
+- Scripts: the rival's race (Race::evaluate 0x338891: the rival's path progress) and script 26's escape program read no
+  car death; MissionConditionProtectCar (opcode 70) guards the CityPlayback car only. A wrecked rival stops (its
+  VehicleController removed by EvVehicleDestroyed) and the player wins the race by finishing; no soft-lock.
+- Open: the Cooper's driver (Loco_00, the Cooper's occupant only: VehicleChasePlayer's initInVehicle) is no explosion
+  victim when the Cooper explodes (no CityRender Character); the original's applyExplosionDamage reaches him (the
+  dead-in-vehicle branch 0x32f8fe once dead). A wreck the player enters (cityPlaybackCarEntry has no dead / +421 test)
+  becomes the CityPlayback car with CityVehiclePose::destroyedMs from +924 (0 after its own explode), so a car that
+  already exploded by its own explode explodes again 5000 ms later on the CityPlayback path. Both are follow-ups.
+
+## Evidence (`build/reviews/OG-509/logs`)
+
+- `city_vehicle_steering_test --assets` `worldCarChainExplosion` (heap fixture: the seated opening car 8000 cm away, three
+  aPickup_00 Vehicles broadside 400 / 500 cm apart and a fourth that does not own its explosion; the animator database of
+  the retail data): the dead branch's node words (light / glass visible, flag 2 on, sound 119); A's +924 = 4900 explodes
+  it in the frame its timer passes 4999 (+421, +900, +924 = 0), flag 2 off and 0xff231919 on scene and interior, the
+  animator started (skinning, interior, culling off), drawExplosion once at A with {50, 50, 50}, the preflight and
+  recordDestroyedVehicle; B (400 cm) wrecked, C (900 cm) unharmed; B's own timer explodes it 4980 ms later and its blast
+  damages C (-1368: one Vehicle::applyDamage per shape); A's timeline end (postExplosion: +901, +900 = 0, hideWheels), its
+  fade to alpha 0 / type 25 and +4 0x800; B (named) does not fade; the fourth car never runs the dead branch.
+  `city_collision_test` (`city_collision_world.cpp`): checkForDespawn's +4 0x800.
+- Mutations (`scripts/mutations.py`, `logs/mutations.log`): 13 of 13 caught.
+- `--explosion-victims-smoke-test` (OG-509 segment before the OG-427 one; three identical runs): "SpawnPoint car 1 exploded
+  after 7 frames ... explosion node at (-62103.05, -16937.66), camera shake 984, destroyed vehicles +1; car 2 health 500 ->
+  -1198", "SpawnPoint car 2 exploded 313 frames (5008 ms) after the first; pedestrian slot 26 health 100 -> -498, destroyed
+  vehicles +2", "the first wreck finished its explosion, alpha 0, +4 0x847, despawned". The OG-427 / OG-501 lines after it
+  keep their checks (other slots and positions: the segment ran 5 s of world first).
+- Matrix (18 cases): byte-identical to the orchestrator's b178 (out and err): no matrix case wrecks a car that then sits
+  5 s in a running world. The other smokes are identical to a diagnostic build (setOwnsExplosion forced false, the
+  pre-OG-509 behaviour) and to OG-506's logs, except `--pedestrian-hit-smoke-test`, whose differences from OG-506's logs
+  (OG-501's lines and counters) are already in the diagnostic build's run (identical to this one).

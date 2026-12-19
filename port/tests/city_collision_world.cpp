@@ -619,6 +619,11 @@ void checkSpawnListZeroWalk()
             "A SpawnPoint car's despawn is not the car distance test.");
     require(centers->checkForDespawn(5, farWalker, true, false) && !centers->checkForDespawn(5, civilian, false, false),
             "The player-car keep applied to a pedestrian, or the pedestrian distance test moved.");
+    // OG-509: +4 bit 0x800 (a faded wreck, Vehicle::Update 0x313b56) despawns at once (0x2dd10e), within the car centre too;
+    // a live player car keeps its keep first (0x2dd264 returns before the 0x800 test).
+    require(centers->checkForDespawn(3, nearCar, false, true, 0x800u) && centers->checkForDespawn(3, nearCar, true, true, 0x847u) &&
+                !centers->checkForDespawn(3, nearCar, false, true, 0x47u) && !centers->checkForDespawn(3, farCar, true, false, 0x800u),
+            "GS3DStuff::checkForDespawn's +4 0x800 test is not 0x2dd10e's.");
     bool threw = false;
     try { centers->checkForDespawn(12, farCar, false, false); } catch (const std::logic_error&) { threw = true; }
     require(threw, "checkForDespawn took a SpawnPoint object of an unmodelled s_type.");

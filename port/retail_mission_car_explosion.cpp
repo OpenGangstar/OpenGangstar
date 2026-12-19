@@ -71,6 +71,8 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
             // not +4 bit 2 is set; its category (3) is not 5, so the dead-in-vehicle branch is not reached either. Its
             // shapes change nothing however many the query returns: it is left out (no shapes needed).
             if (vehicleUnharmed(victim.position, position, radius)) continue;
+            // OG-509 review: its shapes as the caller's scratch Vehicle gives them (after the Characters, below).
+            if (victim.vehicleShapes) continue;
             if (nearBox(victim.position, position, radius, retailCityExplosionVehicleReachCm))
                 stop(victim, "a Vehicle, whose Box2D bodies (Vehicle::CreateBody) CityRender does not keep");
             continue;
@@ -101,6 +103,15 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<Victim>& vic
     for (const auto object : found) {
         if (!object) continue;
         out.push_back(static_cast<std::size_t>(reinterpret_cast<const Victim*>(object) - victims.data()));
+    }
+    // OG-509 review: a harmed Vehicle without `worldBody` (a car pose whose Vehicle CityRender builds later), once per
+    // shape of its scratch Vehicle in the same box.
+    for (std::size_t i = 0; i < victims.size(); ++i) {
+        const auto& victim = victims[i];
+        if (victim.worldBody || victim.kind != Victim::Kind::vehicle || !victim.vehicleShapes ||
+            vehicleUnharmed(victim.position, position, radius))
+            continue;
+        out.insert(out.end(), victim.vehicleShapes(lowerX, lowerY, upperX, upperY), i);
     }
     // OG-427: the world victims' shapes, one entry per shape in the CityRender world's query order (the same box).
     const bool anyWorld = std::any_of(victims.begin(), victims.end(), [](const Victim& v) { return v.worldBody; });
@@ -142,13 +153,16 @@ void retailCityExplosionPreflight(const std::vector<Victim>& victims, const std:
             if (!victim.health) throw std::logic_error("Explosion victim NPC without its health word.");
             if (victim.flags240 & 0x10000u)
                 stop(victim, "an NPC in a vehicle (+236 bit 0x10000): the dead-in-vehicle branch 0x0032f8fe");
-            if ((victim.flags4 & 4u) && *victim.health > 0)
-                stop(victim, "EvNPC 9 of a live NPC reaches its NPCController::onEvent 0x0034228d, which the "
-                             "CityPlayback melee AI does not keep");
+            // OG-509 review: a live one's EvNPC 9 reaches its own NPC controller (NPCController::onEvent 0x34228d)
+            // through its notifyAttacked (the CityPlayback melee AI's NPC::notifyAttacked).
+            if ((victim.flags4 & 4u) && *victim.health > 0 && !victim.notifyAttacked)
+                throw std::logic_error("Explosion victim live NPC " + victim.name + " without its NPC::notifyAttacked.");
             break;
         case Victim::Kind::vehicle:
-            // OG-427: only a Vehicle whose bodies are in the CityRender world is returned (the world query).
-            if (!victim.worldBody) throw std::logic_error("retailCityExplosionQuery returned a Vehicle without bodies.");
+            // OG-427: only a Vehicle whose bodies are in the CityRender world is returned (the world query); OG-509
+            // review: or one whose scratch Vehicle gives its shapes (vehicleShapes).
+            if (!victim.worldBody && !victim.vehicleShapes)
+                throw std::logic_error("retailCityExplosionQuery returned a Vehicle without bodies.");
             if (!victim.vehicleApplyDamage)
                 throw std::logic_error("Explosion victim Vehicle without its Vehicle::applyDamage.");
             break;
@@ -231,16 +245,25 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
                 // +0xe0 -= amount (0x301496..0x30149c).
                 subtract(v, amount);
                 return;
-            case Victim::Kind::npc:
+            case Victim::Kind::npc: {
                 // NPC::applyDamage 0x2fed91: only with +4 bit 2 (0x2fed96 lsls #0x1d).
                 if (!(v.flags4 & 4u)) return;
+                const bool live = *v.health > 0;
                 subtract(v, amount); // 0x2fed9a..0x2feda0 +0xdc
                 // NPC::notifyAttacked 0x2fed45 with a NULL source: no SetTarget; EvNPC {16, 9, this}. Its receivers
-                // in attach order: WantedLevelManager (world load), the StayBetween conditions; the NPC's own
-                // controller was removed at its death (a live one is a preflight stop).
-                receivers.wantedLevelManager(9, v.npcCategory);
+                // in attach order: WantedLevelManager (world load), the StayBetween conditions, then (OG-509 review)
+                // a live NPC's own controller: its notifyAttacked raises it through the AIManager's EventManager
+                // (WantedLevelManager and controllers; each receiver changes only its own words, so the StayBetween
+                // conditions taking it after the controller is not observable). A dead NPC's controller was removed
+                // at its death: the receivers take it.
+                if (live) {
+                    v.notifyAttacked();
+                } else {
+                    receivers.wantedLevelManager(9, v.npcCategory);
+                }
                 receivers.stayBetween(v.name);
                 return;
+            }
             case Victim::Kind::pedestrian:
                 // OG-427: NPC::applyDamage 0x2fed91 on a world pedestrian: only with +4 bit 2 (0x2fed96), +0xdc -=
                 // amount unclamped (0x2fed9a..0x2feda0; a SpawnPoint NPC's health word, read as dead at <= 0 by its

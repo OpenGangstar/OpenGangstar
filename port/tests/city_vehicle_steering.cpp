@@ -35,6 +35,8 @@
 #include "city_assets.h"
 #include "filesystem.h"
 #include "retail_ai.h"
+#include "retail_collada_animator.h"
+#include "retail_mission_car_explosion.h"
 #include "retail_random48.h"
 #include "retail_randomizer.h"
 #include "retail_vehicle.h"
@@ -1196,6 +1198,140 @@ void nativeCopsPlayerShot()
     std::cout << "native cops: EvPlayer(22, 2) within 30 m raises the wanted level to 1 once.\n";
 }
 
+// OG-509: a CityRender car that is not the CityPlayback car runs its own Vehicle::Update dead timer (0x313c32..0x313c60:
+// +896 repairLight present and isDead, +924 += elapsed, past 4999 ms Vehicle::explode 0x3130a1), with the effect nodes'
+// words (setVisible / SetMaterialFlag / jumpTo / playEx 119), explode's effects (flag 2 off, the burned colour, the
+// explosion animator on the scene root, drawExplosion, recordDestroyedVehicle) and its applyExplosionDamage (radius 700,
+// damage 800) over the world's Vehicles, which wrecks a second car; that car's own timer explodes it about 5 s later and
+// damages a third. The unnamed car (a SpawnPoint car: SpawnPoint::spawn releases the name) fades after its explosion
+// animation (postExplosion's +901) and sets +4 0x800; the named one does not fade. A car that does not own its explosion
+// (the CityPlayback car's Vehicle) keeps hasNode(repairLight) false and never explodes.
+void worldCarChainExplosion(const CityActor& car, const CityActor& otherActor, FileSystemBase& files)
+{
+    const auto rigOwner = std::make_unique<Rig>(car, 0.f, std::array<float, 3>{0, -8000, 0});
+    auto& rig = *rigOwner;
+    RetailColladaAnimatorDatabase animators(files);
+    cityBindExplosionAnimators(rig.terrain, &animators);
+    // Broadside (yaw 90: the long axis along x), 400 cm apart (A-B) and 500 cm (B-C): A's blast reaches B, not C
+    // (900 cm > 700); B's reaches C.
+    const auto a = std::make_unique<OtherCar>(otherActor, rig.terrain, std::array<float, 3>{0, 0, 0}, 90.f, false);
+    const auto b = std::make_unique<OtherCar>(otherActor, rig.terrain, std::array<float, 3>{0, 400, 0}, 90.f, false);
+    const auto c = std::make_unique<OtherCar>(otherActor, rig.terrain, std::array<float, 3>{0, 900, 0}, 90.f, false);
+    const auto d = std::make_unique<OtherCar>(otherActor, rig.terrain, std::array<float, 3>{0, 6000, 0}, 90.f, false);
+    auto &va = a->vehicle(), &vb = b->vehicle(), &vc = c->vehicle(), &vd = d->vehicle();
+    require(a->body.physics->ownsExplosion() && !rig.physics().ownsExplosion(),
+            "CityVehicleBody::attach's car does not own its explosion, or the CityPlayback car does.");
+    require(a->body.physics->effects().hasEffectNodes, "The car model has no dummy_p_smoke_00-node (repairGlass / Light).");
+    a->body.physics->releaseName(); // a SpawnPoint car (SpawnPoint::spawn 0x306910)
+    d->body.physics->setOwnsExplosion(false);
+    a->body.physics->setHealth(0);
+    b->body.physics->setHealth(100);
+    d->body.physics->setHealth(0);
+    va.setDeathTimer(4900);
+    const auto cStart = vc.state().health;
+    // OG-509 review: a car pose without its Vehicle (CityPlayback::scratchVehicleShapes): the scratch Vehicle at B's pose
+    // gives the shapes of A's blast box (position -/+ 700 cm) that B's own Vehicle gives in the world; out of the box
+    // none.
+    {
+        const auto box = [&](const std::array<float, 3>& at, float r) {
+            return std::array<float, 4>{(at[0] - r) / 100, (at[1] - r) / 100, (r + at[0]) / 100, (r + at[1]) / 100};
+        };
+        const auto worldShapes = [&](const RetailVehicle& v, const std::array<float, 4>& q) {
+            size_t n = 0;
+            for (const auto& shape : rig.owner->explosionShapes(rig.terrain, q[0], q[1], q[2], q[3]))
+                if (shape.vehicle == &v) ++n;
+            return n;
+        };
+        for (const auto& q : {box(va.getPosition(), 700), box({0, 1350, 0}, 700), box({0, -350, 0}, 120),
+                              box({220, 400, 0}, 60), box({-220, 470, 0}, 40)}) {
+            const auto real = worldShapes(vb, q);
+            const auto scratch = CityPlayback::scratchVehicleShapes(otherActor, rig.terrain, b->position, b->yaw,
+                                                                    b->ground, vb.state().health, q[0], q[1], q[2], q[3]);
+            require(scratch == real, "The scratch Vehicle at B's pose gives " + std::to_string(scratch) +
+                                         " shapes for the box, B's own Vehicle " + std::to_string(real) + ".");
+        }
+        require(worldShapes(vb, box(va.getPosition(), 700)) > 0 && worldShapes(vb, box({0, -350, 0}, 120)) == 0,
+                "The scratch shapes test boxes do not cover both a hit and a miss.");
+    }
+
+    std::vector<std::array<float, 3>> drawn;
+    int evNpc = 0;
+    rig.callees.drawExplosion = [&](const std::array<float, 3>& p, const std::array<float, 3>& size) {
+        require(size == std::array<float, 3>{50, 50, 50}, "drawExplosion's size is not explode's {50, 50, 50}.");
+        drawn.push_back(p);
+    };
+    const auto victimsOf = [&](RetailVehicle& source) {
+        std::vector<RetailCityExplosionVictim> victims;
+        rig.owner->appendExplosionWorldVictims(rig.terrain, &source, victims, {});
+        return victims;
+    };
+    int preflights = 0;
+    rig.callees.explosionPreflight = [&](RetailVehicle& source, const std::array<float, 3>& p, float radius) {
+        require(radius == 700, "The preflight's radius is not explode's 700.");
+        ++preflights;
+        const auto victims = victimsOf(source);
+        retailCityExplosionPreflight(victims, p, radius, rig.owner->explosionWorldQuery(rig.terrain, &source, victims));
+    };
+    rig.callees.applyExplosionDamage = [&](RetailVehicle& source, const std::array<float, 3>& p, float radius,
+                                           int32_t damage) {
+        require(radius == 700 && damage == 800, "applyExplosionDamage's arguments are not explode's (700, 800).");
+        auto victims = victimsOf(source);
+        RetailCityExplosionReceivers receivers;
+        receivers.wantedLevelManager = [&](int32_t, int32_t) { ++evNpc; };
+        receivers.stayBetween = [](std::string_view) {};
+        retailCityApplyExplosionDamage(victims, receivers, p, radius, damage,
+                                       rig.owner->explosionWorldQuery(rig.terrain, &source, victims));
+    };
+
+    // Before the explode: the dead branch's node words (0x313c60..0x313cd8).
+    rig.frame(20, 0, 0);
+    const auto& ea = a->body.physics->effects();
+    require(!va.state().explosionFlag && ea.light.visible && ea.glass.visible && ea.light.lighting && ea.fireSounds > 0,
+            "Vehicle::Update's dead branch did not show the fire / smoke nodes (setVisible, SetMaterialFlag(2, true), "
+            "playEx 119).");
+    int ms = 20;
+    for (; ms < 400 && !va.state().explosionFlag; ms += 20) rig.frame(20, 0, 0);
+    require(va.state().explosionFlag == 1 && va.state().exploding && va.state().deathTimer == 0,
+            "The dead car's +924 timer did not explode it past 4999 ms (+421, +900, +924 = 0).");
+    require(ms >= 100 && ms <= 120, "The car exploded " + std::to_string(ms) + " ms after +924 = 4900.");
+    require(ea.sceneColor == 0xff231919u && ea.interiorColor == 0xff231919u && !ea.sceneLighting,
+            "explode did not write flag 2 off and the burned colour (0xff231919) to the scene and the interior.");
+    require(ea.explosionAnimation && ea.skinning && ea.interiorShown && !ea.backfaceCulling,
+            "explode did not start the anim_car_explode animator (enableSkinning, toggleInterior, culling off).");
+    require(drawn.size() == 1 && std::hypot(drawn[0][0] - va.getPosition()[0], drawn[0][1] - va.getPosition()[1]) < 1,
+            "drawExplosion did not run once at the exploding car.");
+    require(preflights >= 1 && rig.statistics.destroyedVehicles == 1,
+            "explode's owner check or AchievementManager::recordDestroyedVehicle did not run.");
+    require(vb.state().health <= 0 && vb.isDead(), "A's blast (400 cm) did not wreck B (health " +
+                                                       std::to_string(vb.state().health) + ").");
+    require(vc.state().health == cStart, "A's blast reached C beyond its 700 cm radius.");
+    require(!vd.state().explosionFlag && !d->body.physics->effects().light.visible,
+            "A car that does not own its explosion ran the dead branch.");
+    (void)evNpc;
+
+    // B's own timer: its explode about 5 s after A's blast (the first frame of its dead branch is the frame after).
+    const int aExplodedMs = ms;
+    for (; ms < aExplodedMs + 6000 && !vb.state().explosionFlag; ms += 20) rig.frame(20, 0, 0);
+    require(vb.state().explosionFlag == 1, "The car A wrecked never exploded.");
+    const int chain = ms - aExplodedMs;
+    require(chain >= 4980 && chain <= 5040, "B exploded " + std::to_string(chain) + " ms after A (expected ~5000).");
+    require(drawn.size() == 2 && rig.statistics.destroyedVehicles == 2, "B's explode did not draw / record.");
+    require(vc.state().health < cStart, "B's blast (500 cm) did not damage C.");
+
+    // A's explosion animation ends (postExplosion: +900 = 0, +901 = 1, hideWheels), then the 3000 ms fade of an unnamed
+    // car (alpha 255 - 255 * t / 3000, material type 25) to +4 0x800. B is named: no fade.
+    for (; ms < aExplodedMs + 20000 && !(a->body.physics->flags4() & 0x800u); ms += 20) rig.frame(20, 0, 0);
+    require(va.state().explosionFinished && !va.state().exploding && ea.wheelsHidden,
+            "The explosion timeline's end did not reach postExplosion (+901, +900 = 0, hideWheels).");
+    require((a->body.physics->flags4() & 0x800u) && ea.sceneAlpha == 0 && ea.sceneMaterialType == 25,
+            "The unnamed wreck did not fade to alpha 0 and set +4 0x800 (GS3DStuff::checkForDespawn's despawn).");
+    const auto& eb = b->body.physics->effects();
+    require(!eb.sceneAlpha && !(b->body.physics->flags4() & 0x800u), "The named wreck faded.");
+    require(!vd.state().explosionFlag, "A car that does not own its explosion exploded.");
+    std::cout << "world car chain explosion: A at +" << aExplodedMs - 20 << " ms after +924 = 4900, B " << chain
+              << " ms later, C -" << cStart - vc.state().health << ", A faded to +4 0x800 at " << ms << " ms\n";
+}
+
 int main(int argc, char** argv) try {
     if (argc != 3 || std::string(argv[1]) != "--assets") {
         std::cerr << "usage: city_vehicle_steering_test --assets <retail assets>\n";
@@ -1230,6 +1366,7 @@ int main(int argc, char** argv) try {
     sharedAiManager(car, cityRetailVehicleActor(opening, "aCooper_00"));
     trafficCar(car, cityRetailVehicleActor(opening, "aPickup_00"));
     spawnPointCars(car, cityRetailVehicleActor(opening, "aPickup_00"));
+    worldCarChainExplosion(car, cityRetailVehicleActor(opening, "aPickup_00"), files);
 
     const auto key = [](WPARAM code, WPARAM throttle = 'W') {
         return [code, throttle](Win32TouchInput& input) {

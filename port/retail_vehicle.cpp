@@ -2296,6 +2296,12 @@ void RetailVehicle::explode() {
     retailExplodeStageVehicle(vehicleName ? vehicleName : "", *this);
 }
 
+bool RetailVehicle::owns(RetailStageExplodeCallee callee) {
+    if (callee != RetailStageExplodeCallee::applyExplosionDamage)
+        return true;
+    return host.explosionDamageOwned(*this, 700.0f);
+}
+
 void RetailVehicle::call(RetailStageExplodeCallee callee) {
     auto &st = vehicleState;
     using Node = RetailVehicleNode;

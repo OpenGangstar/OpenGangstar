@@ -1248,7 +1248,7 @@ bool CitySpawnCenters::despawns(int32_t objectType, const std::array<float, 3>& 
 }
 
 bool CitySpawnCenters::checkForDespawn(int32_t objectType, const std::array<float, 3>& position, bool playerCar,
-                                       bool dead) const
+                                       bool dead, uint32_t flags4) const
 {
     if (objectType != 3 && objectType != 5)
         throw std::logic_error("OG-473: a SpawnPoint object of s_type " + std::to_string(objectType) +
@@ -1256,6 +1256,8 @@ bool CitySpawnCenters::checkForDespawn(int32_t objectType, const std::array<floa
     // 0x2dd1b0..0x2dd1ba: a car's isDead goes straight to the distance test (0x2dd1bc); a live one reaches the
     // +240 / +344 keep (unreachable here) and the PlayerTest +368 / +312 / +316 keep (0x2dd29c..0x2dd2c4).
     if (objectType == 3 && playerCar && !dead) return false;
+    // OG-509: 0x2dd10e: +4 bit 0x800 (a car's Vehicle::Update fade to alpha 0 after its explosion) despawns at once.
+    if (flags4 & 0x800u) return true;
     return despawns(objectType, position);
 }
 
@@ -2891,6 +2893,14 @@ struct CityHeightmapContext {
         vehicleReleased = std::move(released);
         if (vehicles) vehicles->setVehicleReleased(vehicleReleased);
     }
+    // OG-509: cityBindExplosionAnimators' database, kept for `vehicles` when create() makes it later.
+    RetailColladaAnimatorDatabase* explosionAnimators = nullptr;
+    void bindExplosionAnimators(RetailColladaAnimatorDatabase* database)
+    {
+        if (database == explosionAnimators) return;
+        explosionAnimators = database;
+        if (vehicles) vehicles->setExplosionAnimators(explosionAnimators);
+    }
 
     // OG-340: both accessors create the pair, so neither depends on the other having run first. The
     // PhysicAttributes ctor reads both in one argument list, whose evaluation order is unspecified: MSVC
@@ -2920,6 +2930,7 @@ struct CityHeightmapContext {
             // OG-425: InitWorld before the world's first body (the ground), as GS3DStuff::load does.
             vehicles = std::make_unique<CityVehicleWorld>();
             vehicles->setVehicleReleased(vehicleReleased);
+            vehicles->setExplosionAnimators(explosionAnimators);
             world->initWorld(vehicles->listener(), vehicles->filter());
             terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation, absoluteTranslationCm);
         }
@@ -3068,16 +3079,7 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     statistics.jumpMask = visitedJumpRamps;
     statistics.highestSpeedKmh = highestVehicleSpeedKmh;
     statistics.peakDamage = car.peakCollisionDamage;
-    CityVehicleCallees callees;
-    callees.random48 = random48;
-    // OG-441: irr::os::Randomizer (the application's one), which a pursuing AI car's _processAIFlags draws.
-    callees.randomizer = &retailApplicationRandomizer();
-    callees.audio = audio;
-    // Vehicle::Update's death water / the explosion effects: PlayerTest::GetPlayer()->health = 0 (the driver; the
-    // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
-    callees.killPlayer = [this] { playerHealth = 0; };
-    callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
-    callees.playerVehicleHidden = playerVehicleHidden; // OG-484: PlayerTest::getVehicle 0x301231's cinematic NULL
+    const auto callees = worldCallees();
     // OG-463: the world's cars reach the session's AIManager (their controllers, EvNPCVehicle's WantedLevelManager)
     // with this playback as PlayerTest.
     context.vehicleWorld().bindAi(aiManager());
@@ -3169,6 +3171,8 @@ void CityVehicleBody::attach(const CityActor& actor, const CityTerrain& terrain,
                                                    b2, world.vehicleWorld(), position, yaw,
                                                    cityGroundRef(terrain, groundTriangle), loaded);
     physics->setFollowing(following);
+    // OG-509: a car that is not the CityPlayback car runs its own Vehicle::Update dead timer and explode.
+    physics->setOwnsExplosion(true);
 }
 
 bool CityVehicleBody::moverFrame(const CityTerrain& terrain, std::array<float, 3>& position, float& yaw,
@@ -3207,6 +3211,10 @@ bool CityVehicleBody::spawn(const CityActor& actor, const CityTerrain& terrain, 
     // Init (0x3068d2) on the spawn point's ground triangle, then the node+672 pose (0x30696c..0x306996).
     if (physics) throw std::logic_error("OG-469: SpawnPoint::spawn of a car slot that already holds a Vehicle.");
     attach(actor, terrain, position, yaw, groundTriangle, false);
+    // OG-509: SpawnPoint::spawn's tail (0x306904..0x306916): GetMetatype, then LevelObject +28 delete[]: the
+    // spawned car is unnamed (Vehicle::Update's fade after its explosion, 0x313b1e, reads that). The AI part below
+    // reads no name.
+    physics->releaseName();
     if (groupType == 11) return false; // cmp #0xb at 0x3069a6: a parked car gets no AI
     if (groupType != 3)
         throw std::logic_error("OG-469: SpawnPoint::spawn of a car in group " + std::to_string(groupType) +
@@ -6083,6 +6091,25 @@ std::optional<std::uint64_t> CityPlayback::characterWorldFrames(const CityTerrai
     return terrain.heightmap->vehicleWorld().frames();
 }
 
+CityVehicleCallees CityPlayback::worldCallees()
+{
+    CityVehicleCallees callees;
+    callees.random48 = random48;
+    // OG-441: irr::os::Randomizer (the application's one), which a pursuing AI car's _processAIFlags draws.
+    callees.randomizer = &retailApplicationRandomizer();
+    callees.audio = audio;
+    // Vehicle::Update's death water / the explosion effects: PlayerTest::GetPlayer()->health = 0 (the driver; the
+    // Vehicle calls it only for the player's car), as OG-426's Vehicle::explode does for the playback car.
+    callees.killPlayer = [this] { playerHealth = 0; };
+    callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
+    callees.playerVehicleHidden = playerVehicleHidden; // OG-484: PlayerTest::getVehicle 0x301231's cinematic NULL
+    // OG-509: a world car's own explode (its Vehicle::Update dead timer).
+    callees.applyExplosionDamage = worldCarExplosionDamage;
+    callees.explosionPreflight = worldCarExplosionPreflight;
+    callees.drawExplosion = drawExplosion;
+    return callees;
+}
+
 bool CityPlayback::stepCharacterWorld(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
                                       std::optional<std::uint64_t> before)
 {
@@ -6093,18 +6120,14 @@ bool CityPlayback::stepCharacterWorld(const CityOpening& opening, const CityTerr
     prepareCharacterBodies(opening, terrain);
     if (!characterBodyCount()) return false; // no Character body (yet) in this world: no frame of its own
     CityVehicleStatistics statistics;
-    CityVehicleCallees callees;
-    callees.random48 = random48;
-    callees.randomizer = &retailApplicationRandomizer();
-    callees.audio = audio;
-    callees.killPlayer = [this] { playerHealth = 0; };
-    callees.raisePlayerEvent = playerEvent;
-    callees.playerVehicleHidden = playerVehicleHidden;
+    const auto callees = worldCallees();
     // As an AI car's own world frame (advanceCityAiVehicleWorld): the session's AIManager with this playback.
     bindAiWorld(terrain);
     AiScope scope(*this, opening, terrain);
     // GS3DStuff::update's updateVisibility centres the static bodies on the camera's player (CityRender: the pose).
     world.stepCharacters(deltaMs, callees, statistics, player->position);
+    // OG-509: a world car's death water or explode (AchievementManager::recordDestroyedVehicle 0x345ae5) in this frame.
+    destroyedVehicles += statistics.destroyedVehicles;
     ++characterWorldSteps;
     return true;
 }
@@ -7855,6 +7878,54 @@ void CityPlayback::setNpcWeapon(const CityOpening& opening, const CityTerrain& t
     retailNpcEquipWeapon(npc.context(), false, false);
 }
 
+void CityPlayback::fightNpcNotifyAttacked(const CityOpening& opening, const CityTerrain& terrain, std::string_view name)
+{
+    std::optional<MeleeBody> body;
+    if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end())
+        body = MeleeBody{&opponent->second.melee, &opponent->second.pose, &opponent->second.health,
+                         meleeActorNamed(opening, name), &opponent->second, std::string(name), false};
+    else if (payphoneAttack && payphoneAttack->attacker == name && payphonePursuer)
+        body = MeleeBody{&payphoneMelee, &*payphonePursuer, &payphoneOpponentHealth, meleeActorNamed(opening, name),
+                         nullptr, std::string(name), false};
+    if (!body || !body->actor)
+        throw std::logic_error("OG-509: NPC::notifyAttacked 0x2fed45 of " + std::string(name) +
+                               ", which is no CityPlayback fight NPC.");
+    MeleeNpc world(*this, opening, terrain, *body);
+    meleeNotifyAttacked(world, *body, nullptr); // a NULL source: no SetTarget (0x2fed4e), then EvNPC 9
+}
+
+size_t CityPlayback::scratchVehicleShapes(const CityActor& actor, const CityTerrain& terrain,
+                                          const std::array<float, 3>& position, float yaw,
+                                          std::optional<size_t> groundTriangle, int32_t health, float lowerX,
+                                          float lowerY, float upperX, float upperY)
+{
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: Vehicle::CreateBody 0x30fac9 (the terrain has no retail heightmap: "
+                                 "PhysicAttributes::s_world)");
+    if (!actor.vehicleRecord)
+        throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the vehicle actor " + actor.name +
+                                 " has no Structs::Car record)");
+    auto& context = *terrain.heightmap;
+    // InitWorld 0x31a951's world (its bounds and ground body) with the same ContactListener / ContactFilter kind, on the
+    // heap (OG-488: its b2World), and a CityVehicleWorld of its own: the Vehicle's bodies exist only for this query.
+    const auto scratch = std::make_unique<RetailPhysicAttributesWorld>();
+    CityVehicleWorld cars;
+    scratch->initWorld(cars.listener(), cars.filter());
+    size_t count = 0;
+    {
+        CityVehiclePhysics car(actor, *actor.vehicleRecord, context.heightTerrain(), context.navigation,
+                               scratch->world(), cars, position, yaw, cityGroundRef(terrain, groundTriangle), health);
+        const auto owners = retailExplosionQueryOwners(
+            scratch->world(), lowerX, lowerY, upperX, upperY, [](const RetailPhysicsOwnerState& owner) {
+                return reinterpret_cast<RetailEffectObject>(const_cast<RetailPhysicsOwnerState*>(&owner));
+            });
+        for (const auto token : owners)
+            if (token && cars.vehicleOfOwner(*reinterpret_cast<const RetailPhysicsOwnerState*>(token)) == &car.vehicle())
+                ++count;
+    }
+    return count;
+}
+
 std::optional<int32_t> CityPlayback::npcFaction(const CityOpening& opening, std::string_view name) const
 {
     if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end() && opponent->second.faction)
@@ -8825,6 +8896,11 @@ RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening
 void cityBindVehicleReleased(const CityTerrain& terrain, std::function<void(RetailVehicle&)> released)
 {
     if (terrain.heightmap) terrain.heightmap->bindVehicleReleased(std::move(released));
+}
+
+void cityBindExplosionAnimators(const CityTerrain& terrain, RetailColladaAnimatorDatabase* database)
+{
+    if (terrain.heightmap) terrain.heightmap->bindExplosionAnimators(database);
 }
 
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
