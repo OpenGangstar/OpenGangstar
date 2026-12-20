@@ -436,6 +436,11 @@ bool cityOg532NoArrest();
 // at its entrance through rewindCityMissionAttempt's earlier branches (the opening rebuild, script 18's car program), as
 // before OG-561.
 bool cityOg561OpeningRewind();
+// OG-566 review toggle: OPENGANGSTAR_OG566_INTRO_STAGE_REWIND=1 sends a failure in a route intro (after the entrance wait
+// passed: the FadeOut, the mission title, the intro scene) through rewindCityMissionAttempt's per-stage branches, lets the
+// FadeOut before a mission title run on under a pending failure and lets a failure that idles the title start the intro
+// scene, as before OG-566.
+bool cityOg566IntroStageRewind();
 // OG-565 review toggle: OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1 restores the frame loop's script-gated death test (health
 // 0 in the fight / escape scripts or beside an exploded playback car) and leaves PlayerTest::Update's death branch
 // (Character::die, the death sound, stat 5) unrun, as before OG-565 (the earlier baselines, byte for byte).

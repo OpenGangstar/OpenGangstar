@@ -457,7 +457,9 @@ int wmain(int argc, wchar_t** argv)
                 // Continue and after Script 18's closing, the player is killed (a labelled harness damage), dies on
                 // PlayerTest::Update's path (Character::die, the death clip), and ScriptManager::update's ungated death
                 // test takes GSFailure, the press, Revive and PlayerTest::Respawn, then the waiting route script's
-                // entrance rewind (MISSIONS.md "OG-565").
+                // entrance rewind (MISSIONS.md "OG-565"). OG-566: then a third death in script 25's intro (its entrance
+                // passed, the MissionStart title showing), rewound to script 25's entrance with the fade and title ended
+                // (MISSIONS.md "OG-566").
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;

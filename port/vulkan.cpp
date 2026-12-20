@@ -907,6 +907,13 @@ struct CityRender : CityMaterialPipelines {
     // Script::rewind), cleared once its entrance wait passes (nextMissionStep). Scripts 37 and 43, whose commands
     // CityRender does not run, stay at their entrance.
     bool routeEntranceWaiting = false;
+    // OG-566: the route's main script passed its entrance wait into its intro (the FadeOut before the mission title or
+    // the entrance scene, the MissionStart title, the intro scene): set by nextMissionStep's locked branch for an
+    // entrance that starts an intro, cleared when the intro scene that follows ends (routeIntroSceneStarted, then no
+    // mission scene) or when a rewind restarts the script. A failure in it takes rewindRunningScripts 0x33ec05's restart
+    // of the running script (rewindCityMissionAttempt), not the per-stage branches of a running mission attempt.
+    bool routeIntroRunning = false;
+    bool routeIntroSceneStarted = false;
     bool script36Travel = false;
     bool script36SecondFight = false;
     std::optional<CityMissionCinematic> script36Debrief;
@@ -1601,6 +1608,9 @@ struct CityRender : CityMaterialPipelines {
     Win32TouchInput* touchScreen = nullptr;
     uint32_t bustedMenuPushes = 0, bustedMenuPops = 0, bribesPaid = 0, bribesRefused = 0;
     uint32_t entranceRewinds = 0; // OG-561: rewindRunningScripts 0x33ec05 outside a mission attempt
+    uint32_t introRewinds = 0;    // OG-566: rewindRunningScripts 0x33ec05 in a route intro (routeIntroRunning)
+    const char* introRewindStage = ""; // OG-566: the intro stage the last of them ended (the smoke's log)
+    int32_t failureMissionState = 0;   // OG-566: the Mission state at the last failure, before its Mission::idle
     uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
@@ -4235,6 +4245,7 @@ void activateOpeningRouteEntrance(CityRender& city)
     auto& script = city.nextMissionScript.emplace(CityScriptProgram{{{64, next.payload}}});
     script.unlock(0, 0, 0);
     city.routeEntranceWaiting = true; // OG-561
+    city.routeIntroRunning = city.routeIntroSceneStarted = false; // OG-566: back at command 0
 }
 
 void activateNextMissionCheckpoint(CityRender& city)
@@ -4279,6 +4290,7 @@ void activateRouteScriptEntrance(CityRender& city, int32_t script)
     city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
     city.weaponShopUnlocked = true;
     city.routeEntranceWaiting = true; // OG-561
+    city.routeIntroRunning = city.routeIntroSceneStarted = false; // OG-566: back at command 0
     if (static_cast<uint32_t>(script) == route.script20UnlockedScript) city.script32Unlocked = true;
     if (!*wait) return;
     city.nextMissionScript.emplace(CityScriptProgram{{{64, **wait}}}).unlock(0, 0, 0);
@@ -5002,6 +5014,7 @@ public:
         // cinematics' +16 (the failure cutscene scripts' is 0: they start at GSFailure's press). popAll(false) and the
         // camera shake reset are the production failure acknowledgement's resets (CityPlayback and the
         // route state), hideDialogArrow and the character SetAnim(-1) have no production widget.
+        city.failureMissionState = city.mission.getState(); // OG-566: the Mission state the failure idles (smoke log)
         setCityScriptManagerState(city, city.missionCinematicState, 0);
         // OG-502 review: +16 is 0 now, so no timeline scene owns it; the scene the word was set for must not give
         // CinematicEnd's 3 and the bar switch's 0 (State3's WantedLevelManager restore, State0's CHudManager::show
@@ -6523,6 +6536,11 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
         // loop after the rewinding update's Mission::update, so Mission::start's first Mission::update is the next one.
         if (std::exchange(city.rewoundMissionStart, false)) beginMissionTitle(city);
         feedCityHudMessage(city);
+        // OG-566: a failure that this update raised idled the title (ScriptManager::update's Mission::idle 0x33f5fe); its
+        // script loop does not run under s_failure (0x33f636 skips 0x33f6ae..0x33f6dc), so the blocking MissionStart
+        // never sees the title end and the next update rewinds the script (rewindCityMissionAttempt): no intro scene
+        // starts.
+        if (city.missionManager.failure() && !cityOg566IntroStageRewind()) continue;
         titleEnded |= intro && city.mission.getState() != 2;
     }
     city.missionScreenPressed = false;
@@ -9776,6 +9794,39 @@ void cityEntranceRewindSmokeCheck(CityRender& render, int32_t script, size_t tit
                                  std::to_string(script) + " at its entrance WaitCheckpoint alone.");
 }
 
+// OG-566: after cityDeathSmoke in a route intro (`script` passed its entrance wait; its FadeOut or MissionStart title ran):
+// ScriptManager::update's Mission::idle ended the title and the next update's rewindRunningScripts 0x33ec05 stored -999 in
+// the fade statics (the FadeOut ended) and restarted the running script at command 0, its entrance WaitCheckpoint, as
+// outside a mission attempt; no intro scene started, no earlier mission's program (script 18's car program) restarted and
+// no mission car was staged.
+void cityIntroRewindSmokeCheck(CityRender& render, int32_t script, size_t titleIndex, uint32_t entranceRewinds,
+                               const char* window)
+{
+    const auto& playback = render.playback;
+    std::cout << "OG-566: the rewind " << window << " (intro rewind " << render.introRewinds << ", ended "
+              << render.introRewindStage << "; the failure idled Mission state " << render.failureMissionState
+              << "): route script " << script << " "
+              << (render.routeScripts.state(script) == RetailScriptVm::State::running ? "running" : "NOT running")
+              << " (main " << render.routeMainScript.value_or(-1) << "), entrance WaitCheckpoint "
+              << (render.nextMissionScript ? "restarted" : "missing") << ", script fade "
+              << (render.nextMissionFadeMs || render.hummerArrivalFadeMs ? "running" : "ended") << ", mission title index "
+              << render.missionTitleIndex << ", title shown " << missionTitleActive(render) << ", Mission state "
+              << render.mission.getState() << ", intro scene " << (render.postFightCinematic ? "playing" : "none")
+              << ", Hummer program " << (render.hummerRouteScript ? "running" : "none") << ", intro finished "
+              << render.postLcIntroFinished << ", failures " << playback.missionFailureCount << ", playback car "
+              << playback.vehicle.has_value() << ", cash " << playback.playerCash << ", player at ("
+              << playback.player->position[0] << ", " << playback.player->position[1] << ", "
+              << playback.player->position[2] << ").\n" << std::flush;
+    if (render.routeScripts.state(script) != RetailScriptVm::State::running || render.routeMainScript != script ||
+        !render.nextMissionScript || !render.routeEntranceWaiting || render.routeIntroRunning || render.nextMissionFadeMs ||
+        render.hummerArrivalFadeMs || render.pendingHummerCinematic || render.missionTitleIndex != titleIndex ||
+        missionTitleActive(render) || render.activeMissionCinematic || render.postFightCinematic ||
+        render.hummerRouteScript || render.postLcIntroFinished || playback.vehicle || playback.missionFailure ||
+        render.failureStateEntered || render.introRewinds != 1 || render.entranceRewinds != entranceRewinds)
+        throw std::runtime_error(std::string("OG-566 smoke: the rewind ") + window + " did not end the script fade and "
+                                 "restart route script " + std::to_string(script) + " at its entrance WaitCheckpoint alone.");
+}
+
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -11526,6 +11577,38 @@ void rewindCityMissionAttempt(CityRender& city)
         if (!city.playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
         activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
         ++city.entranceRewinds;
+        return;
+    }
+    // OG-566: a failure in a route intro (the main script passed its entrance wait: its FadeOut, the MissionStart title,
+    // the FadeOut before an entrance scene). ScriptManager::update raised it with no mission test (0x33f5c0..0x33f5de) and
+    // already idled the title (Mission::idle 0x33f5fe; CityMissionHost::enterFailure); this update's rewindRunningScripts
+    // 0x33ec05 stores -999 in s_fadeTime / s_fadeIntensity (0x33ec16 / 0x33ec1c), which ends the FadeOut in progress
+    // (ScriptManager::draw draws no fade rectangle at -999, and a later FadeOut 42 starts over), and rewinds the running
+    // scripts of the player's context: the route's main script (state 2, no parent: Script::rewind 0x3399f1, still state
+    // 2) restarts at command 0, its entrance WaitCheckpoint; the closed missions' scripts are state 0 (Script::finalize
+    // 0x339c81) and are skipped (0x33ec5c). The entrance WaitCheckpoint's checkpoint (ActiveObject,
+    // Script::executeCommand case 64) is disabled by the rewind and enabled again by the restarted wait (the marker
+    // activateRouteScriptEntrance re-arms); the intro's commands after it (FadeOut 42, StopObject 99, MissionStart) set
+    // no Script::rewind action, so no other object, car, wanted level or cash is reset here; PlayerTest::Respawn and
+    // GSFailure's dtor (CControlManager::unlock) ran at the press. The intro scene itself (Script::rewind's cinematic
+    // action 0x339b4c) has no CityRender statement yet.
+    if (city.routeIntroRunning && !cityOg566IntroStageRewind()) {
+        if (city.postFightCinematic)
+            throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while a route intro's scene plays (Script::"
+                                   "rewind's cinematic action 0x339b4c).");
+        if (!city.playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
+        city.introRewindStage = city.nextMissionFadeMs ? "the FadeOut before the mission title"
+                              : city.pendingHummerCinematic ? "the FadeOut before the entrance scene"
+                                                            : "the mission title";
+        // s_fadeTime = s_fadeIntensity = -999: the FadeOut before the title or before the entrance scene ends. The
+        // pending scene and its OG-540 holds are the restarted script's later commands.
+        city.nextMissionFadeMs.reset();
+        city.hummerArrivalFadeMs.reset();
+        city.pendingHummerCinematic = nullptr;
+        city.pendingStartHeld = false;
+        city.deferredEntranceStop = nullptr;
+        activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
+        ++city.introRewinds;
         return;
     }
     const bool seated = cityRewindPlayerSeatedInCar(city);
@@ -18036,7 +18119,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (previousFade < stopMs && *cityRender->returnToLcFadeMs >= stopMs)
                     stopCityObject(*cityRender, mission.targetVehicle);
             }
-            if (cityRender->nextMissionFadeMs) {
+            // OG-566: the FadeOut is Script::executeCommand's (42), run by ScriptManager::update's script loop only without
+            // s_failure (0x33f636 skips 0x33f6ae..0x33f6dc) and not under GSFailure (whose ctor pauses ScriptManager): a
+            // pending failure holds it until the rewind's -999 fade statics end it (rewindCityMissionAttempt), as the
+            // arrival fades below.
+            if (cityRender->nextMissionFadeMs && (!playback.missionFailure || cityOg566IntroStageRewind())) {
                 *cityRender->nextMissionFadeMs += delta;
                 const auto fadeMs = nextMissionFadeDuration(*cityRender);
                 if (*cityRender->nextMissionFadeMs >= fadeMs) {
@@ -19820,6 +19907,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->nextMissionScript.reset();
                         cityRender->routeEntranceWaiting = false; // OG-561: the entrance wait passed
+                        // OG-566: the entrances below that start a mission's intro (its FadeOut, then the title or the
+                        // intro scene): script 32's, script 36's first (not its travel wait's, a later command), script
+                        // 33's, a post-LC mission title's and script 18's title. The weapon shop's entrance is not one.
+                        cityRender->routeIntroRunning = cityRender->script32Unlocked ? true
+                            : playback.openingMissionsPaid[11] ? !cityRender->script36Travel
+                            : playback.openingMissionsPaid[10] || postLc ? true
+                            : !cityRender->weaponShopUnlocked && !cityRender->weaponShopApproach;
+                        cityRender->routeIntroSceneStarted = false;
                         if (cityRender->script32Unlocked) {
                             cityRender->script32Unlocked = false;
                             cityRender->pendingHummerCinematic = &next.script32Intro;
@@ -20593,6 +20688,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 } catch (const std::runtime_error& error) {
                     std::cerr << error.what() << '\n';
                 }
+            }
+            // OG-566: the route intro ends with the end of the mission scene that followed its entrance (the intro scene;
+            // the script's next commands are the mission's).
+            if (cityRender->routeIntroRunning) {
+                if (cityRender->postFightCinematic) cityRender->routeIntroSceneStarted = true;
+                else if (cityRender->routeIntroSceneStarted)
+                    cityRender->routeIntroRunning = cityRender->routeIntroSceneStarted = false;
             }
             // OG-565: PlayerTest::Update 0x304ec9 precedes ScriptManager::update (GSGameplay); its death branch
             // (CityPlayback::updatePlayerDeath) marks a player at health 0 dead: Character::die(false) when seated
@@ -23187,6 +23289,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                          "retail fade.");
                             std::cout << "OG-561: script 25's marker started its fade (mission title 2) after the rewind.\n"
                                       << std::flush;
+                            if (deathTest) {
+                                // OG-566: a death in script 25's intro (its entrance passed: the FadeOut, then the
+                                // MissionStart title), the same cityDeathSmoke path; the rewind ends the fade and
+                                // restarts script 25 at its entrance WaitCheckpoint, and its marker then starts the
+                                // fade again. No harness step sets a script, fade or title state.
+                                if (!render.routeIntroRunning || render.routeEntranceWaiting)
+                                    throw std::runtime_error("OG-566 smoke: script 25's entrance pass did not start its intro.");
+                                std::cout << "OG-566: script 25's intro: FadeOut " << nextMissionFadeDuration(render)
+                                          << " ms, then the MissionStart title (Mission state " << render.mission.getState()
+                                          << ").\n" << std::flush;
+                                cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                               "in script 25's intro");
+                                cityIntroRewindSmokeCheck(render, windowsPostLcCheckpointScript, 2, 2, "in script 25's intro");
+                                placeSmokePlayer(render, mission.marker.position);
+                                update(0);
+                                if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs || render.nextMissionScript ||
+                                    !render.routeIntroRunning || playback.missionFailure)
+                                    throw std::runtime_error("OG-566 smoke: after the intro rewind script 25's marker did "
+                                                             "not start its retail fade again.");
+                                std::cout << "OG-566: script 25's marker started its fade (mission title 2) again after "
+                                             "the intro rewind.\n" << std::flush;
+                            }
                             return;
                         }
                     }

@@ -11087,9 +11087,9 @@
     },
     {
       "id": "OG-566",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Rewind between an entrance wait passing and the end of the mission intro (titles 2-3 and later, scripts 25-27): restart the running script at command 0 and store the -999 fade statics (0x33ec16/0x33ec1c), replacing the old per-stage branches of rewindCityMissionAttempt.",
-      "notes": "From OG-561 open items 2 and 4 / review follow-up 1."
+      "notes": "From OG-561 open items 2 and 4 / review follow-up 1. | Landed BATCH198: retail failure update skips Mission::update and the script loop (0x33f636), rewindRunningScripts stores -999 fades (0x33ec16/0x33ec1c) and restarts the running script at command 0. CityRender::routeIntroRunning/routeIntroSceneStarted window; new rewind branch uses rewindRunningScriptsOnly + activateRewoundRouteScripts and ends the fades; title FadeOut held while a failure is pending; stepCityMission no longer reports a failure-ended title as finished. --death-smoke-test adds a death in script 25 intro title. Toggle OPENGANGSTAR_OG566_INTRO_STAGE_REWIND=1. No log moved except death18 stdout (appended). Reviewer approved unchanged."
     },
     {
       "id": "OG-567",
@@ -11120,6 +11120,24 @@
       "status": "TODO",
       "description": "Undo showBloodPuddle shadow hide on Respawn; tighten the death-pose hold so a stale lastAnimation 175/86 cannot match on a later seated death.",
       "notes": "From OG-565 open item 1 / review F4."
+    },
+    {
+      "id": "OG-572",
+      "status": "TODO",
+      "description": "Port Script::rewind cinematic action (0x339b4c) so a failure while a route intro scene plays rewinds instead of throwing unported.",
+      "notes": "From OG-566 open item 1 / review follow-up 1."
+    },
+    {
+      "id": "OG-573",
+      "status": "TODO",
+      "description": "Rewinds after the intro for titles below 4 should restart the running script at command 0 as retail rewindRunningScripts does, instead of mid-mission. Moves retry and lost-race logs; needs a toggle.",
+      "notes": "From OG-566 open item 3 / review follow-up 2."
+    },
+    {
+      "id": "OG-574",
+      "status": "TODO",
+      "description": "Smokes for the remaining route-intro failure stages: FadeOut stage, scripts 32/33/36 arrival fade, titles 1 and >=3, and an arrest during the intro.",
+      "notes": "From OG-566 open item 2 / review follow-up 3."
     }
   ],
   "orchestrator_resources": [

@@ -2912,8 +2912,8 @@ Tests and smoke:
 Open:
 - (Closed by OG-565, below.) A death outside the script-gated death test (the frame loop raised the death failure only
   in the fight / escape scripts or beside an exploded playback car) set no failure on CityRender.
-- A failure between an entrance wait's pass and the mission intro's end of mission titles 2..3 (the fade and the title
-  of scripts 25..27) still takes the earlier per-stage branches.
+- (Closed by OG-566, below.) A failure between an entrance wait's pass and the mission intro's end of mission titles
+  2..3 (the fade and the title of scripts 25..27) still took the earlier per-stage branches.
 
 ## OG-565: the ungated death test and PlayerTest::Update's death branch
 
@@ -2992,3 +2992,68 @@ Open:
   modelled.
 - Death water on foot (PlayerTest::Update's PhysicAttributes MATERIAL_TYPE_DEATH_WATER health store) is not part of
   this change.
+
+## OG-566: a failure in a route intro (after the entrance wait, before the intro scene's end)
+
+The window: the route's main script passed its entrance WaitCheckpoint and runs its intro: the FadeOut before the
+mission title (`nextMissionFadeMs`), the MissionStart title (Mission states 1..3), the FadeOut before an entrance scene
+(scripts 32 / 33 / 36: `hummerArrivalFadeMs`, `pendingHummerCinematic`) and the intro scene. A death (OG-565) or an
+arrest (OG-532) can land there (the world's object pass runs in the fade and title frames).
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-566/arm/`):
+
+- ScriptManager::update 0x33f511 raises the failure with no mission or script test (0x33f5c0..0x33f5de, OG-561 /
+  OG-565) and idles the Mission at once (0x33f5fe): the title ends. In that update `cmp s_failure, 0` at 0x33f636 skips
+  Mission::update (0x33f6ae) and the script loop (0x33f6ca..0x33f6d8), so the blocking MissionStart and the FadeOut
+  (Script::executeCommand case 42, its CControlManager::lock at 0x33ae90) do not run; GSFailure::ctor pauses
+  ScriptManager until GSFailure::dtor (0x2e1fb8 resume, 0x2e1fc2 CControlManager::unlock).
+- The next update calls rewindRunningScripts 0x33ec05 (0x33f6a2): -999 into s_fadeTime / s_fadeIntensity (0x33ec16 /
+  0x33ec1c; ScriptManager::draw skips drawFade at -999, 0x33ff24, and a later FadeOut starts over), then for each script
+  of the player's context (+0x38 == PlayerTest +0x1ac, 0x33ec46): state 2 rewind (0x33ec8c) and setState(0) only with a
+  parent (0x33eca4); 1 or 3 rewind and setState(2) (0x33ec74 / 0x33ec80); 0 skipped (0x33ec5c); Mission::idle
+  (0x33ec66). The route's main script (state 2, no parent) restarts at command 0, its entrance WaitCheckpoint; the
+  closed missions' scripts (Script::finalize 0x339c81: rewind, setState(0)) are skipped, so script 18's car program
+  does not restart.
+- Script::rewind 0x3399f1 undoes only the script's object actions: in this window the entrance WaitCheckpoint's
+  checkpoint (ActiveObject, case 64; the restarted wait enables it again). FadeOut, StopObject and MissionStart set no
+  action, so no car, wanted level, cash or world state is reset; PlayerTest::Respawn (GSFailure's press) moved and
+  healed the player and reset the wanted level.
+
+CityRender before OG-566: such a failure took `rewindCityMissionAttempt`'s per-stage branches. At title 2 (script 25,
+after Script 18's closing) `nextMissionVehicleActive` was still set, so `activateNextMissionVehicle` restarted script
+18's car program; at title 3 `postLcIntroFinished` sent it to `activatePostLcDrive` (script 25's drive); at titles >= 4
+the attempt branch dropped the car and reset the wanted level but left `nextMissionFadeMs` running. The fade also ran
+on under the pending failure and, at its end, started the title; and a failure that idled the title in state 2 counted
+as the title's end, so the intro scene started under GSFailure (the `--death-smoke-test` intro death then threw
+"unbound host: ScriptManager::update ... hummerRouteScript runs in a cinematic frame").
+
+Now (vulkan.cpp):
+- `CityRender::routeIntroRunning` is set by nextMissionStep's locked branch for an entrance that starts an intro
+  (script 32's, script 36's first entrance (not its travel wait), script 33's, a post-LC title's, script 18's title; not
+  the weapon shop's), cleared when the mission scene that follows ends (`routeIntroSceneStarted`) and by every route
+  script start at command 0.
+- With it set, `rewindCityMissionAttempt` runs the OG-561 path (`rewindRunningScriptsOnly`, then
+  `activateRewoundRouteScripts(routeScripts.rewindRunningScripts(0))`) after the fade statics' store: the FadeOuts end
+  (`nextMissionFadeMs`, `hummerArrivalFadeMs`) and the pending entrance scene (the restarted script's later command)
+  with its OG-540 holds is dropped. The mission title index stays (the restarted entrance sets it again). Counter
+  `introRewinds`. A failure while the intro scene plays throws (Script::rewind's cinematic action 0x339b4c is
+  unported), as the >= 4 branch did.
+- The FadeOut before a mission title is held while a failure is pending (as the arrival fades already were), and a
+  failure that idles the title does not start the intro scene (stepCityMission).
+- Review toggle `OPENGANGSTAR_OG566_INTRO_STAGE_REWIND=1`: all three changes off (the earlier branches and timing).
+
+The in-mission windows keep their branches (the retry smoke's opening rewind, the matrix's lost race, script 36's
+pickup death), so no earlier smoke or matrix log moved.
+
+Smoke: `--death-smoke-test` with the script 18 checkpoint goes on after script 25's fade starts (the OG-561 step): a
+third `cityDeathSmoke` ("in script 25's intro"; the FadeOut is 350 ms, so the death, 52 frames after the harness damage,
+lands in the title, Mission state 2), then `cityIntroRewindSmokeCheck` (script 25 running at its entrance, fade ended,
+no title, no intro scene, no Hummer program, no playback car, title index 2) and script 25's marker starts its fade
+again. Under the toggle the run throws at the third rewind.
+
+Open:
+- The intro scene itself: a failure while it plays (a death from the scene's object pass; NPC::_detect makes no arrest
+  in a cinematic) still throws: Script::rewind's cinematic action (setManagerState 3 / 6, the camera back to the player)
+  has no CityRender statement.
+- Only the title stage is in the smoke; the FadeOut stage was checked once with the title 2 FadeOut lengthened to
+  1400 ms in an uncommitted build (`build/reviews/OG-566/logs/experiment/`).
