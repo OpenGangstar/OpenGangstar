@@ -10931,9 +10931,9 @@
     },
     {
       "id": "OG-540",
-      "status": "TODO",
+      "status": "DONE",
       "description": "postBasketballBriefing: the original 15 precedes the pre-scene FadeOut the port plays, so State1 runs that fade late (OG-505 follow-up 2).",
-      "notes": ""
+      "notes": " Landed BATCH191: ScriptEntrance records cinematicStart/playerStop/fadeOut command indices from data; 15 runs before pre-scene FadeOut/StopObject (briefing, repairArrival, script20Interlude), StopObject after a 15 deferred until the span releases (scripts 27/29/20/31); toggle OPENGANGSTAR_OG540_SCENE_START; matrix b191."
     },
     {
       "id": "OG-541",
@@ -11006,6 +11006,18 @@
       "status": "TODO",
       "description": "Pedestrian-hit smoke: keep the parked mission car out of the OG-531/537 cop phases line of fire (labelled move or Vehicle::repair 0x30b9a5) so stray crew rounds cannot fail the protect-car condition.",
       "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+    },
+    {
+      "id": "OG-553",
+      "status": "TODO",
+      "description": "Run pre-scene CinematicStart (15) inside the retail update script loop instead of the frame HUD sync, keep script 27 deferred StopObject after #86..#88 of the same update, and start a pending scene in its trigger frame (OG-540 open items).",
+      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md)."
+    },
+    {
+      "id": "OG-554",
+      "status": "TODO",
+      "description": "Carry the frame time the pre-scene FadeOut leaves into the scene first advance exactly once, and do the same for every faded pending-scene start (frames over 200 ms currently double-count leftover time).",
+      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md)."
     }
   ],
   "orchestrator_resources": [

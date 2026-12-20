@@ -702,7 +702,7 @@ before the scene end at 10300 ms).
 
 Open items (OG-505 ticket text): the bars-down span (1 -> 2 after the +88 animation; the commands after the 15 wait for
 it, and CityRender's tracks run them at their read times) and the bars-up span (3 -> 0 after the +84 animation; the
-commands after the 16 wait for it); the postBasketballBriefing 15 runs before its pre-scene FadeOut in the original;
+commands after the 16 wait for it); the postBasketballBriefing 15 runs before its pre-scene FadeOut in the original (OG-540);
 the mission cinematics' skip button +0x48 (draw and press, ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton
 0x33d195, OG-355); the HUD under script fades; GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu,
 GSInGameMenu::update, Vehicle::onCameraEnter, StartRace 0x33bbb2 show / hide; the race's wanted store / restore;
@@ -772,6 +772,46 @@ animations, audio) are timeline-timed, so they pause for the hold instead of run
 do (confirmed by the OG-539 review; a follow-up); the
 startup's 4 -> 5 -> 6 -> 0 bars stay CityStartupPlayback's; the mission cinematics' skip button +0x48 and
 checkScreenPress (OG-541).
+
+## OG-540: an entrance's commands after its CinematicStart wait for the bars span
+
+**The original.** Script::execute 0x33cf54 runs a script's commands in order until one returns 0 (0x33cf84);
+CinematicStart (15) returns 0 until ScriptManager +16 is 2 (0x33b62c..0x33b63c), FadeOut (42, 0x33ae90) returns 0 until
+its timer ends. In script 29 the briefing after the escape is 93 CinematicStart, 94 FadeOut 200, 95 StopObject(Player),
+96 FadeIn 200, 97..100 Dialog / Wait, 101 CinematicEnd: setState(1) (the HUD hide, wanted store / reset / lock,
+forceDespawn) runs as the escape's last wait ends, the bars span follows, and only then the FadeOut and the StopObject.
+The same order holds for the StopObject(Player) after a 15 in five more entrances: script 27 85 / 89 (cooperNextClosing;
+86..88 PlayMusic, Disable, Enable return 1), script 29 104 / 105 (repairArrival), script 20 96 / 97 (script20Interlude)
+and 226 / 227 (script20Closing), script 31 191 / 192 (vanEscapeDebrief). Every other route scene's pre-scene FadeOut /
+StopObject(Player) precedes its 15 (city_cinematic_entrance_test).
+
+**The port.** city_assets' `CityScriptMap::sceneEntrance` records the window's CinematicStart (15) and its first
+StopObject(Player) (99) and FadeOut (42) command indices (`ScriptEntrance::cinematicStartCommand` / `playerStopCommand` /
+`fadeOutCommand`, checked against the independently decoded scripts). vulkan.cpp reads that order, with the bars span
+(`cityOg540Order`):
+- `cityEntranceStopAfterStart`: `stopSeatedPlayerBefore` defers a StopObject(Player) that follows its scene's 15
+  (`deferredEntranceStop`) until that 15 ran and the bar switch released it (`cityCinematicStartReleased`: the scene owns
+  `missionCinematicPhase` and +16 is 2); `runDeferredCityEntranceStop` then stops the player before the frame's pending
+  scene start and timeline advance.
+- `cityCinematicStartBeforeEntrance`: a pending scene whose 15 is read before its first command and before a pre-scene
+  FadeOut or StopObject(Player) (postBasketballBriefing, repairArrival, script20Interlude) runs its 15 as it becomes
+  pending (`syncCityMissionCinematicState` gives 1 for the pending scene, `pendingStartHeld`); its pre-scene FadeOut,
+  StopObject and start wait for the span and go on with the frame time left after the releasing retail update
+  (`missionBarsReleaseLeftMs`); the scene starts past its time-0 15 (`CityPayphonePlayback::beginAfterCinematicStart`).
+So the briefing's HUD hide and State1 statements now run 200 ms (the FadeOut) plus the span earlier than before, and the
+six StopObjects run after the span instead of before the 15.
+
+`OPENGANGSTAR_OG540_SCENE_START=1` (review diagnostic) restores the earlier order (the 15 at the scene start, the stops at
+the pending sites) and reproduces the b190 matrix byte for byte; OPENGANGSTAR_OG539_NO_BARS_SPAN=1 and
+OPENGANGSTAR_OG505_SCENE_BOUNDS=1 also run without it. Smoke evidence: the `OG-540:` lines of matrix checkpoints 20 (script
+20's interlude holds its StopObject and start for the span), 25, 26, 27, 29 and 31 (28 and 30 have none);
+checkpoint 29 moves (the despawns and traffic of the earlier State1). A deferred StopObject whose scene stops being
+pending or played before the release throws (`runDeferredCityEntranceStop`), so no stop is dropped silently.
+
+Open items: the original's ScriptManager::update runs the 15 in the update in which the escape's last wait ends, the port
+in that frame's HUD sync (as every timeline 15, OG-539); in script 27 the StopObject runs before 86..88 of the same update;
+a pending scene still starts one frame after its trigger when nothing holds it; a briefing whose 200 ms FadeOut ended
+in the releasing frame itself (a frame of more than 200 ms) would give its first advance that frame's time left again.
 
 ## OG-506: CityRender's driving HUD
 

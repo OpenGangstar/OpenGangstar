@@ -985,9 +985,14 @@ struct CityMissionCinematic {
     // playerGetsOut: an ActorGetOut (39) of the Player in it (Script::executeCommand 0x33af0c:
     // PlayerTest::stopDriving 0x304700); playerStopped: a StopObject (99) of the Player in it
     // (0x33a280: LevelObject::Stop through vtable +0x70, PlayerTest::Stop 0x301a3c).
+    // OG-540: the command indices of the window's CinematicStart (15), StopObject(Player) (99) and
+    // FadeOut (42). Script::execute 0x33cf54 runs a window's commands in order and stops at the 15
+    // (case 15 returns 0 until ScriptManager +16 is 2, 0x33b62c): a StopObject or FadeOut after it
+    // waits for the bars span (cityCinematicStartBeforeEntrance).
     struct ScriptEntrance {
         uint32_t script = 0, firstCommand = 0, startCommand = 0, lastCommand = 0;
         bool playerGetsOut = false, playerStopped = false;
+        std::optional<uint32_t> cinematicStartCommand, playerStopCommand, fadeOutCommand;
     };
     std::optional<ScriptEntrance> entrance;
 };

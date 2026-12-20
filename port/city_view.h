@@ -2014,6 +2014,11 @@ public:
     // frame that starts a scene presents it before its first advance); the smoke fixtures' playbacks advanced without
     // them keep the elapsed-time 15 / 16 and no bar switch.
     bool usesBlocks() const { return withBlocks.value_or(true); }
+    // OG-540: a scene whose CinematicStart (15, block 0 at time 0) ran and was released before the scene started (the
+    // 15 its script runs before the pre-scene commands): before the first advance, block 0 counts as reached. With
+    // `releasedThisFrame` it stands as held, so the first advance asks `released` for the frame time left after the
+    // releasing retail update (CityTimelineRelease); otherwise the scene's clock starts past it.
+    void beginAfterCinematicStart(bool releasedThisFrame);
 
 private:
     bool advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,

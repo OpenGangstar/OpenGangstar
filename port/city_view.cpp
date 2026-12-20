@@ -10174,6 +10174,15 @@ bool CityPayphonePlayback::advance(const CityPayphoneRoute& route, double deltaM
     return advance(route.cinematicDialogue, route.cinematicAudio, route.cinematicDurationMs, deltaMs, pressed, audio);
 }
 
+void CityPayphonePlayback::beginAfterCinematicStart(bool releasedThisFrame)
+{
+    if (withBlocks || timeline.elapsedMs != 0 || timeline.nextBlock != 0 || timeline.heldBlock)
+        throw std::logic_error("OG-540: a scene's pre-scene CinematicStart (15) marked after its timeline started.");
+    withBlocks = true;
+    timeline.nextBlock = 1;
+    if (releasedThisFrame) timeline.heldBlock = 0;
+}
+
 bool CityPayphonePlayback::advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
                                    const std::function<void(const CityAudioCue&)>& audio,
                                    const CityTimelineRelease& released)

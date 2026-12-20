@@ -1453,6 +1453,13 @@ struct CityRender : CityMaterialPipelines {
     // State2 / State0 (the updates after it, and the time not yet given to an update): a released block's commands run
     // with it (CityTimelineRelease). 0 when no update of this frame released one.
     double missionBarsReleaseLeftMs = 0;
+    // OG-540: a pending scene whose CinematicStart (15) the script runs before its pre-scene commands
+    // (cityCinematicStartBeforeEntrance) held by its bars span: the 15 ran in syncCityMissionCinematicState and the
+    // pre-scene FadeOut / StopObject and the scene's start wait until +16 is 2.
+    bool pendingStartHeld = false;
+    // OG-540: the entrance StopObject(Player) of a scene whose 15 precedes it (cityEntranceStopAfterStart), waiting for
+    // that 15's release (runDeferredCityEntranceStop).
+    const CityMissionCinematic* deferredEntranceStop = nullptr;
     bool failureScreenPressed = false;
     int32_t failureDialogCharacter = -1;
     bool failureDialogArrow = false;
@@ -10420,6 +10427,61 @@ bool cityOg539NoBarsSpan()
 }
 bool cityMissionBarsSpan() { return !cityOg539NoBarsSpan() && !cityOg505SceneBounds(); }
 
+// OG-540 review diagnostic only: OPENGANGSTAR_OG540_SCENE_START=1 runs a scene's CinematicStart (15) at the scene's start
+// and its entrance StopObject(Player) / pre-scene FadeOut where the port issued them before OG-540 (before the 15, at the
+// pending site), so the matrix lines this moves can be compared with the earlier baseline. Off in every normal run.
+bool cityOg540SceneStart()
+{
+    static const bool sceneStart = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG540_SCENE_START");
+        return value && std::string_view(value) == "1";
+    }();
+    return sceneStart;
+}
+
+// OG-540: Script::execute 0x33cf54 runs a scene's entrance commands in their script order, and CinematicStart (15,
+// 0x33b614) stops it (returns 0 at 0x33b638 until ScriptManager +16 is 2: the bars span), so an entrance command after
+// the 15 runs only once the bar switch released it. The order is the entrance's (city_assets
+// CityMissionCinematic::ScriptEntrance: the window's 15, first StopObject(Player) and first FadeOut command indices).
+// The order applies with the bars span (cityMissionBarsSpan; without it the timing is OG-505's) and CityRender's HUD
+// (syncCityMissionCinematicState, the only site that runs a timeline 15, needs it).
+bool cityOg540Order(const CityRender& city)
+{
+    return city.hud && cityMissionBarsSpan() && !cityOg540SceneStart();
+}
+// The scene's entrance StopObject(Player) follows its 15 (script 27 85 / 89, 29 93 / 95 and 104 / 105, 20 96 / 97 and
+// 226 / 227, 31 191 / 192).
+bool cityEntranceStopAfterStart(const CityMissionCinematic& scene)
+{
+    const auto& entrance = scene.entrance;
+    return entrance && entrance->playerStopped && entrance->cinematicStartCommand && entrance->playerStopCommand &&
+           *entrance->cinematicStartCommand < *entrance->playerStopCommand;
+}
+// The scene's 15 is read before the scene's first command and before a FadeOut or StopObject(Player) the port plays
+// ahead of the scene (its pre-scene commands: script 29 93 before 94 / 95, 104 before 105, script 20 96 before 97): the
+// 15 runs when the scene becomes pending, and those commands and the scene's start wait for its bars span.
+bool cityCinematicStartBeforeEntrance(const CityMissionCinematic& scene)
+{
+    const auto& entrance = scene.entrance;
+    if (!entrance || !entrance->cinematicStartCommand || *entrance->cinematicStartCommand >= entrance->startCommand)
+        return false;
+    const auto start = *entrance->cinematicStartCommand;
+    const auto preSceneAfter = [&](const std::optional<uint32_t>& command) {
+        return command && *command > start && *command < entrance->startCommand;
+    };
+    if (!preSceneAfter(entrance->fadeOutCommand) && !preSceneAfter(entrance->playerStopCommand)) return false;
+    // city_assets records such a 15 as the scene's time-0 CinematicStart (the hand-read scenes).
+    if (!scene.cinematicStart || scene.cinematicStart->timeMs != 0)
+        throw std::logic_error("OG-540: a scene's pre-scene CinematicStart (15) is not its time-0 CinematicStart.");
+    return true;
+}
+// Whether the 15 of `scene` ran and its bars span released it (+16 2, CinematicStart 0x33b62c).
+bool cityCinematicStartReleased(const CityRender& city, const CityMissionCinematic* scene)
+{
+    return city.missionCinematicPhase.scene == scene && city.missionCinematicPhase.started &&
+           cityTimelineBlockReleased(city.missionCinematicState, 0);
+}
+
 void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state)
 {
     if (cityOg502StoreOnly() && &word == &city.missionCinematicState) {
@@ -10464,6 +10526,7 @@ void syncCityMissionCinematicState(CityRender& city)
     double elapsedMs = 0;
     std::optional<uint32_t> startMs, endMs;
     const CityPayphonePlayback* playing = nullptr; // OG-539: the timeline whose blocks say whether the 15 / 16 ran
+    bool preScene = false;                         // OG-540: a pending scene's pre-scene 15
     if (!cityFailureStateOnTop(city)) {
         if (city.payphoneCinematic) {
             playing = &*city.payphoneCinematic;
@@ -10482,6 +10545,12 @@ void syncCityMissionCinematicState(CityRender& city)
                 throw std::logic_error("OG-505: a CityRender timeline cinematic has no CinematicStart (15).");
             startMs = played.cinematicStart->timeMs;
             if (played.cinematicEnd) endMs = played.cinematicEnd->timeMs;
+        } else if (city.pendingHummerCinematic && cityOg540Order(city) &&
+                   cityCinematicStartBeforeEntrance(*city.pendingHummerCinematic)) {
+            // OG-540: the pending scene's 15 runs before its pre-scene commands (as the script reaches it); they and
+            // the scene's start wait for its bars span (pendingStartHeld).
+            scene = city.pendingHummerCinematic;
+            preScene = true;
         }
     }
     // A scene whose 16 is its last command ends its section as it leaves (cityTimelineCinematicStates).
@@ -10490,15 +10559,52 @@ void syncCityMissionCinematicState(CityRender& city)
     const bool bounds = cityOg505SceneBounds();
     // OG-539: with the bars span the timeline holds at its 15 / 16 (CityTimelineBlock), just below their times: they ran
     // once the timeline reached its block (the 16 of a scene without one recorded is at its end, cityTimelineBlocks).
-    const bool span = cityMissionBarsSpan() && playing && playing->usesBlocks();
+    const bool span = cityMissionBarsSpan() && ((playing && playing->usesBlocks()) || preScene);
     city.missionBarsSpanActive = span && scene;
     if (span && scene && !city.cinematicsHudSprite)
         throw std::logic_error("OG-539: a timeline cinematic runs without ScriptManager +0x20 cinematics_hud.bsprite.");
-    const bool startReached = scene && (bounds || (span ? playing->blockReached(0) : elapsedMs >= *startMs));
-    const bool endReached = scene && !bounds && (span ? playing->blockReached(1) : endMs && elapsedMs >= *endMs);
+    const bool startReached =
+        scene && (bounds || preScene || (span ? playing->blockReached(0) : elapsedMs >= *startMs));
+    const bool endReached =
+        scene && !bounds && !preScene && (span ? playing->blockReached(1) : endMs && elapsedMs >= *endMs);
     for (const auto state : cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicPhase, scene,
-                                                        startReached, endReached, span))
+                                                        startReached, endReached, span)) {
         setCityScriptManagerState(city, city.missionCinematicState, state);
+        if (preScene && state == 1) {
+            // OG-540: the pre-scene 15 ran; its bars span holds the pre-scene commands.
+            city.pendingStartHeld = true;
+            const auto& entrance = *city.pendingHummerCinematic->entrance;
+            const auto preSceneIndex = [&](const std::optional<uint32_t>& command) {
+                return command && *command < entrance.startCommand ? std::to_string(*command) : std::string("-");
+            };
+            std::cout << "OG-540: script " << entrance.script << " CinematicStart (15) #"
+                      << *entrance.cinematicStartCommand << " ran before its pre-scene commands (FadeOut #"
+                      << preSceneIndex(entrance.fadeOutCommand) << ", StopObject(Player) #"
+                      << preSceneIndex(entrance.playerStopCommand) << ", scene start #" << entrance.startCommand
+                      << ").\n";
+        }
+    }
+}
+
+// OG-540: the entrance StopObject(Player) (stopSeatedPlayerBefore) of a scene whose 15 precedes it runs once that 15's
+// bars span released it (cityCinematicStartReleased), in the retail update whose script loop goes on past the 15, before
+// the commands after it (the frame's pending-scene start and timeline advance follow).
+static void stopCityObject(CityRender& city, std::string_view name);
+void runDeferredCityEntranceStop(CityRender& city)
+{
+    if (!city.deferredEntranceStop) return;
+    // Every site that drops its scene (rewind, the post-LC drive, the next mission vehicle) clears it; a scene that
+    // stopped being pending or played with its StopObject not run would lose the stop.
+    if (city.deferredEntranceStop != city.pendingHummerCinematic &&
+        city.deferredEntranceStop != city.activeMissionCinematic)
+        throw std::logic_error("OG-540: a deferred entrance StopObject(Player) lost its scene before its CinematicStart's "
+                               "release.");
+    if (!cityCinematicStartReleased(city, city.deferredEntranceStop)) return;
+    const auto& entrance = *city.deferredEntranceStop->entrance;
+    city.deferredEntranceStop = nullptr;
+    stopCityObject(city, "Player");
+    std::cout << "OG-540: script " << entrance.script << " StopObject(Player) #" << *entrance.playerStopCommand
+              << " ran after its CinematicStart (15) #" << *entrance.cinematicStartCommand << "'s bars span.\n";
 }
 
 // OG-502: CityRender's own CHudManager calls each frame (cityHudFrameSync, city_view.h) and the mission cinematics' setState
@@ -10869,6 +10975,8 @@ void rewindCityMissionAttempt(CityRender& city)
         city.playback.clearFightOpponents();
         city.playback.locoLockTarget.reset();
         city.pendingHummerCinematic = nullptr;
+        city.pendingStartHeld = false;       // OG-540
+        city.deferredEntranceStop = nullptr; // OG-540
         city.hummerArrivalFadeMs.reset();
         city.hummerRouteScript.reset();
         city.hummerRouteMarker.reset();
@@ -11533,7 +11641,15 @@ static bool playerStoppedBefore(CityRender& city, const CityMissionCinematic& sc
 static void stopSeatedPlayerBefore(CityRender& city, const CityMissionCinematic* scene)
 {
     if (!scene) throw std::logic_error("StopObject before a missing mission cinematic.");
-    if (playerStoppedBefore(city, *scene)) stopCityObject(city, "Player");
+    if (!playerStoppedBefore(city, *scene)) return;
+    // OG-540: a StopObject after the scene's 15 waits for that 15's bars span (runDeferredCityEntranceStop).
+    if (cityOg540Order(city) && cityEntranceStopAfterStart(*scene) && !cityCinematicStartReleased(city, scene)) {
+        if (city.deferredEntranceStop)
+            throw std::logic_error("OG-540: a second entrance StopObject(Player) deferred before the first ran.");
+        city.deferredEntranceStop = scene;
+        return;
+    }
+    stopCityObject(city, "Player");
 }
 
 void activateReturnToLc(CityRender& city)
@@ -11880,6 +11996,8 @@ void activatePostLcDrive(CityRender& city)
     city.blockingTutorialFrame.clear(); // OG-473
     city.hummerArrivalFadeMs.reset();
     city.pendingHummerCinematic = nullptr;
+    city.pendingStartHeld = false;       // OG-540
+    city.deferredEntranceStop = nullptr; // OG-540
     auto& script = city.hummerRouteScript.emplace(CityScriptProgram{{{89, mission.postLcVehicleWait},
         {70, mission.postLcVehicleProtection}, {105, mission.postLcDriveWait}}});
     script.unlock(0, 0, 0);
@@ -11915,6 +12033,8 @@ void activateNextMissionVehicle(CityRender& city)
     playback.nextMissionVehicleActive = true;
     city.hummerRouteMarker.reset();
     city.pendingHummerCinematic = nullptr;
+    city.pendingStartHeld = false;       // OG-540
+    city.deferredEntranceStop = nullptr; // OG-540
     city.weaponShopDrive = false;
     city.returningToLc = false;
     city.returnToLcFadeMs.reset();
@@ -17402,6 +17522,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             }
+            // OG-540: an entrance StopObject(Player) waiting for its scene's 15 runs once the bar switch released it.
+            runDeferredCityEntranceStop(*cityRender);
+            // OG-540: a pending scene whose 15 ran before its pre-scene commands (cityCinematicStartBeforeEntrance): its
+            // FadeOut, StopObject and start wait while the bars span holds the 15, then go on with the frame time left
+            // after the retail update whose bar switch released it.
+            double pendingDelta = delta;
+            bool pendingHeld = false, pendingReleasedNow = false;
+            if (cityRender->pendingHummerCinematic && cityOg540Order(*cityRender) &&
+                cityCinematicStartBeforeEntrance(*cityRender->pendingHummerCinematic)) {
+                if (!cityCinematicStartReleased(*cityRender, cityRender->pendingHummerCinematic)) pendingHeld = true;
+                else if (std::exchange(cityRender->pendingStartHeld, false)) {
+                    pendingDelta = cityRender->missionBarsReleaseLeftMs;
+                    pendingReleasedNow = true;
+                }
+            }
             const bool pendingBriefing = cityRender->pendingHummerCinematic && cityRender->opening.payphone &&
                 cityRender->opening.payphone->postFight.nextCheckpoint &&
                 cityRender->pendingHummerCinematic ==
@@ -17430,10 +17565,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // (teleportCityPlayer).
             const bool fadeBeforeScene = pendingBriefing || pendingScript19Arrival || pendingScript19Interlude ||
                 pendingScript20Arrival || pendingScript32;
-            if (fadeBeforeScene && !playback.missionFailure) {
+            if (fadeBeforeScene && !playback.missionFailure && !pendingHeld) {
                 auto& fade = cityRender->hummerArrivalFadeMs;
                 const auto previous = fade.value_or(0);
-                fade = previous + delta;
+                fade = previous + pendingDelta;
                 const auto wait = pendingScript19Arrival ? pendingRoute->script19ArrivalWaitMs : 0;
                 const auto stopAt = double(hummerArrivalFadeDuration(*cityRender)) + wait;
                 // OG-180: the briefing and the script 19 arrival and interlude stop the Player in their
@@ -17451,12 +17586,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // scene therefore starts with the player where they are, seated or on foot; it waits only
             // for an entry or exit animation the player started.
             if (cityRender->pendingHummerCinematic && !playback.missionFailure && !playback.scriptedVehicleExit &&
-                !(playback.vehicle && playback.vehicle->doorAction)) {
+                !(playback.vehicle && playback.vehicle->doorAction) && !pendingHeld) {
                 bool fadeComplete = true;
                 if (const auto duration = hummerArrivalFadeDuration(*cityRender)) {
                     auto& fade = cityRender->hummerArrivalFadeMs;
                     if (!fade) fade = 0;
-                    else if (!fadeBeforeScene) *fade += delta;
+                    else if (!fadeBeforeScene) *fade += pendingDelta;
                     const auto wait = pendingScript19Arrival ? pendingRoute->script19ArrivalWaitMs : 0;
                     const auto closingWait = pendingScript19Closing ? pendingRoute->script19ClosingWaitMs : 0;
                     fadeComplete = *fade >= double(duration) + wait + closingWait;
@@ -17535,6 +17670,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         beginMissionTitle(*cityRender);
                     } else {
                         cityRender->postFightCinematic.emplace();
+                        // OG-540: a scene whose 15 ran before its pre-scene commands starts past it (its +16 is 2);
+                        // started in the update that released the 15, it goes on with the frame time left after it.
+                        if (cityOg540Order(*cityRender) &&
+                            cityCinematicStartBeforeEntrance(*cityRender->activeMissionCinematic)) {
+                            if (!cityCinematicStartReleased(*cityRender, cityRender->activeMissionCinematic))
+                                throw std::logic_error("OG-540: a scene started before its pre-scene CinematicStart's "
+                                                       "bars span released it.");
+                            cityRender->postFightCinematic->beginAfterCinematicStart(pendingReleasedNow);
+                        }
                     }
                 }
             }
@@ -23262,7 +23406,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postBasketballEscapeScript ||
                             render.pendingHummerCinematic != &route.postBasketballBriefing || !car.occupied)
                             throw std::runtime_error("Script 29 did not queue its escape briefing.");
+                        // OG-540: script 29 93-95: the 15 ran as the briefing became pending (State1, the HUD hidden);
+                        // its FadeOut (94) and StopObject(Player) (95) wait for the bars span.
+                        const bool briefingOrder = cityOg540Order(render);
+                        if (briefingOrder && (render.missionCinematicState != 1 || !render.pendingStartHeld ||
+                                              render.hummerArrivalFadeMs || cityHudVisible(render)))
+                            throw std::runtime_error("OG-540: Script 29's briefing CinematicStart did not precede its "
+                                                     "pre-scene FadeOut.");
                         update(route.postBasketballBriefingFadeMs);
+                        if (briefingOrder) {
+                            if (render.missionCinematicState != 2 || render.pendingStartHeld || !render.hummerArrivalFadeMs ||
+                                *render.hummerArrivalFadeMs >= route.postBasketballBriefingFadeMs)
+                                throw std::runtime_error("OG-540: Script 29's briefing FadeOut did not start after the "
+                                                         "bars span.");
+                            std::cout << "OG-540: Script 29's briefing FadeOut started after the bars span: "
+                                      << *render.hummerArrivalFadeMs << " of " << route.postBasketballBriefingFadeMs
+                                      << " ms in the releasing frame.\n";
+                        }
                         for (int step = 0; step < 240 && !render.postFightCinematic; ++step) update(16);
                         // OG-301: script 29 93-101 (briefing): cinematic start, FadeOut, StopObject(Player), FadeIn,
                         // Dialog x2, cinematic end. StopObject (99, 0x33a284) is PlayerTest::Stop 0x301a3c through
@@ -24307,6 +24467,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 20 did not queue its second encounter cinematic.");
                         const auto juanHealth = playback.locoOpponents.at("Juan_00").health;
                         update(0);
+                        // OG-540: script 20 96-98: the 15 ran as the scene became pending (State1); its StopObject(Player)
+                        // (97) and the scene's start wait for the bars span (+16 2).
+                        if (cityOg540Order(render)) {
+                            if (render.postFightCinematic || render.missionCinematicState != 1 ||
+                                render.deferredEntranceStop != &interlude || !render.pendingStartHeld)
+                                throw std::runtime_error("OG-540: Script 20's interlude CinematicStart did not hold its "
+                                                         "StopObject(Player) and start.");
+                            int frames = 0;
+                            for (; frames < 60 && !render.postFightCinematic; ++frames) update(16);
+                            if (!render.postFightCinematic || render.deferredEntranceStop || render.pendingStartHeld ||
+                                render.missionCinematicState != 2)
+                                throw std::runtime_error("OG-540: Script 20's interlude did not start after its bars span.");
+                            std::cout << "OG-540: Script 20's interlude held its StopObject(Player) and start for " << frames
+                                      << " 16 ms frames (ScriptManager +16 1 -> 2).\n";
+                        }
                         if (!render.postFightCinematic || render.activeMissionCinematic != &interlude ||
                             !render.missionCaptionBases.count(&interlude) || interlude.cameras.size() != 4 ||
                             interlude.motions.size() != 7 || interlude.dialogue.size() != 1)

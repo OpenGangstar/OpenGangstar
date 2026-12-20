@@ -705,6 +705,18 @@ public:
                 if (command.opcode == 39) entrance.playerGetsOut = true;
                 if (command.opcode == 99) entrance.playerStopped = true;
             }
+            // OG-540: the window's CinematicStart (15) and its first StopObject(Player) (99) and FadeOut (42).
+            for (auto i = entrance.firstCommand; i <= entrance.lastCommand; ++i) {
+                const auto command = read(i);
+                if (command.opcode == 15) {
+                    if (entrance.cinematicStartCommand)
+                        throw std::runtime_error("Retail cinematic entrance holds two CinematicStart (15) commands.");
+                    entrance.cinematicStartCommand = i;
+                }
+                if (command.opcode == 99 && command.object == "Player" && !entrance.playerStopCommand)
+                    entrance.playerStopCommand = i;
+                if (command.opcode == 42 && !entrance.fadeOutCommand) entrance.fadeOutCommand = i;
+            }
             return entrance;
         }
         throw std::runtime_error("Retail cinematic entrance is not a script command.");
@@ -5013,8 +5025,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 std::vector<NamedMove> briefingMoves;
                 std::vector<std::pair<uint32_t, CityScriptActorPlacement>> briefingPlacements;
                 route.postBasketballBriefing.fades.push_back({0, 0, false});
-                // OG-505: the 15 comes before the FadeOut the port plays before this scene (postBasketballBriefingFadeMs):
-                // State1 at the scene start is that fade late.
+                // OG-505: the 15 comes before the FadeOut the port plays before this scene (postBasketballBriefingFadeMs).
+                // OG-540: the entrance (93 15, 94 FadeOut, 95 StopObject(Player)) says so: vulkan.cpp runs the 15 as the
+                // scene becomes pending and the FadeOut, the StopObject and the scene's start after its bars span
+                // (cityCinematicStartBeforeEntrance); this time-0 CinematicStart then counts as reached.
                 route.postBasketballBriefing.cinematicStart = CityMissionCinematic::CinematicCommand{};
                 readCinematic(readCinematic, postBasketball, postBasketballLength, 0, route.postBasketballBriefing,
                               briefingMoves, postBasketballBriefingDialogue, briefingPlacements,

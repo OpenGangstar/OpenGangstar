@@ -30,6 +30,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -191,6 +192,21 @@ void checkRule(const char* name, const CityMissionCinematic::ScriptEntrance& ent
     }
     require(getsOut == entrance.playerGetsOut, scene + ": derived ActorGetOut(Player) differs from the script");
     require(stopped == entrance.playerStopped, scene + ": derived StopObject(Player) differs from the script");
+    // OG-540: the window's CinematicStart (15) and its first StopObject(Player) (99) and FadeOut (42), on the
+    // independently decoded commands.
+    std::optional<uint32_t> start, stop, fade;
+    for (auto i = entrance.firstCommand; i <= entrance.lastCommand; ++i) {
+        const auto& command = commands[i];
+        if (command.opcode == 15) {
+            require(!start, scene + ": two CinematicStart (15) commands in the entrance");
+            start = i;
+        }
+        if (command.opcode == 99 && command.text(1) == "Player" && !stop) stop = i;
+        if (command.opcode == 42 && !fade) fade = i;
+    }
+    require(start == entrance.cinematicStartCommand && stop == entrance.playerStopCommand &&
+                fade == entrance.fadeOutCommand,
+            scene + ": derived CinematicStart / StopObject(Player) / FadeOut indices differ from the script");
 }
 
 void testRetail(const char* root)
@@ -233,7 +249,12 @@ void testRetail(const char* root)
         require(!entrance->playerGetsOut, std::string(name) + ": ActorGetOut(Player) before a route scene");
         stopped += entrance->playerStopped;
         std::cout << name << " script " << entrance->script << ' ' << entrance->firstCommand << '/'
-                  << entrance->startCommand << '-' << entrance->lastCommand << (entrance->playerStopped ? " StopObject(Player)" : "") << '\n';
+                  << entrance->startCommand << '-' << entrance->lastCommand << (entrance->playerStopped ? " StopObject(Player)" : "");
+        const auto index = [](const std::optional<uint32_t>& command) {
+            return command ? std::to_string(*command) : std::string("-");
+        };
+        std::cout << " 15@" << index(entrance->cinematicStartCommand) << " 99@" << index(entrance->playerStopCommand)
+                  << " 42@" << index(entrance->fadeOutCommand) << '\n';
     }
 
     // cinematicStartsSeated: every scene it named starts seated (no ActorGetOut(Player)).
@@ -275,6 +296,39 @@ void testRetail(const char* root)
     window("script19Interlude", 19, 60, 63, 67);        // 62 StopObject(Player), 63 cinematic start
     window("script20Arrival", 20, 31, 32, 33);          // MoveTo(Marker_C2M11P01, Player) at 33
     window("script32Intro", 32, 2, 3, 3);               // MoveTo(Marker_Pedro_C3M0_01A, Player) at 3
+    // OG-540: script 29 93-95 (briefing): CinematicStart, FadeOut 200, StopObject(Player), then the scene (96 FadeIn).
+    {
+        const auto& briefing = entranceOf("postBasketballBriefing");
+        require(briefing.cinematicStartCommand == std::optional<uint32_t>{93} &&
+                    briefing.fadeOutCommand == std::optional<uint32_t>{94} &&
+                    briefing.playerStopCommand == std::optional<uint32_t>{95},
+                "postBasketballBriefing: the 15 does not precede its pre-scene FadeOut and StopObject(Player)");
+    }
+    // OG-540: the scenes whose entrance StopObject(Player) follows their 15 (vulkan.cpp cityEntranceStopAfterStart:
+    // the stop waits for the 15's bars span), and those whose 15 is read before the scene's first command and before a
+    // pre-scene FadeOut or StopObject(Player) (cityCinematicStartBeforeEntrance: the 15 runs as the scene becomes
+    // pending). Every other scene's pre-scene FadeOut / StopObject precedes its 15.
+    std::set<std::string> stopAfterStart, startBeforeEntrance;
+    for (const auto& [name, member] : routeScenes()) {
+        const auto& entrance = (route.*member).entrance;
+        if (!entrance || !entrance->cinematicStartCommand) continue;
+        const auto start = *entrance->cinematicStartCommand;
+        if (entrance->playerStopCommand && start < *entrance->playerStopCommand) stopAfterStart.insert(name);
+        const auto preSceneAfter = [&](const std::optional<uint32_t>& command) {
+            return command && *command > start && *command < entrance->startCommand;
+        };
+        if (start < entrance->startCommand &&
+            (preSceneAfter(entrance->fadeOutCommand) || preSceneAfter(entrance->playerStopCommand))) {
+            startBeforeEntrance.insert(name);
+            require((route.*member).cinematicStart && (route.*member).cinematicStart->timeMs == 0,
+                    std::string(name) + ": pre-scene 15 is not the scene's time-0 CinematicStart");
+        }
+    }
+    require(stopAfterStart == std::set<std::string>{"cooperNextClosing", "postBasketballBriefing", "repairArrival",
+                                                     "vanEscapeDebrief", "script20Interlude", "script20Closing"},
+            "OG-540: the scenes whose StopObject(Player) follows their 15 changed");
+    require(startBeforeEntrance == std::set<std::string>{"postBasketballBriefing", "repairArrival", "script20Interlude"},
+            "OG-540: the scenes whose 15 precedes their pre-scene commands changed");
     // Every route scene whose entrance stops the Player, and where the port issues that StopObject:
     std::set<std::string> stopping;
     for (const auto& [name, member] : routeScenes())
