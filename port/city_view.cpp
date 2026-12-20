@@ -2514,6 +2514,15 @@ bool cityOg531NoCopCarAi()
     return off;
 }
 
+bool cityOg532NoArrest()
+{
+    static const bool off = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG532_NO_ARREST");
+        return value && std::string_view(value) == "1";
+    }();
+    return off;
+}
+
 bool cityOg524NoCopAi()
 {
     static const bool off = [] {
@@ -4920,9 +4929,28 @@ public:
         playback.itemDrops->dropItem(metatype, position, amount);
         ++playback.droppedItemCount;
     }
-    bool playerUnknown417() override { meleeUnported("PlayerTest +417 (arrest)"); }
-    void setPlayerUnknown424(bool) override { meleeUnported("PlayerTest +424 (arrest)"); }
-    void playerClearTarget() override { meleeUnported("PlayerTest::_SetTarget 0x301261"); }
+    // OG-532: NPC::_arrest 0x2fd6c1's PlayerTest reads and stores. +417 (ldrb [GetPlayer(), #0x1a1], 0x2fd6ca): the
+    // PlayerTest ctor 0x303700 stores 0 there (literal 0x303a30) and no other function of the library reads or writes
+    // the byte (the only other 0x1a1 literal of the game code is _arrest's own, 0x2fd6ec), so it is always clear.
+    bool playerUnknown417() override { return false; }
+    // +424 (strb [GetPlayer(), #0x1a8], 0x2fd6e8): CityPlayback::playerArrested.
+    void setPlayerUnknown424(bool value) override
+    {
+        playback.playerArrested = value;
+        if (value) ++playback.npcArrests;
+    }
+    // PlayerTest::_SetTarget(NULL, true) 0x301261 (0x2fd6de): the lock target goes as in CityPlayback::clearPlayerTarget
+    // (Stop's and Respawn's _SetTarget); targetLocked / lockRequested and Lock::setTarget(NULL) are that lock's; the camera
+    // test (changeCamera true) and the payphone attacker's lock are the CityRender's part (arrestClearPlayerTargetScene).
+    // The old target's NPC::notifyTargeted(false) (0x301302..0x301308, a category-5 target only) is not called, as in
+    // Stop's and Respawn's _SetTarget on CityPlayback (WANTED.md "OG-532" open items).
+    void playerClearTarget() override
+    {
+        if (!playback.arrestClearPlayerTargetScene)
+            meleeUnported("PlayerTest::_SetTarget(NULL, true) 0x301261 (NPC::_arrest) without the CityRender camera part");
+        playback.clearPlayerTarget();
+        playback.arrestClearPlayerTargetScene();
+    }
 
     // ---- RetailAiNpcCore (NPC::attackTarget(LevelObject*) 0x2fe339)
     void setCoreTarget(RetailAiObject object) override { npcSetTarget(object); }
@@ -5579,7 +5607,12 @@ void meleeDetect(MeleeNpc& npc)
         {
             return n.canSee(n.combatSelf(), object, point);
         }
-        void arrest() override { meleeUnported("NPC::_arrest 0x2fd6c1"); }
+        // OG-532: NPC::_arrest 0x2fd6c1 (bl at 0x2ff51e): RetailNpcCombat's retailNpcArrest over this MeleeNpc.
+        void arrest() override
+        {
+            ++n.playback.npcArrestCalls;
+            retailNpcArrest(n.context());
+        }
         void raiseDetectEvent(std::int32_t state) override { n.raiseNpcEvent(state, n.combatSelf()); }
         // ScriptManager::isInCinematic 0x33d04d. OG-482: the fight NPCs take their NPC::Update in cinematic frames too
         // (OG-480), so _detect's +356 0x800000 follows the frame's cinematic.
@@ -5590,12 +5623,17 @@ void meleeDetect(MeleeNpc& npc)
         RetailAiObject objectVehicle(RetailAiObject object) override { return n.objectVehicle(object); }
         RetailAiPoint objectPosition(RetailAiObject object) override { return n.objectPosition(object); }
         RetailAiObject detectPlayer() override { return n.playerObject(); }
-        // PlayerTest +240 is the Player's Character +236 movement word (RetailWorldAiDetect): the CityPlayback
-        // player's word carries only the seat bit 0x400, so the arrest test (bit 31) never passes.
+        // PlayerTest +240 is the Player's Character +236 movement word (RetailWorldAiDetect; ldr [GetPlayer(), #0xf0] at
+        // 0x2ff514). OG-532: the CityPlayback player's word is the seat bit 0x400 (objectMovementFlags) and the player's
+        // Character clock word (CityPlayback::playerCombat), whose bit 31 Character::setAnimation 0x2f1d91 sets for the
+        // 164 get-up (selectRetailAnimation) and switchCombatAnimation's 164 end clears. Only the arrest test reads it.
+        // OPENGANGSTAR_OG532_NO_ARREST=1 (review diagnostic) gives the seat bit alone, as before OG-532.
         std::uint32_t detectPlayerFlags240() override
         {
             const auto player = n.playerObject();
-            return player ? n.objectMovementFlags(player) : 0u;
+            if (!player) return 0u;
+            if (cityOg532NoArrest()) return n.objectMovementFlags(player);
+            return n.objectMovementFlags(player) | n.playback.playerCombat.movementFlags;
         }
     } detect{npc};
     retailNpcDetect(detect, detect);

@@ -344,10 +344,8 @@ as before OG-524.
 
 Open (ticket text in build/reviews/OG-524/notes.md):
 - Cop cars: ported by OG-531 (below); their crew by OG-537.
-- The arrest: NPC::goToVehicle 0x2fe169 / Character::enterVehicle 0x2f50c8 (pulling the seated player out), NPC::_arrest
-  0x2fd6c1 (needs PlayerTest +240 bit 31, set by the 164 get-up's setAnimation, which CityRender's player word never
-  carries) and the busted flow (ScriptManager::update's failureFlags |= 2 from PlayerTest +424, GSFailure's busted
-  caption, PlayerTest::Revive(busted), GSBustedMenu with keepWeaponsCost / richAsCroesus) are not ported.
+- The arrest: NPC::_arrest 0x2fd6c1 and the busted flow are ported by OG-532 (below); NPC::goToVehicle 0x2fe169 /
+  Character::enterVehicle 0x2f50c8 (pulling the seated player out) stay open there.
 - The CivAgressiveController (+428 1: the gang girls and mammas; 2: the gang men) runs, but only its EvNPC 9 -> 8 path is
   evidenced (city_collision); GuardController has no SpawnPoint NPC.
 - `MeleeNpc::attackableTarget` (GameObjectManager::getAttackableTarget 0x3160d9, NPC::acquireTarget's fallback when
@@ -524,6 +522,85 @@ Open (ticket text in build/reviews/OG-537/notes.md):
 3. (Ported in review: the crew's `SpawnPoint::releaseSpawnObject` pool join and s_spawnedCops.)
 4. Door animators on CityRender spawn cars (openDoorFromInside's door words, drawn door and sounds 122 / 113).
 5. The exit clip's root motion.
+
+### OG-532: the arrest and the busted flow (NPC::_arrest, GSFailure, Revive, GSBustedMenu)
+
+The original's chain, read from the ARM (llvm-objdump --mcpu=arm1136jf-s) and the decomp sources:
+
+- `NPC::_detect` 0x2ff181's shared tail 0x2ff4ec..0x2ff51e: target == GetPlayer() (+4), distSq <= 40000 (fcmple at
+  0x2ff506) and PlayerTest +0xf0 (+240) < 0 (bit 31) call `NPC::_arrest` 0x2fd6c1 (bl at 0x2ff51e). The 0x100
+  (aggressive) branch runs it on every sighted frame when NPC +428 is 3; the other branch only on the first sighting
+  (retailNpcDetect, OG-143).
+- Bit 31 of +240 is Character::setAnimation 0x2f1d91's for the get-up 164 (PlayerTest::Update after a knockdown's -1,
+  and Character::hijacked); switchCombatAnimation's 164 end clears it.
+- `NPC::_arrest`: GetPlayer; +417 (0x1a1) set: +424 = 0; else `_SetTarget(NULL, true)` (0x2fd6de) and +424 (0x1a8) = 1
+  (0x2fd6e8). The PlayerTest ctor stores +417 = 0 (literal 0x303a30) and nothing else in the library touches it.
+- `ScriptManager::update`: not dead (0x33f5c6..0x33f5e0), Mission state not 6 (0x33f7d6), ldrb +424 (0x33f908) ->
+  s_failure |= 2 (0x33f916), then pushState<GSFailure> (BUSTED: stop(0x77), SetAnim(6), playPriorityAudio(0x12)).
+- `GSFailure::update`'s press: isDead (0x2e21a4..0x2e21b4) or +0x1a8 (0x2e21be / 0x2e21c2) -> 0x2e220c; +424 set
+  (0x2e2214) -> AchievementManager::recordNbArrests 0x345a69 (0x2e22a4, stat 23); unless achievement 3 is complete and
+  4 is not (0x2e2226 / 0x2e2232), respawnFromBustedOrDie(ldrb +0x1a8) (0x2e2244 / 0x2e2248): Revive(busted);
+  PlayerTest::Respawn (0x2e226a: EvPlayer 11, +240 = 0 at 0x304a2e, +424 = 0 at 0x304a36, _SetTarget(NULL, false),
+  wanted 0, health, the nearest list-2 metatype-125 teleport); the +4 bit 7 despawn loop; the camera; popState.
+- `Revive(busted)`: penalty (wanted + 1) * 50 capped at the cash; waits while script 90 runs; text 0x305e; at its end,
+  a positive `WeaponManager::getKeepWeaponsWhenBustedCost` 0x331a09 with `isRichAsCroesus` or the cash for it pushes
+  GSBustedMenu (the weapons stay), else lockAllWeapons and armour 0.
+- `GSBustedMenu` (ui/GSBustedMenu.cpp, RetailGSBustedMenu, OG-266): ctor TouchScreenBase::clear, ScriptManager::pause,
+  CHudManager::hide, +8 = getDepth, +4 = the cost, hideTexts, "CopBribe" SetMessage(0x305f) / SetPrice, push; update
+  waits while getDepth > +8; confirmed: sound 214 and subCash; refused: sound 219, lockAllWeapons, armour 0; popState;
+  dtor showTexts, CHudManager::show, ScriptManager::resume.
+
+The port (CityRender, where the SpawnPoint cops live):
+
+- `MeleeNpc`'s `detectPlayerFlags240` is the seat bit plus the player's Character clock word
+  (`CityPlayback::playerCombat.movementFlags`, which carries the 164 get-up's bit 31); `arrest` is `retailNpcArrest`
+  over the cop's MeleeNpc (counted in `npcArrestCalls`); `playerUnknown417` is false (above); `setPlayerUnknown424` is
+  `CityPlayback::playerArrested` (`npcArrests`); `playerClearTarget` is `CityPlayback::clearPlayerTarget` plus
+  `bindCityArrest`'s camera part (enterMode(0, player, 0.3, 0) when the camera is in mode 1 or +240 & 0xfe is clear;
+  the payphone lock released).
+- `CityMissionHost::playerUnknown424`, the frame loop's s_failure 2 (after the death test) and both GSFailure hosts'
+  `playerArrested` read `CityPlayback::playerArrested`, so the arrest shares the death's GSFailure: the BUSTED caption,
+  the red rectangle and title 0x305d, the press, script 90, Revive and Respawn. The press records the arrest and passes
+  `busted` to Revive; `cityRespawnPlayer` clears the clock word and `playerArrested` (0x304a2e / 0x304a36).
+- `CityReviveHost::keepWeaponsCost` is the Player WeaponManager's `getKeepWeaponsWhenBustedCost`; `richAsCroesus` is
+  false (only the debug menu sets it, and CityRender has none); `pushBustedMenu` makes `CityRender::bustedMenu`
+  (`RetailGSBustedMenu` over `CityBustedMenuHost`), the StateMachine top: while it is up the frame runs its update
+  alone (no GS3DStuff::update) and presentCity. The "CopBribe" ConfirmPayment is a CityRender stand-in panel like the
+  repair prompt's (Menus::ConfirmPayment is not on the in-game MenuFX): string 0x305f rastered with the price, Enter /
+  gamepad A for the yes button (+0x6c = 1), Esc / B for no; Menus::Confirm::Notify's pop is silent and the state pops in
+  the next update, as GSBlockingTutorial's. GS3DStuff::resume's TouchScreenBase::clear follows the pop.
+
+Evidence: `--arrest-smoke-test` (with the script 33 checkpoint, matrix case 33: `make_checkpoint <assets> <dir> 33`,
+then `--opening-smoke-test --arrest-smoke-test`). On foot at script 33's Lincoln objective, with the harness shortcuts
+labelled in `cityArrestSmoke` (the phase setup, the Beretta unlocked as a shop purchase, one FatCop 4 m behind the
+player, SetWantedLevel 1): the cop's Fists knock the player down (84 / 85 / 86), the 164 get-up sets bit 31, its
+_detect arrests once, GSFailure shows BUSTED, the press (after 1136 ms) records stat 23, takes the 100 penalty at level
+1, respawns at the nearest Respawn object with +240, +424 and the wanted level cleared, starts script 90, and Revive
+pushes GSBustedMenu (cost 25); Enter pays it, keeps the Beretta, shows the HUD and resumes the scripts; the rewind takes
+script 33 back to its entrance WaitCheckpoint and the mission is played on to the end of the case-33 smoke.
+
+Review diagnostic: `OPENGANGSTAR_OG532_NO_ARREST=1` keeps _detect's +240 to the seat bit (no arrest), Respawn's two
+stores off the clock word and `playerArrested`, and the CopBribe raster unloaded, as before OG-532.
+
+Open:
+- The car arrest: CopController's `NPC::goToVehicle(playerVehicle, true, true, false, true)` (CopController.cpp 143 /
+  225, 0x341139 / 0x341381), the run to the door and `Character::enterVehicle` 0x2f50c8 / throwOutDriver pulling the
+  seated player out (`Character::hijacked` 0x2f64b9, Character.cpp 1777: the player's 164 with bit 31, which then
+  reaches _detect's arrest as on foot). `MeleeNpc::npcGoToVehicle` still holds the NPC where it is (COMBAT.md OG-415)
+  and counts the call (`pedestrianUnboundCalls`); the door walk, enterVehicle's seat swap and the player's hijacked
+  animation have no CityRender owner yet.
+- A failure while the next mission waits at its marker after a closing, or before the first mission title of a
+  Continue, rewinds through `rewindCityMissionAttempt`'s branches for the opening (missionTitleIndex < 4): script 25's
+  restart then reads the released aHummer_00 (`travel.vehicleExploding` throws "unbound host"). This is the Play path's
+  rewind, not the arrest's: an arrest there fails the same way a death would.
+- GSBustedMenu's refused path (sound 219, lockAllWeapons, armour 0) and the CopBribe's `getDepth` > +8 wait are covered
+  by the RetailGSBustedMenu unit tests, not by the smoke (it accepts).
+- isRichAsCroesus has no CityRender debug menu.
+- Deviation: the "CopBribe" dialog is a CityRender raster stand-in (string 0x305f, the price, English Enter / Esc key
+  hints), as the repair prompt's, not Menus::ConfirmPayment's MenuFX widgets (the in-game MenuFX has no ConfirmPayment
+  state on CityRender). It goes when the in-game menu stack carries the CopBribe state.
+- `_SetTarget(NULL, true)`'s NPC::notifyTargeted(false) of an old category-5 target (0x301302..0x301308) is not called,
+  as in Stop's and Respawn's `_SetTarget` on CityPlayback (`clearPlayerTarget` drops the fight lock only).
 
 ## Native adaptations (checked)
 

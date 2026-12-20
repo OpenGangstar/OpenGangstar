@@ -327,10 +327,11 @@ pieces are in `retail_mission_production.h/.cpp`, which
   - The constructor's penalty goes through `PlayerTest::subCash` (cash and
     `recordCashSpent`). Its animations 12, 13 and 14 are AnimObjects over
     huds.bsprite, the same sprite as `CHudManager::reviveSprite`.
-  - The busted path is genuine state flow in `RetailRevive`, but production
-    never enters it. Production has no PlayerTest +424 (arrest), so
-    `playerUnknown424` is false. `keepWeaponsCost`, `richAsCroesus` and
-    `pushBustedMenu` throw "unbound host", because GSBustedMenu is unported.
+  - The busted path is genuine state flow in `RetailRevive`. OG-532: production
+    enters it: a SpawnPoint cop's `NPC::_arrest` stores PlayerTest +424
+    (`CityPlayback::playerArrested`), `playerUnknown424` reads it, and
+    `keepWeaponsCost` / `richAsCroesus` / `pushBustedMenu` are bound (WANTED.md
+    "OG-532"). Before OG-532:
     OG-149 checked for a producer and found none. The OG-143 `retailNpcArrest`
     (`NPC::_arrest` 0x2fd6c1) is the only writer of +424, through
     `RetailNpcCombatHost::setPlayerUnknown424`. It is reached only from
@@ -488,8 +489,9 @@ The opening smoke test prints that list. OG-149 leaves 11 entries:
 10. Revive busted path: `PlayerTest::isRichAsCroesus` 0x300de5.
 11. Revive busted path: `pushState<GSBustedMenu>`.
 
-    These three throw, and production never reaches them. A genuine busted path
-    needs four things:
+    OG-532: bound (WANTED.md "OG-532": the Player WeaponManager's cost, false,
+    and CityRender::bustedMenu). Before OG-532 these three threw, and a genuine
+    busted path needed four things:
     - a production PlayerTest +424 owner that `ScriptManager::update` reads
       (`playerUnknown424`);
     - a production NPC that runs `RetailAiNpcBinding` with a
@@ -1699,8 +1701,8 @@ Port:
   `RetailGSFailure::ctor` (the world session) and `CityMissionHost::enterFailure` (the Play path) both call it.
   The City host, `CityFailureCutsceneHost`, maps beginCutscene, stop and playPriorityAudio to
   `RetailAudio::beginCutscene` / `stop` / `playPriority`. "Dead" is `CityRender::playerDeathFailure`, the word
-  `CityMissionHost::playerFlags` reports as 0x4000. "Busted" is false, because production has no arrest
-  (`playerUnknown424`). SetAnim is stored in `CityRender::failureCaptionAnimation`.
+  `CityMissionHost::playerFlags` reports as 0x4000. "Busted" is `CityPlayback::playerArrested` (OG-532: NPC::_arrest's
+  +424, `playerUnknown424`). SetAnim is stored in `CityRender::failureCaptionAnimation`.
 - The order is the original's. The tail of the failure frame no longer plays sound 22: the next
   ScriptManager::update's enterFailure runs Mission::fail's unload (`RetailAudio::stopAll`), then the cutscene and
   the sound. Before, the port played 22 with `play` in the failure frame's tail, and enterFailure's unload cut

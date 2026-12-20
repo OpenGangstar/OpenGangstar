@@ -428,6 +428,10 @@ struct CityPedestrianWalk {
 // OG-524 review diagnostic only: OPENGANGSTAR_OG524_NO_COP_AI=1 gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 no
 // AIManager controller and leaves EvWantedLevelChanged / EvWantedEscaped unbound (counted), as before OG-524.
 bool cityOg524NoCopAi();
+// OG-532 review diagnostic only: OPENGANGSTAR_OG532_NO_ARREST=1 keeps NPC::_detect's PlayerTest +240 read to the seat bit
+// (no arrest, so +424 stays false), PlayerTest::Respawn's flags240 and +424 stores off the Character clock word and
+// CityPlayback::playerArrested, and the CopBribe dialog's raster (and its descriptor set) unloaded, as before OG-532.
+bool cityOg532NoArrest();
 // OG-531 review diagnostic only: OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 gives the SpawnPoint police cars (Vehicle +240 3) no
 // CopVehicleController (the OG-435 follower and the native stand-in pursuit, as before OG-531).
 bool cityOg531NoCopCarAi();
@@ -1334,6 +1338,16 @@ struct CityPlayback {
     std::uint64_t fightNpcCarHits = 0, fightNpcDeaths = 0, fightNpcGetUps = 0;
     // OG-485: PlayerTest +384 (Character::hitByCar's setPlayerHitByCar; switchCombatAnimation's 164 end clears it).
     bool playerHitByCar = false;
+    // OG-532: PlayerTest +424 (byte +0x1a8), the arrest flag: NPC::_arrest 0x2fd6c1 stores 1 (0x2fd6e8) unless +417 is set
+    // (never: only the PlayerTest ctor 0x303700 stores +417, 0); ScriptManager::update 0x33f511 turns it into s_failure 2
+    // (0x33f916, CityMissionHost::playerUnknown424); PlayerTest::Respawn 0x3049e5 clears it (0x304a36, cityRespawnPlayer).
+    bool playerArrested = false;
+    // OG-532: NPC::_arrest 0x2fd6c1 calls (NPC::_detect 0x2ff51e) and those that stored +424 = 1.
+    std::uint64_t npcArrestCalls = 0, npcArrests = 0;
+    // OG-532: PlayerTest::_SetTarget(NULL, true) 0x301261 of NPC::_arrest (0x2fd6de): the CityRender part the playback does
+    // not own (the payphone attacker's lock and CameraManager::enterMode(0, player, 0.3, 0) when the camera is in mode 1 or
+    // flags240 & 0xfe is clear). Bound by bindCityPedestrians' owner; a call without it throws.
+    std::function<void()> arrestClearPlayerTargetScene;
     // OG-463: the AIManager calls of one CityPlayback (its PlayerTest answers and the fight NPCs' scope) installed for
     // the guard's lifetime; nests.
     class AiScope {

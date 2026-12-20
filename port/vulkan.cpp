@@ -27,6 +27,7 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_mission_production.h"
 #include "retail_gs_failure.h" // OG-455: retailGSFailureEnterCutscene
+#include "retail_gs_busted_menu.h" // OG-532: GSBustedMenu (Revive::update's pushState<GSBustedMenu>)
 #include "retail_libgcc.h"     // OG-458: retailD2iz (GSFailure::update's +8)
 #include "retail_radio.h"
 #include "retail_save.h"
@@ -825,6 +826,7 @@ struct CityRender : CityMaterialPipelines {
         destroyTexture(hummerTutorial);
         destroyTexture(repairTutorial);
         destroyTexture(repairPaymentPrompt);
+        destroyTexture(bribePrompt);
         destroyTexture(basketballTutorial);
         destroyTexture(weaponShopTutorial);
         destroyTexture(sniperTutorial); // OG-504
@@ -1578,6 +1580,22 @@ struct CityRender : CityMaterialPipelines {
     std::unique_ptr<RetailRewardHost> rewardHost;
     std::optional<RetailRevive> revive;
     std::unique_ptr<RetailReviveHost> reviveHost;
+    // OG-532: GSBustedMenu on CityRender: Revive::update's StateMachine::pushState<GSBustedMenu> 0x338bc9 (a busted Revive
+    // whose keep-weapons cost is positive and affordable) makes `bustedMenu`, the StateMachine top until its update's
+    // popState; CityBustedMenuHost answers its callees. The "CopBribe" Menus::ConfirmPayment (MenuManager::push("CopBribe",
+    // false)) is `bribeMenuShown` until its Menus::Confirm::Notify pop, with +0x6c `bribeConfirmed`, the Dialog::SetMessage
+    // and ConfirmPayment::SetPrice values, and its raster `bribePrompt` (string 0x305f; the price drawn as the repair
+    // prompt's). `touchScreen`: Application +0x2c for the ctor's TouchScreenBase::clear (bindCityArrest).
+    std::unique_ptr<RetailGSBustedMenuHost> bustedMenuHost;
+    std::unique_ptr<RetailGSBustedMenu> bustedMenu;
+    bool bribeMenuShown = false;
+    bool bribeConfirmed = false;
+    int32_t bribeMessage = -1;
+    int32_t bribePrice = 0;
+    CityTexture bribePrompt;
+    Win32TouchInput* touchScreen = nullptr;
+    uint32_t bustedMenuPushes = 0, bustedMenuPops = 0, bribesPaid = 0, bribesRefused = 0;
+    uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
     std::map<std::string, uint32_t, std::less<>> missionUnboundCalls;
@@ -3071,6 +3089,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failureBarFrames[2].size() + failureBarFrames[3].size() +
                                              1 /* OG-542: rectangle2D */ +
                                              rewardFrames.size() + cashLabels + 1 + 1 /* OG-504: the sniper tutorial */ +
+                                             (cityOg532NoArrest() ? 0 : 1) /* OG-532: the CopBribe dialog */ +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const auto districtTexture = [&](const CitySurface& surface) {
@@ -3205,6 +3224,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             std::copy_n(label.bgra.data() + row * label.width, label.width, image.bgra.data() + row * image.width);
         upload(city.cinematicSkip, image);
     }
+    // OG-532: GSBustedMenu::ctor's "CopBribe" Dialog::SetMessage(0x305f) (CityRender::bribePrompt; the price is drawn).
+    if (const char* text = textPack && !cityOg532NoArrest() ? textStrings.getString(0x305f) : nullptr)
+        upload(city.bribePrompt, rasterCaption({0, 0, {}, std::string(text) + "\n\n\n\nEnter / A: Confirm    Esc / B: Cancel"},
+                                               false, 320, 256, font.family()));
     // OG-504: the sniper tutorial (MenuManager::setTutorialIds(0x3086, 0x3087): title 12423, text 12422).
     if (const char* title = textPack ? textStrings.getString(0x3087) : nullptr)
         if (const char* text = textStrings.getString(0x3086))
@@ -4795,9 +4818,9 @@ struct CityFailureCutsceneHost {
     // AnimObject::SetAnim(int, int) 0x349401 of the GSFailure +4 caption animation.
     void setAnimation(int32_t id, int32_t) { city.failureCaptionAnimation = id; }
     // PlayerTest +4 vt+0x54 and +424: the same production words as CityMissionHost::playerFlags (0x4000) and
-    // playerUnknown424 (production has no arrest).
+    // playerUnknown424 (OG-532: CityPlayback::playerArrested, NPC::_arrest's store).
     bool playerDead() { return city.playerDeathFailure; }
-    bool playerArrested() { return false; }
+    bool playerArrested() { return city.playback.playerArrested; }
 };
 
 // RetailMissionHost and the ScriptManager::update host over the production state. Each method
@@ -4943,8 +4966,9 @@ public:
     // ---- ScriptManager::update 0x33f511 callees (RetailMissionManager) ----
     // flags240 0x4000 (dead): production marks the player dead where it detects the death failure.
     uint32_t playerFlags() override { return city.playerDeathFailure ? 0x4000u : 0u; }
-    // PlayerTest +424 (busted): production has no arrest, so the busted path is never entered.
-    bool playerUnknown424() override { return false; }
+    // PlayerTest +424 (busted, ldrb at 0x33f908): OG-532: CityPlayback::playerArrested, which NPC::_arrest 0x2fd6c1 stores
+    // (a SpawnPoint cop's NPC::_detect within 200 cm of the player getting up, MeleeNpc::setPlayerUnknown424).
+    bool playerUnknown424() override { return city.playback.playerArrested; }
     void enterFailure() override
     {
         // ScriptManager::update's s_failure handling. OG-502: setState(0) 0x33f1ed (0x33f5f0) on the mission
@@ -5087,23 +5111,22 @@ public:
     bool animationOver(Animation which) override { return anim(which).isAnimOver(sprite()); }
     void updateAnimation(Animation which, int32_t) override { anim(which).update(sprite()); }
     void clearTextString(int32_t slot) override { city.menuTexts.set({slot, false, -1, std::nullopt}); }
+    // OG-532: Application +0x50 WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09 over MenuManager::s_WeaponShopData:
+    // the Player's WeaponManager (CityPlayerWeapons), once GS3DStuff::load step 9 built it.
     int32_t keepWeaponsCost() override
     {
-        throw std::logic_error("unbound host: WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09 (no busted path)");
+        if (!city.playerWeapons)
+            throw std::logic_error("OG-532: Revive::update's WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09 before "
+                                   "the Player's WeaponManager.");
+        return city.playerWeapons->manager().getKeepWeaponsWhenBustedCost();
     }
-    bool richAsCroesus() override
-    {
-        throw std::logic_error("unbound host: PlayerTest::isRichAsCroesus 0x300de5 (no busted path)");
-    }
-    // StateMachine::getInstance()->pushState<GSBustedMenu> 0x338bc9 is RetailWorldMissionFlowStateMachine
-    // (world_host_mission_flow.h, OG-266) over the application StateMachine and RetailWorldSession's
-    // GSBustedMenu host. The city playback runs neither (its StateMachine holds only the startup frames;
-    // OG-151), and production has no arrest (playerUnknown424 is false), so a busted Revive never reaches it.
-    void pushBustedMenu() override
-    {
-        throw std::logic_error("unbound host: StateMachine::pushState<GSBustedMenu> 0x338bc9: the city playback has no "
-                               "RetailWorldSession (RetailWorldMissionFlowStateMachine::pushBustedMenu)");
-    }
+    // OG-532: PlayerTest::isRichAsCroesus 0x300de5 (ldrb +0x1a0, richAsCroesusEnabled): the PlayerTest ctor stores 0 and only
+    // the debug menu's option 3 (PlayerTest::richAsCroesus 0x300ddd, Menus::OptionGameSettings) sets it, which CityRender has
+    // no menu for, so it is clear.
+    bool richAsCroesus() override { return false; }
+    // OG-532: StateMachine::getInstance()->pushState<GSBustedMenu> 0x338bc9 (operator new(0xc), GSBustedMenu() 0x2e1031,
+    // _pushState 0x2d65dd) on CityRender: CityRender::bustedMenu over CityBustedMenuHost, then GSBustedMenu::ctor.
+    void pushBustedMenu() override;
 
 private:
     void unbound(const char* callee) { ++city.missionUnboundCalls[callee]; }
@@ -5116,6 +5139,93 @@ private:
     }
     CityRender& city;
 };
+
+int32_t cityScriptMenuDepth(CityRender& city);
+
+// OG-532: GSBustedMenu's callees (ui/GSBustedMenu.cpp, RetailGSBustedMenuHost) on CityRender.
+class CityBustedMenuHost final : public RetailGSBustedMenuHost {
+public:
+    explicit CityBustedMenuHost(CityRender& owner) : city(owner) {}
+    // Application +0x2c TouchScreenBase::clear 0x34c399 (GSBustedMenu::ctor).
+    void clearTouchScreen() override
+    {
+        if (!city.touchScreen) throw std::logic_error("OG-532: GSBustedMenu::ctor's TouchScreenBase::clear without the touch screen.");
+        city.touchScreen->clear();
+    }
+    // ScriptManager::pause 0x33d105 / resume 0x33cffd (+0x4c): RetailMissionManager's paused word.
+    void pauseScripts() override { city.missionManager.pause(); }
+    void resumeScripts() override { city.missionManager.resume(); }
+    void hideHud() override { cityHudHide(city); } // CHudManager::hide 0x323d69
+    void showHud() override { cityHudShow(city); } // CHudManager::show 0x3235b1
+    // MenuManager::getDepth 0x2e465d: the in-game stack's states (cityScriptMenuDepth: the Tutorial caption) and the
+    // "CopBribe" state while it is pushed.
+    std::int32_t menuDepth() override { return cityScriptMenuDepth(city) + (city.bribeMenuShown ? 1 : 0); }
+    // MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161: the in-game MenuFX's Texts clip (city.menu).
+    void hideMenuTexts() override { retailMenuHideTexts(menu("MenuManager::hideTexts 0x2e4185")); }
+    void showMenuTexts() override { retailMenuShowTexts(menu("MenuManager::showTexts 0x2e4161")); }
+    // MenuManager::getState("CopBribe") 0x2e4229, Menus::Dialog::SetMessage 0x2e75dd, Menus::ConfirmPayment::SetPrice
+    // 0x2e8529: the CityRender stand-in dialog's message and price (drawn by presentCity).
+    void setBribeDialog(std::int32_t message, std::int32_t price) override
+    {
+        if (message != 0x305f)
+            throw std::logic_error("OG-532: the CopBribe dialog's message is not GSBustedMenu::ctor's 0x305f.");
+        city.bribeMessage = message;
+        city.bribePrice = price;
+    }
+    // MenuManager::push 0x2e64bd: not silent, SoundManager::playEx(getDepth > 0 ? 0xde : 0xdf), then the state.
+    void pushMenu(const char* name, bool silent) override
+    {
+        if (std::string_view(name) != "CopBribe")
+            throw std::logic_error(std::string("OG-532: GSBustedMenu pushed the menu ") + name + ", not CopBribe.");
+        if (!silent) playSound(menuDepth() > 0 ? 0xde : 0xdf);
+        city.bribeMenuShown = true;
+        city.bribeConfirmed = false;
+        // The dialog's two buttons take the Windows menu keys (Enter / gamepad A: yes; Esc / gamepad B: no), as the repair
+        // prompt's (the frame loop's GSBustedMenu block).
+        if (!city.touchScreen) throw std::logic_error("OG-532: the CopBribe dialog without the touch screen.");
+        city.touchScreen->startMenuPointer();
+    }
+    // Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c Menus::Confirm::Notify stored at the press.
+    bool bribeConfirmed() override { return city.bribeConfirmed; }
+    std::int32_t keepWeaponsWhenBustedCost() override { return city.reviveHost->keepWeaponsCost(); }
+    void lockAllWeapons() override { city.reviveHost->lockAllWeapons(); }
+    void playSound(std::int32_t id) override
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(id), false); });
+    }
+    void subPlayerCash(std::int32_t amount) override { city.reviveHost->subCash(amount); } // PlayerTest::subCash 0x30189d
+    void clearPlayerContextArmor() override { city.reviveHost->clearContextArmor(); }
+    // StateMachine::popState 0x2d63f9: GSBustedMenu::dtor, then the state is deleted (the frame loop's GSBustedMenu block frees
+    // it after its update returns); GS3DStuff::resume follows as the top.
+    void popApplicationState() override
+    {
+        if (!city.bustedMenu) throw std::logic_error("OG-532: StateMachine::popState without GSBustedMenu on top.");
+        city.bustedMenu->dtor(nullptr);
+        ++city.bustedMenuPops;
+        city.stateMachineTopChanged = true;
+        // GS3DStuff::resume 0x2dc361 (the new top): TouchScreenBase::clear 0x34c399; its lastTime restamp has no CityRender
+        // clock (the frame delta is the loop's).
+        clearTouchScreen();
+    }
+
+private:
+    const RetailMenuManager& menu(const char* callee)
+    {
+        if (!city.menu) throw std::logic_error(std::string("OG-532: ") + callee + " without the in-game menu runtime.");
+        return city.menu->menuManager();
+    }
+    CityRender& city;
+};
+
+void CityReviveHost::pushBustedMenu()
+{
+    if (city.bustedMenu) throw std::logic_error("OG-532: pushState<GSBustedMenu> while a GSBustedMenu is on top.");
+    if (!city.bustedMenuHost) city.bustedMenuHost = std::make_unique<CityBustedMenuHost>(city);
+    city.bustedMenu = std::make_unique<RetailGSBustedMenu>(*city.bustedMenuHost);
+    ++city.bustedMenuPushes;
+    city.stateMachineTopChanged = true; // _pushState stores the new top at once (OG-460)
+    city.bustedMenu->ctor(nullptr);
+}
 
 // Checkpoint (LevelObject) callees of one production marker.
 class CityCheckpointHost final : public RetailCheckpointHost {
@@ -6490,6 +6600,18 @@ void bindCitySniping(CityRender& city, Win32TouchInput* touch, std::function<boo
         for (const auto& point : touch->fpsTouchPoints()) points.push_back({point.x, point.y});
         return points;
     };
+}
+
+void cityPlayerClearTargetScene(CityRender& city, bool changeCamera = false);
+
+// OG-532: NPC::_arrest 0x2fd6c1's PlayerTest::_SetTarget(NULL, true) 0x301261 (0x2fd6de), the CityRender part after
+// CityPlayback::clearPlayerTarget: cityPlayerClearTargetScene with changeCamera true (the payphone attacker's lock and the
+// camera test 0x301318..0x30133e).
+void bindCityArrest(CityRender& city, Win32TouchInput* touch)
+{
+    CityRender* const render = &city;
+    city.touchScreen = touch; // Application +0x2c (GSBustedMenu::ctor / GS3DStuff::resume's TouchScreenBase::clear)
+    city.playback.arrestClearPlayerTargetScene = [render] { cityPlayerClearTargetScene(*render, true); };
 }
 
 // OG-255: the object word of an opening actor name (interned; never the empty word).
@@ -8943,25 +9065,19 @@ void cityHitSmokePhaseSetup(CityRender& render, int32_t health, int32_t armor, u
               << seed << "), Randomizer reset.\n" << std::flush;
 }
 
-void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>& update,
-                          const std::function<void(WPARAM, bool)>& key)
+// The OG-524 harness shortcut (labelled above cityCopResponseSmoke; OG-532 shares it): a police officer (SpawnPoint::
+// getSpawnObject(48)'s pool acquisition, SpawnPoint::spawn's slot pose, OnSpawn's NPC words and body, then its
+// AIManager::addAI(npc, 0)) `metres` from the player at `bearing` degrees from his facing, turned to face him.
+size_t placeCitySmokeOfficer(CityRender& render, float metres, float bearing, const char* smoke)
 {
     auto& playback = render.playback;
-    if (render.wanted.level() != 0) throw std::runtime_error("OG-524 smoke: the wanted level is not 0 before the cops.");
-    if (!playback.player) throw std::runtime_error("OG-524 smoke: no player.");
-    const auto health = playback.playerHealth, armor = playback.playerArmor;
-    cityHitSmokePhaseSetup(render, health, armor, 524, "OG-524"); // OG-539 review (labelled above)
-    const auto& pool = render.spawnScheduler->spawnPool();
-    const auto freeOfficerSlot = [&] { // SpawnPoint::getSpawnObject(48)'s pool acquisition
-        const auto slot = render.spawnScheduler->acquire(48);
-        if (!slot || render.spawnPoses[*slot] || !render.spawnMeshes[*slot].actor)
-            throw std::runtime_error("OG-524 smoke: no free police officer object (metatype 48) with its actor.");
-        return *slot;
-    };
-    // The harness shortcut (labelled above): the officer `metres` from the player at `bearing` degrees from his facing,
-    // turned to face him.
-    const auto placeOfficer = [&](float metres, float bearing) {
-        const auto slot = freeOfficerSlot();
+    const auto slot = [&] {
+        const auto acquired = render.spawnScheduler->acquire(48);
+        if (!acquired || render.spawnPoses[*acquired] || !render.spawnMeshes[*acquired].actor)
+            throw std::runtime_error(std::string(smoke) + ": no free police officer object (metatype 48) with its actor.");
+        return *acquired;
+    }();
+    {
         const float yaw = (playback.player->yaw + bearing) * 0.017453292519943295f;
         std::array<float, 3> at{playback.player->position[0] + std::cos(yaw) * metres * 100.f,
                                 playback.player->position[1] + std::sin(yaw) * metres * 100.f,
@@ -8977,7 +9093,21 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
         bindCityPedestrians(render);
         playback.spawnPedestrianBody(render.opening, render.terrain, slot);
         playback.addPedestrianAi(render.opening, render.terrain, slot);
-        return slot;
+    }
+    return slot;
+}
+
+void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>& update,
+                          const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (render.wanted.level() != 0) throw std::runtime_error("OG-524 smoke: the wanted level is not 0 before the cops.");
+    if (!playback.player) throw std::runtime_error("OG-524 smoke: no player.");
+    const auto health = playback.playerHealth, armor = playback.playerArmor;
+    cityHitSmokePhaseSetup(render, health, armor, 524, "OG-524"); // OG-539 review (labelled above)
+    const auto& pool = render.spawnScheduler->spawnPool();
+    const auto placeOfficer = [&](float metres, float bearing) {
+        return placeCitySmokeOfficer(render, metres, bearing, "OG-524 smoke");
     };
     const auto distance = [&](size_t slot) {
         const auto& p = playback.player->position;
@@ -9349,6 +9479,151 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
     if (!crewOk)
         throw std::runtime_error("OG-537 smoke: the police car crew did not spawn seated, get out, exit at the door, "
                                  "get its CopController (state 8) and attack the player.");
+}
+
+// OG-532: the --arrest-smoke-test segment (WANTED.md "OG-532"): Continue from a script 33 checkpoint, on foot at script
+// 33's Lincoln objective (the running Mission). Harness shortcuts (labelled): the phase setup (cityHitSmokePhaseSetup),
+// the Beretta unlocked as the weapon shop's purchase would (so that the keep-weapons cost is positive), one police officer
+// 4 m behind the player (placeCitySmokeOfficer, as OG-524's phase A places one 15 m away) and then SetWantedLevel 1
+// (opcode 96, as OG-524's phase B: its EvWantedLevelChanged reaches the officer's CopController). Everything after is the
+// game's path: _detect's sight, the CopController's pursuit with Fists (switchState(8): +356 0x180, 0x40000 at level 1),
+// Character::punched's reactions (93 / 94: 84, 92: 85, 95: 86), PlayerTest::switchAnim's -1 and PlayerTest::Update's
+// get-up 164 (Character::setAnimation 164: +240 bit 31), the cop's NPC::_detect 0x100 branch (category 3, target ==
+// player, distSq <= 40000, +240 < 0: 0x2ff4ec..0x2ff51e) calling NPC::_arrest 0x2fd6c1 (+417 clear: _SetTarget(0,
+// true), +424 = 1), ScriptManager::update's s_failure 2 and pushState<GSFailure> (BUSTED caption 6), the screen press
+// after GSFailure's 1000 ms (GSFailure::update: recordNbArrests, Revive(true), PlayerTest::Respawn: +240 = 0, +424 = 0,
+// wanted 0, health, the nearest metatype-125 teleport), the busted cutscene script 90 (first busted: GSFailure::
+// s_bCutsceneBusted), Revive's (wanted + 1) * 50 penalty and GSBustedMenu with its "CopBribe" ConfirmPayment, accepted
+// with Enter (sound 214, subCash, the weapons kept). The window's own key messages press Enter; the screen presses are
+// the update's scripted presses. The officer goes at the end (harness cleanup); the caller checks the rewind.
+void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>& update,
+                     const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (!playback.player || playback.playerHealth <= 0 || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+        playback.missionFailure || render.bustedMenu || !render.achievements)
+        throw std::runtime_error("OG-532 smoke: the player is not alive on foot outside a failure, or no AchievementManager.");
+    const auto health = playback.playerHealth, armor = playback.playerArmor;
+    cityHitSmokePhaseSetup(render, health, armor, 532, "OG-532"); // OG-539 review (labelled above cityCopResponseSmoke)
+    // The harness shortcut (labelled above): the Beretta, as the weapon shop's purchase (WeaponManager::unlockWeapon(1)
+    // 0x331665), so that the keep-weapons cost is positive and Revive pushes GSBustedMenu.
+    if (!render.playerWeapons) throw std::runtime_error("OG-532 smoke: no Player WeaponManager.");
+    auto& weapons = render.playerWeapons->manager();
+    const auto beretta = [&] { return weapons.getWeaponInList(1); };
+    if (!beretta()) throw std::runtime_error("OG-532 smoke: the Player's weapon list has no Beretta.");
+    if (beretta()->isLocked()) weapons.unlockWeapon(1);
+    const auto arrestsBefore = render.achievements->stat(23);
+    const auto callsBefore = playback.npcArrestCalls, storesBefore = playback.npcArrests;
+    const auto officer = placeCitySmokeOfficer(render, 4.f, 180.f, "OG-532 smoke"); // labelled above
+    // The officer first, then the level (WantedLevelManager::setLevel's EvWantedLevelChanged reaches its CopController).
+    render.wanted.setLevel(1); // the harness shortcut (labelled above): opcode 96 SetWantedLevel, as OG-524's phase B
+    std::vector<int32_t> animations;
+    std::vector<uint32_t> states;
+    int bit31Frame = -1, arrestFrame = -1;
+    for (int frame = 0; frame < 6000 && !playback.playerArrested; ++frame) {
+        update(16, false);
+        if (const auto state = playback.pedestrianAiState(officer); state && (states.empty() || states.back() != *state))
+            states.push_back(*state);
+        const auto animation = playback.playerCombat.clock.animation;
+        if (animations.empty() || animations.back() != animation) animations.push_back(animation);
+        if (bit31Frame < 0 && (playback.playerCombat.movementFlags & 0x80000000u)) bit31Frame = frame;
+        if (playback.playerArrested) arrestFrame = frame;
+    }
+    const auto arrestedAt = playback.player->position;
+    std::ostringstream sequence;
+    for (const auto animation : animations) sequence << ' ' << animation;
+    sequence << "; the officer's CopController states";
+    for (const auto state : states) sequence << ' ' << state;
+    if (render.spawnPoses[officer] && render.spawnPoses[officer]->npc)
+        sequence << " (+356 0x" << std::hex << render.spawnPoses[officer]->npc->melee.flags356 << std::dec << ")";
+    sequence << ", wanted level " << render.wanted.level();
+    std::cout << "OG-532: a police officer 4 m behind the player at wanted level 1: player animations" << sequence.str()
+              << "; +240 bit 31 at frame " << bit31Frame << "; NPC::_arrest at frame " << arrestFrame << " ("
+              << playback.npcArrestCalls - callsBefore << " _detect calls of it, " << playback.npcArrests - storesBefore
+              << " +424 stores); player health " << playback.playerHealth << "; failure " << playback.missionFailure.has_value()
+              << ".\n" << std::flush;
+    if (arrestFrame < 0 || bit31Frame < 0 || bit31Frame > arrestFrame ||
+        std::find(animations.begin(), animations.end(), 164) == animations.end() ||
+        playback.npcArrestCalls - callsBefore != 1 || playback.npcArrests - storesBefore != 1 || !playback.missionFailure ||
+        render.playerDeathFailure || playback.playerHealth <= 0 || !render.spawnPoses[officer])
+        throw std::runtime_error("OG-532 smoke: the cop's NPC::_detect did not arrest the knocked-down player in his "
+                                 "get-up (164, +240 bit 31) once, or the arrest did not fail the mission alive.");
+    // ScriptManager::update's failure block pushes GSFailure: the BUSTED caption (GSFailure::ctor's SetAnim(6)).
+    for (int frame = 0; frame < 10 && !render.failureStateEntered; ++frame) update(16, false);
+    if (!render.failureStateEntered || render.failureCaptionAnimation != 6)
+        throw std::runtime_error("OG-532 smoke: the arrest did not push GSFailure with the BUSTED caption (animation 6).");
+    std::cout << "OG-532: GSFailure pushed with caption animation " << render.failureCaptionAnimation << " (BUSTED); "
+              << "s_bCutsceneBusted " << render.failureCutscenes.busted << ".\n" << std::flush;
+    const auto level = render.wanted.level();
+    const auto cashBefore = playback.playerCash;
+    const bool firstBusted = !render.failureCutscenes.busted;
+    const auto respawnTarget = cityNearestRespawnTarget(render.respawnTargets, arrestedAt);
+    if (!respawnTarget) throw std::runtime_error("OG-532 smoke: no metatype-125 respawn object.");
+    int pressFrames = 0;
+    for (; pressFrames < 400 && render.failureStateEntered; ++pressFrames) update(16, pressFrames % 10 == 0);
+    const auto penalty = std::min((level + 1) * 50, cashBefore);
+    std::cout << "OG-532: the press after " << pressFrames * 16 << " ms: Revive(busted) " << render.revive.has_value()
+              << " at wanted level " << level << ": cash " << cashBefore << " -> " << playback.playerCash << " (penalty "
+              << penalty << "); stat 23 " << arrestsBefore << " -> " << render.achievements->stat(23) << "; +424 "
+              << playback.playerArrested << ", +240 0x" << std::hex << playback.playerCombat.movementFlags << std::dec
+              << ", wanted level " << render.wanted.level() << ", health " << playback.playerHealth << "; Respawn at "
+              << "list-2 object " << *respawnTarget << " " << render.respawnTargets[*respawnTarget].actor << " ("
+              << playback.player->position[0] << ", " << playback.player->position[1] << ", "
+              << playback.player->position[2] << "); failure cutscene starts";
+    for (const auto id : render.failureCutsceneStarts) std::cout << ' ' << id;
+    std::cout << ".\n" << std::flush;
+    if (render.failureStateEntered || !render.revive || !render.revive->busted || playback.playerCash != cashBefore - penalty ||
+        render.achievements->stat(23) != arrestsBefore + 1 || playback.playerArrested ||
+        (playback.playerCombat.movementFlags & 0x80000000u) || render.wanted.level() != 0 ||
+        playback.playerHealth != CityPlayback::playerMaxHealth ||
+        playback.player->position != render.respawnTargets[*respawnTarget].position ||
+        (firstBusted && (render.failureCutsceneStarts.empty() || render.failureCutsceneStarts.back() != 90)))
+        throw std::runtime_error("OG-532 smoke: GSFailure's press did not record the arrest, start Revive(true) with its "
+                                 "penalty, run PlayerTest::Respawn (+240, +424, wanted, health, the nearest respawn) or "
+                                 "start the busted cutscene script 90.");
+    // The busted cutscene (script 90's Dialog takes presses), Revive's cash animations, then GSBustedMenu or the end.
+    const auto cost = weapons.getKeepWeaponsWhenBustedCost();
+    const auto pushes = render.bustedMenuPushes;
+    int reviveFrames = 0;
+    for (; reviveFrames < 6000 && render.revive && render.bustedMenuPushes == pushes; ++reviveFrames)
+        update(16, reviveFrames % 20 == 0);
+    if (render.revive) throw std::runtime_error("OG-532 smoke: the busted Revive did not finish.");
+    const auto cashAfterRevive = playback.playerCash;
+    const bool menu = render.bustedMenuPushes != pushes;
+    std::cout << "OG-532: Revive finished after " << reviveFrames * 16 << " ms; keep-weapons cost " << cost << ", cash "
+              << cashAfterRevive << ": GSBustedMenu " << (menu ? "pushed" : "not pushed") << ".\n" << std::flush;
+    if (menu != (cost > 0 && cashAfterRevive >= cost) || !menu)
+        throw std::runtime_error("OG-532 smoke: Revive's GSBustedMenu push does not follow the keep-weapons cost (the "
+                                 "Beretta's, with the cash to pay it).");
+    if (menu) {
+        update(16, false);
+        if (!render.bustedMenu || !render.bribeMenuShown || render.bribeMessage != 0x305f || render.bribePrice != cost ||
+            cityHudVisible(render) || !render.missionManager.isPaused() || render.bribeMenuDraws == 0)
+            throw std::runtime_error("OG-532 smoke: GSBustedMenu did not pause the scripts, hide the HUD and show the "
+                                     "CopBribe dialog (0x305f, the keep-weapons cost).");
+        const auto paid = render.bribesPaid;
+        key(VK_RETURN, true);
+        update(16, false);
+        key(VK_RETURN, false);
+        for (int frame = 0; frame < 5 && render.bustedMenu; ++frame) update(16, false);
+        std::cout << "OG-532: Enter on the CopBribe dialog: GSBustedMenu popped " << !render.bustedMenu << ", bribes paid "
+                  << render.bribesPaid - paid << ", cash " << cashAfterRevive << " -> " << playback.playerCash
+                  << ", Beretta locked " << beretta()->isLocked() << ", HUD visible " << cityHudVisible(render)
+                  << ", scripts paused " << render.missionManager.isPaused() << ".\n" << std::flush;
+        if (render.bustedMenu || render.bribeMenuShown || render.bribesPaid != paid + 1 ||
+            playback.playerCash != cashAfterRevive - cost || !cityHudVisible(render) || render.missionManager.isPaused() ||
+            beretta()->isLocked())
+            throw std::runtime_error("OG-532 smoke: the accepted CopBribe did not take the cost, keep the weapons and pop "
+                                     "GSBustedMenu (HUD shown, scripts resumed).");
+    }
+    // The arresting officer goes and the player's vitals come back (the harness cleanup, labelled above).
+    if (render.spawnPoses[officer]) despawnCitySpawnSlot(render, officer, "OG-532 smoke harness");
+    render.wanted.resetWantedLevel();
+    playback.playerHealth = health;
+    playback.playerArmor = armor;
+    for (int frame = 0; frame < 30; ++frame) update(16, false);
+    if (playback.missionFailure || playback.playerArrested)
+        throw std::runtime_error("OG-532 smoke: the busted flow did not return to gameplay.");
 }
 
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
@@ -10038,11 +10313,18 @@ bool cityRewindPlayerSeatedInCar(CityRender& city)
 
 // OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261's CityRender part, after CityPlayback::clearPlayerTarget (the
 // fight lock): the payphone pursuer lock goes, and with changeCamera false the camera returns to the player only from
-// mode 1 (enterMode(0, player, 0.3, 0), CityPlayerCarHost::setTarget).
-void cityPlayerClearTargetScene(CityRender& city)
+// mode 1 (enterMode(0, player, 0.3, 0), CityPlayerCarHost::setTarget). OG-532: with changeCamera true (NPC::_arrest's
+// _SetTarget(NULL, true), bindCityArrest) also when PlayerTest +0xf0 & 0xfe is clear (0x301322..0x301330); +0xf0 is the
+// player car word with the car clips (scriptPlayerCar.flags240) and the player's Character clock word
+// (CityPlayback::playerCombat) together.
+void cityPlayerClearTargetScene(CityRender& city, bool changeCamera)
 {
     city.payphoneTargetLocked = false;
-    if (city.camera.manager.mode == 1)
+    const auto flags240 = [&] {
+        return (city.opening.vehicleCharacterClips ? city.scriptPlayerCar.flags240 : 0u) |
+               city.playback.playerCombat.movementFlags;
+    };
+    if (city.camera.manager.mode == 1 || (changeCamera && !(flags240() & 0xfeu)))
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
@@ -10058,8 +10340,8 @@ void cityPlayerClearTarget(CityRender& city)
 //   EventManager::raise(EvPlayer {0x16, state 0xb}) (0x304a1c): the Play path's EvPlayer receiver is the
 //     WantedLevelManager (CityPlayerCarHost::raisePlayerEvent);
 //   flags240 (+0xf0, Character +0xec) = 0 (0x304a2e: the dead driver's seat bit 0x400 and death bit 0x4000 go);
-//   byte +0x1a8 (the arrest flag) = 0 (0x304a36): production has no arrest, so it is always clear
-//     (CityMissionHost::playerUnknown424);
+//   byte +0x1a8 (the arrest flag) = 0 (0x304a36): OG-532: CityPlayback::playerArrested (NPC::_arrest's store,
+//     CityMissionHost::playerUnknown424), cleared below with the Character clock word's +240;
 //   _SetTarget(NULL, false) (0x304a3c, cityPlayerClearTarget);
 //   WantedLevelManager +8 = 0 (0x304a48) and _processWantedLevel 0x342e05 (0x304a4a);
 //   +0xe0 (health) = vt+0x4c Character::getMaxHealth (0x304a5c);
@@ -10092,6 +10374,13 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
 {
     raiseCityPlayerEvent(city, 0xb); // OG-463: the session's EventManager
     if (city.opening.vehicleCharacterClips) city.scriptPlayerCar.flags240 = 0;
+    if (!cityOg532NoArrest()) {
+        // OG-532: the same flags240 store (0x304a2e) is the player's Character clock word (CityPlayback::playerCombat:
+        // bit 31 of the 164 get-up an arrest came in), and byte +0x1a8 = 0 (0x304a36) is CityPlayback::playerArrested.
+        // Respawn's setAnimation(-1) / setAnimation(165) (vt+0xa0 at 0x304bbc / 0x304bd0) do not reach the clock (unchanged here).
+        city.playback.playerCombat.movementFlags = 0;
+        city.playback.playerArrested = false;
+    }
     cityPlayerClearTarget(city);
     auto& wanted = city.wanted.manager();
     wanted.level = 0;
@@ -10158,7 +10447,7 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
 // press. findScript(17)->getState() reads the production script table (CityRender::routeScripts: script 17 runs from
 // the startup's UnlockScript(17) to its closing), so the press in the opening starts nothing, as the original's. The
 // static bytes are CityRender::failureCutscenes. Character::isDead (vt+0x54) is the death production detected
-// (playerDeathFailure); +0x1a8 has no production field (no arrest: CityMissionHost::playerUnknown424). OG-491:
+// (playerDeathFailure); +0x1a8 is CityPlayback::playerArrested (OG-532: NPC::_arrest's store). OG-491:
 // Script::setState(2, -1) of 0x5b / 0x5a / 0x5c starts the script in CityRender::failureCutsceneScripts: 91 and 90 are
 // CinematicStart (15), Dialog(0, 2, 0x305c / 0x3060) and CinematicEnd (16) (90 also Wait(0)); 92 is Wait(0). Each is a
 // top-level script, so its Script::finalize runs ScriptManager::saveGame (saveCityFailureCutsceneGame). They stay out of
@@ -10168,7 +10457,7 @@ struct CityFailureCutsceneStartHost {
     int32_t scriptState(int32_t id) { return static_cast<int32_t>(city.routeScripts.state(id)); }
     RetailFailureCutsceneStatics& cutscenes() { return city.failureCutscenes; }
     bool playerDead() { return city.playerDeathFailure; }
-    bool playerArrested() { return false; }
+    bool playerArrested() { return city.playback.playerArrested; } // OG-532: +0x1a8 (0x2e22e0)
     // OG-491: Script::setState(2, -1) 0x33922d (0x2e22ce) in CityRender::failureCutsceneScripts: AnyContext is the
     // player's context, 0. runCityFailureCutsceneScripts runs it from the next ScriptManager::update on.
     void startScript(int32_t id)
@@ -14800,6 +15089,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         overlay(city.repairPaymentPrompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
         if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.repairQuote, city.cashLanguage), 196, 152.f);
     }
+    // OG-532: the "CopBribe" Menus::ConfirmPayment GSBustedMenu pushed (MenuManager::draw): CityRender's stand-in panel, as
+    // the repair prompt's: Dialog::SetMessage's 0x305f raster and ConfirmPayment::SetPrice's amount.
+    if (city.bribeMenuShown) {
+        if (!city.bribePrompt.descriptor) throw std::logic_error("OG-532: the CopBribe dialog's 0x305f raster was not loaded.");
+        overlay(city.bribePrompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
+        if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.bribePrice, city.cashLanguage), 196, 152.f);
+        ++city.bribeMenuDraws;
+    }
     // OG-502: CHudManager +0xa0 Cash (bit 15 of both IHuds; Cash::draw2d 0x327be9 needs a Player and its visible flag),
     // or, while the weapon shop menu is on top (its GSWeaponShopMenu hid the HUD), the shop panel's own amount.
     if (city.cashGlyphs[0].descriptor &&
@@ -16595,7 +16892,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
-                   bool leaveCarTest = false, bool drivingControlsTest = false)
+                   bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -17001,6 +17298,33 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // dismissed) is not a camera touch.
             cityCameraFingerFrameStart(cityRender->cameraFinger, touch->cameraTouchSequence());
             bool skip = touch->takeCutsceneSkip();
+            // OG-532: GSBustedMenu on top (Revive::update's pushState<GSBustedMenu>): StateMachine::update 0x2d6369 updates
+            // only it, so GS3DStuff::update (the world, ScriptManager::update: paused by its ctor anyway) does not run.
+            // GSBustedMenu::update 0x2e11a5 first (it waits while getDepth > +8), then MenuManager::update's press:
+            // Menus::Confirm::Notify 0x2e7591 of the dialog's button (+0x6c = the yes button 0xb, MenuManager::pop(true)),
+            // so the state pops in the next frame's update, as for GSBlockingTutorial (OG-473).
+            if (cityRender->bustedMenu) {
+                touch->clearMenuPointerEvents();
+                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
+                touch->setWeaponButtonRegion(std::nullopt);
+                touch->setDrivingButtons({});
+                const auto pops = cityRender->bustedMenuPops;
+                const bool confirmed = cityRender->bribeConfirmed;
+                cityRender->bustedMenu->update(nullptr);
+                if (cityRender->bustedMenuPops != pops) {
+                    (confirmed ? cityRender->bribesPaid : cityRender->bribesRefused) += 1;
+                    cityRender->bustedMenu.reset(); // the deleted GSBustedMenu (~GSBustedMenu)
+                } else if (cityRender->bribeMenuShown) {
+                    const auto navigation = touch->takeMenuNavigation();
+                    if (navigation.accept || navigation.back) {
+                        cityRender->bribeConfirmed = navigation.accept && !navigation.back;
+                        cityRender->bribeMenuShown = false; // MenuManager::pop(true): silent
+                        touch->stopMenuPointer();
+                    }
+                }
+                presentCity(*cityRender, info.imageExtent);
+                return false;
+            }
             // OG-525: CHudManager::update's pass over the driving IHud's elements (Application::_Update runs it before
             // this frame's GS3DStuff::update). Under GSCarRepairMenu / GSWeaponShopMenu the HUD takes no touch.
             using RepairShop = CityRender::RepairShop;
@@ -17168,6 +17492,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                            "application.");
                 return application->scriptManagerTutorials().tutorialsEnabled();
             });
+            bindCityArrest(*cityRender, touch); // OG-532
             const int radioStep = touch->takeRadioStep();
             const auto cameraDrag = touch->takeCameraDrag();
             const auto cameraTaps = touch->takeCameraTaps();
@@ -17627,12 +17952,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
                     // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
-                    // achievement 3 is complete and 4 is not, then PlayerTest::Respawn (0x2e226a).
-                    if (cityRender->playerDeathFailure) {
+                    // achievement 3 is complete and 4 is not, then PlayerTest::Respawn (0x2e226a). OG-532: an arrested
+                    // player (ldrb +0x1a8, 0x2e21be) takes the same branch; +0x1a8 set (0x2e2214) first runs
+                    // AchievementManager::recordNbArrests 0x345a69 (0x2e22a4), and respawnFromBustedOrDie passes the
+                    // byte (0x2e2244 / 0x2e2248): Revive(true).
+                    const bool arrested = playback.playerArrested;
+                    if (cityRender->playerDeathFailure || arrested) {
+                        if (arrested) {
+                            if (!cityRender->achievements)
+                                throw std::logic_error("OG-532: GSFailure::update's recordNbArrests (0x2e22a4) without the "
+                                                       "AchievementManager.");
+                            cityRender->achievements->recordNbArrests();
+                        }
                         const auto& achievements = cityRender->achievements;
                         if (!achievements || !achievements->completed(3) || achievements->completed(4)) {
                             cityRender->revive.reset();
-                            cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
+                            cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, arrested);
                         }
                         cityRespawnPlayer(*cityRender, respawnFromVehicle);
                         // OG-471: then the despawn of every list-0 object with +4 bit 7 (0x2e226e..0x2e229a).
@@ -20117,6 +20452,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-147: PlayerTest flags240 0x4000: ScriptManager::update's s_failure 5 path.
                 cityRender->playerDeathFailure = true;
             }
+            // OG-532: PlayerTest +424 (NPC::_arrest 0x2fd6c1 in this frame's NPC::_detect of a cop): ScriptManager::update's
+            // s_failure 2 path (0x33f900..0x33f916: not dead, Mission state not 6, +424 set), which no script condition
+            // gates; the next ScriptManager::update (CityMissionHost::playerUnknown424) pushes GSFailure with it.
+            if (!playback.missionFailure && playback.playerArrested) {
+                playback.missionFailure = -1;
+                ++playback.missionFailureCount;
+            }
             if (!missionAlreadyFailed && playback.missionFailure) {
                 // OG-147: a death takes ScriptManager::update's s_failure 5 path. OG-149: a failing condition already
                 // ran Mission::fail inside Mission::update (presentMissionFailure); OG-458: a lost race ran it from
@@ -21893,6 +22235,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("The opening retry smoke test starts a New Game: use a fresh save directory.");
                 if (lostRaceTest && !menu->canContinue())
                     throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
+                if (arrestTest && !menu->canContinue())
+                    throw std::runtime_error("The arrest smoke test continues a script 33 checkpoint: none was found.");
                 const auto openingContinueSmoke = [&] {
                     // OG-474 (OG-315 review finding 4): the expected values are the save codec's read of the
                     // checkpoint (the main menu's), not a second allscripts.gmap load and ScriptManager::loadGame
@@ -21940,6 +22284,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
                     if (lostRaceTest && (!postScript32 || postScript33))
                         throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
+                    if (arrestTest && (!postScript32 || postScript33))
+                        throw std::runtime_error("The arrest smoke test needs the script 33 checkpoint (matrix case 33).");
                     if (leaveCarTest && (!postVan || postScript33 || (postScript20 && !postScript32)))
                         throw std::runtime_error("The leave-car smoke test needs the script 19, 20 or 33 checkpoint "
                                                  "(matrix case 19, 20 or 33).");
@@ -25105,27 +25451,49 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        placeSmokePlayer(render, route.script33Checkpoint->position);
-                        update(0);
-                        if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script33Intro)
-                            throw std::runtime_error("Script 33 did not start at its retail mission marker.");
-                        update(499);
-                        if (missionTitleActive(render)) throw std::runtime_error("Script 33 skipped its entrance fade.");
-                        update(1);
-                        if (render.missionTitleIndex != 11 || !missionTitleActive(render) ||
-                            route.script33Title->id != 17 || cityMissionTitleText(render, 11).empty())
-                            throw std::runtime_error("Script 33 did not prepare its retail title.");
-                        update(4000);
-                        const auto& scene = route.script33Intro;
-                        if (!render.postFightCinematic || render.activeMissionCinematic != &scene ||
-                            scene.dialogue.size() != 9 || scene.cameras.size() != 11 ||
-                            scene.motions.size() != 2 || scene.audio.size() != 3 || !playback.vehicle)
-                            throw std::runtime_error("Script 33 did not stage its retail opening.");
-                        for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
-                        update(0);
-                        if (!render.missionCarDriveScript || render.missionCarDriveMarker ||
-                            render.missionCarDriveObjectiveActive || render.opening.payphone->postFight.nextCheckpoint->script33EntryObjective.empty())
-                            throw std::runtime_error("Script 33 did not activate the Lincoln objective.");
+                        // OG-532: the entrance marker to the Lincoln objective, once more after --arrest-smoke-test's rewind.
+                        const auto startScript33 = [&] {
+                            placeSmokePlayer(render, route.script33Checkpoint->position);
+                            update(0);
+                            if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script33Intro)
+                                throw std::runtime_error("Script 33 did not start at its retail mission marker.");
+                            update(499);
+                            if (missionTitleActive(render)) throw std::runtime_error("Script 33 skipped its entrance fade.");
+                            update(1);
+                            if (render.missionTitleIndex != 11 || !missionTitleActive(render) ||
+                                route.script33Title->id != 17 || cityMissionTitleText(render, 11).empty())
+                                throw std::runtime_error("Script 33 did not prepare its retail title.");
+                            update(4000);
+                            const auto& scene = route.script33Intro;
+                            if (!render.postFightCinematic || render.activeMissionCinematic != &scene ||
+                                scene.dialogue.size() != 9 || scene.cameras.size() != 11 ||
+                                scene.motions.size() != 2 || scene.audio.size() != 3 || !playback.vehicle)
+                                throw std::runtime_error("Script 33 did not stage its retail opening.");
+                            for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
+                            update(0);
+                            if (!render.missionCarDriveScript || render.missionCarDriveMarker ||
+                                render.missionCarDriveObjectiveActive || render.opening.payphone->postFight.nextCheckpoint->script33EntryObjective.empty())
+                                throw std::runtime_error("Script 33 did not activate the Lincoln objective.");
+                        };
+                        startScript33();
+                        if (arrestTest) {
+                            // OG-532 (--arrest-smoke-test): on foot at the Lincoln objective (the running Mission), the
+                            // arrest and the busted flow (cityArrestSmoke); the rewind takes script 33 back to its
+                            // entrance WaitCheckpoint (as the lost race's), and the mission is then started again and
+                            // played on as without the arrest.
+                            cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                            [&](WPARAM key, bool down) {
+                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                            });
+                            if (!render.nextMissionMarker || !render.nextMissionScript || render.mission.getState() != 0 ||
+                                playback.missionFailureCount != 1 || playback.openingMissionsPaid[11] ||
+                                !playback.openingMissionsPaid[10] || playback.vehicle || render.missionCarDriveScript)
+                                throw std::runtime_error("OG-532 smoke: the busted flow's rewind did not take script 33 back "
+                                                         "to its entrance WaitCheckpoint.");
+                            std::cout << "OG-532: the rewind took script 33 back to its entrance WaitCheckpoint "
+                                      << route.script33Checkpoint->name << "; the mission is started again.\n" << std::flush;
+                            startScript33();
+                        }
                         auto& car = *playback.vehicle;
                         placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
@@ -27246,12 +27614,12 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
-                    bool leaveCarTest, bool drivingControlsTest)
+                    bool leaveCarTest, bool drivingControlsTest, bool arrestTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
-                  leaveCarTest, drivingControlsTest);
+                  leaveCarTest, drivingControlsTest, arrestTest);
 }
 
 bool retailSessionRequested()

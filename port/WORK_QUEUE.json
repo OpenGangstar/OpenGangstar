@@ -10883,9 +10883,9 @@
     },
     {
       "id": "OG-532",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Arrest and busted flow: NPC goToVehicle / enterVehicle hijack (replaces OG-415 hold), NPC::_arrest 0x2fd6c1 (player +240 bit 31), GSFailure busted, Revive(busted), GSBustedMenu (OG-524 review 2).",
-      "notes": ""
+      "notes": "Landed BATCH195: NPC::_arrest (0x2fd6c1) with +240 bit 31 from the 164 get-up, _detect tail, busted shares the death GSFailure/press/Respawn flow (stat 23, Revive(true), +240/+424 cleared), CityReviveHost + RetailGSBustedMenu over CityBustedMenuHost, --arrest-smoke-test (case 33), diagnostic OPENGANGSTAR_OG532_NO_ARREST=1. Reviewer approved with fixes (shared clear-target helper, comment fix, WANTED.md open items). Car arrest not ported (follow-up). CopBribe is a documented raster-panel deviation."
     },
     {
       "id": "OG-533",
@@ -11048,6 +11048,36 @@
       "status": "TODO",
       "description": "Mission cinematic skip moveObject details: map the disabled-object early return exactly, give a skipped NPC walk PhysicAttributes::Init an owner, and give a skipped drive car zero speed and the marker material/triangle instead of the ground triangle (OG-556 open items 2/3).",
       "notes": "From OG-556 review."
+    },
+    {
+      "id": "OG-560",
+      "status": "TODO",
+      "description": "NPC car arrest: port NPC::goToVehicle 0x2fe169 (door walk), Character::enterVehicle 0x2f50c8 / throwOutDriver, player Character::hijacked 0x2f64b9 and the seat swap; replace the counted npcGoToVehicle hold.",
+      "notes": "From OG-532 open item 1."
+    },
+    {
+      "id": "OG-561",
+      "status": "TODO",
+      "description": "PRIORITY: rewindCityMissionAttempt opening branch throws \"unbound host\" on aHummer_00 when a failure (death or arrest) happens while the next mission waits at its marker after a closing, or before the first mission title after Continue. Arrest makes it reachable in free roam with a wanted level.",
+      "notes": "From OG-532 open item 2 / reviewer follow-up 2. Pre-existing gap, loud throw."
+    },
+    {
+      "id": "OG-562",
+      "status": "TODO",
+      "description": "Replace the CopBribe raster panel in GSBustedMenu with Menus::ConfirmPayment on the in-game MenuFX.",
+      "notes": "From OG-532 documented deviation."
+    },
+    {
+      "id": "OG-563",
+      "status": "TODO",
+      "description": "Add an Esc (refused bribe) variant of --arrest-smoke-test; refused path currently only covered by RetailGSBustedMenu unit tests.",
+      "notes": "From OG-532 reviewer follow-up 4."
+    },
+    {
+      "id": "OG-564",
+      "status": "TODO",
+      "description": "Call the old target notifyTargeted(false) in _SetTarget(NULL, ...) for Stop, Respawn and the arrest, per retail.",
+      "notes": "From OG-532 reviewer follow-up 5; listed in WANTED.md OG-532 open items."
     }
   ],
   "orchestrator_resources": [

@@ -389,8 +389,8 @@ that these opponents are not AIManager controllers; see below.)
   150 cm keeps Fists (and runs) until the next attackTarget(obj).
 * `CityFightAi::World`: the player's car has no LevelObject in CityPlayback, so getVehicle answers the
   player (as MeleeNpc::objectVehicle does) and the riding target is the player either way. PlayerTest
-  +240 is the player's Character +236 word, which carries only the seat bit 0x400 here, so _detect's
-  arrest test (bit 31) never passes. ScriptManager::isInCinematic answers false: updateLocoFight runs
+  +240 is the player's Character +236 word: the seat bit 0x400 and (OG-532) the player's Character clock word, whose
+  bit 31 the 164 get-up sets, so _detect's arrest test passes in the get-up (WANTED.md "OG-532"). ScriptManager::isInCinematic answers false: updateLocoFight runs
   only outside the cinematics.
 * Opcode 46 0x33ac02 is `CityPlayback::factionsAttack` (COMBAT.md OG-423).
 * OG-438: script 27's allies LC_00 and Juan_00 (+428 6) are CityPlayback fight bodies with no controller (Enable

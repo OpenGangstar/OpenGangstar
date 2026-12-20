@@ -20,7 +20,7 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool continueFallbackTest = false, bool sessionContinueTest = false,
                     bool quitToMenuTest = false, bool pauseResumeTest = false, bool missionStartTest = false,
                     bool pedestrianHitTest = false, bool explosionVictimsTest = false, bool leaveCarTest = false,
-                    bool drivingControlsTest = false);
+                    bool drivingControlsTest = false, bool arrestTest = false);
 // OG-284: the run-time switch of the MainMenu Continue / New Game start (STATE_MACHINE.md "OG-284"): true when
 // OPENGANGSTAR_RETAIL_SESSION is "1" (main.cpp's --retail-session sets the same switch).
 bool retailSessionRequested();

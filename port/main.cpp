@@ -343,6 +343,7 @@ int wmain(int argc, wchar_t** argv)
     bool explosionVictimsTest = false; // OG-427: --explosion-victims-smoke-test (the City path's Continue)
     bool leaveCarTest = false;     // OG-500: --leave-car-smoke-test (with a script 19, 20 or 33 checkpoint)
     bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
+    bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -353,7 +354,7 @@ int wmain(int argc, wchar_t** argv)
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
                      "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
                      "--pedestrian-hit-smoke-test | --explosion-victims-smoke-test | --leave-car-smoke-test | "
-                     "--driving-controls-smoke-test] "
+                     "--driving-controls-smoke-test | --arrest-smoke-test] "
                      "[--retail-session]\n";
         return 2;
     }
@@ -441,6 +442,14 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 drivingControlsTest = true;
+            } else if (std::wcscmp(argv[i], L"--arrest-smoke-test") == 0) {
+                // OG-532: the opening smoke's Continue from a script 33 checkpoint; at its entrance marker a police
+                // officer arrests the knocked-down player (NPC::_arrest), then GSFailure's BUSTED, the press, Revive(true),
+                // GSBustedMenu's CopBribe and the rewind back to the marker, before script 33 is played on (WANTED.md
+                // "OG-532").
+                smokeTest = true;
+                openingSmokeTest = true;
+                arrestTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -457,7 +466,8 @@ int wmain(int argc, wchar_t** argv)
                                          "--continue-smoke-test, --continue-fallback-smoke-test <empty|truncated>, "
                                          "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
                                          "--pedestrian-hit-smoke-test, --explosion-victims-smoke-test, "
-                                         "--leave-car-smoke-test, --driving-controls-smoke-test, --retail-session, or "
+                                         "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
+                                         "--retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -476,6 +486,9 @@ int wmain(int argc, wchar_t** argv)
         if (drivingControlsTest && (retailSession || openingRetryTest || lostRaceTest || continueTest ||
                                     continueFallbackEmpty || leaveCarTest))
             throw std::runtime_error("--driving-controls-smoke-test runs the City path's Continue alone.");
+        if (arrestTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
+                           leaveCarTest || drivingControlsTest || pedestrianHitTest || explosionVictimsTest))
+            throw std::runtime_error("--arrest-smoke-test runs the City path's Continue alone.");
         if (continueTest && (openingRetryTest || lostRaceTest))
             throw std::runtime_error("--continue-smoke-test runs Continue from its own save alone.");
         if (continueFallbackEmpty && (openingRetryTest || lostRaceTest || continueTest))
@@ -565,7 +578,7 @@ int wmain(int argc, wchar_t** argv)
         const bool background = backgroundWindowRequested() || smokeTest || openingSmokeTest || openingRetryTest ||
                                 lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
-                                leaveCarTest || drivingControlsTest;
+                                leaveCarTest || drivingControlsTest || arrestTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -578,7 +591,7 @@ int wmain(int argc, wchar_t** argv)
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
-                           drivingControlsTest);
+                           drivingControlsTest, arrestTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }
