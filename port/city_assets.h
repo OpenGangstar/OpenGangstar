@@ -854,6 +854,15 @@ struct CityCinematicWalk {
     // `waypoints` hold the walked points, not these.
     std::vector<std::array<float, 3>> destinations;
     float speedCmPerMs = 0;
+    // OG-556: what ScriptManager::moveObject 0x33f0f9 reads of the target when the walk's ActorWalkTo / ActorRunTo
+    // (25 / 26) is read while blocking commands are skipped (cityCinematicWalkSkipped): GetRotation (the target's
+    // authored rotation, degrees) and, for the Player's teleportTo, GetMatID / GetTriID (cityTransformationTriangle of a
+    // Transformation target; targetTransformation is false for an actor target). Its position is destinations' one
+    // entry. followsPath: an ActorWalkPath / ActorRunPath (34 / 35), which has no skip branch.
+    std::array<float, 3> targetRotationDegrees{};
+    uint16_t targetMaterial = 0, targetTriangle = 0;
+    bool targetTransformation = false;
+    bool followsPath = false;
 };
 
 // OG-420: the arrival radius of every scripted walk. NPC::walkToLocation 0x2fd7c5 / runToLocation 0x2fd789,
@@ -924,6 +933,8 @@ struct CityMissionCinematic {
         std::string actor;
         std::array<float, 3> destination;
         float speedCmPerMs;
+        // OG-556: the target marker's authored rotation (degrees), moveObject's SetRotation for a skipped drive.
+        std::array<float, 3> targetRotationDegrees{};
     };
     std::vector<VehicleDrive> vehicleDrives;
     std::vector<std::pair<uint32_t, std::string>> deferredDisables;

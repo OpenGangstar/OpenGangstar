@@ -11027,15 +11027,27 @@
     },
     {
       "id": "OG-556",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Mission cinematic skip: port the original per-command skip branches. Walks 25/26 and CarDriveTo 52 run while skipped become moveObject (instant teleport to target position and rotation), including walks that run past their 16 (Player in weaponShopCinematic, postLcIntro, script20Retreat, script36Closing); CamSet while skipped snaps with transition 0. Needs a per-run record of skipped motions consulted at the travel-position call sites and the scene-end Player placement (see port/build/reviews/OG-541/review/review.md).",
-      "notes": "From OG-541 review."
+      "notes": "From OG-541 review. Landed BATCH194: CityCinematicSkips record of skipped spans; skipped ActorWalkTo/ActorRunTo/CarDriveTo read after the press become moveObject (actor/Player/car on target with rotation), skipped CamSet snaps (enterMode(3,0,0.0f,0)); matrix b194 identical to b193."
     },
     {
       "id": "OG-557",
       "status": "TODO",
       "description": "Mission skip button leftovers: failure cutscenes 90/91 skip button drawn and pressable; skip during OG-540 pre-scene FadeOut/StopObject; commands after a skipped 16 start in the same frame; check whether the original draw2d draws frame 1 rectangle part of the cinematics_hud skip raster (port draws an opaque grey square); sound 214 played twice when touch release and Esc land in one frame.",
       "notes": "From OG-541 review."
+    },
+    {
+      "id": "OG-558",
+      "status": "TODO",
+      "description": "Mission cinematic skip: walks, path walks (34/35) and drives already running at the skip press, or path walks read during the skip, keep moving in real time from where the actor stands as in the original (CityRender currently samples their timeline track at the 16). Needs a real-time anchor per run, sampling at the travel-position sites, and gameplay owners for walks that outlive the scene (NPC walkToLocation for fight bodies, PlayerTest for the Player). Reachable: weaponShopCinematic skipped in State2, postLcAmbush Loco path walks skipped in State1. See port/build/reviews/OG-556/review/review.md.",
+      "notes": "From OG-556 review."
+    },
+    {
+      "id": "OG-559",
+      "status": "TODO",
+      "description": "Mission cinematic skip moveObject details: map the disabled-object early return exactly, give a skipped NPC walk PhysicAttributes::Init an owner, and give a skipped drive car zero speed and the marker material/triangle instead of the ground triangle (OG-556 open items 2/3).",
+      "notes": "From OG-556 review."
     }
   ],
   "orchestrator_resources": [

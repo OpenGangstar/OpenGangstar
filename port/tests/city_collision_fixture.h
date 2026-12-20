@@ -479,6 +479,7 @@ void verifyPlayerControlLockRemainder(); // OG-465
 
 // city_collision_camera.cpp: the production CameraManager and the gameplay movement axes.
 void verifyProductionCameraManager();
+void verifySkippedCinematicCamSet(); // OG-556
 void verifyExplosionCameraShake();
 void verifySharedRandom48Stream();
 void verifyVehicleCamera();

@@ -1336,6 +1336,9 @@ struct CityRender : CityMaterialPipelines {
     std::optional<CityStartupPlayback> startup;
     std::optional<CityPayphonePlayback> payphoneCinematic;
     std::optional<CityPayphonePlayback> postFightCinematic;
+    // OG-556: the ended payphone cinematic run's skipped command spans (CityPayphonePlayback::skippedCommands): its
+    // skipped walk's actor stays on moveObject's target in the payphone gameplay after it (cityPayphoneSkips).
+    CityCinematicSkips payphoneSkippedCommands;
     const CityMissionCinematic* activeMissionCinematic = nullptr;
     std::map<const CityMissionCinematic*, size_t> missionCaptionBases;
     // OG-115: retail level records the Script VM reads (categories, metatypes, checkpoint data).
@@ -4829,6 +4832,18 @@ bool cityMissionBlockingCommandsSkipped(const CityRender& city)
     return static_cast<int32_t>(city.missionCommandCursor) > 0;
 }
 
+// OG-556: the running mission scene run's skipped command spans (CityCinematicSkips; nullptr without a running scene).
+const CityCinematicSkips* cityMissionSkips(const CityRender& city)
+{
+    return city.postFightCinematic ? &city.postFightCinematic->skippedCommands() : nullptr;
+}
+
+// OG-556: the payphone cinematic's skipped command spans: the running run's, else the ended run's.
+const CityCinematicSkips* cityPayphoneSkips(const CityRender& city)
+{
+    return city.payphoneCinematic ? &city.payphoneCinematic->skippedCommands() : &city.payphoneSkippedCommands;
+}
+
 class CityMissionHost final : public RetailMissionHost, public RetailMissionManagerHost {
 public:
     explicit CityMissionHost(CityRender& owner) : city(owner) {}
@@ -7611,6 +7626,31 @@ void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, boo
     // object->getPhysicAttributes()->Init(target->GetMatID(), target->GetTriID(), object->GetPosition()).
     // (Its isEnabled early return: no scene enables or disables the Player, city_assets resolvePlacements.)
     host.initPhysicAttributes(destination.material, destination.triangle, host.position());
+}
+
+// OG-556: ScriptManager::moveObject(Player, target) of a skipped Player walk (ActorWalkTo / ActorRunTo read while
+// blocking commands are skipped, 0x33ba06 / 0x33bac0) as the teleport placement teleportCityPlayer runs. A Transformation
+// target is its authored marker (citySkippedWalkTeleport). An actor target (script 36's 152 ActorWalkTo(Player,
+// Juan_00) in script36Debrief) is read live: GetPosition / GetRotation are the walk's destination and target rotation,
+// which the scene's start took from the actor's live pose, and LevelObject::GetMatID / GetTriID (LevelObject.cpp
+// 126 / 465) read its PhysicAttributes info: the heightmap reference of the fight body's ground triangle
+// (CityTerrain::groundNavigation, as placeSmokePlayer's Init). An actor without a fight body or a ground triangle has no
+// production PhysicAttributes and throws.
+CityCinematicPlacement citySkippedPlayerWalkTeleport(const CityRender& city, const CityCinematicWalk& travel)
+{
+    if (travel.targetTransformation) return citySkippedWalkTeleport(travel);
+    const auto found = city.playback.locoOpponents.find(travel.targetActor);
+    if (found == city.playback.locoOpponents.end() || !found->second.pose.groundTriangle ||
+        *found->second.pose.groundTriangle >= city.terrain.groundNavigation.size() || travel.destinations.size() != 1)
+        throw RetailScriptError("unbound host: LevelObject::GetMatID / GetTriID of " + travel.targetActor +
+                                " (the skipped walk's moveObject target has no production PhysicAttributes)");
+    const auto& triangle = city.terrain.groundNavigation[*found->second.pose.groundTriangle];
+    CityCinematicPlacement cue{travel.startMs, travel.actor, travel.destinations.front(), travel.targetRotationDegrees,
+                               true};
+    cue.playerTeleport = true;
+    cue.targetMaterial = static_cast<uint16_t>(triangle.buffer);
+    cue.targetTriangle = static_cast<uint16_t>(triangle.indexOffset);
+    return cue;
 }
 
 // OG-346: the checkpoint smoke harness's placement of the player pose (not an original path). The original
@@ -11917,6 +11957,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     playback.payphoneOpponentHealth = 0;
     playback.protectionRegistered = true;
     city.payphoneGameplayMs = route.cinematicDurationMs;
+    city.payphoneSkippedCommands = {}; // OG-556: no payphone cinematic ran in this attempt
     city.nextAudio = opening.audio.size();
     city.startup.reset();
     if (city.achievements)
@@ -12904,9 +12945,11 @@ void stepCityCamera(CityRender& city)
         const auto* shots = missionScene ? &missionScene->cameras
             : opening.payphone && payphoneMs ? &opening.payphone->cinematicCameras : nullptr;
         if (sceneMs && shots) {
+            // OG-556: the CamSets the scene read while blocking commands were skipped snap (transition 0).
             city.sceneCameraTimeline.advance(world, scene, shots, *shots,
                                              missionScene ? missionScene->followCameraMs : std::nullopt,
-                                             missionScene ? missionScene->followCameraTransitionMs : 0, *sceneMs);
+                                             missionScene ? missionScene->followCameraTransitionMs : 0, *sceneMs,
+                                             missionMs ? cityMissionSkips(city) : cityPayphoneSkips(city));
         } else {
             city.sceneCameraTimeline.source = nullptr;
             city.openingCameraTimeline.advance(world, scene, &opening.cameras, opening.cameras,
@@ -13102,7 +13145,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const auto* vehicle = city.playback.vehicle ? &*city.playback.vehicle : nullptr;
     const auto cinematicVehicle = vehicle && missionScene && postFightMs && city.opening.vehicleActor
         ? cityCinematicVehiclePose(*missionScene, city.opening.actors.at(*city.opening.vehicleActor).name,
-                                   *vehicle, city.terrain, *postFightMs)
+                                   *vehicle, city.terrain, *postFightMs, cityMissionSkips(city)) // OG-556
         : std::nullopt;
     if (cinematicVehicle) vehicle = &*cinematicVehicle;
     const auto* player = city.playback.player ? &*city.playback.player : nullptr;
@@ -13110,7 +13153,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (player && postFightMs && city.script36Debrief && missionScene == &*city.script36Debrief) {
         if (const auto* motion = cityCinematicMotion(*missionScene, "Player", *postFightMs)) {
             debriefPlayer = *player;
-            debriefPlayer->position = cityCinematicTravelPosition(motion->travel, *postFightMs);
+            debriefPlayer->position = cityCinematicTravelPosition(motion->travel, *postFightMs, cityMissionSkips(city));
+            if (cityCinematicWalkSkipped(motion->travel, cityMissionSkips(city))) // OG-556: teleportTo's rotation
+                debriefPlayer->yaw = motion->travel.targetRotationDegrees[2];
             player = &*debriefPlayer;
         }
     }
@@ -13206,7 +13251,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
         if (missionScene == &route.locoCooperIntro || missionScene == &route.elToroDeparture) {
             const auto& actor = city.opening.actors[*city.cooperActor];
-            cooperPose = cityStagedVehiclePose(*missionScene, actor.name, city.terrain, *postFightMs);
+            cooperPose = cityStagedVehiclePose(*missionScene, actor.name, city.terrain, *postFightMs,
+                                               cityMissionSkips(city)); // OG-556
         }
     }
     const auto wheelOffsets = updateVehicle
@@ -13311,7 +13357,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
         poseCityActors(city.opening, city.skins, city.playback, city.vertices.data(),
                        actorSceneMs, actorMissionMs, actorScene, &city.terrain,
-                       city.combatDraw ? &city.armedHands : nullptr);
+                       city.combatDraw ? &city.armedHands : nullptr,
+                       postFightMs ? cityMissionSkips(city) : nullptr, cityPayphoneSkips(city)); // OG-556
         if (raceWaypoint) {
             const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
             poseCityCheckpoint(*route.script33RaceMarker, city.checkpointMeshes[32],
@@ -17675,6 +17722,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs) {
                 objectPassBeforeStart("the payphone cinematic's start (script 17)"); // OG-484
                 cityRender->payphoneCinematic.emplace();
+                cityRender->payphoneSkippedCommands = {}; // OG-556
                 cityRender->payphoneTeleports = {};
                 cityRender->payphoneEnables = {};
             }
@@ -17727,6 +17775,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.player->groundTriangle = ground->triangle;
                     }
                 }
+                cityRender->payphoneSkippedCommands = cityRender->payphoneCinematic->skippedCommands(); // OG-556
                 cityRender->payphoneCinematic.reset();
                 // OG-502: the scene's CinematicEnd (setState 3, then the bar switch's 0) before the commands after it.
                 if (cityRender->hud) syncCityMissionCinematicState(*cityRender);
@@ -17927,8 +17976,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (prior.travel.actor == travel.actor)
                                     travel.from = cityCinematicTravelPosition(prior.travel, travel.startMs);
                             }
-                            if (!travel.targetActor.empty())
-                                travel.destinations = {travel.targetActor == "Player" ? playback.player->position : juan.position};
+                            if (!travel.targetActor.empty()) {
+                                const auto& target = travel.targetActor == "Player" ? *playback.player : juan;
+                                travel.destinations = {target.position};
+                                // OG-556: moveObject's GetRotation of the actor target if the walk is skipped.
+                                travel.targetRotationDegrees = {0, 0, target.yaw};
+                            }
                             // OG-420: the live walk also ends inside the 100 cm arrival radius.
                             arriveCityCinematicWalk(travel, !travel.waypoints.empty());
                         }
@@ -18049,10 +18102,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-176: a MoveTo(Player) to a marker is ScriptManager::moveObject -> PlayerTest::teleportTo,
                 // which ends a drive at once. It is the vehicle exit of every cinematic that has one
                 // (the delivery closing, the van handshake, El Toro, Cooper, Script 20/33/36 scenes).
+                // OG-556: an ActorWalkTo / ActorRunTo (25 / 26) of the Player read while blocking commands were skipped
+                // is ScriptManager::moveObject(Player, target) at its time (0x33ba06 / 0x33bac0): PlayerTest::teleportTo
+                // and PhysicAttributes::Init, as a MoveTo(Player) (citySkippedPlayerWalkTeleport); in time order with
+                // the MoveTo(Player) teleports of the same advance.
+                std::vector<CityCinematicPlacement> teleports;
                 for (const auto& cue : scene.placements)
                     if (cue.playerTeleport && before <= cue.timeMs && cinematicPlayback.elapsedMs() >= cue.timeMs &&
                         cityRender->missionCommands.first(cue))
-                        teleportCityPlayer(*cityRender, cue, true);
+                        teleports.push_back(cue);
+                const auto moveTos = teleports.size();
+                for (const auto& motion : scene.motions)
+                    if (motion.travel.actor == "Player" && before < motion.travel.startMs &&
+                        cinematicPlayback.elapsedMs() >= motion.travel.startMs &&
+                        cityCinematicWalkSkipped(motion.travel, &cinematicPlayback.skippedCommands()) &&
+                        cityRender->missionCommands.firstCommand(&motion))
+                        teleports.push_back(citySkippedPlayerWalkTeleport(*cityRender, motion.travel));
+                if (teleports.size() > moveTos)
+                    std::stable_sort(teleports.begin(), teleports.end(),
+                                     [](const auto& a, const auto& b) { return a.timeMs < b.timeMs; });
+                for (const auto& cue : teleports) teleportCityPlayer(*cityRender, cue, true);
                 if (playback.vehicle && cityRender->opening.vehicleActor) {
                     const auto& actor = cityRender->opening.actors[*cityRender->opening.vehicleActor];
                     for (const auto& cue : scene.placements) {
@@ -18083,7 +18152,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const CityCinematicPlacement* last = nullptr;
                     for (const auto& cue : scene.placements)
                         if (cue.actor == "Player" && cue.visible) last = &cue;
-                    const bool teleported = last && last->playerTeleport && !cityCinematicMotion(scene, "Player", restoreAt);
+                    // OG-556: a final Player walk read while blocking commands were skipped was moveObject's teleportTo at
+                    // its time (citySkippedPlayerWalkTeleport): the playback pose is that canonical state too.
+                    const auto* finalWalk = cityCinematicMotion(scene, "Player", restoreAt);
+                    const bool teleported = (last && last->playerTeleport && !finalWalk) ||
+                        (finalWalk && cityCinematicWalkSkipped(finalWalk->travel, &cinematicPlayback.skippedCommands()));
                     for (const auto& cue : scene.placements) {
                         if (teleported || cue.actor != "Player" || !cue.visible) continue;
                         const auto* motion = cityCinematicMotion(scene, cue.actor, restoreAt);
@@ -18096,6 +18169,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
                 if (finished) {
+                    // OG-556: the ended run's skipped command spans, which the scene-end placements below read
+                    // (cityApplyCinematicMotion, cityStagedVehiclePose).
+                    const auto sceneSkips = cinematicPlayback.skippedCommands();
+                    const auto* skips = &sceneSkips;
                     cityRender->postFightCinematic.reset();
                     cityRender->activeMissionCinematic = nullptr;
                     // OG-502: the scene's CinematicEnd (setState 3: WantedLevelManager::restore, then the bar switch's
@@ -18197,8 +18274,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (initial == scene.placements.rend() || !initial->visible)
                                 throw std::logic_error("Missing retail script 29 ambush placement.");
                             auto placement = *initial;
-                            if (const auto* motion = cityCinematicMotion(scene, target, time))
-                                placement.position = cityCinematicTravelPosition(motion->travel, time);
+                            cityApplyCinematicMotion(placement, scene, time, skips); // OG-556
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                             playback.locoOpponents.at(target).taggedForKill = true;
                         }
@@ -18222,7 +18298,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         const auto& actor = bindMissionVehicle(*cityRender, "aVan_00", cityRender->vanGeometry,
                             cityRender->vanFootprint, route.vanVehicleSeated, route.vanVehicleClips);
-                        const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, scene.durationMs);
+                        const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, scene.durationMs,
+                                                                  skips);
                         if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
                             throw std::runtime_error("Missing playable van after script 31 opening.");
                         playback.nextMissionVehicleActive = true;
@@ -18257,8 +18334,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             program.front().push_back({opcode, payload});
                         for (auto placement : scene.placements) {
                             if (!placement.visible) continue;
-                            if (const auto* motion = cityCinematicMotion(scene, placement.actor, scene.durationMs))
-                                placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                            cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                             if (scene.npcWeapons.count(placement.actor)) {
                                 playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                             } else if (auto ally = playback.locoOpponents.find(placement.actor);
@@ -18296,8 +18372,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (location == scene.placements.rend() || !location->visible)
                                     throw std::logic_error("Missing staged Script 20 retreat attacker.");
                                 auto placement = *location;
-                                if (const auto* motion = cityCinematicMotion(scene, placement.actor, scene.durationMs))
-                                    placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                                cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                                 playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                             }
                             program.front().push_back(std::move(command));
@@ -18317,8 +18392,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!placement.visible || (second && placement.actor == "Juan_00") ||
                                 (!scene.npcWeapons.count(placement.actor) &&
                                  !route.script36Arrival.npcWeapons.count(placement.actor))) continue;
-                            if (const auto* motion = cityCinematicMotion(scene, placement.actor, scene.durationMs))
-                                placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                            cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                         }
                         playback.locoOpponents.at("Juan_00").side = CityFightOpponent::Side::friendly;
@@ -18331,8 +18405,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                &scene == &*cityRender->script36Debrief) {
                         const auto& route = *handoff.nextCheckpoint;
                         auto& juan = playback.locoOpponents.at("Juan_00");
-                        if (const auto* motion = cityCinematicMotion(scene, "Juan_00", scene.durationMs))
-                            juan.pose.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                        if (const auto* motion = cityCinematicMotion(scene, "Juan_00", scene.durationMs)) {
+                            juan.pose.position = cityCinematicTravelPosition(motion->travel, scene.durationMs, skips);
+                            if (cityCinematicWalkSkipped(motion->travel, skips)) // OG-556: moveObject's SetRotation
+                                juan.pose.yaw = motion->travel.targetRotationDegrees[2];
+                        }
                         const auto& actor = bindMissionVehicle(*cityRender, "aPickup_00", cityRender->pickupGeometry,
                             cityRender->pickupFootprint, route.pickupSeated, route.pickupClips);
                         const auto staged = cityStagedVehiclePose(route.script36Arrival, actor.name,
@@ -18377,7 +18454,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script33RaceIntro) {
                         const auto& route = *handoff.nextCheckpoint;
-                        const auto rival = cityStagedVehiclePose(scene, route.script33Rival, cityRender->terrain, scene.durationMs);
+                        const auto rival = cityStagedVehiclePose(scene, route.script33Rival, cityRender->terrain,
+                                                                 scene.durationMs, skips);
                         if (!rival) throw std::runtime_error("Missing Script 33 race opponent placement.");
                         playback.script33Race.emplace(*rival);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script32Intro) {
@@ -18407,8 +18485,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.locoLockTarget.reset();
                         for (auto placement : scene.placements) {
                             if (!placement.visible) continue;
-                            if (const auto* motion = cityCinematicMotion(scene, placement.actor, scene.durationMs))
-                                placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                            cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                         }
                         const auto& route = *handoff.nextCheckpoint;
@@ -18470,7 +18547,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanFourthArrival) {
                         const auto& route = *handoff.nextCheckpoint;
-                        const auto staged = cityStagedVehiclePose(scene, "aVan_00", cityRender->terrain, scene.durationMs);
+                        const auto staged = cityStagedVehiclePose(scene, "aVan_00", cityRender->terrain, scene.durationMs,
+                                                                  skips);
                         if (!staged || !playback.vehicle)
                             throw std::runtime_error("Missing staged van after the fourth arrival.");
                         auto& vehicle = *playback.vehicle;
@@ -18557,7 +18635,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         const auto& actor = bindMissionVehicle(*cityRender, "aCooper_00", cityRender->cooperGeometry,
                             cityRender->cooperFootprint, route.elToroCooperSeated, route.elToroCooperClips);
-                        const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, scene.durationMs);
+                        const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, scene.durationMs,
+                                                                  skips);
                         if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
                             throw std::runtime_error("Missing playable Cooper at script 30 departure.");
                         playback.vehicle->occupied = true;
@@ -18615,10 +18694,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (origin == scene.placements.rend() || !origin->visible)
                                 throw std::logic_error("Missing retail fight actor placement.");
                             auto placement = *origin;
-                            if (elToro) {
-                                if (const auto* motion = cityCinematicMotion(scene, target, scene.durationMs))
-                                    placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
-                            }
+                            if (elToro) cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                             playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                         }
                         // OG-438: script 27's allies (LC_00, Juan_00: enabled by the C2M501 arrival, 39 / 41, and still
@@ -18631,8 +18707,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (origin == scene.placements.rend() || !origin->visible)
                                     throw std::logic_error("Missing retail script 27 ally placement.");
                                 auto placement = *origin;
-                                if (const auto* motion = cityCinematicMotion(scene, ally, scene.durationMs))
-                                    placement.position = cityCinematicTravelPosition(motion->travel, scene.durationMs);
+                                cityApplyCinematicMotion(placement, scene, scene.durationMs, skips); // OG-556
                                 playback.spawnFightOpponent(cityRender->opening, cityRender->terrain, placement, false);
                             }
                         }
@@ -18655,7 +18730,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->locoCooperIntro) {
                         const auto& route = *handoff.nextCheckpoint;
                         const auto& actor = cityRender->opening.actors.at(*cityRender->cooperActor);
-                        cityRender->locoCooper = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, scene.durationMs);
+                        cityRender->locoCooper = cityStagedVehiclePose(scene, actor.name, cityRender->terrain,
+                                                                       scene.durationMs, skips); // OG-556
                         if (!cityRender->locoCooper || !route.cooperDriverPlacement)
                             throw std::runtime_error("Missing retail Cooper or its driver at the chase handoff.");
                         cityRender->locoCooper->occupied = true;
@@ -22203,6 +22279,75 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                   << " ms, no Dialog up), setState(3) and setState(0) at once (CHudManager "
                                                      "shown, no bars-up span, +0x14 resumed to 0, button hidden).\n"
                                                   << std::flush;
+                                        // OG-556: the skipped run's span, the pier's walk read in it as moveObject
+                                        // (Matadore_00 on its marker's position and rotation, not where the walk track
+                                        // stands) and its CamSets read in it with transition 0 (the camera
+                                        // on the last SceneCamera in the skip frame, no blend).
+                                        const auto& pier = mission.pierCinematic;
+                                        const auto& skips = skipped.skippedCommands();
+                                        if (skips.spans.size() != 1 || skips.spans.front().first != skippedAtMs ||
+                                            skips.spans.front().second != skipped.elapsedMs())
+                                            throw std::runtime_error("OG-556: Script 18's pier skip did not record its "
+                                                                     "skipped command span.");
+                                        size_t skippedWalks = 0;
+                                        for (const auto& motion : pier.motions) {
+                                            if (!cityCinematicWalkSkipped(motion.travel, &skips)) continue;
+                                            ++skippedWalks;
+                                            const auto origin = std::find_if(pier.placements.rbegin(),
+                                                pier.placements.rend(), [&](const auto& cue) {
+                                                    return cue.actor == motion.travel.actor && cue.visible &&
+                                                           cue.timeMs <= motion.travel.startMs;
+                                                });
+                                            if (origin == pier.placements.rend())
+                                                throw std::runtime_error("OG-556: Script 18's pier walk lost its placement.");
+                                            // At the 16, or just before a later placement of the actor (Matadore_00's
+                                            // Disable at 8800 ms) ends the walk's pose.
+                                            double at = skipped.elapsedMs();
+                                            for (const auto& cue : pier.placements)
+                                                if (cue.actor == motion.travel.actor && cue.timeMs > motion.travel.startMs)
+                                                    at = std::min(at, cue.timeMs - 1.);
+                                            auto placed = *origin, walked = *origin;
+                                            if (!cityApplyCinematicMotion(placed, pier, at, &skips) ||
+                                                !cityApplyCinematicMotion(walked, pier, at, nullptr))
+                                                throw std::runtime_error("OG-556: Script 18's skipped pier walk lost its "
+                                                                         "actor's placement.");
+                                            if (placed.position != motion.travel.destinations.front() ||
+                                                placed.rotationDegrees != motion.travel.targetRotationDegrees ||
+                                                walked.position == placed.position)
+                                                throw std::runtime_error("OG-556: Script 18's skipped pier walk did not "
+                                                                         "place its actor on moveObject's target.");
+                                            std::cout << "OG-556: Script 18's pier walk of " << motion.travel.actor
+                                                      << " at " << motion.travel.startMs << " ms (" << motion.travel.durationMs
+                                                      << " ms walk) read while skipped: moveObject placed it at ("
+                                                      << placed.position[0] << ", " << placed.position[1] << ", "
+                                                      << placed.position[2] << ") yaw " << placed.rotationDegrees[2]
+                                                      << " (the walk track stands at (" << walked.position[0] << ", "
+                                                      << walked.position[1] << ") then) at scene time " << at << " ms.\n";
+                                        }
+                                        const CityCameraMove* lastShot = nullptr;
+                                        size_t snapped = 0;
+                                        for (const auto& move : pier.cameras) {
+                                            if (move.startMs > skipped.elapsedMs()) break;
+                                            lastShot = &move;
+                                            if (skips.skipped(move.startMs)) ++snapped;
+                                        }
+                                        const auto closeTo = [](const auto& a, const auto& b) {
+                                            return std::abs(a[0] - b[0]) < 0.01f && std::abs(a[1] - b[1]) < 0.01f &&
+                                                   std::abs(a[2] - b[2]) < 0.01f;
+                                        };
+                                        const auto& manager = render.camera.manager;
+                                        if (!skippedWalks || !lastShot || !snapped || !skips.skipped(lastShot->startMs) ||
+                                            manager.mode != 3 || manager.positionTransition.duration != 0.f ||
+                                            !closeTo(manager.node.position, lastShot->second.eye) ||
+                                            !closeTo(manager.node.target, lastShot->second.target))
+                                            throw std::runtime_error("OG-556: Script 18's skipped pier CamSets did not snap "
+                                                                     "to their last SceneCamera.");
+                                        std::cout << "OG-556: Script 18's pier skip read " << snapped
+                                                  << " CamSet(s) while skipped with transition 0: the camera stands on the "
+                                                     "last one (" << lastShot->startMs << " ms, authored "
+                                                  << lastShot->durationMs << " ms blend) at ("
+                                                  << manager.node.position[0] << ", " << manager.node.position[1] << ", "
+                                                  << manager.node.position[2] << ") in the skip frame.\n" << std::flush;
                                         update(16);
                                         if (render.postFightCinematic && render.postFightCinematic->heldBlock())
                                             throw std::runtime_error("OG-541: Script 18's skipped CinematicEnd stayed held "

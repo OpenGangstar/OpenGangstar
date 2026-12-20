@@ -4599,7 +4599,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         if (marker.type != 10 || !findObject(drive.actor).vehicle || !drive.speedKmh)
                             throw std::runtime_error("Invalid retail cinematic vehicle destination.");
                         // Convert the retail km/h argument to centimetres per millisecond.
-                        scene.vehicleDrives.push_back({drive.time, drive.actor, marker.position, drive.speedKmh / 36.f});
+                        scene.vehicleDrives.push_back({drive.time, drive.actor, marker.position, drive.speedKmh / 36.f,
+                                                       marker.rotation});
                     }
                 };
                 resolveDrives(route.postLcAmbush, postLcAmbushDrives);
@@ -6409,6 +6410,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 route.walk = CityCinematicWalk{start, 0, actor, from->position, marker.position};
                 route.walk->destinations = {marker.position};
                 route.walk->speedCmPerMs = opening.walkSpeed / 1000;
+                route.walk->targetRotationDegrees = marker.rotation; // OG-556: moveObject's reads when skipped
+                route.walk->targetMaterial = marker.transformationTriangle[0];
+                route.walk->targetTriangle = marker.transformationTriangle[1];
+                route.walk->targetTransformation = true;
                 arriveCityCinematicWalk(*route.walk, false);
                 const auto delay = route.walk->durationMs;
                 if (delay > UINT32_MAX - route.cinematicDurationMs)
@@ -6860,6 +6865,15 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         travel.destinations = motion.followsPath ? std::move(waypoints) :
                             std::vector<std::array<float, 3>>{endpoint};
                         travel.speedCmPerMs = stride / clip.durationMs;
+                        // OG-556: moveObject's reads of the target for a skipped 25 / 26 (an actor target: its placement).
+                        travel.followsPath = motion.followsPath;
+                        travel.targetTransformation = target == scene.placements.end();
+                        travel.targetRotationDegrees = travel.targetTransformation ? destination.rotation :
+                            target->rotationDegrees;
+                        if (travel.targetTransformation) {
+                            travel.targetMaterial = destination.transformationTriangle[0];
+                            travel.targetTriangle = destination.transformationTriangle[1];
+                        }
                         arriveCityCinematicWalk(travel, motion.followsPath);
                         scene.motions.push_back({std::move(travel), std::move(clip)});
                     }

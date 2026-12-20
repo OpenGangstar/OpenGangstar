@@ -926,32 +926,73 @@ Open items: the failure cutscene scripts' (90 / 91) button is still the counted 
 would go through their Script VM's +0x14, RetailScriptExecution::skipCutscene); the eText 3 caption is the raster's
 label, not a MenuManager slot; the commands after a skipped 16 start one frame later (the 16's release is seen by the
 next advance); a skip while a pending scene's pre-scene commands run (OG-540) skips only the scene's timeline, not
-CityRender's pre-scene FadeOut / StopObject owners; the skipped section's commands are CityRender's scene-time tracks
-evaluated at the 16 (positions and fades as the timeline gives them there), not the original's per-command skip
-branches (moveObject teleports, FadeOut 255, CamSet without transition: the list below). OG-541 review: the other
+CityRender's pre-scene FadeOut / StopObject owners; the skipped section's commands other than the per-command skip
+branches below (OG-556) are CityRender's scene-time tracks evaluated at the 16 (positions and fades as the timeline gives
+them there). OG-541 review: the other
 ScriptManager +0x14 readers read it too (CityPlayerCarHost::areBlockingCommandsSkipped for PlayerTest::stopDriving 0x30475a, city_vehicle_physics' host through `CityPlayback::blockingCommandsSkipped` for
 Vehicle::immobilize / mobilize 0x30a23e / 0x30a3f4, and playerVehicleHidden for getVehicle 0x301254): a skip pressed in
 State1 holds +0x14 over the frames until the bars span lets the section run to its 16.
 
-Per-command skip branches the timeline does not reproduce (OG-541 review, follow-up): the skipped section is the timeline
-jumped to its 16, so
-- ActorWalkTo / ActorRunTo (25 / 26, 0x33b37c / 0x33b1e4) and CarDriveTo (52, 0x33aaf2) read while skipped run
-  ScriptManager::moveObject 0x33f0f9 (the target's position and rotation at once; PlayerTest::teleportTo for the Player)
-  instead of the walk: CityRender leaves the actor where its walk track stands at the 16 and lets the walk go on to the
-  scene's end (where the Player is placed at the track's position).
-  Walks still running at the 16: pierCinematic Matadore_00, weaponShopCinematic Matadore_00 / Juan_00 / Player,
-  postLcIntro LC_00 / Player / Juan_00, postLcAmbush Loco_00 / Loco_01, postLcConfrontation Loco_00..03, elToroArrival /
-  elToroClosing Latisha_00, vanArrival YakuzaB_00, vanSecondArrival Loco_00 / Loco_01, vanFourthArrival GirlA_00 /
-  Latisha_00 / GirlB_00, script20Interlude ElToro_00 / LC_00, script20Retreat Player / Juan_00, script36Arrival
-  YakuzaA_00, script36Debrief Juan_00, script36Closing Player / Juan_00 (the Player's end position after those scenes
-  differs from the original's by the rest of the walk).
-- CamSet (12, 0x33b5c0) read while skipped enters mode 3 with transition 0: CityRender shows the camera blend as it stands
-  at the 16 (most sections' last CamSet blends past their 16) until the scene's CamDefault.
-- FadeOut / FadeIn (42 / 41) read while skipped end at once (intensity 255 / -999): the section's fades block the script,
-  so the timeline's fade tracks have ended by the 16 too (same end state).
-- WaitForStop (5) / WaitPathEnded (49) return at once while skipped: the timeline's bindCityStopWaits /
-  bindCityPathWaits delays still place the 16 after the walk, which the jump makes immaterial except through the walks
-  above.
+### OG-556: the per-command skip branches
+
+**The original** (llvm-objdump --mcpu=arm1136jf-s, listings in `port/build/reviews/OG-556/arm/`):
+
+- ActorWalkTo (25, 0x33b37c): areBlockingCommandsSkipped at 0x33b394, nonzero branches to 0x33ba02:
+  `ScriptManager::moveObject(actor, target)` (0x33ba06), return 1; zero: setTurnDirection(-GetFront) + walkToLocation
+  (vt+0xd0). ActorRunTo (26, 0x33b1e4): 0x33b1fc, nonzero to 0x33babc: moveObject (0x33bac0). CarDriveTo (52, 0x33aaf2):
+  0x33ab0a, nonzero to 0x33ba92: moveObject(car, target) (0x33ba96); zero: Vehicle::setSpeed + driveToLocation.
+- ScriptManager::moveObject 0x33f0f9: nothing for a disabled object (isEnabled); the Player: a vehicle target (s_type 3)
+  seats it, any other PlayerTest::teleportTo 0x304895; any other object SetRotation(target GetRotation) (vt+0x48) and
+  SetPosition(target GetPosition) (vt+0x40); then PhysicAttributes::Init(target GetMatID, GetTriID, GetPosition).
+- CamSet (12, 0x33b5c0): setSceneCamera, then 0x33b5e8 areBlockingCommandsSkipped: nonzero enterMode(3, 0, 0.0f, 0)
+  (r3 = the literal 0x33b77c, 0x00000000); zero argument2 / 1000.0f (0x33baca..0x33bad8, divisor 0x33bc24 = 1000.0f).
+  CamDefault (13) has no skip test.
+- The others in the decomp's Script.cpp: FadeOut 42 (intensity 255 at once), FadeIn 41 (-999), WaitForStop 5 /
+  WaitPathEnded 49 (return 1), ActorGetOut 39 (stopDriving MovingOut + finishedStopDriving), WaitStolen 89 (moveObject of
+  the Player into the car); ActorWalkPath / ActorRunPath (34 / 35) and MoveTo (24) test nothing.
+
+**The port.** CityPlayback::advance with `skipping` records the span (clock before, clock after] it ran
+(`CityPlayback::skippedCommands`, CityCinematicSkips; CityPayphonePlayback::skippedCommands for the scene run). Its
+readers, at the command's scene time:
+- `cityCinematicWalkSkipped` (a non-path walk whose time lies in a span) is the one test; `cityCinematicTravelPosition(...,
+  skips)` gives moveObject's target position from the walk's time, `cityApplyCinematicMotion` a placement's position and
+  rotation (target GetRotation, CityCinematicWalk::targetRotationDegrees from city_assets' bindMotions), and every
+  scene-end site that took the walk track's position at the scene's end (fight opponents, allies, Juan's debrief pose)
+  goes through it. poseCityActors (`missionSkips`, `payphoneSkips`: the payphone's Juan walk 17:79 is in its section too;
+  CityRender::payphoneSkippedCommands keeps the ended run's) poses a skipped walk's actor on the target with its rotation
+  and no walk clip. The script36Debrief rewrite gives a walk to an actor target that actor's live yaw.
+- The Player: a skipped Player walk is `citySkippedPlayerWalkTeleport` (a Transformation target's position, rotation and
+  GetMatID / GetTriID; an actor target, script 36's 152 ActorWalkTo(Player, Juan_00), reads the fight body's yaw and its
+  ground triangle's heightmap reference) run through teleportCityPlayer in time order with the advance's MoveTo(Player)
+  teleports; the scene-end Player placement then keeps that teleported pose (as after a final MoveTo(Player)).
+- CarDriveTo: `cityCinematicVehiclePose` / `cityStagedVehiclePose` with the skips place a skipped drive's car on the
+  target marker's position with its rotation (VehicleDrive::targetRotationDegrees), ground triangle under it, speed kept
+  (no setSpeed). The two section drives: postLcAmbush aHummer_00 (4876 ms), locoCooperIntro aCooper_00 (1600 ms).
+- CamSet: CityCameraTimeline::advance with the scene run's skips calls cityCameraSceneShot with `skipped` (transition 0)
+  for a CamSet in a span (stepCityCamera passes the mission scene's or the payphone's).
+
+Unchanged by OG-556 (same end state as the timeline): FadeOut / FadeIn read while skipped end at once and no section fade
+runs past its 16; WaitForStop / WaitPathEnded only shift times. ActorGetOut 39 and WaitStolen 89 are not read in any
+route section (scripts 17..36).
+
+Smoke: the OG-541 skip smoke (checkpoint 18, pier cinematic) checks the recorded span, Matadore_00's 3600 ms walk placed on
+its marker's position and rotation at the 16 and the camera on the pier's last skipped CamSet in the skip frame (mode 3,
+transition 0; the `OG-556:` lines). Tests: city_collision `verifyCitySkippedCinematic` (span record, walks, path walk,
+drive, teleport target), `verifySkippedCinematicCamSet`, and the retail postLcIntro check in city_collision_assets
+(LC_00 / Player / Juan_00 walks past the 16 on their markers at the 16 and the scene's end, CamSets 1550 / 6350 skipped).
+
+Open items:
+- A walk (or path walk, or drive) begun before the skip keeps walking in the original from where the actor stands, in
+  real time, after the skip; CityRender's timeline jump moves it to where its track stands at the 16 and lets it go on to
+  the scene's end (weaponShopCinematic's three walks begin at the 15's release, so a skip in State2 leaves them walking;
+  a skip in State1 skips them). Likewise a path walk (34 / 35, no skip test) read in the skipped span starts in the
+  original at the frame the section runs to its 16 and walks its path in real time from there (postLcAmbush's Loco_00 /
+  Loco_01 path walks at 0 / 325 ms under a State1 skip); CityRender poses it where its track stands at the 16. The end
+  state (the walk's destination) is the same; the actor reaches it later in the original (OG-556 review follow-up).
+- moveObject's isEnabled early return for an NPC is the visible placement test of cityCinematicMotion; a skipped walk's
+  NPC PhysicAttributes::Init has no CityRender owner (cinematic NPCs are posed from scene data; fight bodies take the
+  ground under the placed position as before).
+- A skipped drive's car keeps its pose speed; its PhysicAttributes::Init is the ground triangle taken under the target.
 
 ## OG-506: CityRender's driving HUD
 

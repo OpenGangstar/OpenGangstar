@@ -966,6 +966,20 @@ struct CityTimelineBlock {
 // after the retail update whose bar switch released it (the commands after the block run from there).
 using CityTimelineRelease = std::function<std::optional<double>(size_t)>;
 
+// OG-556: the scene-time spans of one timeline cinematic run whose commands Script::execute read while ScriptManager
+// +0x14 was set (areBlockingCommandsSkipped 0x33d03d, after skipCutscene 0x33d3f1): each span is (from, to], the clock
+// before and after an advance with `skipping` (CityPlayback::advance), so a command at a span's start had already run
+// and one at its end was read in the skipped run. The commands that test +0x14 consult it at their time:
+// ActorWalkTo / ActorRunTo (25 / 26: 0x33b394 / 0x33b1fc -> ScriptManager::moveObject 0x33f0f9 at 0x33ba06 / 0x33bac0)
+// and CarDriveTo (52: 0x33ab0a -> moveObject at 0x33ba96) place their object on the target at once instead of moving it
+// (cityCinematicWalkSkipped, cityCinematicVehiclePose); CamSet (12: 0x33b5e8) enters mode 3 with transition 0.0f
+// (literal 0x33b77c) instead of argument2 / 1000.0f (CityCameraTimeline::advance).
+struct CityCinematicSkips {
+    std::vector<std::pair<double, double>> spans;
+    bool skipped(double commandMs) const;
+    bool empty() const { return spans.empty(); }
+};
+
 struct CityPlayback {
     double elapsedMs = 0;
     std::optional<CityRace> script33Race;
@@ -976,6 +990,8 @@ struct CityPlayback {
     // the clock is held at until it is released.
     size_t nextBlock = 0;
     std::optional<size_t> heldBlock;
+    // OG-556: this timeline run's skipped command spans (CityCinematicSkips), recorded by advance(..., skipping).
+    CityCinematicSkips skippedCommands;
     std::optional<CityPlayerPose> player;
     std::optional<double> timeAfterCheckpointMs;
     std::optional<CityVehiclePose> vehicle;
@@ -2030,6 +2046,8 @@ public:
                  const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released,
                  bool skipping = false);
     double elapsedMs() const { return timeline.elapsedMs; }
+    // OG-556: the spans of this run's commands read while blocking commands were skipped (CityCinematicSkips).
+    const CityCinematicSkips& skippedCommands() const { return timeline.skippedCommands; }
     std::optional<size_t> activeDialogue() const { return timeline.activeDialogue; }
     // OG-539: whether the clock has reached block `index` (held there or released past it), and the held one.
     bool blockReached(size_t index) const { return timeline.nextBlock > index; }
@@ -2372,7 +2390,10 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
 void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>& skins,
                     const CityPlayback& playback, CityVertex* vertices, std::optional<double> payphoneMs = {},
                     std::optional<double> missionMs = {}, const CityMissionCinematic* missionScene = nullptr,
-                    const CityTerrain* terrain = nullptr, std::vector<CityArmedHand>* armedHands = nullptr);
+                    const CityTerrain* terrain = nullptr, std::vector<CityArmedHand>* armedHands = nullptr,
+                    const CityCinematicSkips* missionSkips = nullptr, const CityCinematicSkips* payphoneSkips = nullptr);
+// OG-556: `missionSkips` / `payphoneSkips` are the mission scene's and the payphone cinematic's CityCinematicSkips: a
+// skipped walk's actor stands on moveObject's target with its rotation (cityCinematicWalkSkipped) and plays no walk clip.
 // OG-179: the reads PlayerTest::teleportTo makes of a MoveTo(Player) target Transformation
 // (RetailPlayerTeleportTarget): its rotation and position fields and its authored GetMatID /
 // GetTriID. Throws for a placement that is not a teleport.
@@ -2389,11 +2410,35 @@ const CityMissionCinematic::Motion* cityCinematicMotion(const CityMissionCinemat
                                                        std::string_view actor, double elapsedMs);
 std::optional<std::array<float, 3>> cityTailingActorPosition(const CityMissionCinematic& scene,
     std::string_view actor, const CityTerrain& terrain, double elapsedMs);
+// OG-556: `skips` is the scene run's CityCinematicSkips (nullptr: none). A CarDriveTo (52) read while skipped is
+// ScriptManager::moveObject 0x33f0f9 (0x33ab0a -> 0x33ba96): the car takes the target's GetRotation / GetPosition at the
+// drive's time (SetRotation / SetPosition, no driveToLocation) and stays there.
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
-    std::string_view actor, const CityTerrain& terrain, double elapsedMs);
+    std::string_view actor, const CityTerrain& terrain, double elapsedMs, const CityCinematicSkips* skips = nullptr);
 std::optional<CityVehiclePose> cityCinematicVehiclePose(const CityMissionCinematic& scene,
-    std::string_view actor, const CityVehiclePose& initial, const CityTerrain& terrain, double elapsedMs);
+    std::string_view actor, const CityVehiclePose& initial, const CityTerrain& terrain, double elapsedMs,
+    const CityCinematicSkips* skips = nullptr);
 std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel, double elapsedMs);
+// OG-556: whether `travel` is an ActorWalkTo / ActorRunTo (25 / 26) its scene read while blocking commands were skipped
+// (`skips`, nullptr: none): Script::executeCommand then calls ScriptManager::moveObject(actor, target) (0x33ba06 /
+// 0x33bac0) instead of setTurnDirection + walkToLocation / runToLocation: an NPC takes the target's GetRotation and
+// GetPosition (SetRotation vt+0x48, SetPosition vt+0x40), the Player PlayerTest::teleportTo 0x304895, both then
+// PhysicAttributes::Init(GetMatID, GetTriID). The actor never walks: it stands on the target from the walk's time.
+// ActorWalkPath / ActorRunPath (34 / 35, followsPath) test nothing and still walk.
+bool cityCinematicWalkSkipped(const CityCinematicWalk& travel, const CityCinematicSkips* skips);
+// OG-556: the walk's position at `elapsedMs` (cityCinematicTravelPosition), or moveObject's target position from the
+// skipped walk's time on.
+std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel, double elapsedMs,
+                                                 const CityCinematicSkips* skips);
+// OG-556: the one place where a scene's actor placement takes its motion (cityCinematicMotion) at `elapsedMs`: the
+// walk's position, or for a skipped walk (cityCinematicWalkSkipped) moveObject's target position and rotation. Returns
+// false (the placement unchanged) when the actor has no motion then.
+bool cityApplyCinematicMotion(CityCinematicPlacement& placement, const CityMissionCinematic& scene, double elapsedMs,
+                              const CityCinematicSkips* skips);
+// OG-556: moveObject's target of a skipped Player walk as PlayerTest::teleportTo reads it (cityTeleportTarget): a
+// MoveTo(Player)-style teleport placement at the walk's time. A walk whose target is not a Transformation (an actor
+// target) has no production GetMatID / GetTriID and throws.
+CityCinematicPlacement citySkippedWalkTeleport(const CityCinematicWalk& travel);
 // OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md
 // "Production integration"). One CityCameraWorld belongs to each loaded world. The cameras
 // keep RetailCameraObject handles: `player` is the PlayerTest Character (CityPlayback::player,
@@ -2548,7 +2593,9 @@ struct CityCameraTimeline {
     bool followed = false;
     void advance(CityCameraWorld& world, const CityCameraScene& scene, const void* timeline,
                  const std::vector<CityCameraMove>& moves, std::optional<uint32_t> followMs,
-                 uint32_t followTransitionMs, double nowMs);
+                 uint32_t followTransitionMs, double nowMs, const CityCinematicSkips* skips = nullptr);
+    // OG-556: `skips` (the scene run's CityCinematicSkips): a CamSet read while blocking commands were skipped enters
+    // mode 3 with transition 0 (Script::executeCommand 0x33b5e8..0x33b600); CamDefault (13) has no skip branch.
     // Marks the CamSets before `fromMs` as already executed by another script runner.
     void prime(const void* timeline, const std::vector<CityCameraMove>& moves, double fromMs);
 };

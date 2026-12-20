@@ -10130,12 +10130,21 @@ void CityPlayback::advance(const std::vector<CityDialogue>& dialogue, const std:
     // clock runs on to the next block (the scene's 16) or the scene's end within this update: each step either holds a
     // block, starts the next dialogue line (which then ends at once) or reaches the end. A held block that is not
     // released stops it (the 15 still waits for +16 == 2).
+    const double before = elapsedMs;
     activeDialogue.reset();
     advanceSection(dialogue, blocks, durationMs, double(durationMs), false, released);
     while (!heldBlock && (activeDialogue || elapsedMs < durationMs)) {
         activeDialogue.reset();
         advanceSection(dialogue, blocks, durationMs, double(durationMs), false, released);
     }
+    // OG-556: the commands between the two clocks were read in this skipped run (CityCinematicSkips).
+    if (elapsedMs > before) skippedCommands.spans.emplace_back(before, elapsedMs);
+}
+
+bool CityCinematicSkips::skipped(double commandMs) const
+{
+    return std::any_of(spans.begin(), spans.end(),
+                       [&](const auto& span) { return span.first < commandMs && commandMs <= span.second; });
 }
 
 void CityPlayback::advanceSection(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
@@ -10326,7 +10335,7 @@ void cityBindExplosionAnimators(const CityTerrain& terrain, RetailColladaAnimato
 }
 
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
-    std::string_view actor, const CityTerrain& terrain, double elapsedMs)
+    std::string_view actor, const CityTerrain& terrain, double elapsedMs, const CityCinematicSkips* skips)
 {
     const auto* placement = cinematicPlacement(scene.placements, actor, elapsedMs);
     if (!placement || !placement->visible) return std::nullopt;
@@ -10335,16 +10344,32 @@ std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic&
         initial.position[2] = ground->height;
         initial.groundTriangle = ground->triangle;
     }
-    return cityCinematicVehiclePose(scene, actor, initial, terrain, elapsedMs).value_or(initial);
+    return cityCinematicVehiclePose(scene, actor, initial, terrain, elapsedMs, skips).value_or(initial);
 }
 
 std::optional<CityVehiclePose> cityCinematicVehiclePose(const CityMissionCinematic& scene,
-    std::string_view actor, const CityVehiclePose& initial, const CityTerrain& terrain, double elapsedMs)
+    std::string_view actor, const CityVehiclePose& initial, const CityTerrain& terrain, double elapsedMs,
+    const CityCinematicSkips* skips)
 {
     const auto drive = std::find_if(scene.vehicleDrives.rbegin(), scene.vehicleDrives.rend(), [&](const auto& cue) {
         return cue.actor == actor && cue.startMs <= elapsedMs;
     });
     if (drive == scene.vehicleDrives.rend()) return std::nullopt;
+    if (skips && skips->skipped(drive->startMs)) {
+        // OG-556: CarDriveTo (52) read while skipped: ScriptManager::moveObject(car, target) (0x33ab0a -> 0x33ba96):
+        // SetRotation(target GetRotation), SetPosition(target GetPosition); no Vehicle::setSpeed / driveToLocation, so
+        // the car keeps its speed and stands on the target. PhysicAttributes::Init(GetMatID, GetTriID) stands for the
+        // pose's ground triangle, taken under the target as cityStagedVehiclePose takes the staged one.
+        auto vehicle = initial;
+        vehicle.position = drive->destination;
+        vehicle.yaw = drive->targetRotationDegrees[2];
+        vehicle.groundTriangle.reset();
+        if (const auto ground = terrain.groundContact(vehicle.position)) {
+            vehicle.position[2] = ground->height;
+            vehicle.groundTriangle = ground->triangle;
+        }
+        return vehicle;
+    }
     const auto direction = add(drive->destination, scale(initial.position, -1));
     const auto distance = std::hypot(direction[0], direction[1]);
     auto vehicle = initial;
@@ -10398,6 +10423,48 @@ std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel
     return sampleCinematicTravel(travel, elapsedMs).first;
 }
 
+bool cityCinematicWalkSkipped(const CityCinematicWalk& travel, const CityCinematicSkips* skips)
+{
+    if (!skips || travel.followsPath || !skips->skipped(travel.startMs)) return false;
+    if (travel.destinations.size() != 1)
+        throw std::logic_error("OG-556: skipped walk of " + travel.actor + " has no single moveObject target.");
+    return true;
+}
+
+std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel, double elapsedMs,
+                                                 const CityCinematicSkips* skips)
+{
+    // OG-556: ScriptManager::moveObject's SetPosition(target->GetPosition()) (or teleportTo's) at the walk's time.
+    if (elapsedMs >= travel.startMs && cityCinematicWalkSkipped(travel, skips)) return travel.destinations.front();
+    return cityCinematicTravelPosition(travel, elapsedMs);
+}
+
+bool cityApplyCinematicMotion(CityCinematicPlacement& placement, const CityMissionCinematic& scene, double elapsedMs,
+                              const CityCinematicSkips* skips)
+{
+    const auto* motion = cityCinematicMotion(scene, placement.actor, elapsedMs);
+    if (!motion) return false;
+    placement.position = cityCinematicTravelPosition(motion->travel, elapsedMs, skips);
+    // OG-556: moveObject's SetRotation(target->GetRotation()) for a skipped walk; a walk keeps the placement's rotation.
+    if (cityCinematicWalkSkipped(motion->travel, skips)) placement.rotationDegrees = motion->travel.targetRotationDegrees;
+    return true;
+}
+
+CityCinematicPlacement citySkippedWalkTeleport(const CityCinematicWalk& travel)
+{
+    if (travel.destinations.size() != 1 || travel.followsPath)
+        throw std::logic_error("OG-556: " + travel.actor + "'s walk has no single moveObject target.");
+    if (!travel.targetTransformation)
+        throw RetailScriptError("unbound host: PlayerTest::teleportTo of a skipped walk to an actor target (" +
+                                travel.actor + ": the actor's GetMatID / GetTriID)");
+    CityCinematicPlacement cue{travel.startMs, travel.actor, travel.destinations.front(), travel.targetRotationDegrees,
+                               true};
+    cue.playerTeleport = true;
+    cue.targetMaterial = travel.targetMaterial;
+    cue.targetTriangle = travel.targetTriangle;
+    return cue;
+}
+
 bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const CityVehiclePose* player,
                       std::int32_t rivalCurrentWaypoint, bool rivalFinished)
 {
@@ -10434,7 +10501,8 @@ bool CityRace::update(const CityPostFightScene::MissionCheckpoint& route, const 
 void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>& skins,
                     const CityPlayback& playback, CityVertex* vertices, std::optional<double> payphoneMs,
                     std::optional<double> missionMs, const CityMissionCinematic* missionScene, const CityTerrain* terrain,
-                    std::vector<CityArmedHand>* armedHands)
+                    std::vector<CityArmedHand>* armedHands, const CityCinematicSkips* missionSkips,
+                    const CityCinematicSkips* payphoneSkips)
 {
     if (armedHands) armedHands->clear();
     const auto* route = opening.payphone && opening.payphone->postFight.nextCheckpoint
@@ -10476,7 +10544,14 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         const auto* motion = missionPlacement ? cityCinematicMotion(*missionScene, actor.name, *missionMs) : nullptr;
         const auto* travel = motion ? &motion->travel : walk;
         const auto travelMs = motion ? *missionMs : elapsedMs;
-        if (travel && travel->durationMs) {
+        // OG-556: a walk read while blocking commands were skipped is ScriptManager::moveObject: the actor stands on the
+        // target with its rotation from the walk's time and plays no walk clip.
+        const bool skippedWalk = travel && travelMs >= travel->startMs &&
+            cityCinematicWalkSkipped(*travel, motion ? missionSkips : payphoneSkips);
+        if (skippedWalk) {
+            const auto& rotation = travel->targetRotationDegrees;
+            world = placementTransform(travel->destinations.front(), rotation, actor.scale, rotation[2]);
+        } else if (travel && travel->durationMs) {
             auto [position, direction] = sampleCinematicTravel(*travel, travelMs);
             if (tailing && terrain && motion) {
                 position = cityTailingActorPosition(*missionScene, actor.name, *terrain, travelMs).value_or(position);
@@ -10514,7 +10589,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             const auto side = vehicle.doorAction ? vehicle.doorAction->side : vehicle.entrySide;
             world = vehicleCharacterTransform(actor, opening.actors[*opening.vehicleActor], vehicle,
                                               (*opening.vehicleCharacterClips)[side], *clip);
-        } else if (motion && travelMs < double(motion->travel.startMs) + motion->travel.durationMs) {
+        } else if (motion && !skippedWalk && travelMs < double(motion->travel.startMs) + motion->travel.durationMs) {
             clip = &motion->clip;
             clipTime = std::fmod(travelMs - motion->travel.startMs, clip->durationMs);
         } else if (missionAnimation) {
@@ -11716,7 +11791,7 @@ std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const C
 
 void CityCameraTimeline::advance(CityCameraWorld& world, const CityCameraScene& scene, const void* timeline,
                                  const std::vector<CityCameraMove>& moves, std::optional<uint32_t> followMs,
-                                 uint32_t followTransitionMs, double nowMs)
+                                 uint32_t followTransitionMs, double nowMs, const CityCinematicSkips* skips)
 {
     if (timeline != source) {
         source = timeline;
@@ -11728,7 +11803,10 @@ void CityCameraTimeline::advance(CityCameraWorld& world, const CityCameraScene& 
         const bool followDue = followMs && !followed && *followMs <= nowMs;
         if (moveDue && (!followDue || moves[next].startMs <= *followMs)) {
             const auto& move = moves[next++];
-            cityCameraSceneShot(world, scene, move.second, static_cast<int32_t>(move.durationMs));
+            // OG-556: CamSet (12) read while blocking commands are skipped: CameraManager::enterMode(3, 0, 0.0f, 0)
+            // (0x33b5e8..0x33b600, literal 0x33b77c) instead of argument2 / 1000.0f.
+            const bool skipped = skips && skips->skipped(move.startMs);
+            cityCameraSceneShot(world, scene, move.second, static_cast<int32_t>(move.durationMs), skipped);
         } else if (followDue) {
             followed = true;
             cityCameraDefault(world, scene, static_cast<int32_t>(followTransitionMs));

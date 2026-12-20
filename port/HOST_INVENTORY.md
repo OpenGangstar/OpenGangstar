@@ -1267,7 +1267,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:16497 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:16544 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -2480,8 +2480,8 @@ implement in their own files). A RetailControlObject is a K25 identity of the Pl
 | `RetailControlHost::playerIsDown` (retail_controls.h:264) | routed | frame | `Character::isDown` 0x2f1581 | RetailWorldControlHost | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailCharacter::isDown) |
 | `RetailControlHost::playerTargetLocked` (retail_controls.h:265) | routed | frame | +0x162 | RetailWorldControlHost | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::targetLocked) |
 | `RetailControlHost::playerCombatMode` (retail_controls.h:266) | routed | frame | +0x164 | RetailWorldControlHost | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailPlayer::combatMode) |
-| `RetailControlHost::playerWeaponType` (retail_controls.h:268) | partial | frame | `Weapon::getWeaponType` 0x330355 | 0x330355 at vulkan.cpp:5678 | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::getWeapon ->weaponType) |
-| `RetailControlHost::currentWeaponType` (retail_controls.h:269) | partial | frame | `WeaponManager::getCurrentWeapon` 0x3314b9 | 0x3314b9 at vulkan.cpp:5679 | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailWeaponManager::getCurrentWeapon ->weaponType) |
+| `RetailControlHost::playerWeaponType` (retail_controls.h:268) | partial | frame | `Weapon::getWeaponType` 0x330355 | 0x330355 at vulkan.cpp:5693 | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::getWeapon ->weaponType) |
+| `RetailControlHost::currentWeaponType` (retail_controls.h:269) | partial | frame | `WeaponManager::getCurrentWeapon` 0x3314b9 | 0x3314b9 at vulkan.cpp:5694 | notReached 2; real 3 | prod impl: RetailWorldControlsFoot:real (RetailWeaponManager::getCurrentWeapon ->weaponType) |
 | `RetailControlHost::playerVehicle` (retail_controls.h:270) | partial | frame | `SavePrimaryInterface::getVehicle` | no address at city_view.cpp:9334 | notReached 1; real 3; recorded 1 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::getVehicle; identity of the vehicle name) |
 | `RetailControlHost::goFromCombatToIdle` (retail_controls.h:271) | routed | frame | `Character::goFromCombatToIdle` 0x2f27c9 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (retailCharacterGoFromCombatToIdle over the Player) |
 | `RetailControlHost::goToCombatIdle` (retail_controls.h:272) | routed | frame | `Character::goToCombatIdle` 0x2f2581 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (K03 RetailPlayerTargetHost::combatIdle) |
@@ -2490,7 +2490,7 @@ implement in their own files). A RetailControlObject is a K25 identity of the Pl
 | `RetailControlHost::stopMoving` (retail_controls.h:275) | routed | frame | `PlayerTest::stopMoving` 0x3019c9 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::stopMoving) |
 | `RetailControlHost::resumeAttacking` (retail_controls.h:276) | routed | frame | `PlayerTest::resumeAttacking` 0x3015b9 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (+328 = 1, flags &= ~0x200; oracle) |
 | `RetailControlHost::move` (retail_controls.h:277) | routed | frame | `PlayerTest::move` 0x3026b9 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::move) |
-| `RetailControlHost::attack` (retail_controls.h:278) | partial | frame | `PlayerTest::attack` 0x305a1d | 0x305a1d at vulkan.cpp:5694 | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:throw (acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079 unported; the statements before them real; oracle) |
+| `RetailControlHost::attack` (retail_controls.h:278) | partial | frame | `PlayerTest::attack` 0x305a1d | 0x305a1d at vulkan.cpp:5709 | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:throw (acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079 unported; the statements before them real; oracle) |
 | `RetailControlHost::toggleLock` (retail_controls.h:279) | routed | frame | `PlayerTest::toggleLock` 0x301359 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (lock bytes / RetailPlayerObject::setPlayerTarget; oracle) |
 | `RetailControlHost::initDriving` (retail_controls.h:280) | routed | frame | `PlayerTest::initDriving` 0x301911 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (RetailPlayerObject::initDriving, RetailPlayer::initDriving) |
 | `RetailControlHost::switchWeapon` (retail_controls.h:281) | routed | frame | `PlayerTest::switchWeapon` 0x3016b5 | RetailWorldControlHost | empty 1; notReached 2; real 2 | prod impl: RetailWorldControlsFoot:real (retailPlayerSwitchWeapon over the K14 part) |
@@ -2895,7 +2895,7 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 | `RetailReviveHost::clearContextArmor` (retail_mission_lifecycle.h:258) | routed | frame | `PlayerTest::setContextArmor` | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::skipButtonVisible` (retail_mission_lifecycle.h:259) | routed | frame | `ScriptManager::isSkipButtonVisible` 0x33d071 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::hideSkipButton` (retail_mission_lifecycle.h:260) | routed | frame | `ScriptManager::hideSkipButton` 0x33d195 | RetailWorldReviveHost | real 1 |  |
-| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:5046 | real 1 |  |
+| `RetailReviveHost::scriptState` (retail_mission_lifecycle.h:261) | partial | frame | `Script::getState` 0x3390e1 | 0x3390e1 at vulkan.cpp:5061 | real 1 |  |
 | `RetailReviveHost::lockSwitchWeapon` (retail_mission_lifecycle.h:262) | routed | frame | `PlayerTest::lockSwitchWeapon` 0x300e6d | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::unlockSwitchWeapon` (retail_mission_lifecycle.h:263) | routed | frame | `PlayerTest::unlockSwitchWeapon` 0x300e79 | RetailWorldReviveHost | real 1 |  |
 | `RetailReviveHost::switchHudWeapon` (retail_mission_lifecycle.h:264) | routed | frame | `CHudManager::switchWeapon` 0x3238ad | RetailWorldReviveHost | real 1 |  |

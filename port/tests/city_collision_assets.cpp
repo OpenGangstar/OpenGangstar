@@ -1384,6 +1384,63 @@ void retailDoorPayphone(RetailDoorContext& context)
                 cityCinematicTravelPosition(motion->travel, 1000. + motion->travel.durationMs) == motion->travel.to,
                 "Weapon shop walk did not bind its actor and authored travel endpoints.");
     }
+    {
+        // OG-556: postLcIntro (script 25: 15 at 0, 16 at 7850) skipped in State2 at 1000 ms. Its LC_00 / Player / Juan_00
+        // ActorWalkTo (3550 / 4550 / 5550 ms) run past the 16 when played; read while skipped they are
+        // ScriptManager::moveObject: at the 16 and at the scene's end each actor stands on its marker's position and
+        // rotation (the Player through teleportTo on that Transformation's GetMatID / GetTriID). Its CamSets after 1000 ms
+        // (1550 / 6350 ms) are read in the skipped span (transition 0), the first ones (0 ms) are not.
+        const auto& intro = hummerRoute.postLcIntro;
+        require(intro.cinematicStart && intro.cinematicStart->timeMs == 0 && intro.cinematicEnd &&
+                    intro.cinematicEnd->timeMs == 7850 && intro.motions.size() == 3,
+                "OG-556 fixture: postLcIntro lost its 15 / 16 or its three walks.");
+        const auto released = [](size_t) -> std::optional<double> { return 0.; };
+        CityPayphonePlayback run;
+        for (int frame = 0; frame < 2000 && (run.elapsedMs() < 1000 || run.activeDialogue()); ++frame)
+            run.advance(intro, 16, run.activeDialogue().has_value(), {}, released);
+        const auto skippedAt = run.elapsedMs();
+        require(skippedAt >= 1000 && skippedAt < 1550, "OG-556 fixture: postLcIntro did not reach 1000 ms unskipped.");
+        run.advance(intro, 16, false, {}, [](size_t) -> std::optional<double> { return std::nullopt; }, true);
+        const auto& skips = run.skippedCommands();
+        require(run.heldBlock() == 1u && run.elapsedMs() > 7849.99 && skips.spans.size() == 1 &&
+                    skips.spans.front().first == skippedAt,
+                "postLcIntro's skipped section did not run to its 16 and record its span.");
+        for (const std::string_view actor : {"LC_00", "Player", "Juan_00"}) {
+            const auto* motion = cityCinematicMotion(intro, actor, run.elapsedMs());
+            require(motion && cityCinematicWalkSkipped(motion->travel, &skips) && motion->travel.targetTransformation &&
+                        motion->travel.startMs + motion->travel.durationMs > intro.cinematicEnd->timeMs,
+                    "A postLcIntro walk past its 16 was not read while skipped.");
+            const auto& target = motion->travel.destinations.front();
+            for (const double time : {run.elapsedMs(), double(intro.durationMs)}) {
+                // An actor the scene disables after its 16 (LC_00) has no placement at the scene's end.
+                if (cityCinematicMotion(intro, actor, time) != motion) continue;
+                CityCinematicPlacement placement{0, std::string(actor), {}, {}, true};
+                CityCinematicPlacement walked = placement;
+                require(cityApplyCinematicMotion(placement, intro, time, &skips) &&
+                            cityApplyCinematicMotion(walked, intro, time, nullptr) && placement.position == target &&
+                            placement.rotationDegrees == motion->travel.targetRotationDegrees &&
+                            std::hypot(walked.position[0] - target[0], walked.position[1] - target[1]) > 100.f,
+                        "A skipped postLcIntro walk's actor was not on moveObject's target at the 16 / scene end.");
+            }
+            if (actor == "Player") {
+                const auto teleport = citySkippedWalkTeleport(motion->travel);
+                require(teleport.playerTeleport && teleport.position == target &&
+                            teleport.rotationDegrees == motion->travel.targetRotationDegrees,
+                        "postLcIntro's skipped Player walk was not teleportTo its marker.");
+                std::cout << "  OG-556 postLcIntro skipped at " << skippedAt << " ms: Player on Marker ("
+                          << target[0] << ", " << target[1] << ", " << target[2] << ") yaw "
+                          << teleport.rotationDegrees[2] << ", material " << teleport.targetMaterial << " triangle "
+                          << teleport.targetTriangle << "\n";
+            }
+        }
+        size_t snapped = 0;
+        for (const auto& move : intro.cameras) {
+            require(skips.skipped(move.startMs) == (move.startMs > skippedAt && move.startMs < 7850),
+                    "postLcIntro's skipped span did not cover exactly its CamSets read after the skip.");
+            snapped += skips.skipped(move.startMs);
+        }
+        require(snapped >= 2, "postLcIntro's skip read fewer than its 1550 / 6350 ms CamSets.");
+    }
     const auto& pierScene = hummerRoute.pierCinematic;
     // OG-496: script 18's LimitToWeapon (80) / release (81) commands, recorded by the timeline reader with their retail
     // command index: LimitToWeapon(0) at 5 (the Hummer scene), 119 (the weapon shop scene, 1000 ms) and 158 (the LC

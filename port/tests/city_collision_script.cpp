@@ -1498,8 +1498,100 @@ void verifyCitySkippedCinematic()
         require(cityTimelineCinematicStates(2, unskipped, &a, true, true, true, false) == std::vector<int32_t>({3}),
                 "An unskipped CinematicEnd with the bars span did not give 3 alone.");
     }
+    {
+        // OG-556: the skipped advance records its span (before, after] (CityCinematicSkips); unskipped advances record none.
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        for (int frame = 0; frame < 30 && !p.heldBlock; ++frame) p.advance(lines, blocks, 6000, 16, false, never);
+        p.advance(lines, blocks, 6000, 16, false, always);
+        p.advance(lines, blocks, 6000, 16, true, never);
+        require(p.skippedCommands.empty(), "An unskipped advance recorded skipped commands.");
+        const auto before = p.elapsedMs;
+        p.advance(lines, blocks, 6000, 16, false, never, true);
+        require(p.skippedCommands.spans.size() == 1 && p.skippedCommands.spans[0].first == before &&
+                    p.skippedCommands.spans[0].second == p.elapsedMs && p.elapsedMs > 4999.99 &&
+                    !p.skippedCommands.skipped(before) && p.skippedCommands.skipped(before + 1) &&
+                    p.skippedCommands.skipped(4999) && !p.skippedCommands.skipped(5000),
+                "A skipped advance did not record the span of the commands it read.");
+        p.advance(lines, blocks, 6000, 16, false, never, true);
+        require(p.skippedCommands.spans.size() == 1, "A held skipped advance recorded an empty span.");
+    }
+    {
+        // OG-556: ActorWalkTo / ActorRunTo (25 / 26) read while skipped are ScriptManager::moveObject (0x33ba06 /
+        // 0x33bac0): the actor stands on the target with its rotation from the walk's time; a walk begun before the
+        // skip, and a path walk (34 / 35, no skip branch), keep walking. CarDriveTo (52) read while skipped is moveObject
+        // too (0x33ba96): the car takes the target's position and rotation.
+        CityMissionCinematic scene;
+        scene.durationMs = 9000;
+        scene.placements = {CityCinematicPlacement{0, "Npc", {0, 0, 0}, {0, 0, 10}, true},
+                            CityCinematicPlacement{0, "Early", {0, 0, 0}, {0, 0, 20}, true},
+                            CityCinematicPlacement{0, "Path", {0, 0, 0}, {0, 0, 30}, true}};
+        const auto walk = [](uint32_t start, const char* actor, bool path) {
+            CityCinematicWalk travel{start, 0, actor, {0, 0, 0}, {1000, 0, 0}};
+            travel.destinations = {{1000, 0, 0}};
+            travel.speedCmPerMs = 0.1f;
+            travel.followsPath = path;
+            travel.targetRotationDegrees = {0, 0, 90};
+            travel.targetTransformation = true;
+            travel.targetMaterial = 3;
+            travel.targetTriangle = 7;
+            arriveCityCinematicWalk(travel, false);
+            return CityMissionCinematic::Motion{travel, {}};
+        };
+        scene.motions = {walk(2000, "Npc", false), walk(200, "Early", false), walk(2000, "Path", true)};
+        scene.motions[2].travel.waypoints.clear();
+        CityCinematicSkips skips;
+        skips.spans.emplace_back(500., 4999.9);
+        const auto& npc = scene.motions[0].travel;
+        require(npc.durationMs > 3000 && npc.to[0] < 1000.f, "OG-556 fixture: the walk did not end at its radius.");
+        require(cityCinematicWalkSkipped(npc, &skips) && !cityCinematicWalkSkipped(npc, nullptr) &&
+                    !cityCinematicWalkSkipped(scene.motions[1].travel, &skips) &&
+                    !cityCinematicWalkSkipped(scene.motions[2].travel, &skips),
+                "A walk read while skipped was not moveObject, or one begun before the skip / a path walk was.");
+        require(cityCinematicTravelPosition(npc, 5000, &skips) == std::array<float, 3>{1000, 0, 0} &&
+                    cityCinematicTravelPosition(npc, 1999, &skips) == std::array<float, 3>{0, 0, 0} &&
+                    cityCinematicTravelPosition(npc, 5000, nullptr) == cityCinematicTravelPosition(npc, 5000),
+                "A skipped walk's actor was not on moveObject's target from the walk's time.");
+        auto placement = scene.placements[0];
+        require(cityApplyCinematicMotion(placement, scene, 9000, &skips) &&
+                    placement.position == std::array<float, 3>{1000, 0, 0} &&
+                    placement.rotationDegrees == std::array<float, 3>{0, 0, 90},
+                "The scene-end placement of a skipped walk was not moveObject's target position and rotation.");
+        auto early = scene.placements[1];
+        require(cityApplyCinematicMotion(early, scene, 3000, &skips) &&
+                    early.position == cityCinematicTravelPosition(scene.motions[1].travel, 3000) &&
+                    early.position[0] > 0.f && early.position[0] < 1000.f && early.rotationDegrees[2] == 20.f,
+                "A walk begun before the skip did not keep walking.");
+        auto unskipped = scene.placements[0];
+        require(cityApplyCinematicMotion(unskipped, scene, 5000, nullptr) &&
+                    unskipped.position == cityCinematicTravelPosition(npc, 5000) && unskipped.position[0] < 1000.f &&
+                    unskipped.rotationDegrees[2] == 10.f,
+                "An unskipped walk's scene-end placement changed.");
+        const auto teleport = citySkippedWalkTeleport(npc);
+        require(teleport.playerTeleport && teleport.timeMs == 2000 && teleport.position == npc.destinations.front() &&
+                    teleport.rotationDegrees[2] == 90.f && teleport.targetMaterial == 3 && teleport.targetTriangle == 7,
+                "A skipped Player walk's teleportTo target was not moveObject's target.");
+        auto actorTarget = npc;
+        actorTarget.targetTransformation = false;
+        bool unbound = false;
+        try {
+            citySkippedWalkTeleport(actorTarget);
+        } catch (const RetailScriptError&) {
+            unbound = true;
+        }
+        require(unbound, "A skipped walk to an actor target invented a Transformation's GetMatID / GetTriID.");
+
+        scene.vehicleDrives = {CityMissionCinematic::VehicleDrive{2000, "Car", {1000, 0, 0}, 0.1f, {0, 0, 45}}};
+        const auto terrain = flatTerrain();
+        const CityVehiclePose initial{{0, 0, 0}, 180};
+        const auto driven = cityCinematicVehiclePose(scene, "Car", initial, terrain, 3000);
+        const auto skipped = cityCinematicVehiclePose(scene, "Car", initial, terrain, 3000, &skips);
+        require(driven && std::abs(driven->position[0] - 100.f) < 0.01f && skipped && skipped->position[0] == 1000.f &&
+                    skipped->position[1] == 0.f && skipped->yaw == 45.f && skipped->wheelTravel == initial.wheelTravel,
+                "A CarDriveTo read while skipped did not place the car on its target with the target's rotation.");
+    }
     std::cout << "  OG-541 skipped mission cinematic: section run to its 16, held 15, no skipped PlaySfx / PlayMusic, "
-                 "3 / 0.\n";
+                 "3 / 0; OG-556 moveObject for skipped walks / drives.\n";
 }
 
 // OG-539: the timeline cinematics' bars span. CityPlayback's blocks (CityTimelineBlock) hold the clock at a CinematicStart

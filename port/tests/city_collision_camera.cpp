@@ -34,6 +34,42 @@ bool near3(const std::array<float, 3>& a, const std::array<float, 3>& b, float t
 
 } // namespace
 
+// OG-556: CamSet (12) read while blocking commands are skipped enters mode 3 with transition 0 (Script::executeCommand
+// 0x33b5e8..0x33b600, the 0.0f at 0x33b77c) instead of argument2 / 1000.0f: CityCameraTimeline::advance with the run's
+// CityCinematicSkips snaps a CamSet in a skipped span; one outside it (and every CamSet without skips) keeps its blend.
+void verifySkippedCinematicCamSet()
+{
+    const CityCamera first{{100, 700, 400}, {100, 0, 100}, 2000, 60, 1};
+    const CityCamera second{{-300, 200, 600}, {0, 0, 100}, 2000, 60, 1};
+    const std::vector<CityCameraMove> moves{{first, first, 0, 0}, {second, second, 1000, 15000}};
+    CityCinematicSkips skips;
+    skips.spans.emplace_back(500., 4999.9);
+    CameraFixture skipped;
+    skipped.playback.player = CityPlayerPose{{200, 50, 0}, 90};
+    cityCameraLoad(skipped.camera, skipped.scene(), true);
+    CityCameraTimeline timeline;
+    timeline.advance(skipped.camera, skipped.scene(), &moves, moves, std::nullopt, 0, 0, &skips);
+    skipped.update(16);
+    timeline.advance(skipped.camera, skipped.scene(), &moves, moves, std::nullopt, 0, 4999.9, &skips);
+    require(skipped.camera.manager.mode == 3 && skipped.camera.manager.positionTransition.duration == 0.f,
+            "A CamSet read while blocking commands were skipped kept its transition.");
+    skipped.update(16);
+    require(near3(skipped.node().position, second.eye, 0.001f) && near3(skipped.node().target, second.target, 0.001f),
+            "A skipped CamSet did not snap to its SceneCamera.");
+    CameraFixture played;
+    played.playback.player = CityPlayerPose{{200, 50, 0}, 90};
+    cityCameraLoad(played.camera, played.scene(), true);
+    CityCameraTimeline unskipped;
+    unskipped.advance(played.camera, played.scene(), &moves, moves, std::nullopt, 0, 0, &skips);
+    played.update(16);
+    unskipped.advance(played.camera, played.scene(), &moves, moves, std::nullopt, 0, 4999.9);
+    require(played.camera.manager.mode == 3 && played.camera.manager.positionTransition.duration == 15.f,
+            "An unskipped CamSet did not blend over argument2 / 1000.");
+    played.update(16);
+    require(!near3(played.node().position, second.eye, 1.f), "An unskipped CamSet snapped.");
+    std::cout << "  OG-556 skipped CamSet: transition 0 (0x33b5e8), unskipped 15 s blend.\n";
+}
+
 void verifyProductionCameraManager()
 {
     // World load: far 9000, enterMode(0, player, 0, 0) and touch input outside a cinematic.

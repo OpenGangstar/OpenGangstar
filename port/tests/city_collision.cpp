@@ -118,6 +118,7 @@ int wmain(int argc, wchar_t** argv)
         verifyExplosionCameraShake();
         verifySharedRandom48Stream();
         verifyProductionCameraManager();
+        verifySkippedCinematicCamSet(); // OG-556
         verifyFollowCameraGoBehind();
         verifyStayBetween();
         verifyStayWithin();
