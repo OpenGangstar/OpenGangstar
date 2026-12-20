@@ -666,7 +666,7 @@ matrix (cp19, cp20, cp25_2..cp30_7, cp36 counter lines; the leave variants) and 
 diagnostic: the mission cinematics only store their state) reproduces the earlier matrix baseline in every case and
 the old cp31 pin. The opening, retail-session and frame digests do not move (the HUD does not feed them).
 
-Open items: the HUD draws under the script fades (no fade over the HUD); the timeline cinematics' 3 -> 0 is collapsed
+Open items: (the HUD under the script fades: fixed by OG-542 below); the timeline cinematics' 3 -> 0 is collapsed
 to one frame (OG-505 moved the 1 / 3 to the 15 / 16 times, below); the skip button +0x48 is not drawn for the mission cinematics (counted). (The driving HUD's weapon button,
 CarBar, radio metatype and the walking / driving switch timing: OG-506 below.)
 
@@ -704,7 +704,7 @@ Open items (OG-505 ticket text): the bars-down span (1 -> 2 after the +88 animat
 it, and CityRender's tracks run them at their read times) and the bars-up span (3 -> 0 after the +84 animation; the
 commands after the 16 wait for it); the postBasketballBriefing 15 runs before its pre-scene FadeOut in the original (OG-540);
 the mission cinematics' skip button +0x48 (draw and press, ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton
-0x33d195, OG-355); the HUD under script fades; GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu,
+0x33d195, OG-355); the HUD under script fades (OG-542); GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu,
 GSInGameMenu::update, Vehicle::onCameraEnter, StartRace 0x33bbb2 show / hide; the race's wanted store / restore;
 failure during a timeline scene.
 
@@ -812,6 +812,63 @@ Open items: the original's ScriptManager::update runs the 15 in the update in wh
 in that frame's HUD sync (as every timeline 15, OG-539); in script 27 the StopObject runs before 86..88 of the same update;
 a pending scene still starts one frame after its trigger when nothing holds it; a briefing whose 200 ms FadeOut ended
 in the releasing frame itself (a frame of more than 200 ms) would give its first advance that frame's time left again.
+
+## OG-542: the city frame's 2D layers in the Application::_Draw order (the HUD fades with the scene)
+
+**The original.** Application::_Draw 0x2d4fe1 (llvm-objdump --mcpu=arm1136jf-s): the clear, scene update / drawAll, the
+scene drawables (+0xc, draw vt+8), beginScene2D (vt+0x28, 0x2d507c), the HUD drawables (+0x14, draw2d vt+0xc,
+0x2d5084..0x2d5090: CHudManager's components in regDrawableComponents order, the MiniMap, Cash, Message 172 / 176 and
+Reward among them), StateMachine::draw2d (+0x40 vt+0x10, 0x2d5098: GSFailure::draw2d), ScriptManager::draw 0x33fe71
+(0x2d509e), endScene2D (vt+0x2c, 0x2d50a8), MenuManager::draw 0x2e4695 (0x2d50bc: the MenuFX texts, tutorials and
+menus), endScene, swapBuffers. ScriptManager::draw: drawCinematicBars 0x33d351 (0x33febc), the +0x28 intro and +0x38 /
++0x30 portrait AnimObjects (0x33fefa..0x33ff18), drawFade 0x33d2f5 (0x33ff32, when s_fadeIntensity != -999), the +0x34
+vehicle name (0x33ff3e), Mission::draw 0x33620d (0x33ff48), the +0x48 skip button (0x33ff52), Revive::draw2d
+(0x33ff60). drawFade is one IVideoDriver vt+0xc8 draw2DRectangle(SColor(s_fadeIntensity low byte, 0, 0, 0), rect(0, 0, w,
+h)) (0x33d316..0x33d340). FadeOut (42, 0x33ae4a) stores s_fadeIntensity = 255 - s_fadeTime * 255 / argument
+(0x33ae94..0x33aeaa), FadeIn (41) 255 at its start, then s_fadeTime * 255 / argument. So a script fade darkens the
+scene, every HUD drawable, the MiniMap, GSFailure, the bars and the portraits by the same quad, and Mission::draw (its
+cover rectangle and intro title), the skip button and the MenuManager texts stay on top of it.
+
+**The port.** CityRender::draw (presentCity) multiplied the frame's brightness (the script fades times the Mission::draw
+cover) into the 3D scene and into the overlays drawn at the default shade (the touch buttons, stars, MiniMap, bars,
+portraits), but drew the HealthBar / ArmorBar / CarBar, Cash, Message, Reward at shade 1 (over the fade), and some
+scene parts (the background skyline, the horizon strip) did not take it. Now one owner composes the frame:
+`CityDrawLayer` (vulkan.cpp) names the _Draw layers (hudDrawables, stateMachine, scriptManagerBeforeFade,
+scriptManagerFade, scriptManagerAfterFade, menuManager); every overlay is filed under the layer that draws it and
+`submitOverlays` submits them in layer order (a stable sort: the call order within a layer) before the render pass
+ends. The script fades (the startup's, the opening's and cinematic tracks' FadeIn / FadeOut, nextMissionFadeMs,
+returnToLcFadeMs, hummerArrivalFadeMs, payphoneRevealMs, script19FightFadeMs) are drawFade's black quad at
+scriptManagerFade (alpha 1 - their brightness), Mission::draw's rectangle its own quad first in scriptManagerAfterFade
+(before the intro title); the scene and every overlay draw at brightness 1 under them. Filing: the HUD components,
+MiniMap, Cash (CHudManager's), message172 and Reward under hudDrawables; GSFailure::draw2d under stateMachine; the
+static BARS frame, the +0x2c bar AnimObject and the Dialog / failure portraits before the fade; the mission intro AFrame
+and the startup's skip button after it; the tutorials, the shop / repair panels (and the shop's own cash) and the Texts
+layer under menuManager. The port's route arrow (payphoneBearing, no original counterpart) stays with the HUD drawables.
+The 1x1 white `rectangle2D` texture (was failureRectangle, loaded only with the vehicle-protection failure) is now
+loaded for every city.
+
+Frame evidence (OPENGANGSTAR_FRAME_DUMP, matrix checkpoints 18 and 19, opening smoke): against the same frame rendered
+without the fade quad, the OG-542 frame equals unfaded * (1 - alpha) within 0.87 of a level at every pixel (cp18 frame 13,
+the pre-title FadeOut at alpha 0.503 with the HUD, MiniMap and Cash up; frame 2563, a cinematic FadeOut at 0.49 with its
+bars; frame 3002, a FadeIn at 0.488 with the HUD; cp19 frame 399, at 0.668), where the earlier frame was off by up to
+170 levels on 4783..56434 pixels (the gauges, Cash, skyline). Frames without a fade (cp18 frame 1, cp19 frame 5 with
+its Mission cover) are unchanged.
+
+`OPENGANGSTAR_OG542_SCENE_BRIGHTNESS=1` (review diagnostic) composes as before (the brightness multiply, no quads, the
+call order): its frames are byte-identical to the earlier build's. The opening, retail-session and matrix logs do not
+move (nothing logged reads the composite).
+
+Open items: drawFade's alpha is the port's float fade (s_fadeIntensity is an integer 0..255 the original computes per
+command; the port's timed fades are float, and several of its fade owners multiply where the original has one static);
+ScriptManager::draw's paused return (+0x4c, 0x33fe7a..0x33fe84) is modelled for the two quads only
+(`cityScriptManagerDrawPaused`: GSFailure from its ctor to its press, and the GSWeaponShopMenu / GSCarRepairMenu panels:
+no fade quad and no Mission::draw rectangle then); the bars, portraits, intro AFrame and skip button still draw while
+paused, and GSBlockingTutorial, GSInGameMenu, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu and GSFade (which also
+pause it) are not covered; the vehicle name (+0x34), Revive::draw2d and the mission cinematics' skip button (OG-541) are
+not drawn by CityRender; the switch-on frame (ApplicationWorld::drawOverlays) already ran this order. Within
+hudDrawables CityRender keeps its call order, which is not regDrawableComponents' (CHudManager.cpp: the MiniMap is
+resetElements' first entry, so drawn before the buttons and gauges, and Cash +0xa0 comes before the WantedMeter, SpyGauge and
+HitWarning; CityRender draws the MiniMap after HitWarning and Cash after the route arrow).
 
 ## OG-506: CityRender's driving HUD
 

@@ -10943,9 +10943,9 @@
     },
     {
       "id": "OG-542",
-      "status": "TODO",
+      "status": "DONE",
       "description": "HUD drawn over script fades instead of faded with them (OG-505 follow-up 4).",
-      "notes": ""
+      "notes": " Landed BATCH192: CityDrawLayer order from Application::_Draw/ScriptManager::draw; script fades become one black quad at the drawFade slot so HUD drawables, bars and portraits fade with the scene; paused ScriptManager (GSFailure, shop menus) skips fade/cover; toggle OPENGANGSTAR_OG542_SCENE_BRIGHTNESS; matrix b192 identical to b191."
     },
     {
       "id": "OG-543",
@@ -11018,6 +11018,12 @@
       "status": "TODO",
       "description": "Carry the frame time the pre-scene FadeOut leaves into the scene first advance exactly once, and do the same for every faded pending-scene start (frames over 200 ms currently double-count leftover time).",
       "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md)."
+    },
+    {
+      "id": "OG-555",
+      "status": "TODO",
+      "description": "Route the CityRender 2D pass through the retail ScriptManager::draw model (retail_script_manager_draw.h, OG-354) instead of the duplicate CityDrawLayer order: pause from every state that sets +0x4c (GSBlockingTutorial, GSInGameMenu, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSFade) skipping bars, portraits, intro and skip button; integer s_fadeIntensity instead of the product of port fades; draw the vehicle name +0x34, skip button +0x48 and Revive::draw2d; HUD drawables in CHudManager::regDrawableComponents order.",
+      "notes": "From OG-542 review (port/build/reviews/OG-542/review/review.md)."
     }
   ],
   "orchestrator_resources": [

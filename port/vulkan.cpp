@@ -837,7 +837,7 @@ struct CityRender : CityMaterialPipelines {
         for (const auto& texture : wantedStars) destroyTexture(texture);
         for (const auto& texture : cashGlyphs) destroyTexture(texture);
         for (const auto& title : failureTitles) destroyTexture(title);
-        destroyTexture(failureRectangle);
+        destroyTexture(rectangle2D);
         destroyTexture(menuTextLayer);
         for (const auto& texture : missionRewardCash) destroyTexture(texture);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
@@ -1151,8 +1151,9 @@ struct CityRender : CityMaterialPipelines {
     // 0x305d, [2] missionCaption 0x304d (failureTitleIndex).
     std::array<CityTexture, 3> failureTitles;
     CityTexture failurePrompt;
-    // OG-458: a 1x1 white texture under GSFailure::draw2d's draw2DRectangle (the colour is the draw's tint).
-    CityTexture failureRectangle;
+    // OG-458: a 1x1 white texture under IVideoDriver::draw2DRectangle (the colour is the draw's tint): GSFailure::draw2d's
+    // rectangle and (OG-542) ScriptManager::drawFade's and Mission::draw's black quads, so it is loaded for every city.
+    CityTexture rectangle2D;
     static size_t failureTitleIndex(int32_t textId)
     {
         switch (textId) {
@@ -2866,7 +2867,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         : std::array<const std::string*, 3>{};
     const auto failureTitleCount = static_cast<size_t>(std::count_if(failureTitleTexts.begin(), failureTitleTexts.end(),
         [](const std::string* text) { return text && !text->empty(); }));
-    const bool hasFailureRectangle = city.opening.vehicleProtection.has_value();
     const bool hasFailurePrompt = city.opening.vehicleProtection &&
                                   !city.opening.vehicleProtection->failurePrompt.empty();
     if (city.opening.vehicleProtection) {
@@ -3054,7 +3054,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failure[0].size() + failure[1].size() + failure[2].size() + failureTitleCount + hasFailurePrompt +
                                              failureBarFrames[0].size() + failureBarFrames[1].size() +
                                              failureBarFrames[2].size() + failureBarFrames[3].size() +
-                                             hasFailureRectangle +
+                                             1 /* OG-542: rectangle2D */ +
                                              rewardFrames.size() + cashLabels + 1 + 1 /* OG-504: the sniper tutorial */ +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
@@ -3164,7 +3164,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     for (size_t i = 0; i < failureTitleTexts.size(); ++i)
         if (failureTitleTexts[i] && !failureTitleTexts[i]->empty())
             upload(city.failureTitles[i], rasterCaption({0, 0, {}, *failureTitleTexts[i]}, true));
-    if (hasFailureRectangle) upload(city.failureRectangle, Image{1, 1, std::vector<uint32_t>{0xffffffffu}});
+    upload(city.rectangle2D, Image{1, 1, std::vector<uint32_t>{0xffffffffu}});
     if (hasFailurePrompt)
         upload(city.failurePrompt, rasterCaption({0, 0, {}, city.opening.vehicleProtection->failurePrompt}));
     if (hasBars) {
@@ -10607,16 +10607,19 @@ void runDeferredCityEntranceStop(CityRender& city)
               << " ran after its CinematicStart (15) #" << *entrance.cinematicStartCommand << "'s bars span.\n";
 }
 
+// OG-502: GSWeaponShopMenu / GSCarRepairMenu on top of the StateMachine (CityRender's shop panels).
+bool cityShopMenuOnTop(const CityRender& city)
+{
+    return city.weaponShopOpen || city.repairShop == CityRender::RepairShop::confirm ||
+           city.repairShop == CityRender::RepairShop::repairing;
+}
+
 // OG-502: CityRender's own CHudManager calls each frame (cityHudFrameSync, city_view.h) and the mission cinematics' setState
 // changes, before the HUD updates and draws: the shop menus' GSWeaponShopMenu / GSCarRepairMenu hide and show, the walking /
 // driving IHud from the seat.
 struct CityHudFrameWorld {
     CityRender& city;
-    bool shopMenuOnTop() const
-    {
-        return city.weaponShopOpen || city.repairShop == CityRender::RepairShop::confirm ||
-               city.repairShop == CityRender::RepairShop::repairing;
-    }
+    bool shopMenuOnTop() const { return cityShopMenuOnTop(city); }
     bool shopMenuHidHud() const { return city.shopMenuHidHud; }
     void setShopMenuHidHud(bool value) { city.shopMenuHidHud = value; }
     // OG-506: the seat the IHud follows where no PlayerTest call reaches CHudManager (cityHudFrameSync). Without the
@@ -12113,6 +12116,51 @@ bool cityScriptFadeRunning(const CityRender& city)
     if (city.hummerArrivalFadeMs && *city.hummerArrivalFadeMs < double(hummerArrivalFadeDuration(city))) return true;
     return city.returnToLcFadeMs && city.opening.payphone && city.opening.payphone->postFight.nextCheckpoint &&
            *city.returnToLcFadeMs < double(city.opening.payphone->postFight.nextCheckpoint->returnToLcFadeMs);
+}
+
+// OG-542: the 2D layers of Application::_Draw 0x2d4fe1 after the scene (drawAll, the scene drawables +0xc), in the
+// original's call order: beginScene2D (vt+0x28, 0x2d507c), the HUD drawables list +0x14 (draw2d vt+0xc, 0x2d5084..
+// 0x2d5090: CHudManager's components in regDrawableComponents order, the MiniMap among them), StateMachine::draw2d
+// (+0x40 vt+0x10, 0x2d5098: GSFailure::draw2d's rectangle and captions), ScriptManager::draw 0x33fe71 (0x2d509e), then
+// endScene2D (vt+0x2c) and MenuManager::draw 0x2e4695 (0x2d50bc: the MenuFX texts and menus). ScriptManager::draw itself
+// splits at drawFade 0x33d2f5 (0x33ff32): the cinematic bars (+0x2c drawCinematicBars), the +0x28 intro and the +0x38
+// Dialog portrait come before the fade quad; the +0x34 vehicle name, Mission::draw 0x33620d (its black rectangle and
+// intro title), the +0x48 skip button and Revive::draw2d after it. drawFade is one IVideoDriver vt+0xc8
+// draw2DRectangle(SColor(s_fadeIntensity, 0, 0, 0), rect(0, 0, w, h)) over everything drawn before it, so a script
+// FadeOut (42, 0x33aea4..0x33aeaa: s_fadeIntensity = 255 - s_fadeTime * 255 / argument) / FadeIn (41) fades the scene,
+// the HUD, the MiniMap, GSFailure and the bars alike, and leaves Mission::draw, the skip button and the MenuManager texts
+// on top. CityRender::draw files each overlay under its layer and submits them in this order (one owner: the stable
+// sort before vkCmdEndRenderPass), the fade quad at scriptManagerFade.
+enum class CityDrawLayer : uint8_t {
+    hudDrawables,           // Application +0x14 draw2d list (CHudManager components, MiniMap, Cash, Message, Reward)
+    stateMachine,           // StateMachine::draw2d (GSFailure::draw2d 0x2e1e15)
+    scriptManagerBeforeFade, // ScriptManager::draw up to drawFade: bars, +0x28 intro, +0x38 Dialog portrait
+    scriptManagerFade,      // ScriptManager::drawFade 0x33d2f5 (s_fadeIntensity != -999)
+    scriptManagerAfterFade, // +0x34 vehicle name, Mission::draw 0x33620d, +0x48 skip button, Revive::draw2d
+    menuManager,            // MenuManager::draw 0x2e4695 (after endScene2D)
+};
+
+// OG-542 review diagnostic only: OPENGANGSTAR_OG542_SCENE_BRIGHTNESS=1 composes the city frame as before OG-542: the script
+// fades and the Mission::draw cover multiply the 3D scene and the overlays drawn at the frame's brightness (the HUD's
+// touch buttons, stars, MiniMap, bars) instead of being 2D rectangles in the ScriptManager::draw order, and the overlays
+// are submitted in their call order. Off in every normal run.
+bool cityOg542SceneBrightness()
+{
+    static const bool sceneBrightness = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG542_SCENE_BRIGHTNESS");
+        return value && std::string_view(value) == "1";
+    }();
+    return sceneBrightness;
+}
+
+// OG-542 review: ScriptManager::draw 0x33fe71 returns at once while +0x4c is set (ldrb +0x4c, 0x33fe7a..0x33fe84), so
+// neither drawFade's quad nor Mission::draw's rectangle is drawn then. ScriptManager::pause sets it from GSFailure::ctor
+// (CityRender: failureStateEntered, until GSFailure's press pops it) and from the GSWeaponShopMenu / GSCarRepairMenu
+// ctors (cityShopMenuOnTop); each dtor resumes it. (GSBlockingTutorial, GSInGameMenu and the other pausing states are
+// not covered here: HUD.md "OG-542" open items.)
+bool cityScriptManagerDrawPaused(const CityRender& city)
+{
+    return city.failureStateEntered || cityShopMenuOnTop(city);
 }
 
 const CityCheckpoint& vanDriveCheckpoint(const CityPostFightScene::MissionCheckpoint& route, unsigned leg)
@@ -13630,17 +13678,32 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         city.postLcTailMs ? cityTrackBrightness(actorScene->fades, *city.postLcTailMs) :
         payphoneMs ? cityTrackBrightness(city.opening.payphone->cinematicFades, *payphoneMs) :
         cityOpeningBrightness(city.opening, elapsedMs);
-    const auto brightness = sceneBrightness * (1.f - missionCover) *
-        (city.nextMissionFadeMs ? 1.f - static_cast<float>(*city.nextMissionFadeMs /
-            nextMissionFadeDuration(city)) : 1.f) *
-        (city.returnToLcFadeMs ? 1.f - static_cast<float>(std::clamp(*city.returnToLcFadeMs /
-            city.opening.payphone->postFight.nextCheckpoint->returnToLcFadeMs, 0., 1.)) : 1.f) *
-        (city.hummerArrivalFadeMs ? 1.f - static_cast<float>(std::clamp(*city.hummerArrivalFadeMs /
-            hummerArrivalFadeDuration(city), 0., 1.)) : 1.f) *
-        (city.payphoneRevealMs
-            ? static_cast<float>(*city.payphoneRevealMs / city.opening.payphone->gameplayFadeMs) : 1.f) *
-        (city.script19FightFadeMs ? static_cast<float>(*city.script19FightFadeMs /
-            city.opening.payphone->postFight.nextCheckpoint->script19SecondFightFadeMs) : 1.f);
+    const float nextMissionFade = city.nextMissionFadeMs ? 1.f - static_cast<float>(*city.nextMissionFadeMs /
+        nextMissionFadeDuration(city)) : 1.f;
+    const float returnToLcFade = city.returnToLcFadeMs ? 1.f - static_cast<float>(std::clamp(*city.returnToLcFadeMs /
+        city.opening.payphone->postFight.nextCheckpoint->returnToLcFadeMs, 0., 1.)) : 1.f;
+    const float hummerArrivalFade = city.hummerArrivalFadeMs ? 1.f - static_cast<float>(std::clamp(
+        *city.hummerArrivalFadeMs / hummerArrivalFadeDuration(city), 0., 1.)) : 1.f;
+    const float payphoneRevealFade = city.payphoneRevealMs
+        ? static_cast<float>(*city.payphoneRevealMs / city.opening.payphone->gameplayFadeMs) : 1.f;
+    const float script19FightFade = city.script19FightFadeMs ? static_cast<float>(*city.script19FightFadeMs /
+        city.opening.payphone->postFight.nextCheckpoint->script19SecondFightFadeMs) : 1.f;
+    // OG-542: the script fades (the startup's and the cinematic tracks' FadeIn / FadeOut, the opening's, and the
+    // FadeOut / FadeIn commands CityRender times itself) are ScriptManager::s_fadeIntensity: drawFade's black quad in
+    // the ScriptManager::draw order (CityDrawLayer::scriptManagerFade), alpha 1 - their brightness; Mission::draw's
+    // rectangle (missionCover) is its own quad after it. The scene and the overlays draw at full brightness under
+    // them. OPENGANGSTAR_OG542_SCENE_BRIGHTNESS=1 (review diagnostic): the earlier brightness multiply, no quads.
+    const bool sceneBrightnessDiagnostic = cityOg542SceneBrightness();
+    const auto brightness = sceneBrightnessDiagnostic
+        ? sceneBrightness * (1.f - missionCover) * nextMissionFade * returnToLcFade * hummerArrivalFade *
+              payphoneRevealFade * script19FightFade
+        : 1.f;
+    // OG-542 review: neither quad while ScriptManager is paused (+0x4c: GSFailure, the shop menus).
+    const bool scriptManagerQuads = !sceneBrightnessDiagnostic && !cityScriptManagerDrawPaused(city);
+    const float scriptFadeAlpha = !scriptManagerQuads ? 0.f :
+        1.f - sceneBrightness * nextMissionFade * returnToLcFade * hummerArrivalFade * payphoneRevealFade *
+                  script19FightFade;
+    const float missionCoverAlpha = !scriptManagerQuads ? 0.f : missionCover;
     if (city.sky) {
         // OG-132: CustomSkyBoxSceneNode::render and the sun glow, posed from this frame's camera.
         updateCitySky(city, cameraPose);
@@ -14091,16 +14154,48 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         batchIndicesBound = false;
     }
     const auto* dialogueLine = captions.dialogue;
+    // OG-542: every overlay below is filed under the Application::_Draw layer that draws it (`layer`, set before each
+    // part) and submitted at the end in CityDrawLayer order, call order within a layer (submitOverlays).
+    struct OverlayDraw {
+        CityDrawLayer layer;
+        VkDescriptorSet descriptor;
+        CityCameraMatrix screen;
+        uint32_t firstVertex, vertexCount;
+        VkPipeline pipeline;
+        CityFragmentConstants fragment;
+    };
+    std::vector<OverlayDraw> overlayDraws;
+    auto layer = CityDrawLayer::hudDrawables;
     const auto drawOverlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen, uint32_t firstVertex,
                                  uint32_t vertexCount, VkPipeline pipeline, const CityFragmentConstants& fragment) {
-        VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline ? pipeline : city.captionPipeline);
-        VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
-                                         &descriptor, 0, nullptr);
-        VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof screen,
-                                    screen.data());
-        VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, sizeof screen,
-                                    sizeof fragment, &fragment);
-        VK_CALL(vkCmdDraw)(vk.command, vertexCount, 1, firstVertex, 0);
+        overlayDraws.push_back({layer, descriptor, screen, firstVertex, vertexCount, pipeline, fragment});
+    };
+    const auto submitOverlays = [&] {
+        // The diagnostic keeps the call order (no layer sort), as before OG-542.
+        if (!sceneBrightnessDiagnostic)
+            std::stable_sort(overlayDraws.begin(), overlayDraws.end(),
+                             [](const OverlayDraw& a, const OverlayDraw& b) { return a.layer < b.layer; });
+        for (const auto& draw : overlayDraws) {
+            VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                       draw.pipeline ? draw.pipeline : city.captionPipeline);
+            VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
+                                             &draw.descriptor, 0, nullptr);
+            VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                        0, sizeof draw.screen, draw.screen.data());
+            VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                        sizeof draw.screen, sizeof draw.fragment, &draw.fragment);
+            VK_CALL(vkCmdDraw)(vk.command, draw.vertexCount, 1, draw.firstVertex, 0);
+        }
+    };
+    // IVideoDriver vt+0xc8 draw2DRectangle(SColor(alpha, 0, 0, 0), rect(0, 0, w, h)): the white 1x1 texture tinted black
+    // over the full-screen quad (city.frag's -2 tint mode), alpha blended.
+    const auto drawBlackRectangle = [&](float alpha) {
+        if (alpha <= 0.f) return;
+        if (!city.rectangle2D.descriptor) throw std::logic_error("OG-542: the 2D rectangle texture was not loaded.");
+        CityFragmentConstants fragment{{0.f, 0.f, 0.f, -2.f}, 1.f};
+        fragment.diffuseAlpha = std::min(alpha, 1.f);
+        drawOverlay(city.rectangle2D.descriptor, CityCameraMatrix{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
+                    city.hudMessageVertex, 6, VK_NULL_HANDLE, fragment);
     };
     const auto overlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen,
                              uint32_t firstVertex, uint32_t vertexCount, VkPipeline pipeline = VK_NULL_HANDLE,
@@ -14345,6 +14440,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     city.drawnFailurePrompt = false;
     city.drawnFailureBars.reset();    // OG-491
     city.drawnFailurePortrait.reset();
+    // OG-542: ScriptManager::draw's drawFade 0x33d2f5 (s_fadeIntensity != -999, 0x33ff32), between the +0x38 Dialog
+    // portrait and the +0x34 vehicle name: over the scene, the HUD drawables, GSFailure and the bars.
+    layer = CityDrawLayer::scriptManagerFade;
+    drawBlackRectangle(scriptFadeAlpha);
+    // Mission::draw 0x33620d (after drawFade): states 1 / 3 the black rectangle (alpha unknown8 * 255 / unknown12), state 2
+    // the opaque one, then the intro AFrame.
+    layer = CityDrawLayer::scriptManagerAfterFade;
+    drawBlackRectangle(missionCoverAlpha);
     if (city.missionDraw.introFrame && currentTitle) {
         // OG-147: Mission::draw state 2's introAnimation.Draw (the AFrame of the intro animation,
         // whose steps are this title's textures). The title text (Mission field28) is MenuManager
@@ -14354,6 +14457,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (frame >= title.textures.size()) throw std::logic_error("Mission intro AFrame outside the title steps.");
         overlay(title.textures[frame].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     } else if (failed) {
+        layer = CityDrawLayer::stateMachine; // OG-542: GSFailure::draw2d (StateMachine::draw2d, before ScriptManager::draw)
         // OG-458: the failure frame before CityMissionHost::enterFailure (one game update) has no GSFailure in the
         // original, so nothing of GSFailure::draw2d 0x2e1e15 is drawn until it is entered.
         if (city.failureStateEntered) {
@@ -14367,8 +14471,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 CityFragmentConstants fragment{{((*colour >> 16) & 0xffu) / 255.f, ((*colour >> 8) & 0xffu) / 255.f,
                                                 (*colour & 0xffu) / 255.f, -2.f}, 1.f};
                 fragment.diffuseAlpha = (*colour >> 24) / 255.f;
-                if (city.failureRectangle.descriptor) {
-                    drawOverlay(city.failureRectangle.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE,
+                if (city.rectangle2D.descriptor) {
+                    drawOverlay(city.rectangle2D.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE,
                                 fragment);
                     // OG-460: the SColor the draw carried, read back from its fragment constants (city.frag's -2
                     // tint: red, green, blue, and diffuseAlpha), so a wrong alpha or colour in the draw shows.
@@ -14405,6 +14509,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         }
     } else {
+        layer = CityDrawLayer::scriptManagerBeforeFade; // OG-542: the bars and the +0x38 portraits, before drawFade
         const bool postFightBars = postFightMs && !missionScene->cameras.empty() &&
             *postFightMs >= missionScene->cameras.front().startMs &&
             (!missionScene->followCameraMs ||
@@ -14454,11 +14559,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 overlay(found->second.descriptor, screen, city.cinematicBarsVertex, 6);
         }
         // A route objective is MenuManager slot 9 (syncCityMenuTexts); tutorials stay raster captions.
+        // OG-542: the tutorials are MenuManager's (setTutorialIds), drawn by MenuManager::draw after the fade.
+        layer = CityDrawLayer::menuManager;
         if (captions.caption) overlay(city.captions[*captions.caption].descriptor, screen, city.captionVertex, 6);
         else if (captions.tutorial) overlay(captions.tutorial->descriptor, screen, city.captionVertex, 6);
+        layer = CityDrawLayer::scriptManagerAfterFade; // OG-542: the +0x48 skip button (after Mission::draw)
         if (city.startup && city.startup->canSkip())
             overlay(city.cinematicSkip.descriptor, screen, city.cinematicSkipVertex, 6);
     }
+    // OG-542: the port's route arrow (no original counterpart: CityPlayback::payphoneBearing) with the HUD drawables.
+    layer = CityDrawLayer::hudDrawables;
     if (const auto bearing = failed ? std::nullopt : city.playback.payphoneBearing(city.opening)) {
         const auto cosine = std::cos(*bearing), sine = std::sin(*bearing);
         const auto aspect = float(size.width) / size.height;
@@ -14466,6 +14576,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                        {0, 0, 1, 0}, {0, 0, 0, 1}}};
         overlay(city.textures.at("").descriptor, arrow, city.routeArrowVertex, 3);
     }
+    // OG-542: the shop and repair panels stand for the GSWeaponShopMenu / GSCarRepairMenu MenuFX menus (MenuManager::draw).
+    layer = CityDrawLayer::menuManager;
     if (city.weaponShopOpen) {
         const auto selected = city.weaponShopSelection;
         const auto& panel = city.weaponShopPurchaseDenied ? city.weaponShopInsufficientCash :
@@ -14495,6 +14607,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     // or, while the weapon shop menu is on top (its GSWeaponShopMenu hid the HUD), the shop panel's own amount.
     if (city.cashGlyphs[0].descriptor &&
         (city.weaponShopOpen || (player && city.hud && city.hud->componentVisible(hudCash)))) {
+        // OG-542: CHudManager's Cash is a HUD drawable; the weapon shop's amount is its menu's.
+        layer = city.weaponShopOpen ? CityDrawLayer::menuManager : CityDrawLayer::hudDrawables;
         if (city.displayedCash != city.playback.playerCash) {
             city.displayedCash = city.playback.playerCash;
             city.cashLabel = formatRetailCash(city.displayedCash, city.cashLanguage);
@@ -14502,6 +14616,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         drawCash(city.cashLabel, 6, city.weaponShopOpen ? 8.f : 97.f);
         city.hudCashFrames += !city.weaponShopOpen; // OG-502
     }
+    layer = CityDrawLayer::hudDrawables; // OG-542: message172 and Reward are HUD drawables
     if (city.hudSprite && !failed) {
         // OG-123: message172's Message::draw2d, registered after Cash and before Reward. Every
         // command is a whole OBJECTIVE frame painted at (0, 0) without tint, clip or transform.
@@ -14532,8 +14647,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     }
     // OG-150: MenuFX after the HUD: the Texts clip with the fields MenuManager::setText showed.
+    layer = CityDrawLayer::menuManager;
     if (city.menuTextLayerVisible && city.menuTextLayer.descriptor)
         overlay(city.menuTextLayer.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
+    submitOverlays();
     VK_CALL(vkCmdEndRenderPass)(vk.command);
     if (city.probe.timestamps)
         VK_CALL(vkCmdWriteTimestamp)(vk.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, city.probe.timestamps, 1);
