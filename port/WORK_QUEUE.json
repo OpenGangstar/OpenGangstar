@@ -11081,9 +11081,9 @@
     },
     {
       "id": "OG-565",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Remove the script gate on the frame loop death test so a free-roam death raises s_failure 5 and reaches GSFailure, as retail ScriptManager::update (death: flags240 bit 14 without bit 13). Needs a toggle if logs move and a death smoke in both OG-561 windows.",
-      "notes": "From OG-561 open item 1 / review follow-up 2."
+      "notes": "From OG-561 open item 1 / review follow-up 2. | Landed BATCH197: CityPlayback::updatePlayerDeath ports PlayerTest::Update death branch (0x304f72..0x3050e0: health<=0, hit-by-car clip wait, die(false) seated or +0x180 else die(true), lrand48 sound 138/127). Player removeBloodPuddle and recordDeath (stat 5) ported, death pose held. Frame-loop death test is 0x4000 without 0x2000 with no script gate, sharing the GSFailure/Revive/Respawn/rewind flow. --death-smoke-test (checkpoint 18, both OG-561 windows). Toggle OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1. Moved: retry smoke death sound 138; matrix cp36 (lrand48 stream). New matrix baseline r565/r565L = b197."
     },
     {
       "id": "OG-566",
@@ -11096,6 +11096,30 @@
       "status": "TODO",
       "description": "Check whether the minimap blip animation should restart when the rewound script 18 re-enables its entrance checkpoint; also factor the failure-ending lines shared by rewindFailedAttempt and rewindRunningScriptsOnly.",
       "notes": "From OG-561 review follow-ups 3 and 4."
+    },
+    {
+      "id": "OG-568",
+      "status": "TODO",
+      "description": "Move the player death branch into the object pass at the PlayerTest::Update slot (GS3DStuff::update after the list-0 walk, before Vehicle::Update and ScriptManager::update) so detection frame and the death-sound lrand48 draw order match retail. Expect cp36 to move.",
+      "notes": "From OG-565 open item 3 / review F2."
+    },
+    {
+      "id": "OG-569",
+      "status": "TODO",
+      "description": "Apply ScriptManager::update cinematic and state gates to the frame-loop failure test that sets missionFailure (death, mission state 6, busted).",
+      "notes": "From OG-565 review F3."
+    },
+    {
+      "id": "OG-570",
+      "status": "TODO",
+      "description": "On-foot death in water for the player.",
+      "notes": "From OG-565 open item 2."
+    },
+    {
+      "id": "OG-571",
+      "status": "TODO",
+      "description": "Undo showBloodPuddle shadow hide on Respawn; tighten the death-pose hold so a stale lastAnimation 175/86 cannot match on a later seated death.",
+      "notes": "From OG-565 open item 1 / review F4."
     }
   ],
   "orchestrator_resources": [

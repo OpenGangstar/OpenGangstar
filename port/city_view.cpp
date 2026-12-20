@@ -2532,6 +2532,15 @@ bool cityOg561OpeningRewind()
     return on;
 }
 
+bool cityOg565ScriptGatedDeath()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
 bool cityOg524NoCopAi()
 {
     static const bool off = [] {
@@ -7999,11 +8008,31 @@ void MeleeNpc::npcCharacterDie(bool animate)
             }
             n.self.melee->shadowHidden = true; // shadowNode->setVisible(false)
         }
-        void removeBloodPuddle() override { meleeUnported("Character::removeBloodPuddle 0x2f172d (the player's death)"); }
+        // OG-565: Character::removeBloodPuddle 0x2f172d, which Character::die runs for the player only (0x2f2de6): with
+        // b_isBloodOn and a puddle, setVisible(false), the parent's removeChild, Character +bloodPuddle = 0 (the pooled
+        // scene is not returned: CityItemDrops::removeBloodPuddle). The shadow showBloodPuddle hid stays hidden.
+        void removeBloodPuddle() override
+        {
+            if (!n.characterGlobals.bloodOn || !n.self.melee->bloodPuddleNode) return;
+            if (!n.playback.itemDrops)
+                throw std::logic_error("OG-565: Character::removeBloodPuddle 0x2f172d with no CityRender item world bound "
+                                       "(CityPlayback::itemDrops).");
+            n.playback.itemDrops->removeBloodPuddle(n.self.melee->bloodPuddleNode);
+            n.self.melee->bloodPuddleNode = nullptr;
+            n.self.melee->bloodPuddle = false;
+        }
         void recordDeath() override
         {
+            // OG-565: AchievementManager::recordDeath 0x345ba5's Character::isPlayer branch (0x345bb6 -> 0x345bfc):
+            // incrementStat(5, 1) and nothing else.
+            if (n.self.player) {
+                if (!n.playback.recordPlayerDeath)
+                    throw std::logic_error("OG-565: AchievementManager::recordDeath of the player without the renderer's "
+                                           "AchievementManager.");
+                n.playback.recordPlayerDeath();
+                return;
+            }
             // AchievementManager::recordDeath 0x345ba5: an NPC's +428, and NPC::isCop for 5 and 6 only (0x345bd8).
-            if (n.self.player) meleeUnported("AchievementManager::recordDeath of the player");
             if (!n.playback.recordNpcDeath)
                 throw std::logic_error("OG-489: AchievementManager::recordDeath without the renderer's AchievementManager.");
             const auto category = n.record().fields[0];
@@ -8288,7 +8317,14 @@ void CityPlayback::syncScriptControlLock(bool inCinematic, bool fadeRunning)
 
 std::pair<const CityAnimationClip*, double> cityPlayerCombatClip(const CityActor& actor, const CityPlayback& playback)
 {
-    if (playback.playerCombat.clock.animation == -1) return {nullptr, 0};
+    // On the player's clock -1 also stands for PlayerTest's idle 165; only a dead player's -1 after a death clip (OG-565:
+    // 175 / 86, which switchCombatAnimation cleared with +240 0x2000 -> 0x4000) is the original's -1, whose animator holds
+    // the clip's last frame until PlayerTest::Respawn (flags240 = 0, health).
+    const auto& melee = playback.playerCombat;
+    if (melee.clock.animation == -1 &&
+        !((melee.movementFlags & 0x4000u) && playback.playerHealth <= 0 &&
+          (melee.lastAnimation == 175 || melee.lastAnimation == 86)))
+        return {nullptr, 0};
     return cityMeleeClip(actor, playback.playerCombat);
 }
 
@@ -8990,6 +9026,30 @@ void CityPlayback::updatePlayerFight(const CityOpening& opening, const CityTerra
     if (!playerMeshHidden())
         updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
     animateCityBulletTraces(*this);
+}
+
+bool CityPlayback::updatePlayerDeath(const CityOpening& opening, const CityTerrain& terrain, bool seated)
+{
+    const auto flags = playerCombat.movementFlags;
+    // 0x304f7a / 0x304f7e: +0xf0 0x4000 set goes to the wanted test (0x30501e), 0x2000 set past the branch; 0x305060:
+    // health (+0xe0) > 0 goes past it.
+    if (!player || (flags & 0x4000u) || (flags & 0x2000u) || playerHealth > 0) return false;
+    // 0x30506c: Character::isInHitByCarAnimation 0x2f1675 (17..21) defers the death to the clip's end.
+    if (static_cast<uint32_t>(playerCombat.clock.animation) - 17u <= 4u) return false;
+    if (!opening.payphone)
+        throw std::logic_error("OG-565: PlayerTest::Update's Character::die of the player without the opening's player "
+                               "Character (CityOpening::payphone).");
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    // 0x30507c..0x305092 / 0x305706..0x305716: die(false) for a seated player (+0xf0 0x400 and vt+0xbc getVehicle) or
+    // with +384 (Character::hitByCar's flag), else die(true) (the clip 175 / 86 and +240 0x2000).
+    self.npcCharacterDie(!(seated || playerHitByCar));
+    ++playerDeaths;
+    // 0x305094..0x3050a4 / 0x305748: lrand48() % 2 (signed); 0 plays 138 (0x30573c), 1 plays 127 (0x3050da).
+    if (!random48) throw std::logic_error("OG-565: PlayerTest::Update's death lrand48 without the application lrand48.");
+    const auto choice = static_cast<std::int32_t>(random48->lrand48()) % 2;
+    playerDeathSound = choice == 0 ? 138 : choice == 1 ? 127 : -1; // the caller plays it (RetailAudio::play)
+    return true;
 }
 
 // OG-477: the fight NPCs' NPC::Update in the list-0 walk (GS3DStuff::update 0x2e0b44): the payphone attacker and every

@@ -2910,8 +2910,85 @@ Tests and smoke:
   script 25's marker starts its fade (title 2). The case-33 run is unchanged.
 
 Open:
-- A death outside the script-gated death test (the frame loop raises the death failure only in the fight / escape
-  scripts or beside an exploded playback car) still sets no failure on CityRender, though the original's death test
-  is not script-gated; only the arrest reaches these windows in free roam.
+- (Closed by OG-565, below.) A death outside the script-gated death test (the frame loop raised the death failure only
+  in the fight / escape scripts or beside an exploded playback car) set no failure on CityRender.
 - A failure between an entrance wait's pass and the mission intro's end of mission titles 2..3 (the fade and the title
   of scripts 25..27) still takes the earlier per-stage branches.
+
+## OG-565: the ungated death test and PlayerTest::Update's death branch
+
+The frame loop raised the death failure (s_failure 5) only in the fight / escape scripts (postLcFight, locoGuard,
+taggedFight, script20Retreat, vanProtection, script36Pickup) or beside an exploded / sunk playback car, and only on
+`playerHealth == 0`. A death anywhere else (free roam, the OG-561 waiting windows) left a dead player standing with
+the controls off, and no GSFailure ever came.
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-565/arm/`):
+
+- ScriptManager::update 0x33f511: with s_failure clear (0x33f5c0), PlayerTest::GetPlayer()->+0xf0 bit 14
+  (`lsls #0x11`, 0x33f5ce) set and bit 13 (`lsls #0x12`, 0x33f5d4) clear gives `s_failure |= 5` (0x33f5de); else
+  Mission::getState == 6 (0x33f7d6) `|= 1`; else +0x1a8 (0x33f908) `|= 2`. Then setState(0) 0x33f5f0, popAll 0x33f5f8,
+  Mission::idle 0x33f5fe and pushState<GSFailure>; the next update calls rewindRunningScripts (0x33f6a2). No script,
+  Mission or car test gates the death: the only gates are ScriptManager's own +0x10 state cases and the +0x2c
+  AnimObject (0x33f590..0x33f5b2), which the port's RetailMissionManager subset already holds.
+- Only Character::die 0x2f2d95 sets those bits (the PlayerTest ctor zeroes +0xf0; PlayerTest::Respawn 0x304a2e stores
+  0): with `animate` and none of 86 / 162 / 175 / 24 / 25 / 17..21 current (0x2f2dfa..0x2f2e70) it plays 175 (or 86
+  with +0xec 0x08000000, 0x2f2e76) and sets 0x2000 (0x2f2e8e..0x2f2e98); otherwise it sets 0x4000 (0x2f2db6..0x2f2dc0).
+  Then Character::showBloodPuddle 0x2f2cd9 (b_isBloodOn: SceneNodeManager::grab of s_bloodpuddle, the material
+  flags, the parent edge; always shadowNode->setVisible(false), 0x2f2d56), for the player Character::removeBloodPuddle
+  0x2f172d (0x2f2de6: setVisible(false), removeChild, +0x124 = 0), and AchievementManager::recordDeath 0x345ba5, whose
+  player branch is incrementStat(5, 1) (0x345bfc). Character::switchCombatAnimation's 86 / 175 end moves 0x2000 to
+  0x4000 (retail_character.cpp, the ported switch), so the failure waits for the death clip.
+- PlayerTest::Update 0x304ec9 calls die: +0xf0 0x4000 set goes to the wanted test (0x304f7a -> 0x30501e), 0x2000 set
+  skips the branch (0x304f7e), health > 0 skips it (0x305060); Character::isInHitByCarAnimation 0x2f1675 (17..21)
+  defers it (0x30506c); die(false) when +0xf0 0x400 with vt+0xbc getVehicle (0x30507c, 0x305706..0x305714) or with
+  +0x180 (Character::hitByCar's byte, 0x305086), else die(true) (0x30508e); then lrand48() % 2 (0x305094..0x3050a4,
+  the signed remainder at 0x305748): 0 plays 138 (0x30573c), 1 plays 127 (0x3050da), each with SoundManager +140 = 1.
+
+Why the gate existed: the frame loop's death test predates CityRender's player death (OG-147 added it for the post-LC
+fight; OG-424 / OG-426 / OG-435 widened it script by script). CityRender had no PlayerTest::Update death branch, so
+health 0 stood in for +0xf0 0x4000, and each widening only added the next damage source a smoke reached. No harness
+smoke depends on it: every death a smoke or matrix case reaches is one of those (the explosion victims, the Lincoln
+and the pickup with the player seated, script 36's pickup). The missing pieces were the death branch itself
+(Character::die for the player, the death clip and the 0x2000 -> 0x4000 wait, the blood puddle pair, stat 5, the death
+sound); the caption (GSFailure's animation 4), the hospital respawn (PlayerTest::Respawn's nearest metatype-125
+teleport, OG-468), Revive and the failure cutscenes were already the shared flow.
+
+Now ported (city_view.cpp, vulkan.cpp):
+
+- `CityPlayback::updatePlayerDeath` is PlayerTest::Update's death branch over the player's Character clock word
+  (`playerCombat.movementFlags`, +0xf0 / Character +0xec) and `MeleeNpc::npcCharacterDie` (retailCharacterDie) with the
+  player's own removeBloodPuddle (CityItemDrops::removeBloodPuddle) and recordDeath
+  (`CityPlayback::recordPlayerDeath`: RetailAchievementState::recordPlayerDeath). `seated` is cityFailureCameraSeated
+  (+0xf0 0x400 and the Character vehicle word; without the player car clips the car's occupancy), +0x180 is
+  `playerHitByCar`. The frame runs it before the death test (PlayerTest::Update precedes ScriptManager::update) and
+  plays the death sound with RetailAudio::play. Counters `playerDeaths`, `playerDeathSound`.
+- The frame loop's death test is ScriptManager::update's: `playerCombat.movementFlags` 0x4000 without 0x2000 raises the
+  death failure (`missionFailure = -1`, `playerDeathFailure`) wherever the player is. It takes the one existing flow:
+  GSFailure (caption 4, sound priority 0x12), the press (Revive(false), cityRespawnPlayer, the failure cutscene start,
+  the despawn), then the next update's rewind (OG-561's entrance rewind while a route script waits, else
+  rewindCityMissionAttempt's branches). No second failure flow.
+- `cityPlayerCombatClip` holds a dead player's death clip at its end (the clock's -1 after 175 / 86 with +0xf0 0x4000
+  and health 0: the original's -1, whose animator stops on the last frame) until Respawn (flags240 0, health).
+- Review toggle `OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1`: the earlier script-gated health test, no death branch (the
+  earlier baselines byte for byte).
+
+What moves without the toggle (retail behaviour): a seated death (die(false): 0x4000 at once, so the failure frame is
+unchanged) now plays the death sound and draws one lrand48, records stat 5 and grabs (and drops) a blood puddle.
+In run196's smokes only `--opening-retry-smoke-test` shows it ("sounds playing at the failure: 110 138"); in the
+matrix only cp36 (script 36's seated pickup death): the extra lrand48 draw moves the later SpawnPoint draws (pedestrian
+bodies made, Character-only world frames, and in the legacy 480 run the AI traffic world steps). An on-foot death in the fights now plays the death clip first (the failure follows its end,
+about 0.8 s later), as the original's.
+
+Smoke: `--death-smoke-test` (main.cpp) with the script 18 checkpoint (make_checkpoint 18): `--arrest-smoke-test`'s two
+OG-561 windows with a death instead of the arrest (`cityDeathSmoke`; labelled harness shortcuts: the phase setup with
+seed 565 and one PlayerTest::applyDamage of the player's health plus armour). Each death: die(true), clip 175, 0x2000,
+0x4000 after 52 frames, death sound, stat 5 + 1, GSFailure caption 4, the press (Revive(false), Respawn at the nearest
+Respawn_*, failure cutscene 91 the first time, then 92), Revive's end, then `cityEntranceRewindSmokeCheck` (script 18
+after the Continue, script 25 after the closing) and script 25's fade.
+
+Open:
+- Character::showBloodPuddle's shadowNode->setVisible(false) is stored on the player's clock state (`shadowHidden`)
+  only: CityRender draws no Character shadow for the player either, and the Respawn path that shows it again is not
+  modelled.
+- Death water on foot (PlayerTest::Update's PhysicAttributes MATERIAL_TYPE_DEATH_WATER health store) is not part of
+  this change.

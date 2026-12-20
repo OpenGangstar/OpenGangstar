@@ -344,6 +344,7 @@ int wmain(int argc, wchar_t** argv)
     bool leaveCarTest = false;     // OG-500: --leave-car-smoke-test (with a script 19, 20 or 33 checkpoint)
     bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
     bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint; OG-561: or script 18)
+    bool deathTest = false;        // OG-565: --death-smoke-test (with a script 18 checkpoint)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -354,7 +355,7 @@ int wmain(int argc, wchar_t** argv)
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
                      "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
                      "--pedestrian-hit-smoke-test | --explosion-victims-smoke-test | --leave-car-smoke-test | "
-                     "--driving-controls-smoke-test | --arrest-smoke-test] "
+                     "--driving-controls-smoke-test | --arrest-smoke-test | --death-smoke-test] "
                      "[--retail-session]\n";
         return 2;
     }
@@ -451,6 +452,16 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;
+            } else if (std::wcscmp(argv[i], L"--death-smoke-test") == 0) {
+                // OG-565: --arrest-smoke-test's script 18 windows with a death instead of the arrest: right after the
+                // Continue and after Script 18's closing, the player is killed (a labelled harness damage), dies on
+                // PlayerTest::Update's path (Character::die, the death clip), and ScriptManager::update's ungated death
+                // test takes GSFailure, the press, Revive and PlayerTest::Respawn, then the waiting route script's
+                // entrance rewind (MISSIONS.md "OG-565").
+                smokeTest = true;
+                openingSmokeTest = true;
+                arrestTest = true;
+                deathTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
                 retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
@@ -468,7 +479,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
                                          "--pedestrian-hit-smoke-test, --explosion-victims-smoke-test, "
                                          "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
-                                         "--retail-session, or "
+                                         "--death-smoke-test, --retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -490,6 +501,10 @@ int wmain(int argc, wchar_t** argv)
         if (arrestTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
                            leaveCarTest || drivingControlsTest || pedestrianHitTest || explosionVictimsTest))
             throw std::runtime_error("--arrest-smoke-test runs the City path's Continue alone.");
+        if (deathTest && std::count_if(argv + 1, argv + argc, [](const wchar_t* arg) {
+                return std::wcscmp(arg, L"--arrest-smoke-test") == 0;
+            }) != 0)
+            throw std::runtime_error("--death-smoke-test replaces --arrest-smoke-test's arrests; pass one of them.");
         if (continueTest && (openingRetryTest || lostRaceTest))
             throw std::runtime_error("--continue-smoke-test runs Continue from its own save alone.");
         if (continueFallbackEmpty && (openingRetryTest || lostRaceTest || continueTest))
@@ -592,7 +607,7 @@ int wmain(int argc, wchar_t** argv)
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
-                           drivingControlsTest, arrestTest);
+                           drivingControlsTest, arrestTest, deathTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

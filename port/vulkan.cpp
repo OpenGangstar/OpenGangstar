@@ -4629,6 +4629,12 @@ void bindCityPedestrians(CityRender& city)
             throw std::logic_error("OG-489: AchievementManager::recordDeath without CityRender's AchievementManager.");
         render->achievements->recordNpcDeath(category, cop);
     };
+    // OG-565: the same call's player branch (Character::die of the player, PlayerTest::Update's death branch).
+    city.playback.recordPlayerDeath = [render = &city] {
+        if (!render->achievements)
+            throw std::logic_error("OG-565: AchievementManager::recordDeath without CityRender's AchievementManager.");
+        render->achievements->recordPlayerDeath();
+    };
 }
 
 // OG-537: GameObjectManager::spawnNPCInVehicle 0x316331 (vehicle, 48, -1) of a police car's CopVehicleController
@@ -9645,6 +9651,103 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
     for (int frame = 0; frame < 30; ++frame) update(16, false);
     if (playback.missionFailure || playback.playerArrested)
         throw std::runtime_error("OG-532 smoke: the busted flow did not return to gameplay.");
+}
+
+// OG-565: the --death-smoke-test segment (MISSIONS.md "OG-565"), in --arrest-smoke-test's two OG-561 windows of the script
+// 18 checkpoint (outside a mission attempt, no fight or escape script, no exploded playback car: the death the earlier
+// script-gated test never failed). Harness shortcuts (labelled): the phase setup (cityHitSmokePhaseSetup, seed 565) and
+// one PlayerTest::applyDamage 0x30142d of the player's health plus armour (CityPlayback::damagePlayer, the armour first),
+// the damage any source (a cop's shot, a car, an explosion) would apply. Everything after is the game's path:
+// PlayerTest::Update's death branch (health <= 0, no death bit: Character::die(true) on foot: the clip 175 / 86, +0xf0
+// 0x2000, Character::showBloodPuddle / removeBloodPuddle, AchievementManager::recordDeath's stat 5, lrand48 % 2 sound
+// 138 / 127), Character::switchCombatAnimation's clip end (0x2000 -> 0x4000), ScriptManager::update's death test
+// (0x4000 without 0x2000: s_failure 5) and pushState<GSFailure> (caption animation 4), the screen press after GSFailure's
+// 1000 ms (Revive(false), PlayerTest::Respawn: flags240 0, health, wanted 0, the nearest metatype-125 teleport, the death
+// cutscene script 91 the first time), Revive's cash animations; the caller checks the next update's rewind. After Revive
+// ends, the harness cleanup (labelled): the wanted level is reset and the player's health and armour are set back to their
+// values before the kill.
+void cityDeathSmoke(CityRender& render, const std::function<void(double, bool)>& update, const char* window)
+{
+    auto& playback = render.playback;
+    if (!playback.player || playback.playerHealth <= 0 || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+        (playback.vehicle && playback.vehicle->occupied) || playback.missionFailure || render.bustedMenu ||
+        !render.achievements || (playback.playerCombat.movementFlags & 0x6000u))
+        throw std::runtime_error("OG-565 smoke: the player is not alive on foot outside a failure, or no AchievementManager.");
+    if (render.postLcFightScript || render.locoGuardScript || render.taggedFightScript || render.script20RetreatScript ||
+        render.vanProtectionScript || render.script36PickupScript || (playback.vehicle && playback.vehicle->exploded))
+        throw std::runtime_error("OG-565 smoke: the death window is inside a script the earlier death test covered.");
+    const auto health = playback.playerHealth, armor = playback.playerArmor;
+    cityHitSmokePhaseSetup(render, health, armor, 565, "OG-565"); // labelled above
+    const auto deathsBefore = render.achievements->stat(5);
+    const auto diesBefore = playback.playerDeaths;
+    const auto failuresBefore = playback.missionFailureCount;
+    playback.damagePlayer(health + armor); // the harness shortcut (labelled above): PlayerTest::applyDamage
+    std::vector<int32_t> animations;
+    int dyingFrame = -1, deadFrame = -1, failureFrame = -1;
+    for (int frame = 0; frame < 600 && !playback.missionFailure; ++frame) {
+        update(16, false);
+        const auto animation = playback.playerCombat.clock.animation;
+        if (animations.empty() || animations.back() != animation) animations.push_back(animation);
+        if (dyingFrame < 0 && (playback.playerCombat.movementFlags & 0x2000u)) dyingFrame = frame;
+        if (deadFrame < 0 && (playback.playerCombat.movementFlags & 0x4000u)) deadFrame = frame;
+        if (playback.missionFailure) failureFrame = frame;
+    }
+    const auto diedAt = playback.player->position;
+    std::ostringstream sequence;
+    for (const auto animation : animations) sequence << ' ' << animation;
+    std::cout << "OG-565: the player killed " << window << " (harness damage " << health + armor << "): Character::die calls "
+              << playback.playerDeaths - diesBefore << ", player animations" << sequence.str() << " (last clip "
+              << playback.playerCombat.lastAnimation << "); +0xf0 0x2000 at frame " << dyingFrame << ", 0x4000 at frame "
+              << deadFrame << "; death sound " << playback.playerDeathSound << "; stat 5 " << deathsBefore << " -> "
+              << render.achievements->stat(5) << "; failure at frame " << failureFrame << " (cause "
+              << (playback.missionFailure ? *playback.missionFailure : 0) << ", death " << render.playerDeathFailure
+              << ", attempt " << playback.missionFailureCount << ").\n" << std::flush;
+    if (playback.playerDeaths != diesBefore + 1 || dyingFrame < 0 || deadFrame <= dyingFrame || failureFrame != deadFrame ||
+        (playback.playerCombat.lastAnimation != 175 && playback.playerCombat.lastAnimation != 86) ||
+        (playback.playerDeathSound != 138 && playback.playerDeathSound != 127) ||
+        render.achievements->stat(5) != deathsBefore + 1 || !playback.missionFailure || !render.playerDeathFailure ||
+        playback.playerArrested || playback.missionFailureCount != failuresBefore + 1)
+        throw std::runtime_error("OG-565 smoke: the killed player did not die on PlayerTest::Update's path (Character::die, "
+                                 "the death clip, 0x2000 then 0x4000, the death sound, stat 5) and fail as a death.");
+    for (int frame = 0; frame < 10 && !render.failureStateEntered; ++frame) update(16, false);
+    if (!render.failureStateEntered || render.failureCaptionAnimation != 4)
+        throw std::runtime_error("OG-565 smoke: the death did not push GSFailure with its caption (animation 4).");
+    std::cout << "OG-565: GSFailure pushed with caption animation " << render.failureCaptionAnimation
+              << "; s_bCutsceneDie " << render.failureCutscenes.die << ".\n" << std::flush;
+    const auto cashBefore = playback.playerCash;
+    const bool firstDeath = !render.failureCutscenes.die;
+    const auto respawnTarget = cityNearestRespawnTarget(render.respawnTargets, diedAt);
+    if (!respawnTarget) throw std::runtime_error("OG-565 smoke: no metatype-125 respawn object.");
+    const auto startsBefore = render.failureCutsceneStarts.size();
+    int pressFrames = 0;
+    for (; pressFrames < 400 && render.failureStateEntered; ++pressFrames) update(16, pressFrames % 10 == 0);
+    std::cout << "OG-565: the press after " << pressFrames * 16 << " ms: Revive(death) " << render.revive.has_value()
+              << ", cash " << cashBefore << " -> " << playback.playerCash << "; +0xf0 0x" << std::hex
+              << playback.playerCombat.movementFlags << std::dec << ", wanted level " << render.wanted.level() << ", health "
+              << playback.playerHealth << "; Respawn at list-2 object " << *respawnTarget << " "
+              << render.respawnTargets[*respawnTarget].actor << " (" << playback.player->position[0] << ", "
+              << playback.player->position[1] << ", " << playback.player->position[2] << "); failure cutscene starts";
+    for (auto i = startsBefore; i < render.failureCutsceneStarts.size(); ++i) std::cout << ' ' << render.failureCutsceneStarts[i];
+    std::cout << ".\n" << std::flush;
+    if (render.failureStateEntered || !render.revive || render.revive->busted || render.playerDeathFailure ||
+        (playback.playerCombat.movementFlags & 0x6000u) || render.wanted.level() != 0 ||
+        playback.playerHealth != CityPlayback::playerMaxHealth ||
+        playback.player->position != render.respawnTargets[*respawnTarget].position ||
+        (firstDeath && (render.failureCutsceneStarts.size() == startsBefore || render.failureCutsceneStarts.back() != 91)))
+        throw std::runtime_error("OG-565 smoke: GSFailure's press did not start Revive(false), run PlayerTest::Respawn "
+                                 "(+240, wanted, health, the nearest respawn) or start the death cutscene script 91.");
+    int reviveFrames = 0;
+    for (; reviveFrames < 6000 && render.revive; ++reviveFrames) update(16, reviveFrames % 20 == 0);
+    if (render.revive || render.bustedMenu) throw std::runtime_error("OG-565 smoke: the death Revive did not finish alone.");
+    std::cout << "OG-565: Revive finished after " << reviveFrames * 16 << " ms; cash " << playback.playerCash << ".\n"
+              << std::flush;
+    // The player's vitals come back (the harness cleanup, labelled above).
+    render.wanted.resetWantedLevel();
+    playback.playerHealth = health;
+    playback.playerArmor = armor;
+    for (int frame = 0; frame < 30; ++frame) update(16, false);
+    if (playback.missionFailure || (playback.playerCombat.movementFlags & 0x6000u))
+        throw std::runtime_error("OG-565 smoke: the death flow did not return to gameplay.");
 }
 
 // OG-561: after cityArrestSmoke outside a mission attempt (`script`, the route's main script, waiting at its entrance
@@ -16953,7 +17056,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool lostRaceTest = false, bool continueFallbackTest = false, bool sessionContinueTest = false,
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
-                   bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false)
+                   bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
+                   bool deathTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -20490,7 +20594,39 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::cerr << error.what() << '\n';
                 }
             }
-            if ((cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
+            // OG-565: PlayerTest::Update 0x304ec9 precedes ScriptManager::update (GSGameplay); its death branch
+            // (CityPlayback::updatePlayerDeath) marks a player at health 0 dead: Character::die(false) when seated
+            // (+0xf0 0x4000 at once), else die(true) (the death clip 175 / 86 and +0xf0 0x2000; the clip's end moves it to
+            // 0x4000 in switchCombatAnimation), the death sound 138 / 127 and AchievementManager stat 5. Seated is
+            // +0xf0 0x400 with Character::getVehicle (cityFailureCameraSeated, the GSFailure camera's same test).
+            const bool scriptGatedDeath = cityOg565ScriptGatedDeath();
+            if (!scriptGatedDeath && !playback.missionFailure) {
+                const bool clips = cityRender->opening.vehicleCharacterClips.has_value();
+                const bool seated = cityFailureCameraSeated(playback.vehicle, clips ? &cityRender->scriptPlayerCar : nullptr);
+                playback.random48 = cityRender->random48;
+                // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
+                if (playback.updatePlayerDeath(cityRender->opening, cityRender->terrain, seated) && cityRender->audio &&
+                    playback.playerDeathSound >= 0) {
+                    try {
+                        cityRender->audio->play(static_cast<unsigned>(playback.playerDeathSound), false);
+                    } catch (const std::runtime_error& error) {
+                        std::cerr << error.what() << '\n';
+                    }
+                }
+            }
+            // OG-565: ScriptManager::update 0x33f511's death test (0x33f5c6..0x33f5de: PlayerTest +0xf0 bit 14 set and bit
+            // 13 clear, s_failure |= 5) has no script gate: any death of the player fails, in a mission or in free roam,
+            // and takes the one GSFailure / press / Revive / PlayerTest::Respawn flow (and the next update's
+            // rewindRunningScripts) the arrest and a failed condition take. The OG-565 toggle keeps the earlier gate.
+            const bool playerDead = (playback.playerCombat.movementFlags & 0x4000u) &&
+                                    !(playback.playerCombat.movementFlags & 0x2000u);
+            if (!scriptGatedDeath && playerDead && !playback.missionFailure) {
+                playback.missionFailure = -1;
+                ++playback.missionFailureCount;
+                cityRender->playerDeathFailure = true;
+            }
+            if (scriptGatedDeath &&
+                (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                  cityRender->script20RetreatScript ||
                  cityRender->vanProtectionScript ||
                  // OG-424 review: the pickup's Explosion::applyExplosionDamage (radius 700, damage 800) kills a
@@ -22346,6 +22482,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
                     if (lostRaceTest && (!postScript32 || postScript33))
                         throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
+                    if (deathTest && postLc)
+                        throw std::runtime_error("The death smoke test needs the script 18 checkpoint (matrix case 18).");
                     if (arrestTest && postLc && (!postScript32 || postScript33))
                         throw std::runtime_error("The arrest smoke test needs the script 18 or 33 checkpoint (matrix case 18 "
                                                  "or 33).");
@@ -22394,10 +22532,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // OG-561 (--arrest-smoke-test on the script 18 checkpoint): before the first mission title of
                             // the Continue (script 18 waits at its entrance WaitCheckpoint, no mission attempt runs), the
                             // arrest and the busted flow (cityArrestSmoke); the rewind restarts script 18 at its command 0.
-                            cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
-                                            [&](WPARAM key, bool down) {
-                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                                            });
+                            // OG-565 (--death-smoke-test): a death instead of the arrest, the same rewind.
+                            if (deathTest)
+                                cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); }, "after the Continue");
+                            else
+                                cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                                [&](WPARAM key, bool down) {
+                                                    touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                                });
                             cityEntranceRewindSmokeCheck(render, windowsOpeningCheckpointScript, 0, 1, "after the Continue");
                         }
                         // OG-404 fixture: mission 1's damage on the opening car, which script 18's Enable repairs.
@@ -23027,10 +23169,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // OG-561: after Script 18's closing (script 18 finalized, script 25 waits at its marker), the
                             // arrest and the busted flow; the rewind restarts script 25 at its entrance WaitCheckpoint, and
                             // its marker then starts the mission (its fade) as without the arrest.
-                            cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
-                                            [&](WPARAM key, bool down) {
-                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                                            });
+                            if (deathTest) // OG-565: a death instead of the arrest, the same rewind
+                                cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                               "after Script 18's closing");
+                            else
+                                cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                                [&](WPARAM key, bool down) {
+                                                    touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                                });
                             cityEntranceRewindSmokeCheck(render, windowsPostLcCheckpointScript, 1, 2,
                                                          "after Script 18's closing");
                             placeSmokePlayer(render, mission.marker.position);
@@ -27707,12 +27853,12 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
-                    bool leaveCarTest, bool drivingControlsTest, bool arrestTest)
+                    bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
-                  leaveCarTest, drivingControlsTest, arrestTest);
+                  leaveCarTest, drivingControlsTest, arrestTest, deathTest);
 }
 
 bool retailSessionRequested()

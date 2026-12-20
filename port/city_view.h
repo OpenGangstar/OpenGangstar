@@ -436,6 +436,10 @@ bool cityOg532NoArrest();
 // at its entrance through rewindCityMissionAttempt's earlier branches (the opening rebuild, script 18's car program), as
 // before OG-561.
 bool cityOg561OpeningRewind();
+// OG-565 review toggle: OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1 restores the frame loop's script-gated death test (health
+// 0 in the fight / escape scripts or beside an exploded playback car) and leaves PlayerTest::Update's death branch
+// (Character::die, the death sound, stat 5) unrun, as before OG-565 (the earlier baselines, byte for byte).
+bool cityOg565ScriptGatedDeath();
 // OG-531 review diagnostic only: OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 gives the SpawnPoint police cars (Vehicle +240 3) no
 // CopVehicleController (the OG-435 follower and the native stand-in pursuit, as before OG-531).
 bool cityOg531NoCopCarAi();
@@ -1240,6 +1244,9 @@ struct CityPlayback {
     // OG-489: AchievementManager::recordDeath 0x345ba5 of an NPC (Character::die 0x2f2d95's last call): NPC +428 and, for
     // +428 5 and 6 only, NPC::isCop 0x2fd635 (RetailAchievementState::recordNpcDeath). Empty: reached, throws.
     std::function<void(std::int32_t category, bool cop)> recordNpcDeath;
+    // OG-565: AchievementManager::recordDeath 0x345ba5's player branch (0x345bfc: incrementStat(5, 1)), Character::die's
+    // last call for the player (RetailAchievementState::recordPlayerDeath). Empty: reached, throws.
+    std::function<void()> recordPlayerDeath;
     // OG-490: Item::drop 0x2fc851's owner (the renderer's CityItemWorld). NULL: NPC::die's drop throws.
     CityItemDrops* itemDrops = nullptr;
     // OG-496: Application +0x50, the Player's WeaponManager (the renderer's CityPlayerWeapons). NULL: the player has
@@ -1342,6 +1349,10 @@ struct CityPlayback {
     std::uint64_t fightNpcCarHits = 0, fightNpcDeaths = 0, fightNpcGetUps = 0;
     // OG-485: PlayerTest +384 (Character::hitByCar's setPlayerHitByCar; switchCombatAnimation's 164 end clears it).
     bool playerHitByCar = false;
+    // OG-565: PlayerTest::Update 0x304ec9's death branch (updatePlayerDeath): its Character::die calls and the last death
+    // sound it played (138 or 127), for the probes.
+    std::uint64_t playerDeaths = 0;
+    std::int32_t playerDeathSound = -1;
     // OG-532: PlayerTest +424 (byte +0x1a8), the arrest flag: NPC::_arrest 0x2fd6c1 stores 1 (0x2fd6e8) unless +417 is set
     // (never: only the PlayerTest ctor 0x303700 stores +417, 0); ScriptManager::update 0x33f511 turns it into s_failure 2
     // (0x33f916, CityMissionHost::playerUnknown424); PlayerTest::Respawn 0x3049e5 clears it (0x304a36, cityRespawnPlayer).
@@ -1772,6 +1783,11 @@ struct CityPlayback {
     void disableFightNpc(const CityOpening& opening, const CityListZeroObject& npc);
     void advanceMeleeClock(double deltaMs);
     void updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
+    // OG-565: PlayerTest::Update 0x304ec9's death branch (0x304f72..0x3050e0, 0x305706..0x30575c): with neither death bit
+    // (+0xf0 0x4000 / 0x2000) and health <= 0, unless in a hit-by-car clip (17..21, Character::isInHitByCarAnimation),
+    // Character::die(!(seated || +384)) (`seated`: +0xf0 0x400 and Character::getVehicle, the caller's test), then
+    // lrand48() % 2 selects sound 138 or 127 (SoundManager +140 = 1 around playEx). Returns whether die ran.
+    bool updatePlayerDeath(const CityOpening& opening, const CityTerrain& terrain, bool seated);
     // The payphone fight's attack button (`locked`: the caller's payphone lock). OG-457: `stickMoved` as for
     // punchLocoOpponent; `acquireLock` is PlayerTest::attack's acquireTarget 0x3035d1 for a press the caller did not
     // see, CControlManager::update's buffered press (EvVirtualButton Pressed): with no lock it runs and returns the
