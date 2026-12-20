@@ -433,6 +433,9 @@ struct CityVehicleCallees {
     // speed, jump and damage records, the explosion's killPlayer, the collision sound, a pursuit's race limit, the
     // ContactListener's player car) then finds no player car, though the car still drives (`driving`).
     bool playerVehicleHidden = false;
+    // OG-541 review: ScriptManager::areBlockingCommandsSkipped 0x33d03d in this frame (the mission cinematics' +0x14,
+    // CityPlayback::blockingCommandsSkipped): Vehicle::immobilize 0x30a23e / mobilize 0x30a3f4 leave the masses alone.
+    bool blockingCommandsSkipped = false;
 };
 
 class CityVehiclePhysics {

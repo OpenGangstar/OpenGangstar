@@ -9726,7 +9726,7 @@
       "id": "OG-355",
       "title": "Controls UI K44: hudSniping route + ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195 (held: retail_mission overlaps OG-354/OG-289)",
       "status": "AVAILABLE",
-      "notes": "From planner (post-BATCH36)."
+      "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope."
     },
     {
       "id": "OG-356",
@@ -10937,9 +10937,9 @@
     },
     {
       "id": "OG-541",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Mission cinematic skip button +0x48: draw it and run its press (ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195; overlaps OG-355); enables the blockingCommandsSkipped branches (setState 2 at 15, setState 0 at 0x33cb04) (OG-505 follow-up 3).",
-      "notes": ""
+      "notes": " Landed BATCH193: mission cinematic skip button +0x48 drawn in scriptManagerAfterFade, press via touch region/Esc/gamepad Back runs skipCutscene/resumeBlockingCommands; skipped sections silent (PlaySfx/PlayMusic skipped), +0x14 readers wired (stopDriving, vehicle immobilize, playerVehicleHidden); smoke hook OPENGANGSTAR_OG541_SKIP_SMOKE; toggle OPENGANGSTAR_OG541_NO_SKIP_BUTTON; matrix b193 identical to b192."
     },
     {
       "id": "OG-542",
@@ -11024,6 +11024,18 @@
       "status": "TODO",
       "description": "Route the CityRender 2D pass through the retail ScriptManager::draw model (retail_script_manager_draw.h, OG-354) instead of the duplicate CityDrawLayer order: pause from every state that sets +0x4c (GSBlockingTutorial, GSInGameMenu, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSFade) skipping bars, portraits, intro and skip button; integer s_fadeIntensity instead of the product of port fades; draw the vehicle name +0x34, skip button +0x48 and Revive::draw2d; HUD drawables in CHudManager::regDrawableComponents order.",
       "notes": "From OG-542 review (port/build/reviews/OG-542/review/review.md)."
+    },
+    {
+      "id": "OG-556",
+      "status": "TODO",
+      "description": "Mission cinematic skip: port the original per-command skip branches. Walks 25/26 and CarDriveTo 52 run while skipped become moveObject (instant teleport to target position and rotation), including walks that run past their 16 (Player in weaponShopCinematic, postLcIntro, script20Retreat, script36Closing); CamSet while skipped snaps with transition 0. Needs a per-run record of skipped motions consulted at the travel-position call sites and the scene-end Player placement (see port/build/reviews/OG-541/review/review.md).",
+      "notes": "From OG-541 review."
+    },
+    {
+      "id": "OG-557",
+      "status": "TODO",
+      "description": "Mission skip button leftovers: failure cutscenes 90/91 skip button drawn and pressable; skip during OG-540 pre-scene FadeOut/StopObject; commands after a skipped 16 start in the same frame; check whether the original draw2d draws frame 1 rectangle part of the cinematics_hud skip raster (port draws an opaque grey square); sound 214 played twice when touch release and Esc land in one frame.",
+      "notes": "From OG-541 review."
     }
   ],
   "orchestrator_resources": [

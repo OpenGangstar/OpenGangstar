@@ -508,8 +508,10 @@ opening smoke test counted it twice.
 
 These are answered from production facts rather than a dedicated system:
 
-- `areBlockingCommandsSkipped` is false. The only production cutscene skip is
-  CityStartupPlayback's, and it ends before any Mission::start.
+- `areBlockingCommandsSkipped` is the mission cinematics' ScriptManager +0x14
+  (OG-541, HUD.md "OG-541": the +0x48 skip button's skipCutscene sets it until
+  the skipped CinematicEnd's State3); CityStartupPlayback's skip ends before any
+  Mission::start.
 - `PlayerTest +424` is false (no arrest).
 - `getAmbientSound` is 101 (context 0).
 - `GetScreenDimensions` is 480x320, the HUD space.
@@ -628,7 +630,7 @@ with `RetailWorldSession::missionHost()`. Method by method:
 | hudVisible / hideHud / showHud | OG-502: `CityRender::hud` (CHudManager isVisible / hide / show; show also clears scriptInCutscene) | K11 RetailWorldHud over RetailHud | delete hudVisible |
 | resetWantedLevel | `CityRender::wanted` (duplicate RetailWantedState) | the session's WantedLevelManager | covered by OG-219's wanted duplicate |
 | screenPressed | `std::exchange(missionScreenPressed, false)` | TouchScreenBase::isRegionPressed(whole screen) + clear, ScriptManager +0x18 | the frame's press flag goes away |
-| blockingCommandsSkipped | constant false | ScriptManager +0x14 | a skipped cutscene now ends the title fade |
+| blockingCommandsSkipped | CityRender::missionCommandCursor (OG-541) | ScriptManager +0x14 | a skipped cutscene now ends the title fade |
 | inCinematic | startup / payphone / post-fight playback present | ScriptManager +0x10 | per-site cinematics must drive the session ScriptManager |
 | clearPhotoTargets | counted unbound | PlayerTest +0x1e4 clear | real |
 | addCash | Reward + `creditOpeningMission` / saturating `playerCash`; no rich-as-Croesus | PlayerTest::addCash (rich test, wrapping add) on the session Player | the route's mission credit must come from the Player's cash |

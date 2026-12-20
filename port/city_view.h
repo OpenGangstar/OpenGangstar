@@ -1487,6 +1487,9 @@ struct CityPlayback {
     // player's +0x178 clear, no skipped blocking commands): CityVehicleCallees::playerVehicleHidden of drive()'s world
     // frame. The frame loop sets it before each object pass's Vehicle part.
     bool playerVehicleHidden = false;
+    // OG-541 review: ScriptManager::areBlockingCommandsSkipped 0x33d03d (the mission cinematics' +0x14) for the same
+    // object pass: CityVehicleCallees::blockingCommandsSkipped (Vehicle::immobilize 0x30a23e / mobilize 0x30a3f4).
+    bool blockingCommandsSkipped = false;
     // OG-461: PlayerTest +0x148, which PlayerTest::resumeAttacking 0x3015b9 sets to 1 (the ctor 0x30375c zeroes it);
     // no function of the library reads it.
     int32_t playerResumeAttack = 0;
@@ -1563,8 +1566,18 @@ struct CityPlayback {
     // runs them in the update the command returns 1. A block reached from an earlier clock is held just below its
     // time, so the entries at its own time come after it; a block whose time the clock already stood at (the scene's
     // start, or after a Dialog hold at the same time) holds at its time.
+    // OG-541: `skipping` is ScriptManager::areBlockingCommandsSkipped 0x33d03d (+0x14 > 0, after skipCutscene 0x33d3f1).
+    // Then every blocking command of the section returns at once (Wait 57 stores unknown40 = -1, Dialog 56 clears slot 2,
+    // its arrow and portrait and returns true, FadeIn / FadeOut end), so Script::execute runs the section's commands in
+    // this update up to the next blocking cinematic command: the clock goes from where it stands to the next block (a 16)
+    // in one call, no dialogue line holds it and none stays up; a held block still holds (CinematicStart 0x33b62c waits
+    // for +16 == 2 whether or not commands are skipped).
     void advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
-                 uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released);
+                 uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released,
+                 bool skipping = false);
+    // OG-539: one step of the above without skipped commands (the advance's body before OG-541).
+    void advanceSection(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
+                        uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released);
     // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()
     // (or target - player with a target); cityCameraMoveForward supplies it.
     void walk(const CityOpening& opening, const CityTerrain& terrain,
@@ -1837,9 +1850,10 @@ CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool nam
 //     0x332081, CControlManager::lock, WantedLevelManager storeWantedLevel 0x342a5d / resetWantedLevel 0x342f7d /
 //     lock(0) 0x342a71, GS3DStuff::forceDespawn(3) and (5) 0x2dc395, then the PlayerTest +0x13c last-used Vehicle's
 //     relocation (0x33f2b0..0x33f48e).
-//   State3 / State6: hideSkipButton 0x33d195, (+0x4d set: resumeBlockingCommands 0x33d3d1 and +0x4d = 0: the Script
-//     VM host's, RetailMissionScriptHost::setManagerState, before it calls the World), WantedLevelManager unlock /
-//     restoreWantedLevel, PlayerTest +0x179 = 0, bIsInCutscene = 0.
+//   State3 / State6: hideSkipButton 0x33d195, (+0x4d set: resumeBlockingCommands 0x33d3d1 and +0x4d = 0:
+//     resumeSkippedCutscene; OG-541: the mission cinematics' +0x14 / +0x4d on CityRender; for a Script VM owner the VM
+//     host's, RetailMissionScriptHost::setManagerState, already ran before it called the World), WantedLevelManager
+//     unlock / restoreWantedLevel, PlayerTest +0x179 = 0, bIsInCutscene = 0.
 // `World` provides cinematicState / storeCinematicState (the owner's +16 word) and one method per callee above.
 template <class World>
 void cityScriptManagerSetState(World& world, int32_t state)
@@ -1875,6 +1889,7 @@ void cityScriptManagerSetState(World& world, int32_t state)
     case 3:
     case 6:
         world.hideSkipButton();
+        world.resumeSkippedCutscene();
         world.unlockWantedLevel();
         world.restoreWantedLevel();
         world.clearPlayerUnknown377();
@@ -1910,12 +1925,17 @@ void cityScriptManagerSetState(World& world, int32_t state)
 // replaced) between them still gives 3 and 0 at once (no retail scene does: cityTimelineBlocks gives every played scene
 // its 16). Without `barsSpan` (OPENGANGSTAR_OG539_NO_BARS_SPAN=1, the review diagnostic) the 16 gives 3 and 0 together,
 // as before OG-539.
+// OG-541 (`skipping`: ScriptManager::areBlockingCommandsSkipped 0x33d03d as the 16 runs): CinematicEnd 0x33c164..0x33cb04
+// reads it before setState(3) and then runs setState(0) at once (`skip = areBlockingCommandsSkipped(); setState(3); if
+// (skip) setState(0);`), so a skipped 16 gives 3 and 0 together with the bars span too (no +84 bars-up span). State3's
+// resume (resumeSkippedCutscene) clears the skip in between.
 struct CityTimelineCinematicPhase {
     const void* scene = nullptr;
     bool started = false, ended = false;
 };
 std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
-                                                 bool startReached, bool endReached, bool barsSpan = false);
+                                                 bool startReached, bool endReached, bool barsSpan = false,
+                                                 bool skipping = false);
 
 // OG-502: the CHudManager calls CityRender makes from its own state (vulkan.cpp syncCityHud), in this order:
 //  1. GSWeaponShopMenu::ctor 0x2e3c49 / GSCarRepairMenu::ctor 0x2e1639 hide (CHudManager::hide 0x323d69 at 0x2e3c6e /
@@ -2000,11 +2020,15 @@ public:
                  const std::function<void(const CityAudioCue&)>& audio);
     // OG-539: the same with the scene's blocking cinematic commands (cityTimelineBlocks); `released` answers from
     // cityTimelineBlockReleased about the ScriptManager +16 the scene's 15 / 16 set (CityTimelineRelease). The scene is
-    // not finished while a block holds it.
+    // not finished while a block holds it. OG-541: `skipping` (CityPlayback::advance): the skipped section's commands run
+    // up to the next block in this call, its audio cues among them (OG-541 review: stops only; PlaySfx 60 / PlayMusic 62
+    // play nothing while skipped).
     bool advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
-                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released,
+                 bool skipping = false);
     bool advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
-                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released,
+                 bool skipping = false);
     double elapsedMs() const { return timeline.elapsedMs; }
     std::optional<size_t> activeDialogue() const { return timeline.activeDialogue; }
     // OG-539: whether the clock has reached block `index` (held there or released past it), and the held one.
@@ -2026,7 +2050,8 @@ private:
                  const std::function<void(const CityAudioCue&)>& audio);
     bool advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,
                  const std::vector<CityTimelineBlock>& blocks, uint32_t durationMs, double deltaMs, bool pressed,
-                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released);
+                 const std::function<void(const CityAudioCue&)>& audio, const CityTimelineRelease& released,
+                 bool skipping);
     CityPlayback timeline;
     size_t nextAudio = 0;
     std::optional<bool> withBlocks; // chosen by the first advance

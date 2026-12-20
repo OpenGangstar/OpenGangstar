@@ -142,6 +142,14 @@ public:
     // are a finger on the button: its release is Released. takeWeaponButtonRelease takes the Released events
     // (COnFootControlHandler::onEvent's type-6 Released: handleWeaponSwitched 0x32e589).
     void setWeaponButtonRegion(std::optional<std::array<float, 4>> region) { weaponRegion = region; }
+    // OG-541: the ScriptManager +0x48 skip button (VirtualButton(cinematics_hud, frame 1, EvVButton 18), ScriptManager::
+    // setup 0x33ebac) while a mission cinematic shows it: setSkipButtonRegion gives its touch region (VirtualButton's
+    // frame rectangle, touch-screen units) or nullopt. A left-button touch begun inside it is the button's: not the
+    // camera's and no screen press (ScriptManager::update 0x33f8d6 calls checkScreenPress only when no touch began in the
+    // region); its release inside the region is VirtualButton::processTouchRelease 0x32c68d's Released (outside:
+    // Canceled, nothing). takeSkipButtonRelease takes the Released events.
+    void setSkipButtonRegion(std::optional<std::array<float, 4>> region) { skipRegion = region; }
+    int takeSkipButtonRelease() { return std::exchange(skipReleases, 0); }
     int takeWeaponButtonRelease() { return std::exchange(weaponReleases, 0); }
     bool weaponButtonTouched() const { return weaponTouch; }
     std::array<float, 2> takeCameraDrag();
@@ -197,6 +205,9 @@ private:
     bool weaponTouch = false;                          // the left-button touch is the weapon button's
     bool weaponKeyHeld = false;                        // Tab went down outside the menus
     int weaponReleases = 0;
+    std::optional<std::array<float, 4>> skipRegion; // OG-541
+    bool skipTouch = false;                          // the left-button touch is the skip button's
+    int skipReleases = 0;
     bool insideWeaponRegion(Point2D<short> point) const;
     std::optional<std::array<float, 4>> sniperAttackRegion, sniperExitRegion; // OG-504
     bool sniperAttackTouch = false, sniperExitTouch = false, exitKeyHeld = false;

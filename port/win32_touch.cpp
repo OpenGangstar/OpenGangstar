@@ -225,7 +225,7 @@ void Win32TouchInput::fingerUp(int key)
 std::vector<Point2D<short>> Win32TouchInput::fpsTouchPoints()
 {
     std::vector<Point2D<short>> list;
-    if (menuPointer || sniperAttackTouch || sniperExitTouch || weaponTouch || drivingTouch) return list;
+    if (menuPointer || sniperAttackTouch || sniperExitTouch || weaponTouch || drivingTouch || skipTouch) return list;
     const auto ids = getTouchIDList();
     for (unsigned i = 0; i < ids.count; ++i)
         if (const auto* point = getTouchPoint(ids.ids[i])) list.push_back(*point);
@@ -270,7 +270,7 @@ std::vector<CameraTouchRelease> Win32TouchInput::takeCameraTouchReleases()
 // element claimed to its default receiver's processTouch (0x3245fc) in every frame it is active.
 std::optional<CameraTouchHold> Win32TouchInput::takeCameraTouchHold()
 {
-    if (mouseSlot < 0 || menuPointer || weaponTouch || drivingTouch) return std::nullopt;
+    if (mouseSlot < 0 || menuPointer || weaponTouch || drivingTouch || skipTouch) return std::nullopt;
     leftTouch.held = true;
     return CameraTouchHold{leftTouch.sequence, leftTouchLast.x, leftTouchLast.y,
                            std::exchange(leftTouchDisplacement, {})};
@@ -444,6 +444,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         punchReleased = false;
         weaponReleases = 0;
         weaponKeyHeld = false;
+        skipReleases = 0;
         exitSightReleases = 0;
         exitKeyHeld = false;
         sniperKeys.clear();
@@ -473,6 +474,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             touchCancelled({}, mouseSlot);
             mouseSlot = -1;
             weaponTouch = false; // OG-497: a cancelled touch raises no Released
+            skipTouch = false;   // OG-541: nor does the skip button's
             sniperAttackTouch = false; // OG-504: VirtualButton's Canceled (no handler takes it)
             sniperExitTouch = false;
             drivingTouch = false; // OG-525: the routing pass sees the touch gone
@@ -543,8 +545,12 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         if (mouseSlot < 0) return false;
         SetCapture(window);
         touchBegan(point, mouseSlot);
-        pressed = point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
+        // OG-541: a touch begun on the shown skip button is the button's: no screen press (ScriptManager::update
+        // 0x33f8d6..0x33f8fa skips checkScreenPress) and no camera touch.
+        skipTouch = !menuPointer && insideRegion(skipRegion, point);
+        pressed = !skipTouch && point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
         recordPointer({point.x, point.y, true, false});
+        if (skipTouch) return true;
         // OG-497: a touch begun on the visible weapon button is the button's (no camera touch).
         weaponTouch = !menuPointer && insideWeaponRegion(point);
         if (weaponTouch) return true;
@@ -583,6 +589,13 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             if (GetCapture() == window) ReleaseCapture();
             return true;
         }
+        if (std::exchange(skipTouch, false)) {
+            // OG-541: VirtualButton::processTouchRelease 0x32c68d: Released while the touch is still in the region.
+            if (!menuPointer && valid && insideRegion(skipRegion, point)) ++skipReleases;
+            recordPointer({point.x, point.y, false, false});
+            if (GetCapture() == window) ReleaseCapture();
+            return true;
+        }
         if (std::exchange(weaponTouch, false)) {
             // OG-497: VirtualButton::processTouchRelease 0x32c68d: Released while the touch is still in the region.
             if (!menuPointer && valid && insideWeaponRegion(point)) ++weaponReleases;
@@ -604,8 +617,8 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     } else if (mouseSlot >= 0) {
         touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
-        if (weaponTouch || sniperAttackTouch || sniperExitTouch || drivingTouch)
-            return true; // OG-497 / OG-504 / OG-525: no camera move
+        if (weaponTouch || sniperAttackTouch || sniperExitTouch || drivingTouch || skipTouch)
+            return true; // OG-497 / OG-504 / OG-525 / OG-541: no camera move
         leftTouchDisplacement[0] += point.x - leftTouchLast.x;
         leftTouchDisplacement[1] += point.y - leftTouchLast.y;
         leftTouch.x = point.x;

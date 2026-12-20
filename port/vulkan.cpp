@@ -1465,6 +1465,18 @@ struct CityRender : CityMaterialPipelines {
     int32_t failureDialogCharacter = -1;
     bool failureDialogArrow = false;
     bool failureSkipButtonVisible = false; // OG-502: ScriptManager +0x48's visibility, whichever +16 owner showed it
+    // OG-541: ScriptManager +0x14 (commandCursor: skipBlockingCommands 0x33d035 / resumeBlockingCommands 0x33d3d1,
+    // areBlockingCommandsSkipped 0x33d03d is `(int)+0x14 > 0`) and +0x4d (cutsceneSkipped) for the mission cinematics'
+    // +16 owner (missionCinematicState); the failure cutscene scripts keep theirs in their Script VM. The +0x48 skip
+    // button's Released events the frame's event pump delivered (Win32TouchInput::takeSkipButtonRelease, Esc / gamepad
+    // Back as a finger on it) for the frame's ScriptManager::update (stepCityMissionSkipButton), and the smokes' probes:
+    // the presented frames that drew the button, the Released events the locked handler branch took and the
+    // skipCutscene calls that skipped (the others returned at 0x33d3fe).
+    uint32_t missionCommandCursor = 0;
+    bool missionCutsceneSkipped = false;
+    int skipButtonReleases = 0;
+    uint64_t skipButtonDraws = 0, skipButtonPresses = 0, skipCutscenes = 0;
+    std::optional<uint64_t> skipButtonFirstDrawnFrame; // CityRender::probe.presented of the first draw
     // OG-491: probes the smokes print: the scripts whose Script::finalize ran, the Dialog text ids shown, the game
     // updates spent in the failure cinematic, the save each finalize sampled (saveCityFailureCutsceneGame) and
     // whether it was written.
@@ -3177,7 +3189,9 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         }
         if (bars) upload(city.cinematicBars, *bars);
     }
-    if (city.startup) {
+    // OG-541: the ScriptManager +0x48 skip button of the startup and of the mission cinematics (both cinematics_hud.bsprite
+    // frame 1 with the eText 3 caption 0x1028).
+    if (city.startup || city.cinematicsHudSprite) {
         // The 568-wide retail profile places the button artwork at x=478.
         auto image = rasterRetailSpriteFrame(assets, "cinematics_hud.bsprite", "SKIP", skipWidth, skipHeight,
                                              skipWidth - skipArtworkWidth - 478);
@@ -4793,8 +4807,27 @@ void syncCityHud(CityRender& city);                                             
 void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
 void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed); // OG-539
+void stepCityMissionSkipButton(CityRender& city);                     // OG-541
 void activatePostLcDrive(CityRender& city);
 void activateNextMissionVehicle(CityRender& city);
+
+// OG-541 review diagnostic only: OPENGANGSTAR_OG541_NO_SKIP_BUTTON=1 runs the mission cinematics without their +0x48
+// skip button (showSkipButton counted unbound, the button neither drawn nor pressable, ScriptManager +0x14 never set),
+// as before OG-541, so the logs this moves can be compared with the earlier baseline. Off in every normal run.
+bool cityOg541Legacy()
+{
+    static const bool legacy = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG541_NO_SKIP_BUTTON");
+        return value && std::string_view(value) == "1";
+    }();
+    return legacy;
+}
+
+// OG-541: ScriptManager::areBlockingCommandsSkipped 0x33d03d (`(int)+0x14 > 0`) for the mission cinematics' owner.
+bool cityMissionBlockingCommandsSkipped(const CityRender& city)
+{
+    return static_cast<int32_t>(city.missionCommandCursor) > 0;
+}
 
 class CityMissionHost final : public RetailMissionHost, public RetailMissionManagerHost {
 public:
@@ -4837,10 +4870,10 @@ public:
     // ScriptManager::checkScreenPress 0x33f4c9: isRegionPressed(whole screen), then touch->clear():
     // the production press of this frame, taken by the first game update that asks.
     bool screenPressed() override { return std::exchange(city.missionScreenPressed, false); }
-    // ScriptManager::areBlockingCommandsSkipped 0x33d03d. The only production cutscene skip is
-    // CityStartupPlayback's, and the startup playback has ended before any Mission::start; no
-    // production script execution is skipping while a mission runs.
-    bool blockingCommandsSkipped() override { return false; }
+    // ScriptManager::areBlockingCommandsSkipped 0x33d03d. CityStartupPlayback's skip has ended before any Mission::start
+    // (its Script VM keeps its own +0x14); OG-541: the mission cinematics' +0x14, which skipCutscene 0x33d3f1 sets (and
+    // whose Mission::update(0) reads it) until the skipped CinematicEnd's State3 resumes it.
+    bool blockingCommandsSkipped() override { return cityMissionBlockingCommandsSkipped(city); }
     bool inCinematic() override { return cityInCinematic(city); }
     // nativeUnloadAllSounds 0x2d232d -> GLMediaPlayer.unloadAllSounds(): unloadSoundBig(i) releases
     // every MediaPlayer. A released player is an erased WaveOutMediaBackend voice, which is what
@@ -6329,6 +6362,7 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
         const bool intro = city.mission.getState() == 2;
         if (releaseLeft) *releaseLeft += elapsed;
         beginCityFailureCinematicUpdate(city, elapsed); // OG-491: ScriptManager::update's head, before the failure test
+        stepCityMissionSkipButton(city);                 // OG-541: the +0x48 skip button's update, before the bar switch
         const auto releases = city.missionBarsDown + city.missionBarsUp;
         stepCityMissionCinematicBars(city, elapsed);     // OG-539: the same head for a mission cinematic's section
         if (city.missionBarsDown + city.missionBarsUp != releases) releaseLeft = 0.;
@@ -6340,6 +6374,7 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
         titleEnded |= intro && city.mission.getState() != 2;
     }
     city.missionScreenPressed = false;
+    city.skipButtonReleases = 0; // OG-541: a Released no update of this frame took (no retail update ran) is dropped
     if (releaseLeft) city.missionBarsReleaseLeftMs = std::min(deltaMs, *releaseLeft + city.missionClock->pendingMs());
     return titleEnded;
 }
@@ -6486,10 +6521,11 @@ public:
         return fields;
     }
     bool isInCinematic() override { return city.scriptPlayerCinematic; }
-    // ScriptManager::skipCutscene acts only in a cinematic; a cutscene skip in the script that
-    // reaches stopDriving is not visible to this host (it only selects resetCollisions or the
-    // deferred Character +256 reset, which the native player collision does not read).
-    bool areBlockingCommandsSkipped() override { return false; }
+    // ScriptManager::areBlockingCommandsSkipped 0x33d03d. OG-541 review: the mission cinematics' +0x14
+    // (cityMissionBlockingCommandsSkipped), which a skip pressed in State1 keeps set over the frames until the
+    // section's CinematicEnd resumes it (PlayerTest::stopDriving 0x30475a: resetCollisions rather than the deferred
+    // Character +256 reset; getVehicle 0x301254 is CityPlayback::playerVehicleHidden's).
+    bool areBlockingCommandsSkipped() override { return cityMissionBlockingCommandsSkipped(city); }
     void playerDrives(RetailPlayerObjectWord vehicle) override
     {
         // ScriptManager::playerDrives 0x33d141: the vehicle-name banner (+0x34 AnimObject SetAnim(25) and
@@ -10322,10 +10358,11 @@ void relocateCityLastUsedCar(CityRender& city)
 // failure in a mission cinematic is unported: rewindCityMissionAttempt), and isInCinematic is cityInCinematic over both.
 // CControlManager::lock / unlock is CityPlayback::syncScriptControlLock over cityInCinematic, which reads
 // failureCinematicState and the mission cinematics. The skip button is the flag Revive::update's hideSkipButton reads
-// (CityReviveHost), not drawn: its press (ScriptManager::update's skip button update before checkScreenPress) is not run
-// on CityRender, which is counted with showSkipButton. The +0x2c bars AnimObject is CityRender::cinematicBarsObject (the
-// mission cinematics draw their bars from their tracks). The +0x4d skipped-cutscene resume is RetailMissionScriptHost::
-// setManagerState's, before it reaches this; CityRender's timeline cinematics never skip.
+// (CityReviveHost); OG-541: a mission cinematic's is drawn and pressed (cityMissionSkipButtonShown,
+// stepCityMissionSkipButton), the failure cutscene scripts' is not (counted with showSkipButton). The +0x2c bars AnimObject is CityRender::cinematicBarsObject (the
+// mission cinematics draw their bars from their tracks). The +0x4d skipped-cutscene resume of a Script VM owner is
+// RetailMissionScriptHost::setManagerState's, before it reaches this; OG-541: the timeline cinematics' is
+// resumeSkippedCutscene's (CityRender::missionCommandCursor / missionCutsceneSkipped).
 // OG-495: the PlayerTest callees on CityRender's player, whose Character words are the CityPlayback clock
 // (playerCombat: +0xec movementFlags, +124 animation, +0xf4 nextAnimation) and, with the player car clips, the native
 // PlayerTest (scriptPlayerCar: flags240, currentAnimation, nextAnimation, +0x179 unknown377):
@@ -10362,16 +10399,42 @@ struct CityScriptManagerStateWorld {
     void unlockControls() {}
     void setInCutscene(bool value) { city.scriptInCutscene = value; }
     void storeBarsAnimation(int32_t animation) { city.cinematicBarsObject.animation = animation; } // a plain store
+    // showSkipButton 0x33d1b9: +0x48 vt+0x10 show (HudElement flag 1). OG-541: a mission cinematic's button is drawn
+    // (presentCity, ScriptManager::draw 0x33ff4a) and pressed (stepCityMissionSkipButton); the MenuManager::setText(3,
+    // 0x1028) caption is the button raster's label (CityRender::cinematicSkip, as the startup's), not a MenuManager slot.
     void showSkipButton()
     {
         city.failureSkipButtonVisible = true;
-        ++city.missionUnboundCalls[failureOwner
-            ? "ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not drawn and its press is "
-              "not run on CityRender)"
-            : "ScriptManager::showSkipButton 0x33d1b9 (a mission cinematic's skip button +0x48 is not drawn and its press "
-              "is not run on CityRender)"];
+        if (failureOwner)
+            ++city.missionUnboundCalls["ScriptManager::showSkipButton 0x33d1b9 (the failure cutscene's skip button is not "
+                                       "drawn and its press is not run on CityRender)"];
+        else if (cityOg541Legacy())
+            ++city.missionUnboundCalls["ScriptManager::showSkipButton 0x33d1b9 (a mission cinematic's skip button +0x48 "
+                                       "is not drawn and its press is not run on CityRender)"];
     }
     void hideSkipButton() { city.failureSkipButtonVisible = false; } // hideSkipButton 0x33d195
+    // State3 / State6 0x33f3d0..0x33f3e6: `if (+0x4d) { resumeBlockingCommands(); +0x4d = 0; }`. OG-541: the mission
+    // cinematics' +0x14 / +0x4d: resumeBlockingCommands 0x33d3d1 runs Mission::update(0) when +0x14 is 1 (before the
+    // decrement) and decrements a positive +0x14. The failure cutscene scripts' Script VM host resumed before it called
+    // setState (RetailMissionScriptHost::setManagerState), so their +0x4d is clear here.
+    void resumeSkippedCutscene()
+    {
+        if (failureOwner) {
+            if (city.failureCutsceneScripts && city.failureCutsceneScripts->worldFields().cutsceneSkipped)
+                throw std::logic_error("OG-541: the failure cutscene scripts' ScriptManager +0x4d reached setState(3 / 6) "
+                                       "unresumed.");
+            return;
+        }
+        if (!city.missionCutsceneSkipped) return;
+        if (static_cast<int32_t>(city.missionCommandCursor) > 0) {
+            if (city.missionCommandCursor == 1) {
+                bindCityMission(city);
+                city.mission.update(*city.missionHost, 0);
+            }
+            --city.missionCommandCursor;
+        }
+        city.missionCutsceneSkipped = false;
+    }
     void playerClearTarget() { cityPlayerClearTarget(city); }         // PlayerTest::_SetTarget(NULL, false) 0x301261
     void playerGoToIdle() { cityPlayerGoToIdle(city); }               // Character::goToIdle 0x2f1cfd
     void cameraUpdateUpVector(float value) { city.camera.manager.updateUpVector(value); } // 0x332081
@@ -10567,8 +10630,10 @@ void syncCityMissionCinematicState(CityRender& city)
         scene && (bounds || preScene || (span ? playing->blockReached(0) : elapsedMs >= *startMs));
     const bool endReached =
         scene && !bounds && !preScene && (span ? playing->blockReached(1) : endMs && elapsedMs >= *endMs);
+    // OG-541: a skipped CinematicEnd reads areBlockingCommandsSkipped before its setState(3) (0x33cafe).
+    const bool skipping = cityMissionBlockingCommandsSkipped(city);
     for (const auto state : cityTimelineCinematicStates(city.missionCinematicState, city.missionCinematicPhase, scene,
-                                                        startReached, endReached, span)) {
+                                                        startReached, endReached, span, skipping)) {
         setCityScriptManagerState(city, city.missionCinematicState, state);
         if (preScene && state == 1) {
             // OG-540: the pre-scene 15 ran; its bars span holds the pre-scene commands.
@@ -10724,9 +10789,10 @@ void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed)
 // timeline cinematic's section runs (State1..State3; the startup's 4 -> 5 and 6 -> 0 are CityStartupPlayback's): in a
 // cinematic setInCutscene (0x33f8c0), then the bar switch over the one +0x2c AnimObject with the mission's +84 / +88
 // (CityRender::missionBarsAnimations). The failure cutscene scripts own the update while their +16 is set or no
-// mission section runs (beginCityFailureCinematicUpdate); the two never run a cinematic together. The skip button's
-// update and checkScreenPress of a mission cinematic are not run here (OG-541). Runs at every retail update of
-// stepCityMission, before the frame's timeline advance (the script commands of the same update).
+// mission section runs (beginCityFailureCinematicUpdate); the two never run a cinematic together. OG-541: the skip button's
+// update runs before it (stepCityMissionSkipButton); checkScreenPress is the frame press (a touch begun on the button is
+// none: Win32TouchInput). Runs at every retail update of stepCityMission, before the frame's timeline advance (the script
+// commands of the same update).
 void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed)
 {
     // Outside a section (State0 after its State3 -> State0, or no timeline cinematic) the switch stores nothing and the
@@ -10739,6 +10805,67 @@ void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed)
     CityFailureBarsWorld world{city, word};
     retailScriptManagerCinematicBarsStep(world, city.missionBarsAnimations.unknown84,
                                          city.missionBarsAnimations.unknown88, elapsed);
+}
+
+// OG-541: the ScriptManager +0x48 skip button of a mission cinematic: VirtualButton(+0x20 cinematics_hud.bsprite, frame 1,
+// EvVButton 18, hand false) built by ScriptManager::setup (0x33ebac..0x33ebbe, then hide), shown by setState State1's
+// showSkipButton 0x33d1b9 and hidden by hideSkipButton 0x33d195 (State3 / State6, skipCutscene). It is shown while
+// CityScriptManagerStateWorld's flag is set for the mission cinematics' +16 (State1 .. State2; the failure cutscene
+// scripts' button stays the counted flag) with the bars span (the review diagnostics without it run no blocks to skip)
+// and not under OPENGANGSTAR_OG541_NO_SKIP_BUTTON.
+bool cityMissionSkipButtonShown(const CityRender& city)
+{
+    return !cityOg541Legacy() && cityMissionBarsSpan() && !city.startup && city.failureSkipButtonVisible &&
+           city.failureCinematicState == 0 && city.missionCinematicState >= 1 && city.missionCinematicState <= 6 &&
+           city.cinematicsHudSprite.has_value();
+}
+// VirtualButton::VirtualButton 0x32c4d1's touch region (HudElement +0x18..+0x24): frame 1's first part rectangle
+// (retailHudVirtualButton), touch-screen units (OG-508: the 568-wide canvas on the device screen 1:1).
+std::array<float, 4> cityMissionSkipButtonRegion(const CityRender& city)
+{
+    return retailHudVirtualButton(*city.cinematicsHudSprite, 1, false).touchRegion;
+}
+
+// OG-541: ScriptManager::skipCutscene 0x33d3f1 for the mission cinematics' owner: nothing when +0x4d is set or
+// isInCinematic 0x33d04d (+16 in 1..6) is false (0x33d3f4..0x33d408); else hideSkipButton 0x33d195, skipBlockingCommands
+// 0x33d035 (++ +0x14), +0x4d = 1 and Mission::update(0) 0x3365f1 on ScriptManager +0x3c (0x33d40a..0x33d41e). The
+// skipped section's commands then run without blocking (CityPlayback::advance's `skipping`) up to its CinematicEnd, which
+// runs setState(3) (resumeSkippedCutscene) and setState(0) at once (cityTimelineCinematicStates' `skipping`).
+void citySkipMissionCutscene(CityRender& city)
+{
+    const auto inCinematic = [](int32_t state) { return state >= 1 && state <= 6; };
+    if (city.missionCutsceneSkipped ||
+        !(inCinematic(city.missionCinematicState) || inCinematic(city.failureCinematicState)))
+        return;
+    if (city.failureCinematicState != 0)
+        throw std::logic_error("OG-541: a mission cinematic's skip button pressed while the failure cutscene scripts own "
+                               "ScriptManager +16.");
+    city.failureSkipButtonVisible = false; // hideSkipButton 0x33d195: +0x48 vt+0xc hide (setText(3, -1): the raster)
+    ++city.missionCommandCursor;           // skipBlockingCommands 0x33d035
+    city.missionCutsceneSkipped = true;    // 0x33d418
+    ++city.skipCutscenes;
+    bindCityMission(city);
+    city.mission.update(*city.missionHost, 0); // 0x33d41e
+}
+
+// OG-541: the head of ScriptManager::update 0x33f511 in a cinematic (0x33f8ba..0x33f8fa): skipButton +0x48 vt+8
+// VirtualButton::update(0.0) 0x32c475, whose processTouchRelease raises EvVirtualButton(Released, 18) through
+// EventManager::raise 0x35494d to the active control handler. COnFootControlHandler::onEvent 0x32ed5d and
+// CDrivingControlHandler::onEvent take it in their CControlManager::isLocked / isInCinematic branch (always in a
+// cinematic: 0x32ed6a..0x32ed7a, event 13, button 18, action 2 Released at 0x32ed86..0x32ed96): SoundManager +140 = 1,
+// playEx(214, 0, false, 1.0f, 0, true, 1.0f, 0), +140 = 0 (RetailAudio::play, AUDIO.md), ScriptManager::skipCutscene
+// (0x32edc6), ScriptManager +24 screenPressed = 0. The frame's Released events (CityRender::skipButtonReleases) are the
+// first retail update's (VirtualButton raises them while it is shown; a paused ScriptManager returns before, 0x33f51e).
+void stepCityMissionSkipButton(CityRender& city)
+{
+    const int releases = std::exchange(city.skipButtonReleases, 0);
+    if (!releases || city.missionManager.isPaused() || !cityMissionSkipButtonShown(city)) return;
+    for (int i = 0; i < releases; ++i) {
+        ++city.skipButtonPresses;
+        cityMissionAudio(city, [](RetailAudio& audio) { audio.play(214, false); });
+        citySkipMissionCutscene(city);
+        city.missionScreenPressed = false; // ScriptManager +24 = 0 (0x32edca..0x32edd2)
+    }
 }
 
 // ScriptManager::saveGame 0x33e8fc (SaveGame ctor, GetDefaultFilename, SampleAndSave 0x344821) from Script::finalize
@@ -12161,6 +12288,20 @@ bool cityOg542SceneBrightness()
 bool cityScriptManagerDrawPaused(const CityRender& city)
 {
     return city.failureStateEntered || cityShopMenuOnTop(city);
+}
+
+// OG-541 review: the mission cinematic skip button +0x48 takes a touch (and Esc / gamepad Back as a finger on it) only
+// while it is drawn: VirtualButton::update 0x32c475 runs from ScriptManager::update, whose paused return (0x33f51e)
+// precedes it, and the paused ScriptManager::draw (0x33fe7a) draws nothing. Its touch region for the next event pump
+// (Win32TouchInput::setSkipButtonRegion), or none, so that no touch outside a drawn button is taken from the screen.
+bool cityMissionSkipButtonPressable(const CityRender& city)
+{
+    return cityMissionSkipButtonShown(city) && !city.missionManager.isPaused() && !cityScriptManagerDrawPaused(city);
+}
+void syncCityMissionSkipButtonRegion(const CityRender& city, Win32TouchInput& touch)
+{
+    touch.setSkipButtonRegion(cityMissionSkipButtonPressable(city) ? std::optional{cityMissionSkipButtonRegion(city)}
+                                                                   : std::nullopt);
 }
 
 const CityCheckpoint& vanDriveCheckpoint(const CityPostFightScene::MissionCheckpoint& route, unsigned leg)
@@ -14566,6 +14707,15 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         layer = CityDrawLayer::scriptManagerAfterFade; // OG-542: the +0x48 skip button (after Mission::draw)
         if (city.startup && city.startup->canSkip())
             overlay(city.cinematicSkip.descriptor, screen, city.cinematicSkipVertex, 6);
+        // OG-541: ScriptManager::draw 0x33ff4a..0x33ff52: `if (skipButton->isVisible()) skipButton->draw2d()` (HudElement::
+        // draw2d 0x3288a1: frame 1, untinted: hand false) after Mission::draw, unless the paused return (+0x4c,
+        // 0x33fe7a) drew nothing of ScriptManager::draw (cityScriptManagerDrawPaused).
+        else if (cityMissionSkipButtonShown(city) && !cityScriptManagerDrawPaused(city)) {
+            if (!city.cinematicSkip.descriptor)
+                throw std::logic_error("OG-541: the mission cinematic's skip button raster was not loaded.");
+            overlay(city.cinematicSkip.descriptor, screen, city.cinematicSkipVertex, 6);
+            if (!city.skipButtonDraws++) city.skipButtonFirstDrawnFrame = city.probe.presented;
+        }
     }
     // OG-542: the port's route arrow (no original counterpart: CityPlayback::payphoneBearing) with the HUD drawables.
     layer = CityDrawLayer::hudDrawables;
@@ -16905,6 +17055,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // so GS3DStuff::update 0x2e078d runs in their frames. `cinematicAtStart` / `heldAtStart`: the cinematic (the
             // payphone's or a mission scene) and the title or its FadeOut as the previous frame's ScriptManager::update
             // left them, which is what this frame's object pass sees (it precedes ScriptManager::update).
+            // OG-541: the +0x48 skip button's Released events from this frame's event pump (a left-button touch released
+            // on it; Esc / gamepad Back, a finger on the shown button as on the startup's), for this frame's
+            // ScriptManager::update (stepCityMissionSkipButton). Then its region for the next pump while it is shown.
+            {
+                const int skipTouches = touch->takeSkipButtonRelease();
+                if (cityMissionSkipButtonPressable(*cityRender))
+                    cityRender->skipButtonReleases += skipTouches + int(skip);
+                syncCityMissionSkipButtonRegion(*cityRender, *touch);
+            }
             const bool cinematicAtStart = cityRender->payphoneCinematic.has_value() || cityRender->postFightCinematic.has_value();
             const bool heldAtStart = cityRender->nextMissionFadeMs.has_value() ||
                                      (cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender));
@@ -16998,8 +17157,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // stopDriving to finishedStopDriving, the exit's door sequence), no blocking commands being skipped
                 // (CityPlayerCarHost::areBlockingCommandsSkipped). Without the player car clips there is no native
                 // PlayerTest and no +0x178 (getVehicle is the car's occupancy, cityPlayerVehicleIsPlaybackCar).
+                // OG-541 review: ScriptManager +0x14 as this pass reads it (a skip pressed in State1 holds it until the
+                // section's CinematicEnd): getVehicle's 0x301254 and Vehicle::immobilize / mobilize's skip test.
+                playback.blockingCommandsSkipped = cityMissionBlockingCommandsSkipped(*cityRender);
                 playback.playerVehicleHidden = inCinematic && cityRender->opening.vehicleCharacterClips &&
-                                               !cityRender->scriptPlayerCar.vehicleVisibleInCinematic;
+                                               !cityRender->scriptPlayerCar.vehicleVisibleInCinematic &&
+                                               !playback.blockingCommandsSkipped;
                 if (playback.playerVehicleHidden) ++cityRender->hiddenPlayerVehicleFrames;
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
@@ -17023,6 +17186,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!cityGs3dUpdateBlocked(*cityRender))
                     playback.stepCharacterWorld(cityRender->opening, cityRender->terrain, delta, characterWorldFrames);
                 playback.playerVehicleHidden = false;
+                playback.blockingCommandsSkipped = false;
                 cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
@@ -17528,7 +17692,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             };
             const bool payphoneFinished = cinematic && (cityMissionBarsSpan()
                 ? cityRender->payphoneCinematic->advance(*cityRender->opening.payphone, delta, pressed, playCue,
-                                                         timelineBlockReleased)
+                                                         timelineBlockReleased,
+                                                         cityMissionBlockingCommandsSkipped(*cityRender)) // OG-541
                 : cityRender->payphoneCinematic->advance(*cityRender->opening.payphone, delta, pressed, playCue));
             if (cinematic) {
                 const auto elapsed = cityRender->payphoneCinematic->elapsedMs();
@@ -17821,7 +17986,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto before = cinematicPlayback.elapsedMs();
                 // OG-539: the scene's CinematicStart / CinematicEnd hold its timeline until the bar switch releases them.
                 const bool finished = cityMissionBarsSpan()
-                    ? cinematicPlayback.advance(scene, delta, pressed, playCue, timelineBlockReleased)
+                    ? cinematicPlayback.advance(scene, delta, pressed, playCue, timelineBlockReleased,
+                                                cityMissionBlockingCommandsSkipped(*cityRender)) // OG-541
                     : cinematicPlayback.advance(scene, delta, pressed, playCue);
                 cityRender->missionCommands.frame(&scene, cinematicPlayback.elapsedMs());
                 // OG-496: the scene's LimitToWeapon / release commands at their time, once per run; those after the
@@ -19890,6 +20056,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->healthBlink.update(playback.playerHealth, delta);
             }
             updateCityHud(*cityRender, delta);
+            // OG-541: the skip button's region for the next event pump, as this frame's states leave it.
+            syncCityMissionSkipButtonRegion(*cityRender, *touch);
             presentCity(*cityRender, info.imageExtent, nullptr, cityPedestrianWalkElapsedMs(delta));
             if (previous < cityRender->opening.handoffMs && playback.elapsedMs >= cityRender->opening.handoffMs)
                 std::cout << "Started the visual track of retail script " << cityRender->opening.nextScript
@@ -21977,6 +22145,70 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                               << firstDialogMs << " ms" << (cinematic.activeDialogue() ? ", shown" : "")
                                               << ").\n" << std::flush;
                                     phase = 2;
+                                    // OG-541 (OPENGANGSTAR_OG541_SKIP_SMOKE=1 or =esc, smoke hook only): the +0x48 skip
+                                    // button, shown since the 15's State1, is pressed here in State2 (a left-button
+                                    // touch released on its region, or Esc as a finger on it): the next frame's
+                                    // ScriptManager::update runs skipCutscene, the section runs to the 16 in that
+                                    // frame, and the skipped 16 gives 3 and 0 at once (no +84 bars-up span).
+                                    if (const char* skipSmoke = std::getenv("OPENGANGSTAR_OG541_SKIP_SMOKE")) {
+                                        const bool escape = std::string_view(skipSmoke) == "esc";
+                                        if (!cityMissionSkipButtonShown(render) || !render.skipButtonDraws ||
+                                            !render.skipButtonFirstDrawnFrame)
+                                            throw std::runtime_error("OG-541: Script 18's pier cinematic did not draw its "
+                                                                     "skip button in State1 / State2.");
+                                        const auto region = cityMissionSkipButtonRegion(render);
+                                        const auto drawsBefore = render.skipButtonDraws;
+                                        const auto skipFrame = render.probe.presented;
+                                        const auto skippedAtMs = elapsed;
+                                        const auto cuesBefore = render.missionBarsUp;
+                                        if (escape) {
+                                            touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+                                            touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
+                                        } else {
+                                            RECT client{};
+                                            if (!GetClientRect(window, &client))
+                                                throw std::runtime_error("Could not locate the skip button for the OG-541 "
+                                                                         "smoke.");
+                                            const POINT at = touch->clientPoint((region[0] + region[2]) / 2,
+                                                                                (region[1] + region[3]) / 2, client);
+                                            const auto position = MAKELPARAM(int(at.x), int(at.y));
+                                            SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, position);
+                                            SendMessageW(window, WM_LBUTTONUP, 0, position);
+                                        }
+                                        update(16);
+                                        if (!render.postFightCinematic ||
+                                            render.activeMissionCinematic != &mission.pierCinematic)
+                                            throw std::runtime_error("OG-541: Script 18's skipped pier scene left before "
+                                                                     "its commands after the 16.");
+                                        const auto& skipped = *render.postFightCinematic;
+                                        if (render.skipButtonPresses != 1 || render.skipCutscenes != 1 ||
+                                            render.missionCinematicState != 0 || !cityHudVisible(render) ||
+                                            render.missionCommandCursor != 0 || render.missionCutsceneSkipped ||
+                                            render.failureSkipButtonVisible || skipped.heldBlock() != 1u ||
+                                            skipped.activeDialogue() || skipped.elapsedMs() < pierEndMs - 0.001 ||
+                                            render.missionBarsUp != cuesBefore || render.skipButtonDraws != drawsBefore ||
+                                            cityMissionSkipButtonShown(render))
+                                            throw std::runtime_error("OG-541: Script 18's pier skip button press did not "
+                                                                     "skip the section to its CinematicEnd with State0.");
+                                        std::cout << "OG-541: Script 18's pier skip button +0x48 (cinematics_hud frame 1, "
+                                                     "touch region "
+                                                  << region[0] << "," << region[1] << ".." << region[2] << "," << region[3]
+                                                  << ") was drawn from presented frame " << *render.skipButtonFirstDrawnFrame
+                                                  << " (" << drawsBefore << " frame(s)); "
+                                                  << (escape ? "Esc" : "a touch released on it")
+                                                  << " at scene time " << skippedAtMs << " ms (frame " << skipFrame
+                                                  << ") ran skipCutscene: the section ran to its CinematicEnd (16) at "
+                                                  << pierEndMs << " ms in that frame (scene time "
+                                                  << std::setprecision(17) << skipped.elapsedMs() << std::setprecision(6)
+                                                  << " ms, no Dialog up), setState(3) and setState(0) at once (CHudManager "
+                                                     "shown, no bars-up span, +0x14 resumed to 0, button hidden).\n"
+                                                  << std::flush;
+                                        update(16);
+                                        if (render.postFightCinematic && render.postFightCinematic->heldBlock())
+                                            throw std::runtime_error("OG-541: Script 18's skipped CinematicEnd stayed held "
+                                                                     "in State0.");
+                                        phase = 4;
+                                    }
                                     continue;
                                 }
                                 if (phase == 2) {

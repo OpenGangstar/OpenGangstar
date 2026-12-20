@@ -451,7 +451,8 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void recordDestroyedVehicle(RetailVehicle &) override {
         ++stats("AchievementManager::recordDestroyedVehicle 0x345ae5").destroyedVehicles;
     }
-    bool blockingCommandsSkipped() override { return false; } // ScriptManager +0x14: no skipped commands
+    // ScriptManager +0x14 (OG-541 review: the mission cinematics' skip; false outside a world frame).
+    bool blockingCommandsSkipped() override { return callees && callees->blockingCommandsSkipped; }
     // OG-509: an exploding car's Explosion::drawExplosion 0x32f6dd / applyExplosionDamage 0x32f769 (and the latter's
     // owner check before explode's first callee) through the world frame's callees; only a car whose own explode runs
     // reaches them.

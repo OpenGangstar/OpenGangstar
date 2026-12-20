@@ -667,7 +667,7 @@ diagnostic: the mission cinematics only store their state) reproduces the earlie
 the old cp31 pin. The opening, retail-session and frame digests do not move (the HUD does not feed them).
 
 Open items: (the HUD under the script fades: fixed by OG-542 below); the timeline cinematics' 3 -> 0 is collapsed
-to one frame (OG-505 moved the 1 / 3 to the 15 / 16 times, below); the skip button +0x48 is not drawn for the mission cinematics (counted). (The driving HUD's weapon button,
+to one frame (OG-505 moved the 1 / 3 to the 15 / 16 times, below); the skip button +0x48 is not drawn for the mission cinematics (counted; OG-541 below draws and presses it). (The driving HUD's weapon button,
 CarBar, radio metatype and the walking / driving switch timing: OG-506 below.)
 
 ## OG-505: timeline cinematics run setState at their CinematicStart / CinematicEnd
@@ -864,11 +864,94 @@ ScriptManager::draw's paused return (+0x4c, 0x33fe7a..0x33fe84) is modelled for 
 (`cityScriptManagerDrawPaused`: GSFailure from its ctor to its press, and the GSWeaponShopMenu / GSCarRepairMenu panels:
 no fade quad and no Mission::draw rectangle then); the bars, portraits, intro AFrame and skip button still draw while
 paused, and GSBlockingTutorial, GSInGameMenu, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu and GSFade (which also
-pause it) are not covered; the vehicle name (+0x34), Revive::draw2d and the mission cinematics' skip button (OG-541) are
-not drawn by CityRender; the switch-on frame (ApplicationWorld::drawOverlays) already ran this order. Within
+pause it) are not covered; the vehicle name (+0x34), Revive::draw2d and the failure cutscenes' skip button are not drawn by
+CityRender (the mission cinematics' skip button: OG-541 below); the switch-on frame (ApplicationWorld::drawOverlays) already ran this order. Within
 hudDrawables CityRender keeps its call order, which is not regDrawableComponents' (CHudManager.cpp: the MiniMap is
 resetElements' first entry, so drawn before the buttons and gauges, and Cash +0xa0 comes before the WantedMeter, SpyGauge and
 HitWarning; CityRender draws the MiniMap after HitWarning and Cash after the route arrow).
+
+## OG-541: the mission cinematics' skip button +0x48
+
+**The original** (llvm-objdump --mcpu=arm1136jf-s, listings in `port/build/reviews/OG-541/arm/`):
+
+- **The button.** ScriptManager::setup 0x33ea89 (0x33ebac..0x33ebbe) builds `VirtualButton(+0x20 cinematics_hud.bsprite,
+  frame 1, EvVButton 18, hand false)` and hides it. setState State1 / State4 run showSkipButton 0x33d1b9 (`if (+0x48)`
+  vt+0x10 show, MenuManager::setText(3, 0x1028)); State3 / State6 and skipCutscene run hideSkipButton 0x33d195 (vt+0xc
+  hide, setText(3, -1)); isSkipButtonVisible 0x33d071 is `+0x48 && isVisible()`. ScriptManager::draw draws it after
+  Mission::draw (0x33ff4a..0x33ff52: `if (isVisible()) draw2d()`), so above drawFade; its paused return (0x33fe7a) draws
+  nothing.
+- **The press.** ScriptManager::update in a cinematic (0x33f8ba..0x33f8fa): bIsInCutscene = 1, `+0x48->update(0.0)`
+  (VirtualButton::update 0x32c475: processTouch on a touch begun in the region, processTouchRelease 0x32c68d raising
+  Released when the touch was still in it, else Canceled), then checkScreenPress only when no touch began in the region.
+  The EvVirtualButton goes to the active handler: COnFootControlHandler::onEvent 0x32ed5d / CDrivingControlHandler::onEvent
+  under isLocked or isInCinematic (0x32ed6a..0x32ed7a) take event 13, button 18, action 2 (0x32ed86..0x32ed96):
+  SoundManager +140 = 1, playEx(214, 0, false, 1.0f, 0, true, 1.0f, 0), +140 = 0, skipCutscene (0x32edc6), +24 = 0.
+- **skipCutscene 0x33d3f1**: nothing while +0x4d is set or isInCinematic is false; else hideSkipButton,
+  skipBlockingCommands 0x33d035 (++ +0x14), +0x4d = 1, Mission::update(0) on +0x3c. areBlockingCommandsSkipped 0x33d03d is
+  `(int)+0x14 > 0`; resumeBlockingCommands 0x33d3d1 runs Mission::update(0) when +0x14 is 1 and decrements it. setState
+  State3 / State6 0x33f3c6: hideSkipButton, `if (+0x4d) { resumeBlockingCommands(); +0x4d = 0; }`, then the
+  WantedLevelManager calls.
+- **The skipped commands.** Every blocking command returns at once (Script.cpp: Wait 57 unknown40 = -1; Dialog 56
+  setText(2, -1), hideDialogArrow, +0x38 SetAnim(-1), true; FadeOut 42 intensity 255, FadeIn 41 -999; walks become
+  moveObject; CamSet transition 0). CinematicStart (15) outside a cinematic runs setState(2) (0x33c0fc), inside one it
+  still waits for +16 == 2. CinematicEnd (16) at State2: `skip = areBlockingCommandsSkipped(); setState(3); if (skip)
+  setState(0);` (0x33cafe..0x33cb04): no +84 bars-up span; then `+16 == 0` lets the script go on.
+
+**The port** (CityRender). The button is shown while CityScriptManagerStateWorld's +0x48 flag is set for the mission
+cinematics' +16 (State1 .. State2) with the bars span (`cityMissionSkipButtonShown`). presentCity draws it in
+CityDrawLayer::scriptManagerAfterFade (the startup's raster `cinematicSkip`, the same cinematics_hud frame 1 with the
+0x1028 caption, now loaded with every cinematics_hud CityRender), not while cityScriptManagerDrawPaused. Its touch region
+is VirtualButton's (`retailHudVirtualButton(cinematics_hud, 1)`: 478,-8..568,74). Win32TouchInput::setSkipButtonRegion
+makes a left touch begun inside it the button's (no screen press, no camera touch); its release inside is one Released
+(takeSkipButtonRelease); Esc / gamepad Back is a finger on the shown button, as on the startup's. The region is set, and Esc / Back count, only
+while the button is drawn (`cityMissionSkipButtonPressable`: not while the mission manager or ScriptManager::draw is
+paused; VirtualButton::update follows ScriptManager::update's paused return 0x33f51e). The frame's Released
+events reach `stepCityMissionSkipButton` at the head of the first retail update (before the bar switch): sound 214
+(RetailAudio::play), `citySkipMissionCutscene` (hide, `CityRender::missionCommandCursor` +0x14 ++,
+`missionCutsceneSkipped` +0x4d, Mission::update(0)), missionScreenPressed = 0. CityMissionHost::blockingCommandsSkipped
+reads +0x14. The timeline advance (`CityPlayback::advance`'s `skipping`) then runs the section's commands to the 16 in
+that frame (no Dialog held or left up; the scene-time commands between run then; of the audio cues between only the
+StopSfx / StopMusic, as PlaySfx 60 0x33acc6 and PlayMusic 62 0x33addc test areBlockingCommandsSkipped first); a held 15
+still holds. The 16 gives 3 and 0 at once (`cityTimelineCinematicStates`' `skipping`), State3's `resumeSkippedCutscene`
+(cityScriptManagerSetState, after hideSkipButton) clears +0x14 / +0x4d (and runs Mission::update(0)), and the commands
+after the 16 run unskipped from the next frame.
+
+Smoke hook: `OPENGANGSTAR_OG541_SKIP_SMOKE=1` (a touch released on the button) or `=esc` on the matrix checkpoint 18 run
+(`--opening-smoke-test` with make_checkpoint 18) presses it in the pier cinematic's State2 and checks the skip (the
+`OG-541:` line). Tests: city_collision `verifyCitySkippedCinematic` and the State3 order in `verifyCityHudState`;
+win32_input `verifySkipButton`. `OPENGANGSTAR_OG541_NO_SKIP_BUTTON=1` (review diagnostic) runs without the button as
+before OG-541 (showSkipButton counted unbound, nothing drawn or pressed).
+
+Open items: the failure cutscene scripts' (90 / 91) button is still the counted flag (not drawn, no press: their skip
+would go through their Script VM's +0x14, RetailScriptExecution::skipCutscene); the eText 3 caption is the raster's
+label, not a MenuManager slot; the commands after a skipped 16 start one frame later (the 16's release is seen by the
+next advance); a skip while a pending scene's pre-scene commands run (OG-540) skips only the scene's timeline, not
+CityRender's pre-scene FadeOut / StopObject owners; the skipped section's commands are CityRender's scene-time tracks
+evaluated at the 16 (positions and fades as the timeline gives them there), not the original's per-command skip
+branches (moveObject teleports, FadeOut 255, CamSet without transition: the list below). OG-541 review: the other
+ScriptManager +0x14 readers read it too (CityPlayerCarHost::areBlockingCommandsSkipped for PlayerTest::stopDriving 0x30475a, city_vehicle_physics' host through `CityPlayback::blockingCommandsSkipped` for
+Vehicle::immobilize / mobilize 0x30a23e / 0x30a3f4, and playerVehicleHidden for getVehicle 0x301254): a skip pressed in
+State1 holds +0x14 over the frames until the bars span lets the section run to its 16.
+
+Per-command skip branches the timeline does not reproduce (OG-541 review, follow-up): the skipped section is the timeline
+jumped to its 16, so
+- ActorWalkTo / ActorRunTo (25 / 26, 0x33b37c / 0x33b1e4) and CarDriveTo (52, 0x33aaf2) read while skipped run
+  ScriptManager::moveObject 0x33f0f9 (the target's position and rotation at once; PlayerTest::teleportTo for the Player)
+  instead of the walk: CityRender leaves the actor where its walk track stands at the 16 and lets the walk go on to the
+  scene's end (where the Player is placed at the track's position).
+  Walks still running at the 16: pierCinematic Matadore_00, weaponShopCinematic Matadore_00 / Juan_00 / Player,
+  postLcIntro LC_00 / Player / Juan_00, postLcAmbush Loco_00 / Loco_01, postLcConfrontation Loco_00..03, elToroArrival /
+  elToroClosing Latisha_00, vanArrival YakuzaB_00, vanSecondArrival Loco_00 / Loco_01, vanFourthArrival GirlA_00 /
+  Latisha_00 / GirlB_00, script20Interlude ElToro_00 / LC_00, script20Retreat Player / Juan_00, script36Arrival
+  YakuzaA_00, script36Debrief Juan_00, script36Closing Player / Juan_00 (the Player's end position after those scenes
+  differs from the original's by the rest of the walk).
+- CamSet (12, 0x33b5c0) read while skipped enters mode 3 with transition 0: CityRender shows the camera blend as it stands
+  at the 16 (most sections' last CamSet blends past their 16) until the scene's CamDefault.
+- FadeOut / FadeIn (42 / 41) read while skipped end at once (intensity 255 / -999): the section's fades block the script,
+  so the timeline's fade tracks have ended by the 16 too (same end state).
+- WaitForStop (5) / WaitPathEnded (49) return at once while skipped: the timeline's bindCityStopWaits /
+  bindCityPathWaits delays still place the 16 after the walk, which the jump makes immaterial except through the walks
+  above.
 
 ## OG-506: CityRender's driving HUD
 

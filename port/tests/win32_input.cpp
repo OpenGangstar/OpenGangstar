@@ -208,6 +208,53 @@ void verifyDrivingButtons()
     DestroyWindow(window);
 }
 
+// OG-541: the ScriptManager +0x48 skip button (VirtualButton type 18) of a mission cinematic. A left touch begun inside its
+// region (480 x 320 units) is the button's: no screen press (ScriptManager::update 0x33f8d6 skips checkScreenPress) and no
+// camera touch; its release inside is one Released, outside none (Canceled); a touch begun outside is a press and a
+// camera touch even when released on it; no region (hidden), no take; the menus and focus loss raise nothing.
+void verifySkipButton()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    Win32TouchInput input(480, 320);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40)); // (450, 20): no region yet, a press and a camera touch
+    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
+    require(input.takePress() && input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
+            "A touch with the skip button hidden was not a press and a camera touch.");
+    input.setSkipButtonRegion(std::array<float, 4>{390, -8, 480, 74});
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
+    require(!input.takePress() && !input.takeCameraTouchHold(), "A touch on the skip button was a press or a camera hold.");
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(910, 60));
+    input.message(window, WM_LBUTTONUP, 0, at(910, 60));
+    require(input.takeSkipButtonRelease() == 1 && input.takeSkipButtonRelease() == 0 &&
+                input.takeCameraTouchReleases().empty(),
+            "The skip button's touch released inside its region was not one Released (or was a camera touch).");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
+    input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // slid off: Canceled
+    require(input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().empty() && !input.takePress(),
+            "The skip button's touch released outside its region raised Released, a press or a camera touch.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300)); // outside: a press and a camera touch
+    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
+    require(input.takePress() && input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
+            "A touch begun outside the skip button and released on it raised Released.");
+    input.startMenuPointer();
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
+    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
+    require(input.takeSkipButtonRelease() == 0, "A menu click raised the skip button's Released.");
+    input.stopMenuPointer();
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
+    input.message(nullptr, WM_KILLFOCUS, 0, 0);
+    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
+    require(input.takeSkipButtonRelease() == 0, "A skip button Released survived focus loss.");
+    input.setSkipButtonRegion(std::nullopt);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
+    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
+    require(input.takePress() && input.takeSkipButtonRelease() == 0,
+            "A touch after the skip button was hidden was not a press.");
+    DestroyWindow(window);
+}
+
 // OG-497: the walking HUD's weapon button (CHudManager +0xbc, VirtualButton type 6). A left touch begun inside its
 // region (480 x 320 units) is the button's: no camera touch; its release inside is one Released, outside none (the
 // VirtualButton's Canceled). Tab and gamepad RB raise Released when they lift, outside the menus only; a hidden button
@@ -360,6 +407,7 @@ int main() try {
     }
     verifyCameraTouchReleases();
     verifyWeaponButton();
+    verifySkipButton(); // OG-541
     verifyDrivingButtons();
     verifyDeviceScreenTouch();
     return 0;

@@ -227,6 +227,7 @@ the same regions.
 | F while driving (gamepad X anywhere) | Finger on the visible attack button (type 0). |
 | Tab (gamepad Y) | Finger on the visible weapon button (type 6). |
 | Esc (gamepad B / Start) | Finger on the first visible of: skip (18), exit sight (10), pause / minimap (7). |
+| Left mouse button / Esc / gamepad Back on CityRender in a mission cinematic | OG-541: the ScriptManager +0x48 skip button (type 18) while shown: a touch begun in its region (cinematics_hud frame 1) is the button's (no screen press, no camera touch) and its release inside is Released; Esc / Back is a finger on it (HUD.md "OG-541"). |
 | R | Finger on the radio toggle (type 8). |
 | Gamepad right stick | Finger landing at (240, 160) and moving `round(stick * 8)` pixels a frame (a camera drag; at the screen edge it lifts and lands again). |
 

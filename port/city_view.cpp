@@ -331,7 +331,7 @@ bool cityTimelineBlockReleased(int32_t state, size_t index)
 }
 
 std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCinematicPhase& phase, const void* scene,
-                                                 bool startReached, bool endReached, bool barsSpan)
+                                                 bool startReached, bool endReached, bool barsSpan, bool skipping)
 {
     std::vector<int32_t> states;
     if (scene != phase.scene) {
@@ -352,7 +352,8 @@ std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCine
     if (phase.started && !phase.ended && endReached) {
         // CinematicEnd; OG-539: the bar switch's State3 -> State0 follows once the +84 animation is over
         // (stepCityCinematicBars), or at once without the bars span.
-        if (barsSpan) states.push_back(3);
+        // OG-541: a skipped 16 runs setState(0) right after its setState(3) (0x33cafe..0x33cb04).
+        if (barsSpan && !skipping) states.push_back(3);
         else states.insert(states.end(), {3, 0});
         phase.ended = true;
     }
@@ -6538,6 +6539,7 @@ CityVehicleCallees CityPlayback::worldCallees()
     callees.killPlayer = [this] { playerHealth = 0; };
     callees.raisePlayerEvent = playerEvent; // OG-435: ContactListener::Add's EvPlayer 4 (empty: throws when reached)
     callees.playerVehicleHidden = playerVehicleHidden; // OG-484: PlayerTest::getVehicle 0x301231's cinematic NULL
+    callees.blockingCommandsSkipped = blockingCommandsSkipped; // OG-541 review: ScriptManager +0x14
     // OG-509: a world car's own explode (its Vehicle::Update dead timer).
     callees.applyExplosionDamage = worldCarExplosionDamage;
     callees.explosionPreflight = worldCarExplosionPreflight;
@@ -10119,7 +10121,25 @@ void CityPlayback::advance(const std::vector<CityDialogue>& dialogue, uint32_t d
 }
 
 void CityPlayback::advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
-                           uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released)
+                           uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released,
+                           bool skipping)
+{
+    if (!skipping) return advanceSection(dialogue, blocks, durationMs, deltaMs, pressed, released);
+    // OG-541: ScriptManager +0x14 > 0. Dialog (56) returns true at once (unknown40 = -1, setText(2, -1),
+    // hideDialogArrow, +0x38 SetAnim(-1): Script.cpp case 56), Wait (57) stores unknown40 = -1 and returns true, so the
+    // clock runs on to the next block (the scene's 16) or the scene's end within this update: each step either holds a
+    // block, starts the next dialogue line (which then ends at once) or reaches the end. A held block that is not
+    // released stops it (the 15 still waits for +16 == 2).
+    activeDialogue.reset();
+    advanceSection(dialogue, blocks, durationMs, double(durationMs), false, released);
+    while (!heldBlock && (activeDialogue || elapsedMs < durationMs)) {
+        activeDialogue.reset();
+        advanceSection(dialogue, blocks, durationMs, double(durationMs), false, released);
+    }
+}
+
+void CityPlayback::advanceSection(const std::vector<CityDialogue>& dialogue, const std::vector<CityTimelineBlock>& blocks,
+                                  uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released)
 {
     if (heldBlock) {
         // Script::execute asks the blocking command again each update: it returns 0 until ScriptManager +16 changes.
@@ -10185,31 +10205,38 @@ void CityPayphonePlayback::beginAfterCinematicStart(bool releasedThisFrame)
 
 bool CityPayphonePlayback::advance(const CityPayphoneRoute& route, double deltaMs, bool pressed,
                                    const std::function<void(const CityAudioCue&)>& audio,
-                                   const CityTimelineRelease& released)
+                                   const CityTimelineRelease& released, bool skipping)
 {
     return advance(route.cinematicDialogue, route.cinematicAudio, cityTimelineBlocks(route), route.cinematicDurationMs,
-                   deltaMs, pressed, audio, released);
+                   deltaMs, pressed, audio, released, skipping);
 }
 
 bool CityPayphonePlayback::advance(const CityMissionCinematic& scene, double deltaMs, bool pressed,
                                    const std::function<void(const CityAudioCue&)>& audio,
-                                   const CityTimelineRelease& released)
+                                   const CityTimelineRelease& released, bool skipping)
 {
     return advance(scene.dialogue, scene.audio, cityTimelineBlocks(scene), scene.durationMs, deltaMs, pressed, audio,
-                   released);
+                   released, skipping);
 }
 
 bool CityPayphonePlayback::advance(const std::vector<CityDialogue>& dialogue, const std::vector<CityAudioCue>& cues,
                                    const std::vector<CityTimelineBlock>& blocks, uint32_t durationMs, double deltaMs,
                                    bool pressed, const std::function<void(const CityAudioCue&)>& audio,
-                                   const CityTimelineRelease& released)
+                                   const CityTimelineRelease& released, bool skipping)
 {
     // A playback first advanced without its blocks (the opening smoke's fixture scenes) keeps going without them.
     if (!withBlocks) withBlocks = true;
-    if (!*withBlocks) return advance(dialogue, cues, durationMs, deltaMs, pressed, audio);
-    timeline.advance(dialogue, blocks, durationMs, deltaMs, pressed, released);
+    if (!*withBlocks) {
+        if (skipping) throw std::logic_error("OG-541: a skipped timeline cinematic advanced without its blocks.");
+        return advance(dialogue, cues, durationMs, deltaMs, pressed, audio);
+    }
+    timeline.advance(dialogue, blocks, durationMs, deltaMs, pressed, released, skipping);
     while (nextAudio < cues.size() && cues[nextAudio].timeMs <= elapsedMs()) {
         const auto& cue = cues[nextAudio++];
+        // OG-541 review: while blocking commands are skipped PlaySfx (60, 0x33acc6) and PlayMusic (62, 0x33addc) play
+        // nothing (`if (!areBlockingCommandsSkipped())` around SoundManager::playEx / playPriority); StopSfx / StopMusic
+        // (61 / 63, 0x33ae1e / 0x33aab0) have no skip branch and still stop.
+        if (skipping && cue.action != CityAudioAction::stop) continue;
         if (audio) audio(cue);
     }
     return elapsedMs() >= durationMs && !activeDialogue() && !heldBlock();

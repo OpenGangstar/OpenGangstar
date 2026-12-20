@@ -443,6 +443,7 @@ void verifyScriptDialogueAndWeaponHud();
 void verifyScriptDialogueMenuHooks(); // OG-491
 void verifyCityHudState();            // OG-502
 void verifyCityTimelineBars();        // OG-539
+void verifyCitySkippedCinematic();    // OG-541
 void verifyCityDrivingHud();          // OG-506
 void verifyWaitStolen();
 void verifyStayBetween();

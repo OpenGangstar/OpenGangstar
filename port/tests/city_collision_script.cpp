@@ -1249,6 +1249,7 @@ void verifyCityHudState()
         void storeBarsAnimation(int32_t a) { calls.push_back("bars +0x10 " + std::to_string(a)); }
         void showSkipButton() { calls.push_back("showSkipButton"); }
         void hideSkipButton() { calls.push_back("hideSkipButton"); }
+        void resumeSkippedCutscene() { calls.push_back("+0x4d resume"); } // OG-541
         void playerClearTarget() { calls.push_back("_SetTarget"); }
         void playerGoToIdle() { calls.push_back("goToIdle"); }
         void cameraUpdateUpVector(float v) { calls.push_back(v == 0.f ? "updateUpVector 0" : "updateUpVector ?"); }
@@ -1281,7 +1282,7 @@ void verifyCityHudState()
     expected.insert(expected.end(), state1.begin(), state1.end());
     expected.push_back("store 4");
     require(run(0, 4) == expected, "setState(4) did not run 0x33f234 and then 0x33f246.");
-    const Calls state3{"hideSkipButton", "unlock", "restoreWantedLevel", "+0x179 = 0", "bIsInCutscene 0"};
+    const Calls state3{"hideSkipButton", "+0x4d resume", "unlock", "restoreWantedLevel", "+0x179 = 0", "bIsInCutscene 0"};
     for (const int32_t s : {3, 6}) {
         auto want = state3;
         want.push_back("store " + std::to_string(s));
@@ -1391,6 +1392,114 @@ void verifyCityHudState()
     require(frame->calls == Calls{"hide", "show", "driving", "walking"},
             "The frame sync switched the IHud while the native PlayerTest owned it.");
     std::cout << "  OG-502 CityRender CHudManager state: setState branches, timeline states, frame sync.\n";
+}
+
+// OG-541: a skipped mission cinematic section (ScriptManager::skipCutscene 0x33d3f1: +0x14 > 0). CityPlayback::advance with
+// `skipping` runs the section's commands up to its CinematicEnd in one call (Wait 57 and Dialog 56 return at once: no line
+// held, none left up), still holds an unreleased CinematicStart (0x33b62c waits for +16 == 2 whatever +0x14 is), and the
+// 16 then holds as usual until +16 is 0; cityTimelineCinematicStates gives the skipped 16's 3 and 0 together with the bars
+// span (0x33cafe..0x33cb04); setState's State3 resumes between hideSkipButton and the WantedLevelManager calls (verified
+// in verifyCityHudState). CityPayphonePlayback runs the skipped commands' audio cues in that call: stops only (PlaySfx /
+// PlayMusic play nothing while skipped).
+void verifyCitySkippedCinematic()
+{
+    using Blocks = std::vector<CityTimelineBlock>;
+    const auto never = [](size_t) -> std::optional<double> { return std::nullopt; };
+    const auto always = [](size_t) -> std::optional<double> { return 0.; };
+    // A 15 at 400 ms, Dialogs at 400 (press), 700 (2000 ms hold) and 3000 ms, a 16 at 5000 ms after them, the end at 6000.
+    const std::vector<CityDialogue> lines{{400, 0, "", "a"}, {700, 2000, "", "b"}, {3000, 0, "", "c"}};
+    const Blocks blocks{{400, false}, {5000, true}};
+    {
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        for (int frame = 0; frame < 30 && !p.heldBlock; ++frame) p.advance(lines, blocks, 6000, 16, false, never);
+        require(p.heldBlock == 0u, "OG-541 fixture: the 15 did not hold.");
+        const auto held = p.elapsedMs;
+        p.advance(lines, blocks, 6000, 16, false, never, true);
+        require(p.heldBlock == 0u && p.elapsedMs == held && !p.activeDialogue,
+                "A skipped section ran past its CinematicStart before +16 was 2.");
+        p.advance(lines, blocks, 6000, 16, false, always, true);
+        require(p.heldBlock == 1u && p.nextBlock == 2 && p.elapsedMs < 5000 && p.elapsedMs > 4999.99 &&
+                    !p.activeDialogue && p.nextDialogue == 3,
+                "A skipped section did not run its Dialogs and Waits at once up to its CinematicEnd.");
+        p.advance(lines, blocks, 6000, 16, false, never, true);
+        require(p.heldBlock == 1u && p.elapsedMs < 5000, "A skipped CinematicEnd did not hold until +16 was 0.");
+        p.advance(lines, blocks, 6000, 16, false, always);
+        require(!p.heldBlock && p.elapsedMs == 5000, "The commands after a skipped CinematicEnd did not go on from it.");
+        p.advance(lines, blocks, 6000, 100, false, never);
+        require(p.elapsedMs == 5100, "The commands after a skipped CinematicEnd did not run unskipped.");
+    }
+    {
+        // Skipped during a Dialog hold (the second line, 2000 ms) in the section: it ends at once and the rest follows.
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        for (int frame = 0; frame < 30 && !p.heldBlock; ++frame) p.advance(lines, blocks, 6000, 16, false, never);
+        p.advance(lines, blocks, 6000, 16, false, always);
+        p.advance(lines, blocks, 6000, 16, true, never);
+        for (int frame = 0; frame < 40 && p.activeDialogue != 1u; ++frame) p.advance(lines, blocks, 6000, 16, false, never);
+        require(p.activeDialogue == 1u && p.elapsedMs == 700, "OG-541 fixture: the timed Dialog did not hold.");
+        p.advance(lines, blocks, 6000, 16, false, never, true);
+        require(p.heldBlock == 1u && !p.activeDialogue && p.nextDialogue == 3 && p.elapsedMs > 4999.99,
+                "A section skipped during a Dialog hold did not end the line and run on to its CinematicEnd.");
+    }
+    {
+        // A scene whose 16 is at its end (no recorded 16): the skip runs to the end and holds there.
+        auto playback = std::make_unique<CityPlayback>();
+        auto& p = *playback;
+        const Blocks endBlocks{{0, false}, {6000, true}};
+        p.advance(lines, endBlocks, 6000, 16, false, never);
+        p.advance(lines, endBlocks, 6000, 16, false, always, true);
+        require(p.heldBlock == 1u && p.elapsedMs > 5999.99 && p.nextDialogue == 3 && !p.activeDialogue,
+                "A skipped section whose CinematicEnd is the scene's end did not hold at the end.");
+    }
+    {
+        // CityPayphonePlayback: the skipped commands' PlaySfx / PlayMusic cues play nothing (Script::executeCommand 60
+        // 0x33acc6 / 62 0x33addc test areBlockingCommandsSkipped first), their StopSfx / StopMusic still stop (61 / 63
+        // have no skip branch); the scene ends after the 16, whose later cues play unskipped.
+        CityMissionCinematic scene;
+        scene.durationMs = 6000;
+        scene.cinematicStart = CityMissionCinematic::CinematicCommand{400};
+        scene.cinematicEnd = CityMissionCinematic::CinematicCommand{5000};
+        scene.dialogue = lines;
+        scene.audio = {CityAudioCue{100, 0, CityAudioAction::playOnce}, CityAudioCue{2500, 0, CityAudioAction::playOnce},
+                       CityAudioCue{2600, 0, CityAudioAction::playPriorityLoop}, CityAudioCue{3000, 0, CityAudioAction::stop},
+                       CityAudioCue{5500, 0, CityAudioAction::playOnce}};
+        std::vector<uint32_t> played;
+        const auto audio = [&](const CityAudioCue& cue) { played.push_back(cue.timeMs); };
+        auto cinematic = std::make_unique<CityPayphonePlayback>();
+        for (int frame = 0; frame < 30 && !cinematic->heldBlock(); ++frame) cinematic->advance(scene, 16, false, audio, never);
+        require(played == std::vector<uint32_t>{100}, "OG-541 fixture: the scene's first cue did not play before its 15.");
+        cinematic->advance(scene, 16, false, audio, always, true);
+        require(cinematic->heldBlock() == 1u && played == std::vector<uint32_t>({100, 3000}),
+                "A skipped scene played its section's PlaySfx / PlayMusic or did not run its StopSfx / StopMusic.");
+        bool finished = cinematic->advance(scene, 16, false, audio, always);
+        for (int frame = 0; frame < 100 && !finished; ++frame) finished = cinematic->advance(scene, 16, false, audio, never);
+        require(finished && played == std::vector<uint32_t>({100, 3000, 5500}),
+                "A skipped scene did not run its commands after the CinematicEnd unskipped to its end.");
+        auto fixture = std::make_unique<CityPayphonePlayback>();
+        fixture->advance(scene, 16, false, audio);
+        bool refused = false;
+        try {
+            fixture->advance(scene, 16, false, audio, never, true);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused, "A playback without its blocks skipped.");
+    }
+    {
+        // cityTimelineCinematicStates: with the bars span the 16 gives 3 alone, a skipped 16 gives 3 and 0 together.
+        int a = 0;
+        CityTimelineCinematicPhase phase;
+        cityTimelineCinematicStates(0, phase, &a, true, false, true);
+        require(cityTimelineCinematicStates(2, phase, &a, true, true, true, true) == std::vector<int32_t>({3, 0}),
+                "A skipped CinematicEnd did not give 3 and 0 together.");
+        CityTimelineCinematicPhase unskipped;
+        cityTimelineCinematicStates(0, unskipped, &a, true, false, true);
+        require(cityTimelineCinematicStates(2, unskipped, &a, true, true, true, false) == std::vector<int32_t>({3}),
+                "An unskipped CinematicEnd with the bars span did not give 3 alone.");
+    }
+    std::cout << "  OG-541 skipped mission cinematic: section run to its 16, held 15, no skipped PlaySfx / PlayMusic, "
+                 "3 / 0.\n";
 }
 
 // OG-539: the timeline cinematics' bars span. CityPlayback's blocks (CityTimelineBlock) hold the clock at a CinematicStart
