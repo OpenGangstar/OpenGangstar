@@ -343,7 +343,7 @@ int wmain(int argc, wchar_t** argv)
     bool explosionVictimsTest = false; // OG-427: --explosion-victims-smoke-test (the City path's Continue)
     bool leaveCarTest = false;     // OG-500: --leave-car-smoke-test (with a script 19, 20 or 33 checkpoint)
     bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
-    bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint)
+    bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint; OG-561: or script 18)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -446,7 +446,8 @@ int wmain(int argc, wchar_t** argv)
                 // OG-532: the opening smoke's Continue from a script 33 checkpoint; at its entrance marker a police
                 // officer arrests the knocked-down player (NPC::_arrest), then GSFailure's BUSTED, the press, Revive(true),
                 // GSBustedMenu's CopBribe and the rewind back to the marker, before script 33 is played on (WANTED.md
-                // "OG-532").
+                // "OG-532"). OG-561: from a script 18 checkpoint, an arrest right after the Continue and one after
+                // Script 18's closing, each rewound to the waiting route script's entrance (MISSIONS.md "OG-561").
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;

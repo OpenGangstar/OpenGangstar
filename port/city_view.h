@@ -432,6 +432,10 @@ bool cityOg524NoCopAi();
 // (no arrest, so +424 stays false), PlayerTest::Respawn's flags240 and +424 stores off the Character clock word and
 // CityPlayback::playerArrested, and the CopBribe dialog's raster (and its descriptor set) unloaded, as before OG-532.
 bool cityOg532NoArrest();
+// OG-561 review diagnostic only: OPENGANGSTAR_OG561_OPENING_REWIND=1 sends a failure while the route's main script waits
+// at its entrance through rewindCityMissionAttempt's earlier branches (the opening rebuild, script 18's car program), as
+// before OG-561.
+bool cityOg561OpeningRewind();
 // OG-531 review diagnostic only: OPENGANGSTAR_OG531_NO_COP_CAR_AI=1 gives the SpawnPoint police cars (Vehicle +240 3) no
 // CopVehicleController (the OG-435 follower and the native stand-in pursuit, as before OG-531).
 bool cityOg531NoCopCarAi();
@@ -1587,6 +1591,10 @@ struct CityPlayback {
     // rewound opening script; MISSIONS.md "OG-462").
     bool rewindFailedAttempt(const CityOpening& opening, RetailMission& mission, RetailMissionHost& missionHost,
                              bool playerSeatedInCar);
+    // OG-561: ScriptManager::rewindRunningScripts 0x33ec05 while no mission attempt runs (the route's main script at its
+    // entrance WaitCheckpoint): the failure is over (GSFailure's press acknowledged it) and nothing of the playback is
+    // rebuilt or dropped. Returns false without an acknowledged failure.
+    bool rewindRunningScriptsOnly(RetailMission& mission, RetailMissionHost& missionHost);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);
     // OG-539: the timeline advance with the scene's blocking cinematic commands (CityTimelineBlock). The clock stops at

@@ -2161,6 +2161,34 @@ void verifyRetryRewind()
                     playback->missionFailureCount == 2 && !playback->missionFailure,
                 "The opening rebuild lost the cash or the paid missions, or kept the failed attempt.");
     }
+    for (const bool seated : {false, true}) {
+        // OG-561: rewindRunningScripts 0x33ec05 outside a mission attempt (the route's main script at its entrance
+        // WaitCheckpoint): no rebuild and no Script::rewind car disable; only the acknowledged failure ends.
+        auto playback = std::make_unique<CityPlayback>();
+        auto mission = std::make_unique<PlaybackMission>(*playback, *opening);
+        playback->player = CityPlayerPose{{-25132, -26798, -10}, 90};
+        playback->vehicle.emplace();
+        playback->vehicle->occupied = seated;
+        playback->nextMissionVehicleActive = true;
+        playback->playerCash = 4875;
+        playback->openingMissionsPaid[1] = true;
+        playback->playerHealth = 300;
+        playback->missionFailure = -1;
+        playback->missionFailureCount = 1;
+        require(!playback->rewindRunningScriptsOnly(mission->mission, *mission),
+                "OG-561: a failure was rewound before GSFailure's press.");
+        require(playback->acknowledgeFailure(1000, true) &&
+                    playback->rewindRunningScriptsOnly(mission->mission, *mission) && !playback->missionFailure &&
+                    !playback->failureAcknowledged && playback->failureElapsedMs == 0,
+                "OG-561: the rewind outside an attempt did not end the failure.");
+        require(playback->vehicle && playback->vehicle->occupied == seated && !playback->vehicle->rewindKept &&
+                    playback->player && playback->player->position == std::array<float, 3>{-25132, -26798, -10} &&
+                    playback->playerCash == 4875 && playback->openingMissionsPaid[1] && playback->playerHealth == 300 &&
+                    playback->missionFailureCount == 1 && playback->nextMissionVehicleActive,
+                "OG-561: the rewind outside an attempt rebuilt the playback, dropped the car or moved the player.");
+        require(!playback->rewindRunningScriptsOnly(mission->mission, *mission),
+                "OG-561: the rewind outside an attempt ran twice for one failure.");
+    }
 }
 
 } // namespace city_collision

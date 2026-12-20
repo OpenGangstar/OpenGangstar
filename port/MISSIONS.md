@@ -2856,3 +2856,62 @@ completes) and on a metatype 18 one (no car test, no disable, no query). `city_c
 `verifyDoorSounds`: a press during the exit's lock is dropped and the unlock comes with the exit's end.
 `--leave-car-smoke-test` (with a script 19, 20 or 33 checkpoint): the player leaves the car during the drive's 105,
 waits out the exit lock and 60 frames on foot, and gets back in with one press.
+
+## OG-561: a failure while no mission attempt runs (the route script at its entrance)
+
+The original (ARM, `llvm-objdump --mcpu=arm1136jf-s`, extracts in build/reviews/OG-561/arm/):
+- `ScriptManager::update` 0x33f511 has one failure path whatever the Mission's state: with `s_failure` clear, a dead
+  player (flags240 0x4000 without 0x2000) gives `|= 5`, else Mission state 6 `|= 1`, else PlayerTest +424 (busted)
+  `|= 2`; then setState(0), popAll, Mission::idle (0x33f5fe) and pushState<GSFailure>. The next update with `s_failure`
+  set calls `rewindRunningScripts` 0x33ec05 (0x33f6a2) and clears it (0x33f6a8). No test of an active mission attempt
+  exists on either side, so a death or an arrest in free roam (no Mission running) takes the same GSFailure, press
+  (Revive, `PlayerTest::Respawn`), and rewind.
+- `rewindRunningScripts` rewinds only the scripts of the player's context in state 2 (running: rewind, then state 0
+  when it has a parent), 1 or 3 (rewind, then state 2); state 0 is skipped (0x33ec50..0x33ec5a), then Mission::idle.
+- A closed mission's script is in state 0: `Script::finalize` 0x339c81 is `Script::rewind` (0x339c84) then
+  `setState(0, -1)` (0x339c90), and ScriptManager::saveGame (0x339cae) for a top-level script.
+- So after a closing (script 18 finalized, script 25 waiting at its entrance WaitCheckpoint), or after a Continue
+  (LoadAndApply's setState(2) of the saved script, which waits at its entrance), the rewind restarts the waiting
+  script at command 0: its entrance WaitCheckpoint again. That script enabled no mission object yet, so
+  `Script::rewind` drops nothing; nothing in the rewind stores the player's pose, cash, wanted level or cars (the
+  Respawn at GSFailure's press moved and healed the player and reset the wanted level).
+
+CityRender before OG-561: such a failure went through `rewindCityMissionAttempt`'s branches for the mission stages of
+mission titles 0..3 (the index stays at the last mission shown until the next marker; a Continue starts at 0). After
+a Continue from the script 18 checkpoint the playback was rebuilt from the opening handoff and the opening's
+MissionStart re-armed (the first WaitCheckpoint then threw "unbound host: LevelObject::GetPosition"); after Script 18's
+closing (or a later Continue) `activateNextMissionVehicle` restarted script 18's car program on the released
+aHummer_00 ("unbound host"). OG-532's arrest made this reachable in free roam with a wanted level.
+
+Now:
+- `CityRender::routeEntranceWaiting` is set by a route script's start at its command 0 (`activateNextMissionCheckpoint`
+  / `activateOpeningRouteEntrance` for script 18, `activateRouteScriptEntrance` for the others: UnlockScript,
+  LoadAndApply, the rewind) and cleared when its entrance wait passes (nextMissionStep's locked branch). Scripts 37
+  and 43 (no CityRender commands) stay at their entrance.
+- With it set, `rewindCityMissionAttempt` runs `CityPlayback::rewindRunningScriptsOnly` (the acknowledged failure
+  ends; the Mission is idle, its condition clear is the usual no-op; nothing is rebuilt or dropped, no Script::rewind
+  car disable) and `activateRewoundRouteScripts` over `routeScripts.rewindRunningScripts(0)`: the waiting script(s)
+  restart at the entrance WaitCheckpoint. `activateRouteScriptEntrance` now accepts script 18 (the payphone handoff's
+  UnlockScript: its entrance is the handoff's next checkpoint). The mission title index, the HUD, the cars and the
+  playback stay; no MissionStart runs.
+- This applies at every title index (a later closing's wait went through the >= 4 branch before, whose per-site
+  resets and WantedLevelManager reset belong to a mission attempt). No smoke or matrix case reached that window, so
+  no log moved.
+- Review diagnostic: `OPENGANGSTAR_OG561_OPENING_REWIND=1` sends the failure through the earlier branches (the
+  `--arrest-smoke-test` case-18 run then throws at the first rewind, as before).
+
+Tests and smoke:
+- `city_collision_test` `verifyRetryRewind`: `rewindRunningScriptsOnly` returns false before the press and after the
+  rewind, ends the failure and keeps the player, the car (seated or not, no +4 0x400), the cash, the paid missions and
+  the health.
+- `--arrest-smoke-test` with the script 18 checkpoint (make_checkpoint 18): an arrest right after the Continue
+  (rewind 1: script 18 running at its entrance, title index 0, the Hummer kept), Script 18 played to its closing as
+  the Continue smoke does, an arrest after the closing (rewind 2: script 25 at its entrance, title index 1), then
+  script 25's marker starts its fade (title 2). The case-33 run is unchanged.
+
+Open:
+- A death outside the script-gated death test (the frame loop raises the death failure only in the fight / escape
+  scripts or beside an exploded playback car) still sets no failure on CityRender, though the original's death test
+  is not script-gated; only the arrest reaches these windows in free roam.
+- A failure between an entrance wait's pass and the mission intro's end of mission titles 2..3 (the fade and the title
+  of scripts 25..27) still takes the earlier per-stage branches.

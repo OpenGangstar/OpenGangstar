@@ -11057,9 +11057,9 @@
     },
     {
       "id": "OG-561",
-      "status": "TODO",
+      "status": "DONE",
       "description": "PRIORITY: rewindCityMissionAttempt opening branch throws \"unbound host\" on aHummer_00 when a failure (death or arrest) happens while the next mission waits at its marker after a closing, or before the first mission title after Continue. Arrest makes it reachable in free roam with a wanted level.",
-      "notes": "From OG-532 open item 2 / reviewer follow-up 2. Pre-existing gap, loud throw."
+      "notes": "From OG-532 open item 2 / reviewer follow-up 2. Pre-existing gap, loud throw. | Landed BATCH196: retail ScriptManager failure path is mission-agnostic and rewindRunningScripts (0x33ec04) skips state-0 scripts. CityRender::routeEntranceWaiting + CityPlayback::rewindRunningScriptsOnly restart only the script waiting at its entrance (script 18 after Continue, script 25 after the Script 18 closing) without rebuilding the playback or dropping cars. --arrest-smoke-test accepts checkpoint 18. Diagnostic OPENGANGSTAR_OG561_OPENING_REWIND=1. Reviewer approved unchanged."
     },
     {
       "id": "OG-562",
@@ -11078,6 +11078,24 @@
       "status": "TODO",
       "description": "Call the old target notifyTargeted(false) in _SetTarget(NULL, ...) for Stop, Respawn and the arrest, per retail.",
       "notes": "From OG-532 reviewer follow-up 5; listed in WANTED.md OG-532 open items."
+    },
+    {
+      "id": "OG-565",
+      "status": "TODO",
+      "description": "Remove the script gate on the frame loop death test so a free-roam death raises s_failure 5 and reaches GSFailure, as retail ScriptManager::update (death: flags240 bit 14 without bit 13). Needs a toggle if logs move and a death smoke in both OG-561 windows.",
+      "notes": "From OG-561 open item 1 / review follow-up 2."
+    },
+    {
+      "id": "OG-566",
+      "status": "TODO",
+      "description": "Rewind between an entrance wait passing and the end of the mission intro (titles 2-3 and later, scripts 25-27): restart the running script at command 0 and store the -999 fade statics (0x33ec16/0x33ec1c), replacing the old per-stage branches of rewindCityMissionAttempt.",
+      "notes": "From OG-561 open items 2 and 4 / review follow-up 1."
+    },
+    {
+      "id": "OG-567",
+      "status": "TODO",
+      "description": "Check whether the minimap blip animation should restart when the rewound script 18 re-enables its entrance checkpoint; also factor the failure-ending lines shared by rewindFailedAttempt and rewindRunningScriptsOnly.",
+      "notes": "From OG-561 review follow-ups 3 and 4."
     }
   ],
   "orchestrator_resources": [

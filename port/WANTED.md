@@ -589,10 +589,12 @@ Open:
   reaches _detect's arrest as on foot). `MeleeNpc::npcGoToVehicle` still holds the NPC where it is (COMBAT.md OG-415)
   and counts the call (`pedestrianUnboundCalls`); the door walk, enterVehicle's seat swap and the player's hijacked
   animation have no CityRender owner yet.
-- A failure while the next mission waits at its marker after a closing, or before the first mission title of a
-  Continue, rewinds through `rewindCityMissionAttempt`'s branches for the opening (missionTitleIndex < 4): script 25's
-  restart then reads the released aHummer_00 (`travel.vehicleExploding` throws "unbound host"). This is the Play path's
-  rewind, not the arrest's: an arrest there fails the same way a death would.
+- OG-561 (closed): an arrest while the next mission waits at its marker after a closing, or before the first mission
+  title of a Continue, used to rewind through `rewindCityMissionAttempt`'s per-stage branches for mission titles 0..3
+  and throw "unbound host" (the released aHummer_00, or the opening rebuild's first WaitCheckpoint). As in the original
+  (ScriptManager::update has no mission test; rewindRunningScripts 0x33ec05 rewinds the running scripts only), the
+  rewind now restarts the waiting route script at its entrance WaitCheckpoint and keeps the rest (MISSIONS.md
+  "OG-561"); `--arrest-smoke-test` with the script 18 checkpoint arrests in both windows.
 - GSBustedMenu's refused path (sound 219, lockAllWeapons, armour 0) and the CopBribe's `getDepth` > +8 wait are covered
   by the RetailGSBustedMenu unit tests, not by the smoke (it accepts).
 - isRichAsCroesus has no CityRender debug menu.

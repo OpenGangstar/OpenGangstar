@@ -902,6 +902,11 @@ struct CityRender : CityMaterialPipelines {
     // running route script whose closing hands off to the next one (script 33's parallel 43 is not).
     RetailScriptStateTable routeScripts;
     std::optional<int32_t> routeMainScript;
+    // OG-561: the route's main script is at its command 0, the entrance WaitCheckpoint (activateNextMissionCheckpoint,
+    // activateRouteScriptEntrance), and no mission attempt runs: set by a route script's start (UnlockScript, LoadAndApply,
+    // Script::rewind), cleared once its entrance wait passes (nextMissionStep). Scripts 37 and 43, whose commands
+    // CityRender does not run, stay at their entrance.
+    bool routeEntranceWaiting = false;
     bool script36Travel = false;
     bool script36SecondFight = false;
     std::optional<CityMissionCinematic> script36Debrief;
@@ -1595,6 +1600,7 @@ struct CityRender : CityMaterialPipelines {
     CityTexture bribePrompt;
     Win32TouchInput* touchScreen = nullptr;
     uint32_t bustedMenuPushes = 0, bustedMenuPops = 0, bribesPaid = 0, bribesRefused = 0;
+    uint32_t entranceRewinds = 0; // OG-561: rewindRunningScripts 0x33ec05 outside a mission attempt
     uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
@@ -4221,14 +4227,22 @@ void uploadCity(CityRender& city, const CityDrawData& draw)
 
 void handOffRouteScripts(CityRender& city, std::initializer_list<int32_t> unlocked);
 
+// Script 18's start (the opening's UnlockScript, or OG-561's Script::rewind 0x3399f1 back to its command 0): its entrance
+// WaitCheckpoint, the payphone handoff's next checkpoint.
+void activateOpeningRouteEntrance(CityRender& city)
+{
+    const auto& next = *city.opening.payphone->postFight.nextCheckpoint;
+    auto& script = city.nextMissionScript.emplace(CityScriptProgram{{{64, next.payload}}});
+    script.unlock(0, 0, 0);
+    city.routeEntranceWaiting = true; // OG-561
+}
+
 void activateNextMissionCheckpoint(CityRender& city)
 {
     // OG-430: the opening's UnlockScript (script 18, the payphone handoff's unlockedScript).
     if (const auto unlocked = city.opening.payphone->postFight.unlockedScript)
         handOffRouteScripts(city, {static_cast<int32_t>(*unlocked)});
-    const auto& next = *city.opening.payphone->postFight.nextCheckpoint;
-    auto& script = city.nextMissionScript.emplace(CityScriptProgram{{{64, next.payload}}});
-    script.unlock(0, 0, 0);
+    activateOpeningRouteEntrance(city);
 }
 
 void activateLocoGuard(CityRender& city)
@@ -4252,12 +4266,19 @@ void activateLocoGuard(CityRender& city)
 void activateRouteScriptEntrance(CityRender& city, int32_t script)
 {
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
+    // OG-561: script 18 (the opening's UnlockScript) restarted by a rewind while it waits at its entrance.
+    if (const auto opening = city.opening.payphone->postFight.unlockedScript;
+        opening && static_cast<uint32_t>(script) == *opening) {
+        activateOpeningRouteEntrance(city);
+        return;
+    }
     const auto wait = cityRouteScriptEntranceWait(route, static_cast<uint32_t>(script));
     if (!wait)
         throw std::logic_error("unported: route script " + std::to_string(script) +
                                " has no entrance in this game data's route (rewindRunningScripts 0x33ec05).");
     city.nextMissionMarker = city.payphoneGameplayMs.value_or(0);
     city.weaponShopUnlocked = true;
+    city.routeEntranceWaiting = true; // OG-561
     if (static_cast<uint32_t>(script) == route.script20UnlockedScript) city.script32Unlocked = true;
     if (!*wait) return;
     city.nextMissionScript.emplace(CityScriptProgram{{{64, **wait}}}).unlock(0, 0, 0);
@@ -9626,6 +9647,32 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
         throw std::runtime_error("OG-532 smoke: the busted flow did not return to gameplay.");
 }
 
+// OG-561: after cityArrestSmoke outside a mission attempt (`script`, the route's main script, waiting at its entrance
+// WaitCheckpoint): ScriptManager::rewindRunningScripts 0x33ec05 rewound the running scripts of the player's context
+// only (Script::rewind 0x3399f1, then the next execute runs command 0, the entrance WaitCheckpoint again); the finalized
+// scripts (state 0, Script::finalize 0x339c81) are not touched, and nothing in the rewind stores the player, the cash
+// or the cars. The mission title stays the last one shown (`titleIndex`) and no MissionStart runs.
+void cityEntranceRewindSmokeCheck(CityRender& render, int32_t script, size_t titleIndex, uint32_t rewinds,
+                                  const char* window)
+{
+    const auto& playback = render.playback;
+    std::cout << "OG-561: the rewind " << window << " (entrance rewind " << render.entranceRewinds << "): route script "
+              << script << " "
+              << (render.routeScripts.state(script) == RetailScriptVm::State::running ? "running" : "NOT running")
+              << " (main " << render.routeMainScript.value_or(-1) << "), entrance WaitCheckpoint "
+              << (render.nextMissionScript ? "restarted" : "missing") << ", mission title index " << render.missionTitleIndex
+              << ", title shown " << missionTitleActive(render) << ", Mission state " << render.mission.getState()
+              << ", failures " << playback.missionFailureCount << ", playback car " << playback.vehicle.has_value()
+              << ", cash " << playback.playerCash << ", player at (" << playback.player->position[0] << ", "
+              << playback.player->position[1] << ", " << playback.player->position[2] << ").\n" << std::flush;
+    if (render.routeScripts.state(script) != RetailScriptVm::State::running || render.routeMainScript != script ||
+        !render.nextMissionScript || render.missionTitleIndex != titleIndex || missionTitleActive(render) ||
+        render.rewoundMissionStart || render.postFightCinematic || playback.missionFailure || render.failureStateEntered ||
+        render.entranceRewinds != rewinds)
+        throw std::runtime_error(std::string("OG-561 smoke: the rewind ") + window + " did not restart route script " +
+                                 std::to_string(script) + " at its entrance WaitCheckpoint alone.");
+}
+
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -11364,6 +11411,20 @@ void activateRewoundRouteScripts(CityRender& city, const std::vector<RetailScrip
 void rewindCityMissionAttempt(CityRender& city)
 {
     bindCityMission(city);
+    // OG-561: a failure while no mission attempt runs (a death or an arrest while the route's main script waits at its
+    // entrance WaitCheckpoint: after a closing, or before the first mission title of a Continue). ScriptManager::update
+    // has no other path for it: the same rewindRunningScripts 0x33ec05 (0x33f6a2) rewinds the running scripts of the
+    // player's context, here the waiting route script(s) only; the closed mission's script is finalized (Script::finalize
+    // 0x339c81: rewind, setState(0)) and is not rewound again. Script::rewind of a script at its command 0 drops no
+    // mission object (it enabled none yet), so the playback, its cars, the player's pose, cash and wanted level are kept
+    // (a death's or an arrest's PlayerTest::Respawn ran at GSFailure's press), and the restarted script runs its entrance
+    // WaitCheckpoint again. OPENGANGSTAR_OG561_OPENING_REWIND=1 restores the earlier branches (the review diagnostic).
+    if (city.routeEntranceWaiting && !cityOg561OpeningRewind()) {
+        if (!city.playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
+        activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
+        ++city.entranceRewinds;
+        return;
+    }
     const bool seated = cityRewindPlayerSeatedInCar(city);
     // OG-466: Script::rewind's disable of the script's car (rewindFailedAttempt drops it) runs Vehicle::disable's
     // player branch first.
@@ -19654,6 +19715,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                    false, &travel, playCue, &shop);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->nextMissionScript.reset();
+                        cityRender->routeEntranceWaiting = false; // OG-561: the entrance wait passed
                         if (cityRender->script32Unlocked) {
                             cityRender->script32Unlocked = false;
                             cityRender->pendingHummerCinematic = &next.script32Intro;
@@ -22236,7 +22298,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (lostRaceTest && !menu->canContinue())
                     throw std::runtime_error("The lost-race smoke test continues a script 33 checkpoint: none was found.");
                 if (arrestTest && !menu->canContinue())
-                    throw std::runtime_error("The arrest smoke test continues a script 33 checkpoint: none was found.");
+                    throw std::runtime_error("The arrest smoke test continues a script 18 or 33 checkpoint: none was found.");
                 const auto openingContinueSmoke = [&] {
                     // OG-474 (OG-315 review finding 4): the expected values are the save codec's read of the
                     // checkpoint (the main menu's), not a second allscripts.gmap load and ScriptManager::loadGame
@@ -22284,8 +22346,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
                     if (lostRaceTest && (!postScript32 || postScript33))
                         throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
-                    if (arrestTest && (!postScript32 || postScript33))
-                        throw std::runtime_error("The arrest smoke test needs the script 33 checkpoint (matrix case 33).");
+                    if (arrestTest && postLc && (!postScript32 || postScript33))
+                        throw std::runtime_error("The arrest smoke test needs the script 18 or 33 checkpoint (matrix case 18 "
+                                                 "or 33).");
                     if (leaveCarTest && (!postVan || postScript33 || (postScript20 && !postScript32)))
                         throw std::runtime_error("The leave-car smoke test needs the script 19, 20 or 33 checkpoint "
                                                  "(matrix case 19, 20 or 33).");
@@ -22327,6 +22390,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        if (arrestTest) {
+                            // OG-561 (--arrest-smoke-test on the script 18 checkpoint): before the first mission title of
+                            // the Continue (script 18 waits at its entrance WaitCheckpoint, no mission attempt runs), the
+                            // arrest and the busted flow (cityArrestSmoke); the rewind restarts script 18 at its command 0.
+                            cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                            [&](WPARAM key, bool down) {
+                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                            });
+                            cityEntranceRewindSmokeCheck(render, windowsOpeningCheckpointScript, 0, 1, "after the Continue");
+                        }
                         // OG-404 fixture: mission 1's damage on the opening car, which script 18's Enable repairs.
                         if (!playback.vehicle || !playback.vehicle->damageEnabled || playback.vehicle->maxHealth <= 1)
                             throw std::runtime_error("Script 18 Continue has no damageable opening Hummer.");
@@ -22950,6 +23023,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 18 LC closing did not pay the reward and hand off to script 25.");
                         std::cout << "Verified Script 18's pier scene, weapon shop, return to LC, and closing reward.\n"
                                   << std::flush;
+                        if (arrestTest) {
+                            // OG-561: after Script 18's closing (script 18 finalized, script 25 waits at its marker), the
+                            // arrest and the busted flow; the rewind restarts script 25 at its entrance WaitCheckpoint, and
+                            // its marker then starts the mission (its fade) as without the arrest.
+                            cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                            [&](WPARAM key, bool down) {
+                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                            });
+                            cityEntranceRewindSmokeCheck(render, windowsPostLcCheckpointScript, 1, 2,
+                                                         "after Script 18's closing");
+                            placeSmokePlayer(render, mission.marker.position);
+                            update(0);
+                            if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs || render.nextMissionScript ||
+                                playback.missionFailure)
+                                throw std::runtime_error("OG-561 smoke: after the rewind script 25's marker did not start its "
+                                                         "retail fade.");
+                            std::cout << "OG-561: script 25's marker started its fade (mission title 2) after the rewind.\n"
+                                      << std::flush;
+                            return;
+                        }
                     }
                     if (postLc && !postLoco) {
                         // OG-409: script 25 (the Loco mission, mission title 2) from its marker to MissionOver in

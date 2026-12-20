@@ -2523,6 +2523,15 @@ bool cityOg532NoArrest()
     return off;
 }
 
+bool cityOg561OpeningRewind()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG561_OPENING_REWIND");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
 bool cityOg524NoCopAi()
 {
     static const bool off = [] {
@@ -10111,6 +10120,17 @@ bool CityPlayback::rewindFailedAttempt(const CityOpening& opening, RetailMission
     nextDialogue = std::lower_bound(opening.dialogue.begin(), opening.dialogue.end(), elapsedMs,
         [](const CityDialogue& line, double time) { return line.startMs < time; }) - opening.dialogue.begin();
     dialogueHoldMs.resize(nextDialogue);
+    return true;
+}
+
+bool CityPlayback::rewindRunningScriptsOnly(RetailMission& mission, RetailMissionHost& missionHost)
+{
+    if (!missionFailure || !failureAcknowledged) return false;
+    // The Mission is idle (no condition registered outside an attempt); the clear is the same no-op as after Mission::idle.
+    retailMissionClearConditions(mission, missionHost, missionConditions);
+    missionFailure.reset();
+    failureAcknowledged = false;
+    failureElapsedMs = 0;
     return true;
 }
 
