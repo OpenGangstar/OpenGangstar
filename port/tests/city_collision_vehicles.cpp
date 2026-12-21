@@ -2203,7 +2203,8 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
 
 // OG-419: the deepest Box2D 2.0.1 narrow-phase separation between the chassis' solid shapes and the static bodies of its
 // world, by the b2Collide* functions b2Contact::Evaluate runs, at the bodies' current transforms.
-CityStaticOverlap cityStaticOverlap(b2Body& chassis)
+// OG-587: `every`, when given, also receives each static shape's deepest point (one entry per overlapping shape pair).
+CityStaticOverlap cityStaticOverlap(b2Body& chassis, std::vector<CityStaticOverlap>* every)
 {
     CityStaticOverlap deepest;
     auto* world = chassis.GetWorld();
@@ -2227,9 +2228,10 @@ CityStaticOverlap cityStaticOverlap(b2Body& chassis)
             else
                 b2CollidePolygonAndCircle(&manifold, polygon, other->GetBody()->GetXForm(),
                                           static_cast<const b2CircleShape*>(shape), chassis.GetXForm());
+            CityStaticOverlap pair;
             for (int32 p = 0; p < manifold.pointCount; ++p) {
                 const float cm = manifold.points[p].separation * 100.f;
-                if (cm >= deepest.separationCm) continue;
+                if (cm >= pair.separationCm) continue;
                 const auto* data = static_cast<const RetailPhysicsBodyData*>(other->GetBody()->GetUserData());
                 require(data != nullptr, "OG-419: a static body without its Box2DUserInfo.");
                 const auto& at = other->GetBody()->GetPosition();
@@ -2240,9 +2242,12 @@ CityStaticOverlap cityStaticOverlap(b2Body& chassis)
                     data->jumpSurface
                         ? RetailPhysicsZBounds{std::min({h[0], h[1], h[2], h[3]}), std::max({h[0], h[1], h[2], h[3]})}
                         : RetailPhysicsZBounds{category == 0 || rectangle ? h[0] : -999999.f, h[1]};
-                deepest = {cm, category, data->jumpSurface, other->GetFilterData().groupIndex,
-                           shape->GetFilterData().groupIndex, {h[0], h[1]}, {at.x, at.y}, filter};
+                pair = {cm, category, data->jumpSurface, other->GetFilterData().groupIndex,
+                        shape->GetFilterData().groupIndex, {h[0], h[1]}, {at.x, at.y}, filter};
             }
+            if (pair.separationCm == std::numeric_limits<float>::infinity()) continue;
+            if (every) every->push_back(pair);
+            if (pair.separationCm < deepest.separationCm) deepest = pair;
         }
     }
     return deepest;

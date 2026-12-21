@@ -518,7 +518,7 @@ struct CityStaticOverlap {
     std::array<float, 2> staticPositionM{};
     RetailPhysicsZBounds filterCm{};
 };
-CityStaticOverlap cityStaticOverlap(b2Body& chassis);
+CityStaticOverlap cityStaticOverlap(b2Body& chassis, std::vector<CityStaticOverlap>* every = nullptr);
 RetailPhysicsZBounds cityHullFilterBox(b2Body& chassis);
 
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).

@@ -2188,6 +2188,10 @@ void retailDoorVehicle(RetailDoorContext& context)
 //    and highest of its four words): refused (a Jump is never solid while it is entered either), the car stays inside;
 //  - 189 (SpawnParkedCar_35, z 771) overlaps a Plane outside it (lower bound -999999): accepted, and
 //    b2ContactSolver::SolvePositionConstraints 0x3f5519 pushes the car out to b2_linearSlop.
+// OG-587: the seventh point, 2746, is district 7's SpawnParkedCar_35 (z 383). Every parked point of district 7 is swept
+// too: 2746 is its only one inside the collision, and only Plane pairs (one Plane body, -999999..1890.8 cm; no Jump, no
+// local cliff). The pair is accepted at the spawn whatever the car's load-pose box (the lower bound is -999999), and the
+// solver pushes the car out, as at 189.
 void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
 {
     constexpr float slopCm = b2_linearSlop * 100.f;
@@ -2221,18 +2225,31 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
                                               {183, {"SpawnParkedCar_29", 0, false, false}},
                                               {184, {"SpawnParkedCar_30", 0, false, false}},
                                               {185, {"SpawnParkedCar_31", 0, false, false}},
-                                              {189, {"SpawnParkedCar_35", 1, false, true}}};
+                                              {189, {"SpawnParkedCar_35", 1, false, true}},
+                                              {2746, {"SpawnParkedCar_35", 1, false, true}}}; // OG-587, district 7
+    // OG-587: point 2746's district (scheduler indices count every district's points, in district order).
+    std::optional<size_t> farDistrict;
+    for (size_t d = 0, first = 0; d < context.city.districts.size(); ++d) {
+        const auto count = context.city.districts[d].spawnPoints.size();
+        if (2746 >= first && 2746 < first + count) farDistrict = d;
+        first += count;
+    }
+    require(farDistrict == 7u && opening.district == 2, "OG-587: point 2746 is not in district 7, or the opening "
+                                                        "district is not 2.");
     std::set<size_t> inside;
-    size_t index = 0, parkedPoints = 0, grounded = 0;
-    for (const auto& district : context.city.districts) {
+    std::map<size_t, size_t> parkedPoints, grounded;
+    size_t index = 0;
+    for (size_t districtIndex = 0; districtIndex < context.city.districts.size(); ++districtIndex) {
+        const auto& district = context.city.districts[districtIndex];
         for (const auto& point : district.spawnPoints) {
             const auto here = index++; // CitySpawnScheduler's point index (every district's points, in district order)
-            if (&district != &context.city.districts.at(opening.district) || point.objectType != 11) continue;
-            ++parkedPoints;
+            if ((districtIndex != opening.district && districtIndex != *farDistrict) || point.objectType != 11)
+                continue;
+            ++parkedPoints[districtIndex];
             auto origin = point.position;
             const auto ground = terrain.groundContact(origin, std::nullopt, 300, 300);
             if (!ground) continue; // vulkan.cpp's spawn callback refuses a point without ground
-            ++grounded;
+            ++grounded[districtIndex];
             origin[2] = ground->height;
             {
                 // The CollisionBodyDef bodies around the point exist before the spawn, as around the player (a first
@@ -2247,7 +2264,8 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
             auto& chassis = *physics.vehicle().body();
             const auto spawnBox = cityHullFilterBox(chassis);
             auto f = physics.advance(0, 0, 0, callees, statistics); // no Box2D step
-            const auto initial = cityStaticOverlap(chassis);
+            std::vector<CityStaticOverlap> every;
+            const auto initial = cityStaticOverlap(chassis, &every);
             const auto known = expected.find(here);
             if (initial.separationCm == std::numeric_limits<float>::infinity()) {
                 require(known == expected.end(), ("OG-419: " + point.name + " starts clear.").c_str());
@@ -2278,6 +2296,14 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
             require(initial.category == e.category && initial.jump == e.jump &&
                         (e.category == 1 || initial.group == initial.chassisGroup) && initial.separationCm < -slopCm,
                     ("OG-419: " + point.name + " is not inside its expected static body.").c_str());
+            // OG-587: every overlapping pair, not only the deepest, is of the expected kind (a point that is inside a
+            // Plane and also a Jump or a local cliff would have a refused pair beside the accepted one).
+            for (const auto& pair : every)
+                require(pair.category == e.category && pair.jump == e.jump,
+                        ("OG-587: " + point.name + " also overlaps a static body of another kind.").c_str());
+            std::cout << "OG-587: point " << here << " (district " << districtIndex << "): " << every.size()
+                      << " overlapping shape pair(s), all " << (e.jump ? "Jump" : e.category ? "Plane" : "local cliff")
+                      << "\n";
             // The vertical test the pair met at the spawn (the load pose's hull box against the body's Z words).
             const bool met = spawnBox.lowerCm < initial.filterCm.upperCm && spawnBox.upperCm > initial.filterCm.lowerCm;
             require(met == e.pushed, ("OG-419: " + point.name + "'s spawn filter boxes " +
@@ -2295,11 +2321,17 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
         }
     }
     require(inside.size() == expected.size(),
-            ("OG-419: " + std::to_string(inside.size()) + " of the opening district's " + std::to_string(parkedPoints) +
-             " parked points start inside a static body, expected " + std::to_string(expected.size()) + ".").c_str());
-    std::cout << "OG-419: " << inside.size() << " of the opening district's " << parkedPoints << " parked points ("
-              << grounded << " with ground) start inside the collision; "
+            ("OG-419: " + std::to_string(inside.size()) + " of the opening and point 2746's districts' parked points "
+             "start inside a static body, expected " + std::to_string(expected.size()) + ".").c_str());
+    const auto insideOf = [&](bool far) {
+        return std::count_if(inside.begin(), inside.end(), [&](size_t i) { return (i == 2746) == far; });
+    };
+    std::cout << "OG-419: " << insideOf(false) << " of the opening district's " << parkedPoints[opening.district]
+              << " parked points (" << grounded[opening.district] << " with ground) start inside the collision; "
               << "Box2D pushes out only the one whose spawn pair the ContactFilter accepted.\n";
+    std::cout << "OG-587: " << insideOf(true) << " of district " << *farDistrict << "'s " << parkedPoints[*farDistrict]
+              << " parked points (" << grounded[*farDistrict] << " with ground) starts inside the collision: point "
+              << "2746, inside a Plane only; its spawn pair is accepted and Box2D pushes the car out.\n";
 }
 } // namespace
 

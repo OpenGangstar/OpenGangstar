@@ -4172,7 +4172,7 @@ So the original pushes a spawned car out only when the pair was accepted at the 
 meets the body's interval. In that case the position solver moves the car straight back along the face's normal and
 leaves b2_linearSlop of overlap. The car takes no damage, because the contact's projected speed is 0.
 
-## The retail level (opening district)
+## The retail level (opening district, and district 7 for point 2746)
 
 | Point | SpawnPoint | Inside | Interval (cm) | Spawn pair | Result |
 | --- | --- | --- | --- | --- | --- |
@@ -4182,9 +4182,17 @@ leaves b2_linearSlop of overlap. The car takes no damage, because the contact's 
 | 184 | SpawnParkedCar_30 | own local cliff, 30.4 cm | -57.0..-4.2 | refused | stays |
 | 185 | SpawnParkedCar_31 | own local cliff, 51.2 cm | -57.3..-4.6 | refused | stays |
 | 189 | SpawnParkedCar_35 | Plane, 43.0 cm | -999999..2234.8 | accepted | pushed to -0.79 cm, turned 6.5 deg |
+| 2746 (district 7, OG-587) | SpawnParkedCar_35 | Plane, 11.8 cm | -999999..1890.8 | accepted | pushed to -0.53 cm, moved 9.7 cm, turned -1.5 deg |
 
-- The table uses PorscheBlack (metatype 116) at every point, as the OG-417 count did. Point 2746 is in another district
-  and is not covered.
+- The table uses PorscheBlack (metatype 116) at every point, as the OG-417 count did.
+- OG-587: point 2746 is district 7's own SpawnParkedCar_35 (z 383.3, yaw -56, at about (128, 255) m; the opening
+  district is 2). The test sweeps all 45 parked points of district 7 (all have ground); 2746 is the only one inside the
+  collision. It overlaps one CreateStaticBodies Plane and nothing else: no Jump, and no local cliff strip (the test checks
+  every overlapping shape pair, not only the deepest). The Plane lies outside `insideRetailHeightRectangle`, so its
+  lower bound is -999999. The spawn pair is therefore accepted against any load-pose box, not only PorscheBlack's, and
+  the position solver pushes the car out, as at 189. The port does the same; no production change is needed.
+  - Because a Plane pair is accepted at any time, the culling deviation below does not change this result: if the Plane's
+    body is created later (it comes into view), the new pair is accepted then too.
 - The basketball-court lot (182..185, the cp28 Continue's car at 184) overlaps no Plane at all. Its "Plane collision
   outline" in the OG-417 review was the heightmap cliff (CityTerrain::walls). In Box2D that cliff is the car's own local
   cliff strips (`RetailHeightController::updateEdges`).
@@ -4224,6 +4232,10 @@ Deviations already listed elsewhere also apply here:
 - `city_collision_test <data>` (ctest `city_collision_assets`), `retailDoorParkedSpawnDepenetration`: every parked
   point of the opening district with the real terrain, Planes, Jumps and local cliffs. It checks the table above, and
   that no other point starts inside.
+  - OG-587: the same sweep covers every parked point of district 7 (point 2746's). For each point inside the collision,
+    every overlapping shape pair must be of the expected kind (`cityStaticOverlap`'s `every` list).
+  - Mutations (OG-587 `logs/mutations.txt`): ShouldCollide accepting every static pair moves 175 out of its Jump;
+    ShouldCollide refusing the static bodies east of x = 0 leaves 2746 at -11.83 cm. Both fail the test.
 
 # OG-545: PlayerTest +368 (moveToTarget) in the vehicle host (OG-537 review FU-2)
 

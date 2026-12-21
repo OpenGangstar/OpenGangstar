@@ -11213,9 +11213,9 @@
     },
     {
       "id": "OG-587",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Parked spawn point 2746 (another district): check depenetration against the OG-419 rules.",
-      "notes": "OG-419 review; point 175's later push needs the camera-visibility static bodies of OG-487."
+      "notes": "OG-419 review; point 175's later push needs the camera-visibility static bodies of OG-487. Landed in BATCH206."
     },
     {
       "id": "OG-588",
