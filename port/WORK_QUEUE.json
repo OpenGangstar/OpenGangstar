@@ -11147,9 +11147,9 @@
     },
     {
       "id": "OG-576",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port Script::rewind car disable (vt+0x78) for the intro scenes of titles 3, 4 and 9..11 that follow a car enable, removing the remaining strict unported throw.",
-      "notes": "From OG-572 open item 3 / review follow-up 2."
+      "notes": "From OG-572 open item 3 / review follow-up 2. | Landed BATCH200: Script::executeCommand case 21 Enable records setScriptObjectAction(car,1) (0x33b548); Script::rewind walks the per-script action map in key order and for the car keeps it (+4 |= 0x400) when the seated player drives it, else calls vt+0x78 Vehicle::disable 0x310fa9. New rewindCityTitleCar after rewindCityCinematicAction in the intro branch. --death-smoke-test accepts checkpoint 26 3 (death in title 3 intro scene). Toggle OPENGANGSTAR_OG576_NO_TITLE_CAR_REWIND=1. Nothing moved. Reviewer approved unchanged."
     },
     {
       "id": "OG-577",
@@ -11162,6 +11162,12 @@
       "status": "TODO",
       "description": "(Low) cityInCinematic should follow ScriptManager +16 (0) while a failure holds a scene under GSFailure.",
       "notes": "From OG-572 review N1."
+    },
+    {
+      "id": "OG-579",
+      "status": "TODO",
+      "description": "Second playback car slot: the title end spawnVehicle replaces CityRender single playback car, so a car the player arrived in vanishes where retail keeps it; also share the geometry/effects reset between rewindCityTitleCar and rewindCityMissionAttempt.",
+      "notes": "From OG-576 open item 1 / review nits."
     }
   ],
   "orchestrator_resources": [

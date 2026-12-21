@@ -344,7 +344,7 @@ int wmain(int argc, wchar_t** argv)
     bool leaveCarTest = false;     // OG-500: --leave-car-smoke-test (with a script 19, 20 or 33 checkpoint)
     bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
     bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint; OG-561: or script 18)
-    bool deathTest = false;        // OG-565: --death-smoke-test (with a script 18 checkpoint)
+    bool deathTest = false;        // OG-565: --death-smoke-test (with a script 18 checkpoint; OG-576: or script 26)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -461,7 +461,10 @@ int wmain(int argc, wchar_t** argv)
                 // passed, the MissionStart title showing), rewound to script 25's entrance with the fade and title ended
                 // (MISSIONS.md "OG-566"). OG-572: then a fourth death while script 25's intro scene plays, rewound with
                 // Script::rewind's cinematic action (the bars-up span, the camera back to the player) and the scene
-                // dropped (MISSIONS.md "OG-572").
+                // dropped (MISSIONS.md "OG-572"). OG-576: with a script 26 checkpoint instead, one death while mission
+                // title 3's intro scene plays after the title end's Hummer Enable, rewound with the cinematic action and
+                // Script::rewind's Vehicle::disable of the Hummer; script 26's marker then stages the title, the Hummer
+                // and the scene again (MISSIONS.md "OG-576").
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;

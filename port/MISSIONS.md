@@ -3117,7 +3117,7 @@ Now (vulkan.cpp):
 - `introRewindStage` reads "the intro scene"; the `>= 4` throw stays only under the toggle.
 - Strict: the intro scenes of titles 3, 4 and 9..11 follow the mission car's Enable at the title's end; a failure in
   them throws "unported: ... (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its Enable staged at the
-  title's end)". The titles 1..3 attempt branches (which restart a stage, not the script: OG-566's open item) keep
+  title's end)" (ported by OG-576, below). The titles 1..3 attempt branches (which restart a stage, not the script: OG-566's open item) keep
   their scene as before.
 - Review toggle `OPENGANGSTAR_OG572_NO_SCENE_REWIND=1`: the scene advances under the failure, the intro throw, no
   cinematic action (the behaviour before OG-572).
@@ -3133,8 +3133,98 @@ script 25's marker starts its fade again. Under the toggle the run throws at the
 Open:
 - The attempt branches of titles 1..3 (script 18's and script 25's in-mission scenes) keep the scene through the
   rewind: they restart a stage, not the script (OG-566 open item 4).
-- The intro scenes that follow a title-end car Enable (titles 3, 4, 9..11) throw (Script::rewind's car disable).
-- No smoke reaches a scene failure from title 4 on, a pre-scene 15's action, a seated player (enterMode 2), or a
-  failure cutscene script waiting on the span (the smoke's death is the fourth; s_bCutsceneDie is already set).
+- (Closed by OG-576, below.) The intro scenes that follow a title-end car Enable (titles 3, 4, 9..11) threw
+  (Script::rewind's car disable).
+- No smoke reaches a scene failure from title 4 on, a pre-scene 15's action or a seated player (enterMode 2). (OG-576's
+  death is its run's first, so the death cutscene script 91 starts at the press beside the span; that smoke checks the
+  flow's end, not script 91's wait itself.)
 - CityRender's scene actors and their walks are the scene's timeline tracks, so they end with the dropped scene,
   where the original's GS3DStuff objects walk on (the rewind disables only the objects the script enabled).
+
+## OG-576: a failure in an intro scene after a title-end car Enable (Script::rewind's car disable)
+
+The window: the intro scene of mission titles 3 and 4 (the Hummer), 9 and 10 (the post-basketball car) and 11 (script
+33's Lincoln). The route's main script enables that car right after its MissionStart title (CityRender: the frame loop's
+title end, `CityPlayback::spawnVehicle`) and its scene follows. A death (OG-565) can land in the scene. Before OG-576
+the rewind threw "unported: ... (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its Enable staged at the
+title's end)".
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-576/arm/`; function ranges from functions.tsv):
+
+- **Which command records the enable.** Script::executeCommand case 21, Enable (0x33b490..0x33b548; matched by its body against the decomp's case 21): findObject of
+  the object and of its marker, Vehicle::disable first only for an enabled object with +4 0x400 (a car a rewind kept),
+  LevelObject vt+0x74 enable, vt+0x48 SetRotation and vt+0x40 SetPosition from the marker, PhysicAttributes::Init, an
+  AIManager::addAI for an NPC or a car with +240 != -1, then `setScriptObjectAction(car, 1)` (0x33b548, `movs r2,#1`).
+- **The action list is per script.** setScriptObjectAction 0x33999d ORs the bit into the Script's own std::map keyed
+  by the LevelObject pointer (Script objectActions). Script::rewind walks that map from its leftmost node (`ldr r5,
+  [r6,#8]`, 0x339a66) to the header, and clearScriptObjectAction 0x3399c5 empties it at the end. rewindRunningScripts
+  0x33ec05 rewinds only the scripts of the player's context. A finalized script (Script::finalize: rewind, setState(0))
+  is skipped, so only the running route script's own Enable is undone, never an earlier mission's car.
+- **Key order.** The map's key 0 is the scene's CinematicStart entry (512, OG-572). It is visited first, so the
+  cinematic action (setState(3), setSceneCamera(0), enterMode 2 or 0, setTouchScreenInputs) runs while the car is
+  still enabled. The car's entry follows.
+- **Action 1** (0x339ade..0x339afe, 0x339be0..0x339c32). For an object of s_type 3 (`ldrb [r0,#0x24]`, `cmp 3`):
+  - not Vehicle::isDead (vt+0x54 = 0x307b71, 0x339be2);
+  - the object is PlayerTest::getVehicle (vt+0x1c, 0x339c02);
+  - flags240 & 0x400 (0x339c1a) and Character vt+0xbc (0x339c26).
+
+  When all three hold, the rewind stores +4 |= 0x400 (0x339c32) and the car stays. Otherwise, and for any other type,
+  it calls vt+0x78 (0x339afa).
+- **vt+0x78** of Vehicle's vtable (0x4ab1f8, entries from +8, R_ARM_RELATIVE) is Vehicle::disable 0x310fa9; vt+0x74 is
+  Vehicle::enable and vt+0x54 Vehicle::isDead (LevelObject's: 0x316e81 / 0x316f55 / 0x2f74f5).
+- **Vehicle::disable 0x310fa9.** If the car is not enabled, it returns (0x310fbc). Otherwise:
+  - it calls tagForKill(false) for a tagged car (+344 bit 25);
+  - it runs the player branch when PlayerTest::getVehicle is the car (0x310fd6). That branch sets the MiniMap's
+    followed object. With flags240 & 0x400 and a vehicle word it calls stopDriving(7, true), setAnimation(165),
+    CHudManager::walking and CControlManager::exitCar(true). Otherwise it calls enterMode(0, player, 0.3). Then it
+    calls setVehicle(NULL);
+  - it clears the player's +0xc8 / +0x108 (_SetTarget) / +0x170 / +0x138 when they name the car;
+  - it calls stopSiren (the GOT call at 0x311008), _cleanupSounds, cleanupTargetDetection and repair. Then it calls
+    vt+0x70 Stop (the velocities), vt+0x80 clean (AIManager::removeAI, the collision body destroyed, the scene node
+    hidden) and vt+0xa0 cleanTargets. It stores +0x8c = 0 and raises EvVehicleDeactivated (0x15). It stores +344 =
+    0x800000, then calls LevelObject::disable 0x316e81 (+4 &= ~0x403, scene node hidden, GameObjectManager list 0 ->
+    2).
+- **Position and driver.** Vehicle::disable stores no position: the car leaves the world where it stood, and the next
+  Enable places it at its marker. It touches no driver other than the player. The car's AI goes with clean's
+  removeAI, and the title-end cars carry no NPC driver.
+
+CityRender before OG-576: `rewindCityMissionAttempt`'s intro branch threw for these titles' scenes.
+
+Now (vulkan.cpp):
+- `rewindCityTitleCar` runs after `rewindCityCinematicAction` in the intro branch, for a failure while the intro scene
+  of title 3, 4 or 9..11 plays. CityRender's one playback car is the car the title end enabled (spawnVehicle replaced
+  the pose).
+  - For a seated player (`cityRewindPlayerSeatedInCar`, the same test as the attempt branch), the car is kept with
+    `rewindKept` (+4 0x400).
+  - Otherwise `cityVehicleDisablePlayer` runs (Vehicle::disable's player statements). Then the car is dropped
+    (`playback.vehicle.reset()`, as `rewindFailedAttempt` drops the mission car), its geometry is restored and its
+    damage effects are reset (repair).
+  - `postLcVehicleActive` follows the kept car (`openingVehicleRetired`), as in the attempt branch.
+  - Counters: `titleCarDisables` and `titleCarsKept`.
+- The restarted script's marker, title and title end enable the car again at its placement.
+- Review toggle `OPENGANGSTAR_OG576_NO_TITLE_CAR_REWIND=1`: the earlier throw.
+
+No pin, smoke or matrix log moved: no earlier run reaches the window (it threw).
+
+Smoke: `--death-smoke-test` now also accepts the script 26 checkpoint (`make_checkpoint 26 3`, matrix case 26:3). Its
+next mission is script 26, title 3, so the first title-end car Enable that any checkpoint reaches is the Hummer of title
+3, with the player on foot and no earlier failure. Title 4 (case 27:4) would need script 26's whole mission first, and
+death18 would need script 25's. The phase is labelled; no harness step sets a script, scene, car or title state:
+- after the title, the frames run until the intro scene (`locoNextIntro`) plays with +16 2 and the Hummer enabled;
+- `cityDeathSmoke` ("in script 26's intro scene"). The death fails at scene time 800 of 3600 ms; the run's first death
+  starts script 91 at the press;
+- `cityTitleCarRewindSmokeCheck`:
+  - one cinematic action (camera mode 0, the bars-up span and its State0);
+  - one title car disabled, none kept, no playback car, post-LC car inactive;
+  - script 26 running at its entrance WaitCheckpoint, title index 3, no title, no scene, no lock;
+- script 26's marker starts the fade again, and the title end enables the Hummer at the same placement and starts the
+  scene again.
+
+Under the toggle the run throws at that rewind.
+
+Open:
+- The title end's spawnVehicle replaces CityRender's one playback car. A car the player arrived in is gone from
+  CityRender after the title, where the original keeps it (the rewind disables only the script's car). That is the
+  existing one-car model of the title end, not the rewind.
+- No smoke reaches titles 4 and 9..11 or a seated player (`rewindKept`) in this window. Those paths are the same
+  function with the attempt branch's tested seat test (OG-466 unit test).

@@ -445,6 +445,10 @@ bool cityOg566IntroStageRewind();
 // "unported" for a failure while a route intro's scene plays and leaves out Script::rewind's cinematic action 0x339b4c
 // (setState 3 and its bars-up span, the camera back to the player), as before OG-572.
 bool cityOg572NoSceneRewind();
+// OG-576 review toggle: OPENGANGSTAR_OG576_NO_TITLE_CAR_REWIND=1 throws "unported" again for a failure while the intro
+// scene of mission title 3, 4 or 9..11 plays and leaves out Script::rewind's disable (vt+0x78 Vehicle::disable at
+// 0x339afa) of the car the title-end Enable (Script::executeCommand case 21) recorded, as before OG-576.
+bool cityOg576NoTitleCarRewind();
 // OG-565 review toggle: OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1 restores the frame loop's script-gated death test (health
 // 0 in the fight / escape scripts or beside an exploded playback car) and leaves PlayerTest::Update's death branch
 // (Character::die, the death sound, stat 5) unrun, as before OG-565 (the earlier baselines, byte for byte).

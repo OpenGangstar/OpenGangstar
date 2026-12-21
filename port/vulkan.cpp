@@ -1625,6 +1625,11 @@ struct CityRender : CityMaterialPipelines {
     uint32_t rewindCinematicActions = 0;
     double failureSceneMs = -1, rewoundSceneMs = -1;
     int32_t rewindCameraMode = -1;
+    // OG-576: Script::rewind's action-1 entry (0x339ade..0x339afe) of the car a title-end Enable (Script::executeCommand
+    // case 21, setScriptObjectAction(car, 1) at 0x33b548) recorded, for a failure in the intro scene that follows it
+    // (titles 3, 4, 9..11): the cars Vehicle::disable (vt+0x78) dropped and the cars kept for a seated player (+4 |=
+    // 0x400 at 0x339c32). Smoke evidence.
+    uint32_t titleCarDisables = 0, titleCarsKept = 0;
     uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
@@ -9899,6 +9904,58 @@ void cityIntroSceneRewindSmokeCheck(CityRender& render, int32_t script, size_t t
                                  std::to_string(script) + " at its entrance WaitCheckpoint with the scene dropped.");
 }
 
+// OG-576: the state before the death in an intro scene that follows a title-end car Enable, which
+// cityTitleCarRewindSmokeCheck compares.
+struct CityTitleCarSmokeBefore {
+    uint64_t barsUp = 0, barsState3Updates = 0;
+    uint32_t cinematicActions = 0, carDisables = 0, carsKept = 0, introRewinds = 0;
+};
+
+// OG-576: after cityDeathSmoke in the intro scene of a title whose end enabled the mission car (`script`'s Enable, case
+// 21, recorded action 1 on the car in the script's action map): the next update's rewindRunningScripts 0x33ec05 ran
+// Script::rewind's map walk in key order, the cinematic action (key 0, as OG-572) and then the car's entry: the player is
+// on foot, so not seated in the car, and Vehicle::disable (vt+0x78 at 0x339afa) took the car out of the world; the
+// script restarted at command 0, its entrance WaitCheckpoint, with the scene dropped.
+void cityTitleCarRewindSmokeCheck(CityRender& render, int32_t script, size_t titleIndex,
+                                  const CityTitleCarSmokeBefore& before, const char* window)
+{
+    const auto& playback = render.playback;
+    std::cout << "OG-576: the rewind " << window << " (intro rewind " << render.introRewinds << ", ended "
+              << render.introRewindStage << "; the failure idled Mission state " << render.failureMissionState
+              << "): cinematic actions " << render.rewindCinematicActions - before.cinematicActions << ", scene time "
+              << render.failureSceneMs << " ms at the failure and " << render.rewoundSceneMs << " ms at the rewind, camera "
+              << "mode " << render.rewindCameraMode << ", title cars disabled "
+              << render.titleCarDisables - before.carDisables << ", kept " << render.titleCarsKept - before.carsKept
+              << ", playback car " << playback.vehicle.has_value() << ", post-LC car active "
+              << playback.postLcVehicleActive << ", bars-up span "
+              << render.missionBarsState3Updates - before.barsState3Updates << " State3 updates, State0 stores "
+              << render.missionBarsUp - before.barsUp << ", +16 " << render.missionCinematicState << ", HUD visible "
+              << cityHudVisible(render) << ", controls locked " << playback.controlsLocked() << "; route script " << script
+              << " " << (render.routeScripts.state(script) == RetailScriptVm::State::running ? "running" : "NOT running")
+              << " (main " << render.routeMainScript.value_or(-1) << "), entrance WaitCheckpoint "
+              << (render.nextMissionScript ? "restarted" : "missing") << ", mission title index "
+              << render.missionTitleIndex << ", title shown " << missionTitleActive(render) << ", Mission state "
+              << render.mission.getState() << ", intro scene " << (render.postFightCinematic ? "playing" : "none")
+              << ", failures " << playback.missionFailureCount << ", cash " << playback.playerCash << ", player at ("
+              << playback.player->position[0] << ", " << playback.player->position[1] << ", "
+              << playback.player->position[2] << ").\n" << std::flush;
+    if (render.routeScripts.state(script) != RetailScriptVm::State::running || render.routeMainScript != script ||
+        !render.nextMissionScript || !render.routeEntranceWaiting || render.routeIntroRunning ||
+        render.missionTitleIndex != titleIndex || missionTitleActive(render) || render.activeMissionCinematic ||
+        render.postFightCinematic || render.pendingHummerCinematic || playback.vehicle || playback.postLcVehicleActive ||
+        playback.missionFailure || render.failureStateEntered || render.introRewinds != before.introRewinds + 1 ||
+        std::string_view(render.introRewindStage) != "the intro scene" ||
+        render.rewindCinematicActions != before.cinematicActions + 1 || render.failureSceneMs < 0 ||
+        render.rewoundSceneMs != render.failureSceneMs || render.rewindCameraMode != 0 ||
+        render.titleCarDisables != before.carDisables + 1 || render.titleCarsKept != before.carsKept ||
+        render.missionBarsUp != before.barsUp + 1 || render.missionBarsState3Updates == before.barsState3Updates ||
+        render.missionCinematicState != 0 || render.missionRewindBarsSpan || !cityHudVisible(render) ||
+        playback.controlsLocked() || cityInCinematic(render))
+        throw std::runtime_error(std::string("OG-576 smoke: the rewind ") + window + " did not run Script::rewind's "
+                                 "cinematic action and the title car's Vehicle::disable and restart route script " +
+                                 std::to_string(script) + " at its entrance WaitCheckpoint with the scene and car dropped.");
+}
+
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -11657,6 +11714,46 @@ void rewindCityCinematicAction(CityRender& city)
     else setCityScriptManagerState(city, city.missionCinematicState, 0);
 }
 
+// OG-576: Script::rewind 0x3399f1's entry for the car the route's main script enabled at its mission title's end, for a
+// failure in the intro scene that follows (titles 3 and 4: the Hummer at the scene's placement; 9 and 10: the
+// post-basketball car; 11: script 33's Lincoln; CityPlayback::spawnVehicle in the frame loop's title end). The Enable is
+// Script::executeCommand case 21 (0x33b490..0x33b548): LevelObject vt+0x74 enable, the marker's rotation and position,
+// PhysicAttributes::Init, then setScriptObjectAction(car, 1) (0x33b548) in this script's own action map (Script
+// objectActions, a std::map keyed by the LevelObject pointer; ScriptManager::rewindRunningScripts rewinds only the scripts
+// of the player's context, and the closed missions' scripts were cleared by Script::finalize). The map walk visits key 0
+// (the scene's CinematicStart, rewindCityCinematicAction) before the car's entry. For action 1 (0x339ade..0x339afe): an
+// s_type-3 object not Vehicle::isDead (vt+0x54, 0x339be2), PlayerTest::getVehicle (vt+0x1c, 0x339c02) with flags240 &
+// 0x400 and Character::getVehicle (+0xbc, 0x339c24): +4 |= 0x400 (0x339c32) and the car stays
+// (CityVehiclePose::rewindKept); otherwise Vehicle::disable (vt+0x78 0x310fa9, 0x339afa). Vehicle::disable keeps no
+// pose: its player branch (cityVehicleDisablePlayer, the PlayerTest statements with getVehicle still the car), then
+// stopSiren, _cleanupSounds, cleanupTargetDetection, repair (the damage and its effects), Stop (the velocities), clean
+// (AIManager::removeAI, the collision body, the scene node hidden), EvVehicleDeactivated, +344 = 0x800000 and
+// LevelObject::disable (list 2). It touches no driver other than the player (the title-end cars have no AI driver) and
+// stores no position: the car leaves the world where it stood, and the restarted script's Enable at the title's end
+// places it at its marker again. CityRender's one playback car is that car (the title end's spawnVehicle replaced the
+// pose), so the disable drops it, as the attempt branch's rewindFailedAttempt does for the mission car, and the
+// post-LC car flag follows the kept car (openingVehicleRetired). Nothing else of the title end is an action.
+void rewindCityTitleCar(CityRender& city)
+{
+    auto& playback = city.playback;
+    if (!playback.vehicle) return; // no car left to disable (Vehicle::disable of a disabled car returns at 0x310fbc)
+    const bool seated = cityRewindPlayerSeatedInCar(city);
+    if (seated) {
+        playback.vehicle->rewindKept = true; // +4 |= 0x400 (0x339c32)
+        ++city.titleCarsKept;
+    } else {
+        cityVehicleDisablePlayer(city);
+        playback.vehicle.reset();
+        city.restoreVehicleGeometry = !city.vehicleVertices.empty();
+        for (auto& effect : city.vehicleEffects) { // Vehicle::repair and _cleanupSounds: the car's damage effects end
+            effect.elapsedMs = 0;
+            resetVehicleEffect(effect);
+        }
+        ++city.titleCarDisables;
+    }
+    playback.postLcVehicleActive = playback.vehicle.has_value();
+}
+
 // OG-430: the route scripts rewindRunningScripts 0x33ec05 left running restart at their command 0, the entrance
 // WaitCheckpoint (one CityRender wait slot: the rewound scripts with an entrance are the main route's, one at a time).
 void activateRewoundRouteScripts(CityRender& city, const std::vector<RetailScriptStateTable::Rewound>& rewound)
@@ -11722,9 +11819,11 @@ void rewindCityMissionAttempt(CityRender& city)
                                    "rewind's cinematic action 0x339b4c).");
         // The intro scenes of titles 3, 4 and 9..11 follow the Enable of the mission car at the title's end (the Hummer,
         // script 29's car, script 33's Lincoln: CityPlayback::spawnVehicle there); Script::rewind disables that car
-        // (action 1, vt+0x78 at 0x339afa) unless the player is seated in it, which this branch does not port.
+        // (action 1, vt+0x78 at 0x339afa) unless the player is seated in it. OG-576: rewindCityTitleCar, after the
+        // cinematic action (key 0 first); OPENGANGSTAR_OG576_NO_TITLE_CAR_REWIND=1 keeps the earlier throw.
         const auto title = city.missionTitleIndex;
-        if (city.postFightCinematic && (title == 3 || title == 4 || (title >= 9 && title <= 11)))
+        const bool titleCar = city.postFightCinematic && (title == 3 || title == 4 || (title >= 9 && title <= 11));
+        if (titleCar && cityOg576NoTitleCarRewind())
             throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while mission title " + std::to_string(title) +
                                    "'s intro scene plays (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its "
                                    "Enable staged at the title's end).");
@@ -11735,6 +11834,7 @@ void rewindCityMissionAttempt(CityRender& city)
                                                             : "the mission title";
         if (cityOg572NoSceneRewind()) city.failureCinematicScene = nullptr;
         else rewindCityCinematicAction(city);
+        if (titleCar) rewindCityTitleCar(city); // OG-576: the title-end Enable's action 1, after key 0
         // s_fadeTime = s_fadeIntensity = -999: the FadeOut before the title or before the entrance scene ends. The
         // pending scene and its OG-540 holds are the restarted script's later commands.
         city.nextMissionFadeMs.reset();
@@ -22731,9 +22831,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool postLc = postLoco || script == windowsPostLcCheckpointScript;
                     if (lostRaceTest && (!postScript32 || postScript33))
                         throw std::runtime_error("The lost-race smoke test needs the script 33 checkpoint (matrix case 33).");
-                    if (deathTest && postLc)
-                        throw std::runtime_error("The death smoke test needs the script 18 checkpoint (matrix case 18).");
-                    if (arrestTest && postLc && (!postScript32 || postScript33))
+                    // OG-576: or the script 26 checkpoint (matrix case 26:3), for the death in mission title 3's intro scene.
+                    if (deathTest && postLc && (!postLoco || postCooper))
+                        throw std::runtime_error("The death smoke test needs the script 18 or 26 checkpoint (matrix case 18 or "
+                                                 "26:3).");
+                    if (arrestTest && !deathTest && postLc && (!postScript32 || postScript33))
                         throw std::runtime_error("The arrest smoke test needs the script 18 or 33 checkpoint (matrix case 18 "
                                                  "or 33).");
                     if (leaveCarTest && (!postVan || postScript33 || (postScript20 && !postScript32)))
@@ -23791,6 +23893,57 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         if (!sawTitle || render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic)
                             throw std::runtime_error("Script 26 title did not start its opening cinematic.");
+                        if (deathTest) {
+                            // OG-576 (--death-smoke-test on the script 26 checkpoint, matrix case 26:3): a death while
+                            // mission title 3's intro scene plays, after the title end's Enable of the Hummer (the first
+                            // title-end car Enable a checkpoint reaches: script 26 is the checkpoint's next mission, so
+                            // its marker, title and scene come first, with the player on foot and no earlier failure).
+                            // The same labelled cityDeathSmoke path as OG-565..572; the rewind runs Script::rewind's
+                            // cinematic action, then the Hummer's Vehicle::disable, and restarts script 26 at its
+                            // entrance WaitCheckpoint; its marker then starts the fade, title and scene again with the
+                            // Hummer enabled again. No harness step sets a script, scene, car or title state.
+                            for (int step = 0; step < 2000 && render.missionCinematicState != 2; ++step) update(16, false);
+                            if (render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic ||
+                                render.missionCinematicState != 2 || !render.routeIntroRunning || !playback.vehicle ||
+                                playback.vehicle->occupied || !playback.postLcVehicleActive)
+                                throw std::runtime_error("OG-576 smoke: script 26's intro scene did not play (+16 2) with "
+                                                         "the title end's Hummer enabled.");
+                            const auto staged = playback.vehicle->position;
+                            std::cout << "OG-576: script 26's intro scene plays: scene time "
+                                      << render.postFightCinematic->elapsedMs() << " of " << route.locoNextIntro.durationMs
+                                      << " ms, +16 " << render.missionCinematicState << ", the title end's Hummer at ("
+                                      << staged[0] << ", " << staged[1] << ", " << staged[2] << "), occupied "
+                                      << playback.vehicle->occupied << ", controls locked " << playback.controlsLocked()
+                                      << ".\n" << std::flush;
+                            CityTitleCarSmokeBefore before;
+                            before.barsUp = render.missionBarsUp;
+                            before.barsState3Updates = render.missionBarsState3Updates;
+                            before.cinematicActions = render.rewindCinematicActions;
+                            before.carDisables = render.titleCarDisables;
+                            before.carsKept = render.titleCarsKept;
+                            before.introRewinds = render.introRewinds;
+                            cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                           "in script 26's intro scene");
+                            cityTitleCarRewindSmokeCheck(render, windowsPostLocoCheckpointScript, 3, before,
+                                                         "in script 26's intro scene");
+                            placeSmokePlayer(render, route.marker.position);
+                            update(16);
+                            if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs || render.nextMissionScript ||
+                                !render.routeIntroRunning || playback.missionFailure)
+                                throw std::runtime_error("OG-576 smoke: after the intro scene's rewind script 26's marker "
+                                                         "did not start its retail fade again.");
+                            for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) update(16);
+                            if (render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic ||
+                                !playback.vehicle || !playback.postLcVehicleActive || playback.vehicle->position != staged)
+                                throw std::runtime_error("OG-576 smoke: script 26's restarted title did not enable the "
+                                                         "Hummer at its placement and start its intro scene again.");
+                            std::cout << "OG-576: script 26's marker started its fade (mission title 3) again after the "
+                                         "intro scene's rewind; the title end enabled the Hummer at ("
+                                      << playback.vehicle->position[0] << ", " << playback.vehicle->position[1] << ", "
+                                      << playback.vehicle->position[2] << ") and started the intro scene again.\n"
+                                      << std::flush;
+                            return;
+                        }
                         int introFrames = 0;
                         for (; introFrames < 12000 && render.postFightCinematic; ++introFrames)
                             update(16, introFrames % 20 == 0);
