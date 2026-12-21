@@ -691,9 +691,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // image is the city's identity, as findTexture 0x2b852d), the resource's image table numbered at its load (or, for a
     // resource built in memory, at its first sort: numberImageTable), NULL for an image that does not open or decode; a
     // layer SMaterial::setTexture wrote (Vehicle::repair's driver textures, RetailVideoDriverTextures records) is that
-    // record's identity (storedTexture), unless CMaterial::get re-stores the effect image there (layer 0 of a material
-    // with an effect image: retailActorMaterialWords). The original's sort order follows heap addresses the port cannot
-    // reproduce (HUD.md "OG-515", "OG-535").
+    // record's identity (storedTexture), layer 0 included (OG-599: CMaterial::get re-binds layer 0 only from an effect
+    // image, which the supplied data never has; retailActorMaterialWords). The original's sort order follows heap
+    // addresses the port cannot reproduce (HUD.md "OG-515", "OG-535").
     RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &material);
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL

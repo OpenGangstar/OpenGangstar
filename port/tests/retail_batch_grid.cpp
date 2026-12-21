@@ -3,6 +3,7 @@
 #include "filesystem.h"
 #include "retail_visibility.h"
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -191,6 +192,114 @@ void compileTextureNullRule() {
                 p.dirty == (base.dirtyFlags | 2u),
             "OG-583: a NULL layer-0 texture leaves CMaterial::get's dirty bit 1 clear");
     std::cout << "OG-583 compile texture NULL rule checked\n";
+}
+
+// OG-582: a city node with one kind 3 instance (library geometry, materials' libraries) and a kind 4 light.
+CityNode og582Node(const std::string& library, const std::vector<std::string>& materialLibraries) {
+    CityNode node{};
+    CityGeometryRef geometry;
+    geometry.sourcePath = library;
+    geometry.meshName = "mesh";
+    for (const auto& material : materialLibraries) geometry.materials.push_back({material, "m", std::nullopt});
+    node.geometry.push_back(geometry);
+    node.instances.push_back(CityNodeInstance{4, std::nullopt, {}, {}, false});
+    node.instances.push_back(CityNodeInstance{3, std::size_t{0}, library, "mesh", false});
+    return node;
+}
+
+CityScene og582Scene(const std::string& path, const std::vector<std::string>& images, std::vector<CityNode> nodes = {}) {
+    CityScene scene;
+    scene.path = path;
+    scene.images = images;
+    scene.nodes = std::move(nodes);
+    return scene;
+}
+
+void cityTextureLoadOrder() {
+    const auto base = cityTextureLoads(0);
+    for (const char* name : {"props_alpha.tga", "props_alpha_01.tga"})
+        require(std::find(base.begin(), base.end(), name) == base.end(), "OG-582: the synthetic loads start clean");
+    const auto added = [&] { return cityTextureLoads(base.size()); };
+    CityAssets city;
+    city.districts.resize(3); // A part with no scene (shared_gmap), then two parts.
+    city.districts[1].scene = og582Scene("./og582_p1.bdae", {"og582_a.tga", "", "og582_shared.tga"},
+                                         {og582Node("og582_lib1.bdae", {"og582_lib2.bdae"}),
+                                          og582Node("", {"og582_lib3.bdae"})});
+    city.districts[1].lowDetailScene = og582Scene("./og582_p1_low.bdae", {"og582_low.tga"});
+    city.districts[2].scene = og582Scene("./og582_p2.bdae", {"og582_b.tga"},
+                                         {og582Node("og582_lib1.bdae", {"og582_lib1.bdae"}),
+                                          og582Node("og582_lib4.bdae", {})});
+    city.geometryLibraries["og582_lib1.bdae"] = og582Scene("og582_lib1.bdae", {"og582_l1.tga", "og582_a.tga"});
+    city.geometryLibraries["og582_lib2.bdae"] = og582Scene("og582_lib2.bdae", {"og582_l2.tga"});
+    city.geometryLibraries["og582_lib3.bdae"] = og582Scene("og582_lib3.bdae", {"og582_l3.tga"});
+    city.geometryLibraries["og582_lib4.bdae"] = og582Scene("og582_lib4.bdae", {"og582_l4.tga"});
+    std::vector<std::string> asked;
+    const auto driver = [&](const std::string& name) {
+        asked.push_back(name);
+        return name == "props_alpha.tga";
+    };
+    recordCityAssetsTextureLoads(city, driver);
+    require(added() == std::vector<std::string>{"og582_a.tga", "og582_shared.tga", "og582_l1.tga", "og582_l2.tga",
+                                                 "og582_l3.tga", "props_alpha.tga", "og582_b.tga", "og582_l4.tga"},
+            "OG-582: each part's image table, its libraries depth first (geometry, then materials), then the "
+            "props_alpha getTextures; the low-detail scene is never loaded");
+    require(asked == std::vector<std::string>{"props_alpha.tga", "props_alpha_01.tga", "props_alpha_01.tga"},
+            "OG-582: the driver is asked only for a props_alpha name not yet loaded (findTexture)");
+    require(cityBresTextureLoads() == std::vector<std::string>{"og582_a.tga", "og582_shared.tga", "og582_l1.tga",
+                                                                "og582_l2.tga", "og582_l3.tga", "og582_b.tga",
+                                                                "og582_l4.tga"},
+            "OG-598: the BRES-loaded names exclude a driver-only load");
+    recordCityAssetsTextureLoads(city, driver);
+    require(added().size() == 8, "OG-582: a second report of the same city adds nothing");
+
+    auto missing = city;
+    missing.geometryLibraries.erase("og582_lib4.bdae");
+    bool refused = false;
+    try {
+        recordCityAssetsTextureLoads(missing, driver);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    require(refused, "OG-582: a library the city did not decode is refused");
+    auto nested = city;
+    nested.geometryLibraries["og582_lib4.bdae"].nodes.push_back(og582Node("og582_lib2.bdae", {}));
+    refused = false;
+    try {
+        recordCityAssetsTextureLoads(nested, driver);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    require(refused, "OG-582: a library that references another BRES (AddXRef would load it) is refused");
+
+    // OG-598: GS3DStuff::unload. A driver-only load survives; a kept name (still held) keeps its place.
+    recordCityTextureLoad("og582_sun.tga");
+    const auto released = releaseCityBresTextureLoads({"og582_l2.tga"});
+    require(released == std::vector<std::string>{"og582_a.tga", "og582_shared.tga", "og582_l1.tga", "og582_l3.tga",
+                                                  "og582_b.tga", "og582_l4.tga"},
+            "OG-598: the released names, in their load order");
+    require(added() == std::vector<std::string>{"og582_l2.tga", "props_alpha.tga", "og582_sun.tga"},
+            "OG-598: survivors keep their order once the session's BRES names are released");
+    require(cityBresTextureLoads() == std::vector<std::string>{"og582_l2.tga"},
+            "OG-598: a kept name stays a BRES-loaded name");
+    // The next session loads the parts in another order: released names come back after the survivors.
+    CityAssets next;
+    next.districts.push_back(CityDistrict{});
+    next.districts.back().scene = city.districts[2].scene;
+    next.districts.push_back(CityDistrict{});
+    next.districts.back().scene = city.districts[1].scene;
+    next.geometryLibraries = city.geometryLibraries;
+    recordCityAssetsTextureLoads(next, driver);
+    require(added() == std::vector<std::string>{"og582_l2.tga", "props_alpha.tga", "og582_sun.tga", "og582_b.tga",
+                                                 "og582_l1.tga", "og582_a.tga", "og582_l4.tga", "og582_shared.tga",
+                                                 "og582_l3.tga"},
+            "OG-598: a released texture is numbered in the next session's load order");
+    require(releaseCityTextureLoad("og582_sun.tga") && !releaseCityTextureLoad("og582_sun.tga"),
+            "OG-598: an explicit driver removeTexture erases one name, once");
+    // Leave the process's load order as it was for the retail assets run.
+    releaseCityBresTextureLoads({});
+    require(releaseCityTextureLoad("props_alpha.tga") && cityTextureLoads(0) == base && cityBresTextureLoads().empty(),
+            "OG-598: releasing every name restores the load order");
+    std::cout << "OG-582 city texture load order and OG-598 release checked\n";
 }
 
 void synthetic() {
@@ -469,7 +578,32 @@ void writeScene(const std::filesystem::path& path, const CityAssets& city, const
 void retail(const std::filesystem::path& root, const std::filesystem::path& dump,
             const std::filesystem::path& scene, std::int32_t width) {
     ResourceFileSystem files(root);
+    const auto loadsBefore = cityTextureLoads(0).size();
     const auto city = loadCityAssets(files);
+    // OG-582: the city's loads in the original's order. No low-detail scene is loaded, so low_city_01.tga and
+    // low_city_02.tga (only in the _low scenes) are never asked for; the rest come part by part, each part's libraries
+    // after its own table. OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1 restores the decode order (47 names).
+    {
+        const auto loads = cityTextureLoads(loadsBefore);
+        std::uint64_t order = 0xcbf29ce484222325ull;
+        for (const auto& name : loads)
+            for (const char c : name + "\n") order = fnv(order, static_cast<unsigned char>(c), 1);
+        const auto has = [&](const std::string& name) {
+            return std::find(loads.begin(), loads.end(), name) != loads.end();
+        };
+        if (cityOg582DecodeOrderTextureLoads()) {
+            require(loads.size() == 47 && has("low_city_01.tga") && has("low_city_02.tga"),
+                    "OG-582: the decode order's city texture loads");
+        } else {
+            require(loads.size() == 45 && !has("low_city_01.tga") && !has("low_city_02.tga") &&
+                        loads.front() == "1062_road.tga" && loads[19] == "sm_sidewalk.tga" &&
+                        loads[20] == "building_hotel_00.tga" && order == 0x6cfce4381c4f8150ull,
+                    "OG-582: the city's texture loads in the original's order");
+        }
+        std::cout << "OG-582: city texture loads " << loads.size() << ", order 0x" << std::hex << order << std::dec
+                  << (cityOg582DecodeOrderTextureLoads() ? " (decode order)" : "") << "\n";
+        for (std::size_t k = 0; k < loads.size(); ++k) std::cout << "  load " << k << " " << loads[k] << "\n";
+    }
     const auto world = retailVisibilityCityWorld(city);
     const auto stream = retailBatchCityStream(city, world, width);
     // OG-583: every compile image's BRES load recorded a getTexture result; with the retail assets all 33 load, so no
@@ -696,6 +830,7 @@ int wmain(int argc, wchar_t** argv) {
         synthetic();
         cityMeshMaterialWordsRows();
         compileTextureNullRule();
+        cityTextureLoadOrder();
         std::cout << "Synthetic batch-grid checks passed.\n";
         std::filesystem::path assets, dump, scene;
         std::int32_t width = 480; // sWindowWidth at load step 4 (the production reference surface)

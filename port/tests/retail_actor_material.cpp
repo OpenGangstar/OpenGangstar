@@ -639,9 +639,20 @@ void textureLayers() {
         require(bare.texture(layer) == std::optional<const void *>(nullptr), "an untextured material's words are NULL");
 }
 
+// OG-584: the image table numbering the session's identity owner does at a resource's load (RetailTextureIdentities::
+// numberImageTable, world_host_boundary.cpp, CResFileManager::updateExternalResources 0x2adb90: every non-empty name in
+// record order, once per resource). That owner is not linked into this test; tests/world_host_boundary.cpp checks it.
+void numberImageTable(const RetailActorSceneSource &source,
+                      const std::function<std::uint32_t(const std::string &)> &identity) {
+    for (const auto &image : source.model.images)
+        if (!image.empty())
+            identity(image);
+}
+
 // OG-515: an actor CMaterial's SMaterial word image (retailActorMaterialWords) and the session's texture identity rule:
-// the resource's image table numbered in record order on first sight, one identity per name (a city name keeps the
-// compile stream's), a setTexture store through `stored`.
+// the resource's image table numbered in record order at its load, one identity per name (a city name keeps the compile
+// stream's), a setTexture store through `stored`. OG-584: the production overload, as RetailWorldSessionBoundary::
+// actorMaterialWords calls it.
 void og515WordImage() {
     auto source = fixture();
     source->model.images = {"lightmap.tga", "", "body.tga", "unused.tga"};
@@ -669,7 +680,6 @@ void og515WordImage() {
         require(word == &driverRecord, "OG-515: a setTexture store reaches `stored` with the stored word");
         return 0x0B000000u;
     };
-    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> numbered;
     material.state().flags = 0x1387;
     material.state().ambient = 0x01020304;
     material.state().emissive = 0x05060708;
@@ -678,57 +688,115 @@ void og515WordImage() {
     material.state().vertexColorControl = 0x00000001;
     material.state().dirtyFlags = 0xfc;
     material.setType(13);
-    auto m = retailActorMaterialWords(material, numbered, identity, stored);
-    require(extension == std::vector<std::string>{"lightmap.tga", "unused.tga"},
-            "OG-515: the resource's image table is numbered in record order on first sight (empty uri skipped; a city "
+    numberImageTable(*source, identity);
+    require(extension == std::vector<std::string>{"lightmap.tga", "unused.tga"} && asked.size() == 3,
+            "OG-515: the resource's image table is numbered in record order at its load (empty uri skipped; a city "
             "name keeps the stream's identity)");
-    require(asked.size() >= 3 && asked[0] == "lightmap.tga" && asked[1] == "body.tga" && asked[2] == "unused.tga",
-            "OG-515: the image table goes through the identity owner before the layers");
+    asked.clear();
+    auto m = retailActorMaterialWords(material, identity, stored);
+    require(asked == std::vector<std::string>{"body.tga", "lightmap.tga"},
+            "OG-584: the word image asks the identity owner only for the bound layers' names");
     require(m.texture[0] == 0x0A000040u && m.texture[1] == 0 && m.texture[2] == 0x0A000080u && m.texture[3] == 0,
             "OG-515: layer words are the identities of the decoded names (the city's for body.tga), NULL when unbound");
     require(m.word0 == 1 && m.type == 13 && m.flags == 0x1387 && m.ambient == 0x01020304 && m.emissive == 0x05060708 &&
                 m.specular == 0x090a0b0c && m.diffuse == 0x0d0e0f10,
             "OG-515: word0, type, flags and colours are the live state's");
-    require(m.dirty == (0xfcu | 1u | 2u), "OG-515: dirty mask = live (setType's bit 0) | CMaterial::get's first-use bit 1");
+    require(m.dirty == (0xfcu | 1u | 2u),
+            "OG-515: dirty mask = live (setType's bit 0) | prepareMaterial's setTexture(0, image) bit 1 (OG-599)");
     require(m.word2c == 3 && m.word3c == 0 && m.word40 == 0x3f800000u && m.words44 == std::array<std::uint32_t, 4>{},
             "OG-515: the words the CMaterial never writes keep the SMaterial ctor's");
     require(m.textureMatrix[0] && !m.textureMatrix[0]->identity && m.textureMatrix[0]->m[0] == 2 &&
                 m.textureMatrix[0]->m[4] == 0 && m.textureMatrix[0]->m[8] == 0.5f && m.textureMatrix[0]->m[5] == 3 &&
                 m.textureMatrix[0]->m[9] == 0.25f && !m.textureMatrix[1],
             "OG-515: a non-identity texture transform is the layer's texture matrix (OG-137's layout)");
-    // A second material of the same resource: no renumbering.
+    // A second material of the same resource: an untextured one asks no identity.
     asked.clear();
-    const auto s = retailActorMaterialWords(shadow, numbered, identity, stored);
-    require(asked.empty() && extension.size() == 2 && numbered.size() == 1,
-            "OG-515: a resource's image table is numbered once");
+    const auto s = retailActorMaterialWords(shadow, identity, stored);
+    require(asked.empty() && extension.size() == 2, "OG-584: an untextured material asks the identity owner nothing");
     require(s.texture == std::array<std::uint32_t, 4>{} && s.dirty == 0xfc,
-            "OG-515: an untextured material has NULL words and no first-use bit 1");
+            "OG-515: an untextured material has NULL words and no setTexture bit 1");
     // A second resource: its new names continue the numbering; a shared name keeps its identity.
     auto otherSource = fixture();
     otherSource->model.images = {"car.tga", "lightmap.tga"};
     for (auto &entry : otherSource->model.materialCatalog)
         entry.material.texture = "car.tga";
     auto other = std::make_shared<RetailActorScene>(otherSource);
+    numberImageTable(*otherSource, identity);
     const auto o = retailActorMaterialWords(*other->root().findUid("body-node")->children().front()->materialOwner(0),
-                                            numbered, identity, stored);
+                                            identity, stored);
     require(extension == std::vector<std::string>{"lightmap.tga", "unused.tga", "car.tga"} && o.texture[0] == 0x0A000100u,
             "OG-515: a later resource's new names take the next identities");
-    // setTexture stores: a texture through `stored`, NULL as 0; but CMaterial::get 0x2a2625 re-stores the effect image
-    // into layer 0 before every registration, so a store on layer 0 of a material with an effect image is not what the
-    // sort reads (OG-515 review).
+    // setTexture stores: a texture through `stored`, NULL as 0, on every layer. OG-599: layer 0 too, over a decoded
+    // image: CMaterial::get 0x2a2625 re-binds layer 0 only from an effect image (+0x18), which the supplied data never
+    // has (get returns at 0x2a2630), so the store is the word the sort reads.
     material.setTexture(0, &driverRecord);
     material.setTexture(2, nullptr);
     material.setTexture(3, &driverRecord);
-    m = retailActorMaterialWords(material, numbered, identity, stored);
-    require(m.texture[0] == 0x0A000040u && (m.dirty & 2u),
-            "OG-515: CMaterial::get re-stores the effect image (body.tga) over a layer-0 setTexture store");
+    m = retailActorMaterialWords(material, identity, stored);
+    require(m.texture[0] == 0x0B000000u && (m.dirty & 2u),
+            "OG-599: a layer-0 setTexture store over the decoded image (body.tga) stays: `stored`'s identity, bit 1");
     require(m.texture[2] == 0 && m.texture[3] == 0x0B000000u,
             "OG-515: a setTexture store on another layer is `stored`'s identity, a NULL store 0");
-    // Layer 0 without an effect image (CMaterial::get's +0x18 NULL: no sync): the store is the sorted word.
+    // A NULL store on layer 0 over the decoded image: NULL is the sorted word.
+    material.setTexture(0, nullptr);
+    m = retailActorMaterialWords(material, identity, stored);
+    require(m.texture[0] == 0 && (m.dirty & 2u), "OG-599: a NULL layer-0 store over the decoded image is the NULL word");
+    // Layer 0 without a decoded image: the store is the sorted word.
     shadow.setTexture(0, &driverRecord);
-    const auto storedShadow = retailActorMaterialWords(shadow, numbered, identity, stored);
+    const auto storedShadow = retailActorMaterialWords(shadow, identity, stored);
     require(storedShadow.texture[0] == 0x0B000000u && (storedShadow.dirty & 2u),
             "OG-515: a layer-0 store on a material without an effect image is `stored`'s identity (setTexture's bit 1)");
+}
+
+// OG-599: Vehicle::repair / Update's body store (getMaterial(0).setTexture(0, +408 / +412), world_host_vehicle_physics
+// setBodyTexture) on a car body whose decoded layer 0 is car_texture.tga: the sorted layer-0 word is the store's
+// identity, so a damaged body sorts with car_texture_damage and a repaired one with the repair texture's identity.
+// Before OG-599 the word image re-bound layer 0 to the decoded image whatever was stored.
+void og599BodyStore() {
+    auto source = fixture();
+    source->model.images = {"car_texture.tga"};
+    for (auto &entry : source->model.materialCatalog)
+        entry.material.texture = "car_texture.tga";
+    auto actor = std::make_shared<RetailActorScene>(source);
+    auto &body = *actor->root().findUid("body-node")->children().front()->materialOwner(0);
+    RetailBatchCityStream stream;
+    stream.textures = {"city.tga"};
+    std::vector<std::string> extension;
+    const std::function<std::uint32_t(const std::string &)> identity = [&](const std::string &name) {
+        return retailBatchCityTextureIdentity(stream, extension, name);
+    };
+    numberImageTable(*source, identity);
+    // The vehicle's driver records (RetailVideoDriverTextures::getTexture("./car_texture_damage.tga") / repair).
+    // Not const and not equal: two distinct driver records whose addresses the store compares (an identical-constant
+    // fold must not give them one address).
+    int repairRecord = 0, damageRecord = 1;
+    const auto stored = [&](const void *word) -> std::uint32_t {
+        if (word == &repairRecord)
+            return identity("./car_texture.tga");
+        if (word == &damageRecord)
+            return identity("./car_texture_damage.tga");
+        throw std::logic_error("not a driver record");
+    };
+    const auto decoded = retailActorMaterialWords(body, identity, stored);
+    require(decoded.texture[0] == 0x0A000040u && (decoded.dirty & 2u),
+            "OG-599: an unstored body sorts with its decoded image and prepareMaterial's bit 1");
+    body.setTexture(0, &damageRecord);
+    const auto damaged = retailActorMaterialWords(body, identity, stored);
+    require(damaged.texture[0] == identity("./car_texture_damage.tga") && damaged.texture[0] != decoded.texture[0] &&
+                (damaged.dirty & 2u),
+            "OG-599: a damaged body's layer 0 is car_texture_damage's identity (CMaterial::get returns at 0x2a2630)");
+    // The sorts compare the words: the damaged body equals a batch SMaterial on car_texture_damage, not the decoded one.
+    RetailBatchMaterial damageBatch = damaged, decodedBatch = decoded;
+    RetailBatchMaterial damagedCopy = damaged;
+    require(retailBatchMaterialMatches(damagedCopy, damageBatch) &&
+                !retailBatchMaterialMatches(damagedCopy, decodedBatch),
+            "OG-599: SMaterial::matches separates the damaged body from the decoded image's words");
+    body.setTexture(0, &repairRecord);
+    const auto repaired = retailActorMaterialWords(body, identity, stored);
+    require(repaired.texture[0] == identity("./car_texture.tga") && repaired.texture[1] == 0,
+            "OG-599: Vehicle::repair's store is the sorted layer-0 word");
+    require(extension == std::vector<std::string>{"car_texture.tga", "./car_texture_damage.tga", "./car_texture.tga"},
+            "OG-599 fixture: the driver records' names take their own identities");
 }
 
 struct SortNode final : RetailSceneRenderNode {
@@ -780,11 +848,13 @@ void og515Sort() {
     RetailBatchCityStream stream;
     stream.textures = {"city.tga", "body.tga"};
     std::vector<std::string> extension;
-    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> numbered;
+    const std::function<std::uint32_t(const std::string &)> identity = [&](const std::string &n) {
+        return retailBatchCityTextureIdentity(stream, extension, n);
+    };
+    numberImageTable(*source, identity);
     const auto words = [&](const RetailActorMaterial &m) {
-        return retailActorMaterialWords(
-            m, numbered, [&](const std::string &n) { return retailBatchCityTextureIdentity(stream, extension, n); },
-            [](const void *) -> std::uint32_t { throw std::logic_error("no store"); });
+        return retailActorMaterialWords(m, identity,
+                                        [](const void *) -> std::uint32_t { throw std::logic_error("no store"); });
     };
     // A city batch SMaterial equal to the body material's image (same words, the shared body.tga identity), so the two
     // entries compare by getRenderVertexCount.
@@ -873,6 +943,7 @@ int main(int argc, char **argv) {
         controls();
         textureLayers();
         og515WordImage();
+        og599BodyStore();
         og515Sort();
         typeOracle();
         readerFixture();

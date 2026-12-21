@@ -49,7 +49,7 @@ Batching is not a scene-graph walk over meshes. `drawAll` renders the collected 
 - While compiling, `CCustomSceneManager::registerNodeForRendering` also records nodes for passes 3, 4 and 6.
 - In compile mode `drawAll` renders the solid list, then the transparent list. Both keep registration order unless `sWindowWidth` > 800 (see "drawAll list sorts"). The registration grabs each node once per buffer; drawAll then drops every node of the compile list once, and while rendering it drops each entry, except that an entry whose node has reference count 1 is removed from its parent (CleanParents). OG-144 executed this: all 969 compiled nodes are detached and released.
 - `CColladaMeshSceneNode::render(i+1)` (0x2a2f5d) applies the same database-path filter as getType.
-- Otherwise `render` calls `setTransform(WORLD, AbsoluteTransformation)`, then `setMaterial(CMaterial::get())`, then `drawMeshBuffer(buffer i)`. `CMaterial::get` (0x2a2625) copies the effect's texture into SMaterial layer 0 when it differs from the cached one and ORs dirty bit 1 (+0x58 |= 2); the first call does this for every textured material.
+- Otherwise `render` calls `setTransform(WORLD, AbsoluteTransformation)`, then `setMaterial(CMaterial::get())`, then `drawMeshBuffer(buffer i)`. `CMaterial::get` (0x2a2625) copies the effect image's texture (+0x18) into SMaterial layer 0 when it differs and ORs dirty bit 1 (+0x58 |= 2), but only when +0x18 is not NULL: otherwise it returns at 0x2a2630. With the supplied data +0x18 is always NULL (prepareMaterial sets it only for an SImage with +0xc == 1, 0x2a0db0..0x2a0dc2; no record has it, OG-585), so get changes nothing. Bit 1 of a textured material comes from prepareMaterial's `SMaterial::setTexture(0, image)` over the ctor's NULL word (0x2a0984 / 0x2a0d26; setTexture 0x21d7fe), and a later setTexture store stays (OG-599, ACTOR_MATERIAL.md).
 
 ### Driver capture (CCommonGLDriver)
 
@@ -259,8 +259,9 @@ OG-138's stream had 2,468 draws. The differences:
 - **Database-path filter.** 6 draws of `Plane01-mesh` in `sign_roadblock_00.bdae`,
   `light_park_00.bdae` and `stage_light_00.bdae`. Their database path contains a filter
   string, so getType returns `emty`. OG-138 filtered on the mesh name.
-- **CMaterial::get.** The dirty mask of every textured material has bit 1 set (0xfe, 0xff
-  for type-15 materials).
+- **prepareMaterial's setTexture.** The dirty mask of every textured material has bit 1 set
+  (0xfe, 0xff for type-15 materials): `SMaterial::setTexture(0, image)` over the ctor's NULL
+  word (0x21d7fe), not CMaterial::get (OG-599: get returns at 0x2a2630 with the supplied data).
 - **Absent components.** An absent second texcoord set keeps type 6 and an absent colour
   keeps type 1 (CColladaMeshBuffer state). The second texcoord set has a zero scale and
   bias.

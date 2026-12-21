@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -1596,6 +1597,38 @@ std::vector<std::string> cityTextureLoads(std::size_t from);
 // NULL (no file opened, or nothing decoded); std::nullopt: no BRES load named it. The compile stream's table
 // (retailBatchCompileTextureIdentity) and RetailTextureIdentities read it. Process-wide, as cityImageOwners.
 std::optional<bool> cityBresTextureLoaded(const std::string& imageName);
+// OG-582: OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1 (DIAGNOSTIC ONLY, unset in every normal run) restores the
+// port's decode order for the city's texture loads: each district's scene, then its low-detail scene, as decoded, then
+// every library, each appending its image table when decoded (the OG-535 order; TEXTURES.md "OG-582").
+bool cityOg582DecodeOrderTextureLoads();
+// OG-582: reports a decoded city's texture loads to the load order (cityTextureLoads) in the original's order
+// (TEXTURES.md "OG-582").
+// loadCityAssets calls it once the city is decoded; the decode itself reports nothing, unless
+// cityOg582DecodeOrderTextureLoads. For each district in cityparts order (GS3DStuff::load step 3, 0x2dfb15):
+// - loadCityPart 0x2df1f5 constructs WorldDescriptor+8 only, so the low-detail scene is never loaded and its images are
+//   never asked for; a district with no scene is skipped (constructScene gives NULL, 0x2df22e);
+// - the scene's image table, in record order (updateExternalResources 0x2adb90);
+// - constructNode 0x29692d, depth first: each kind 3 instance's geometry library, then each of its materials'
+//   libraries (constructGeometry 0x2966f9, getMaterial 0x2966b5), each image table at that library's first load;
+// - driver getTexture of props_alpha.tga and props_alpha_01.tga (0x2df236 on): a name not yet asked for joins only
+//   when `driverLoads` reports it opens and decodes (CTextureManager::getTexture 0x2b8665).
+// A library missing from city.geometryLibraries, or a library that references another BRES (AddXRef 0x2deebd would
+// load it), throws.
+void recordCityAssetsTextureLoads(const CityAssets& city, const std::function<bool(const std::string&)>& driverLoads);
+// OG-598: GS3DStuff::unload 0x2de919 (Menus::Map::Update 0x2ebc2a) destroys the session's CResFiles. ~CResFile 0x2ae035
+// runs releaseTextures 0x2ad2fd, which drops each image record's ITexture; when only CTextureManager still holds it,
+// CNullDriver::removeTexture 0x2c071d / CTextureManager::removeTexture 0x2b7ee9 erase it, and the next session's
+// getTexture allocates a new ITexture in its own load order.
+// cityBresTextureLoads: the names in the load order that some BRES load asked for (an image record held them), in
+// load order. releaseCityBresTextureLoads erases every such name from the load order except those in `kept` (a name a
+// live SMaterial store or a CResFile the unload does not destroy still holds) and returns the erased names in their
+// former order. A name only the video driver loaded (add-sun, backgroundTex, add-glow, the trail texture) was never
+// in an image table and keeps its place. releaseCityTextureLoad erases one name, as an explicit driver removeTexture
+// does (Map::clean's map texture); false when the name is not in the load order. cityBresTextureLoaded's results stay:
+// they record whether the file opens and decodes.
+std::vector<std::string> cityBresTextureLoads();
+std::vector<std::string> releaseCityBresTextureLoads(const std::set<std::string>& kept);
+bool releaseCityTextureLoad(const std::string& name);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 // OG-389: the ambient pedestrians' clips are cut from libraries.require(retailActorAnimationResource).
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,

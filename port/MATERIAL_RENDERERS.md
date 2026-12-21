@@ -90,9 +90,10 @@ caches its pass (`RetailActorMaterialPasses::changed` starts true). Consequences
 Callers: `RetailWorldNpcHost::setMaterialType` (NPC fade 25, `NPC::clean` 0),
 `RetailWorldVehicleScene::setMaterialType` (K08: the Vehicle calls with 25, 13 and 0),
 `RetailLock` (14). `getMaterial(i)` is `CMaterial::get` 0x2a2625. Its effect-image sync (+0x18 / +0x28,
-dirty bit 1) does run on a textured material's first get. It writes neither the type (+4) nor dirty
-bit 0, and the prepared layer-0 texture is already the effect's image, so the setter's results do not
-depend on it. Actor materials do not model that dirty bit 1 or dynamic CImage replacement
+dirty bit 1) never runs with the supplied data: +0x18 is always NULL, so get returns at 0x2a2630
+(OG-599, ACTOR_MATERIAL.md). It would write neither the type (+4) nor dirty bit 0, so the setter's
+results do not depend on it. The sorts' word image adds prepareMaterial's setTexture bit 1 for a
+textured layer 0 (`retailActorMaterialWords`); dynamic CImage replacement is not modelled
 (ACTOR_MATERIAL.md), and nothing in the Vulkan path reads an actor material's dirty word.
 `ReadOnlyMaterials` (+0x154) stays 0: no game code calls `setReadOnlyMaterials` 0x2a2699.
 

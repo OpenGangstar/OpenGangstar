@@ -52,10 +52,11 @@ class RetailActorMaterial {
     std::uint32_t type() const { return static_cast<std::uint32_t>(prepared.mode); }
     // ISceneNode::setMaterialType 0x2729b9's per-material body: a different type is stored at +4 and
     // bit 0 of the dirty word (+0x58) is set (0x2729da..0x2729e8). getMaterial(i) is CMaterial::get
-    // 0x2a2625, whose +0x18 effect-image sync (layer-0 texture re-referenced from the effect, dirty
-    // bit 1) does run on a textured material's first get (BATCH_GRID.md "CMaterial::get"); it touches
-    // neither +4 nor bit 0, and the prepared layer-0 texture already is the effect's image. That dirty
-    // bit 1 and dynamic CImage replacement are not modelled for actor materials (ACTOR_MATERIAL.md).
+    // 0x2a2625, which touches neither +4 nor bit 0. OG-599: its +0x18 effect-image sync never runs with the
+    // supplied data (+0x18 is always NULL: get returns at 0x2a2630; BATCH_GRID.md "CMaterial::get"). The
+    // prepared layer-0 texture is prepareMaterial's setTexture(0, SImage+0x10) store, whose dirty bit 1 the
+    // word image adds (retailActorMaterialWords). Dynamic CImage replacement is not modelled for actor
+    // materials (ACTOR_MATERIAL.md).
     void setType(std::uint32_t type);
     // OG-273: SMaterial::setTexture(i, texture) 0x21d7e5 on this material's SMaterial (CMaterial +0x20):
     // i > 3 changes nothing (0x21d7f0 `cmp r1, #3; bhi`); the layer word TextureLayer[i].Texture
@@ -68,10 +69,12 @@ class RetailActorMaterial {
     // store there changes nothing. Checked native domain: a bound layer this setter has not written
     // yet is the decoded image, whose driver ITexture identity is not modelled for actor materials
     // (actor images are not CTextureManager entries here), so the first store to a bound layer always
-    // differs (the original compares it with the effect image's ITexture). CMaterial::get 0x2a2625's
-    // layer-0 image sync, which the original runs in every getMaterial(0) before setTexture (effect
-    // +0x18 image != layer word: dirty bit 1, word re-bound to the effect image), is unported here as
-    // well (see the class note above: dirty bit 1 and dynamic image replacement are not modelled).
+    // differs (the original compares it with the decoded image's ITexture, SImage+0x10). The store stays:
+    // CMaterial::get 0x2a2625, which the original runs in every getMaterial(0) before setTexture, re-binds
+    // layer 0 only from a non-NULL effect image +0x18, and the supplied data has none (OG-599). One edge
+    // differs: a NULL store over a bound layer whose image is NULL (it did not open or decode) sets bit 1
+    // here; the original's compare (0x21d7fa) finds NULL == NULL and sets nothing (ACTOR_MATERIAL.md
+    // "OG-599").
     void setTexture(std::uint32_t layer, const void *texture);
     // The layer word: NULL for an unbound decoded layer, the setTexture store once written, empty while
     // the layer is a bound decoded image. layer < 4.
@@ -105,36 +108,29 @@ class RetailActorMaterial {
 //   +0 word0 (hash cache; bit 0 the vertex colour control) and +0x58 the dirty mask: the live state's
 //     (RetailMaterialState::vertexColorControl / dirtyFlags);
 //   +4 type: type() (setType's live word);
-//   +8 + 8i the layer texture words: layer 0 of a material with an effect image (a non-empty decoded layer-0 name) is
-//     that image's identity through `texture` even after a setTexture store, because CMaterial::get's sync
-//     (0x2a262e..0x2a2668: effect image != layer-0 word ORs +0x58 |= 2 and re-stores the effect's ITexture) runs before
-//     every registration; it gives such a material dirty bit 1 (as the city words'). Any other layer setTexture wrote
-//     is `stored(word)` (0 for NULL); otherwise the decoded image name through `texture` (an empty name, an unbound
-//     layer, is NULL: `texture` is not called);
+//   +8 + 8i the layer texture words: a layer setTexture wrote is `stored(word)` (0 for NULL), layer 0 included
+//     (OG-599: CMaterial::get's re-bind, 0x2a2632..0x2a2668, needs an effect image +0x18, which the supplied data never
+//     has, so get returns at 0x2a2630 and the store stays; Vehicle::repair / Update's body store is the sorted word);
+//     otherwise the decoded image name through `texture` (an empty name, an unbound layer, is NULL: `texture` is not
+//     called). A decoded layer 0 whose identity is not NULL adds dirty bit 1: prepareMaterial's setTexture(0,
+//     SImage+0x10) over the ctor's NULL word (0x21d7fe; as the city words');
 //   +0x0c + 8i the texture matrices of current().textureTransforms that are not the identity (OG-137's layout);
 //   +0x28 flags, +0x30 ambient, +0x34 emissive, +0x38 specular, +0x54 diffuse: the live state's;
 //   +0x2c, +0x3c..+0x50: the SMaterial ctor's (RetailBatchMaterial's defaults), as for every collada CMaterial (the
 //     OG-144 oracle's compile SMaterial words).
 // The image is a copy: operator< runs updateHashValue on it, not on the live state. The live dirty bits are never
 // cleared natively, so the recomputed hash is the one the original's cache holds for the same words (every SMaterial
-// setter the port models dirties the component it changes).
+// setter the port models dirties the component it changes). OG-599: so the image carries bit 1 in every sort, where
+// the original's first updateHashValue 0x20e879 clears bits 0..2 (bics 0x20e94c, str 0x20e94e) and, with the supplied
+// data, only a later setTexture that changes a word sets bit 1 again. That is harmless: with bit 1 set, updateHashValue
+// recomputes the texture hash (0x20e8b0..0x20e8f0) from the four layer words alone, and the original's cached hash is
+// that same function of the same words, because each word change since its last recompute set bit 1 (setTexture
+// 0x21d7fe; an unchanged store, 0x21d7fc beq, changes no word). The one exception is the NULL-over-NULL edge in
+// RetailActorMaterial::setTexture above, where the original keeps the ctor's hash bits (word0 1) instead.
 struct RetailBatchMaterial;
 RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material,
                                              const std::function<std::uint32_t(const std::string &)> &texture,
                                              const std::function<std::uint32_t(const void *)> &stored);
-// OG-515: retailActorMaterialWords with OG-515's first-sort identity rule: the first time `numbered` sees the material's
-// resource (sourceResource, one CResFileManager load), every non-empty name of its image table (model.images, record
-// order: CResFileManager::updateExternalResources 0x2adb90's loads) goes through `identity` in order, so a name not yet
-// numbered takes the next identity there; the resource is then held in `numbered`. A material without a resource throws.
-// OG-535: the session no longer uses it; its texture identities have one owner, RetailTextureIdentities
-// (world_host_boundary.h: load-order numbering, numberImageTable for a resource built in memory). Only
-// tests/retail_actor_material.cpp calls this overload.
-RetailBatchMaterial retailActorMaterialWords(
-    const RetailActorMaterial &material,
-    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> &numbered,
-    const std::function<std::uint32_t(const std::string &)> &identity,
-    const std::function<std::uint32_t(const void *)> &stored);
-
 // Original traversal contracts differ: recognized color/alpha nodes stop at
 // material0; flags visit every own material and then every actual child.
 void setRetailActorColor(RetailActorSceneNode &, uint32_t color, uint32_t selector);

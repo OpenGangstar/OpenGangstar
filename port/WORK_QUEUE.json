@@ -11183,9 +11183,9 @@
     },
     {
       "id": "OG-582",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Trace retail's BRES load order to confirm texture numbering after the compile table (the port's own BRES decode order stands in today).",
-      "notes": "OG-535 review FU-1."
+      "notes": "OG-535 review FU-1. Landed in BATCH211."
     },
     {
       "id": "OG-583",
@@ -11195,9 +11195,9 @@
     },
     {
       "id": "OG-584",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Remove the test-only retailActorMaterialWords overload.",
-      "notes": "OG-535 review FU-3."
+      "notes": "OG-535 review FU-3. Landed in BATCH211."
     },
     {
       "id": "OG-585",
@@ -11285,9 +11285,9 @@
     },
     {
       "id": "OG-599",
-      "status": "TODO",
+      "status": "DONE",
       "description": "retailActorMaterialWords keeps a layer-0 setTexture store as retail does instead of always rebinding to the decoded image, so a damaged car body sorts with car_texture_damage (OG-585 FU-2). State why the port setting dirty bit 1 on every sort is harmless (retail clears it in updateHashValue 0x20e879). Pins move: toggle and re-pin.",
-      "notes": "From OG-585 notes.md FU-2 and review/review.md."
+      "notes": "From OG-585 notes.md FU-2 and review/review.md. Landed in BATCH211."
     },
     {
       "id": "OG-600",

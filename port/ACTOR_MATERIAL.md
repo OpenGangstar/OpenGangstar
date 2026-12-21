@@ -100,11 +100,55 @@ additionalTextures[i - 1]) is NULL, so a NULL store there changes nothing.
 Checked domain: a bound layer setTexture has not written is the decoded image,
 whose driver ITexture identity is not modelled (actor images are not
 CTextureManager entries), so the first store to a bound layer always differs
-(the original compares it with the effect image's ITexture). CMaterial::get
-0x2a2625, which every `getMaterial(0)` runs before setTexture (effect +0x18
-image != layer-0 word: dirty bit 1, word re-bound to the effect image), and any
-renderer use of the stored layer word, remain unported with the dynamic image
-path below.
+(the original compares it with the decoded image's ITexture, SImage+0x10).
+The store stays, layer 0 included: see "OG-599" below. Any renderer use of
+the stored layer word remains unported with the dynamic image path below.
+
+## OG-599: a layer-0 store stays (CMaterial::get does not re-bind)
+
+The sorts' word image (`retailActorMaterialWords`) reads a setTexture store on
+every layer. Before OG-599 it re-bound layer 0 of a material with a decoded
+layer-0 image to that image whatever was stored, on the claim that
+CMaterial::get 0x2a2625 re-syncs layer 0 from the effect image before every
+registration. With the supplied data it never does:
+
+- get loads the effect image +0x18 (0x2a2628) and returns at 0x2a2630 (`beq
+  0x2a266a`) when it is NULL. Only past that does it compare the image's
+  ITexture (+0x18 -> +0x18) with the layer-0 word +0x28 (0x2a2636), set +0x78
+  bit 1 (0x2a263a..0x2a2640) and store (0x2a2668).
+- prepareMaterial 0x2a0905 stores NULL in +0x18 (0x2a0942) and a non-NULL
+  value only from getLibraryImage behind `SImage+0xc == 1` (0x2a0db0..0x2a0dc2).
+  The ctor stores NULL (0x29d2ee). No SImage record of the supplied 359 BRES
+  files has +0xc == 1 (OG-585: 730 images, 0 nonzero).
+- So layer 0 is prepareMaterial's setTexture(0, SImage+0x10) (0x2a0984 /
+  0x2a0d26), until Vehicle::repair / Update's
+  `getMaterial(0).setTexture(0, +408 / +412)` replaces it. SMaterial::setTexture
+  0x21d7e5 sets +0x58 bit 1 (0x21d7fe..0x21d804) only when the word changes
+  (`cmp` 0x21d7fa, `beq` 0x21d7fc).
+
+A damaged car body therefore sorts with car_texture_damage's identity, and a
+repaired one with the repair texture's (`og599BodyStore`,
+tests/retail_actor_material.cpp). A decoded layer 0 whose identity is not NULL
+still adds dirty bit 1 to the image: prepareMaterial's setTexture over the
+ctor's NULL word.
+
+**Bit 1 on every sort.** The port rebuilds the image for every sort from live
+state whose dirty bits are never cleared, so the image carries bit 1 each time.
+The original's first `updateHashValue` 0x20e879 clears bits 0..2 (`bics`
+0x20e94c, `str` 0x20e94e), and with the supplied data only a later setTexture
+that changes a word sets bit 1 again. This is harmless. With bit 1 set,
+updateHashValue recomputes the texture hash (0x20e8b0..0x20e8f0) from the four
+layer words alone (+8, +0x10, +0x18, +0x20). The original's cached hash is that
+same function of the same words, because every word change since its last
+recompute set bit 1 (an unchanged store changes no word).
+
+**Remaining edge.** A NULL store over a bound layer whose image is NULL (it did
+not open or decode) sets bit 1 in `RetailActorMaterial::setTexture`, which
+does not know the decoded image's identity. The original's compare finds
+NULL == NULL and sets nothing, so its hash keeps the ctor's texture bits (word0
+1) where the port's image hashes four NULL words. The only caller is the
+Vehicle body store, whose ./car_texture.tga and ./car_texture_damage.tga both
+exist in the supplied data, so it never stores NULL and no run reaches the edge.
 
 ## Checked input domain and remaining hosts
 

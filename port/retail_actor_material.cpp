@@ -102,27 +102,24 @@ RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material
     m.diffuse = state.diffuse;          // +0x54
     m.dirty = state.dirtyFlags;         // +0x58
     for (std::uint32_t layer = 0; layer < 4; ++layer) { // +8 + 8 * layer
-        const auto &name = material.decodedTextureName(layer);
-        if (layer == 0 && !name.empty()) {
-            // CMaterial::get 0x2a2625 (run by OnRegisterSceneNode before every registration): with an effect image
-            // (+0x18 non-NULL, 0x2a262e) whose ITexture (+0x18 -> +0x18) differs from the layer-0 word (+0x28,
-            // 0x2a2636), +0x58 |= 2 (0x2a263a..0x2a2640) and the effect's ITexture is stored there (0x2a2668). So the
-            // sorted layer 0 is the effect image's whether or not setTexture (Vehicle::repair's getMaterial(0).
-            // setTexture(0, ...)) stored another texture since: the first get, or the first get after such a store,
-            // sets bit 1 (a store equal to the effect image set it in setTexture 0x21d7fe already).
-            m.texture[0] = texture(name);
-            if (m.texture[0])
-                m.dirty |= 2u;
-            continue;
-        }
+        // OG-599: a setTexture store stays on every layer, layer 0 included. CMaterial::get 0x2a2625 (run by
+        // OnRegisterSceneNode before every registration) re-binds layer 0 only from an effect library image: with
+        // +0x18 NULL it returns at 0x2a2630 (beq 0x2a266a) and touches no word. prepareMaterial 0x2a0905 stores a
+        // non-NULL +0x18 only from getLibraryImage behind SImage+0xc == 1 (0x2a0db0..0x2a0dc2; NULL at 0x2a0942), and
+        // no SImage record of the supplied data has +0xc == 1 (OG-585: 730 images, 0 nonzero). So Vehicle::repair /
+        // Update's getMaterial(0).setTexture(0, +408 / +412) is the word the sort reads: a damaged car body sorts with
+        // car_texture_damage.
         const auto word = material.texture(layer);
         if (word) {
-            // A setTexture store on a layer CMaterial::get does not re-sync (layers 1..3, or layer 0 without an effect
-            // image: 0x2a2630 beq).
             m.texture[layer] = *word ? stored(*word) : 0u;
             continue;
         }
+        const auto &name = material.decodedTextureName(layer);
         m.texture[layer] = name.empty() ? 0u : texture(name);
+        // prepareMaterial's setTexture(0, SImage+0x10) (0x2a0984 / 0x2a0d26) over the ctor's NULL word: +0x58 |= 2
+        // (SMaterial::setTexture 0x21d7fe) when the image is not NULL (a NULL image equals the NULL word: 0x21d7fc beq).
+        if (layer == 0 && m.texture[0])
+            m.dirty |= 2u;
     }
     const auto &current = material.current();
     for (std::size_t t = 0; t < current.textureTransforms.size(); ++t) { // +0x0c + 8 * t
@@ -136,23 +133,6 @@ RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material
         m.textureMatrix[t] = tm;
     }
     return m;
-}
-
-RetailBatchMaterial retailActorMaterialWords(
-    const RetailActorMaterial &material,
-    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> &numbered,
-    const std::function<std::uint32_t(const std::string &)> &identity,
-    const std::function<std::uint32_t(const void *)> &stored) {
-    const auto &source = material.sourceResource();
-    if (!source)
-        throw std::logic_error("The actor CMaterial '" + material.uid() + "' has no decoded resource.");
-    // CResFileManager::updateExternalResources 0x2adb90: the resource's whole image table, in record order, when it
-    // loads (an empty uri loads nothing).
-    if (numbered.emplace(source.get(), source).second)
-        for (const auto &image : source->model.images)
-            if (!image.empty())
-                identity(image);
-    return retailActorMaterialWords(material, identity, stored);
 }
 
 bool RetailActorMaterial::decodedBound(std::uint32_t layer) const {

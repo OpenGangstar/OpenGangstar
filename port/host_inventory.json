@@ -607,8 +607,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:714 CityMeleeClipName::?",
-      "city_assets.h:719 CityMeleeClipName::?",
+      "city_assets.h:715 CityMeleeClipName::?",
+      "city_assets.h:720 CityMeleeClipName::?",
       "city_view.cpp:6316 ?",
       "retail_character.h:198 RetailCharacter::hitByCar",
       "retail_character.h:616 RetailCharacterShootedVictim::~RetailHitByCarVictim",
@@ -1575,6 +1575,8 @@
      ],
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2375 load",
+      "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
       "retail_trail.h:76 RetailTrailManager::retailLoadGs3dTrailManager",
@@ -1645,9 +1647,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -4643,9 +4645,9 @@
      "source": "above",
      "native_citations": [
       "retail_actor_material.h:25 ?",
-      "retail_actor_material.h:158 refreshRetailActorMaterialPasses",
-      "retail_actor_material.h:162 ?",
-      "retail_actor_material.h:174 retailActorColladaMeshClass",
+      "retail_actor_material.h:154 refreshRetailActorMaterialPasses",
+      "retail_actor_material.h:158 ?",
+      "retail_actor_material.h:170 retailActorColladaMeshClass",
       "retail_actor_scene_draw.cpp:426 materialPasses",
       "retail_actor_scene_draw.h:22 ?",
       "retail_actor_scene_draw.h:56 ?",
@@ -4662,10 +4664,10 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_actor_material.cpp:107 texture",
+      "retail_actor_material.cpp:105 ?",
       "retail_actor_material.h:55 RetailActorMaterial::setType",
-      "retail_actor_material.h:71 RetailActorMaterial::setTexture",
-      "retail_actor_material.h:99 RetailActorMaterial::?",
+      "retail_actor_material.h:73 RetailActorMaterial::setTexture",
+      "retail_actor_material.h:102 RetailActorMaterial::?",
       "retail_batch_grid.cpp:1134 texture",
       "retail_batch_grid.h:358 ?",
       "retail_batch_grid.h:396 Assumptions::?",
@@ -5207,7 +5209,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_actor_material.h:100 RetailActorMaterial::?",
+      "retail_actor_material.h:103 RetailActorMaterial::?",
       "retail_actor_scene_draw.h:217 RetailActorMeshDriver::?",
       "retail_scene_manager.h:131 RetailSceneUnsortedEntry::?"
      ]
@@ -5233,10 +5235,10 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_actor_material.cpp:107 texture",
+      "retail_actor_material.cpp:105 ?",
       "retail_actor_material.h:55 RetailActorMaterial::setType",
-      "retail_actor_material.h:71 RetailActorMaterial::setTexture",
-      "retail_actor_material.h:99 RetailActorMaterial::?",
+      "retail_actor_material.h:73 RetailActorMaterial::setTexture",
+      "retail_actor_material.h:102 RetailActorMaterial::?",
       "retail_batch_grid.cpp:1134 texture",
       "retail_batch_grid.h:358 ?",
       "retail_batch_grid.h:396 Assumptions::?",
@@ -5390,7 +5392,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_actor_material.h:175 retailActorColladaMeshClass",
+      "retail_actor_material.h:171 retailActorColladaMeshClass",
       "retail_actor_scene_draw.cpp:570 ActorMeshRender",
       "retail_batch_grid.cpp:1221 push_back",
       "world_host_boundary.cpp:1559 CityMeshRenderNode",
@@ -5645,7 +5647,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_actor_material.cpp:207 std::logic_error",
+      "retail_actor_material.cpp:187 std::logic_error",
       "retail_actor_scene_draw.cpp:458 std::runtime_error",
       "retail_actor_scene_draw.cpp:587 readOnlyMaterials",
       "retail_actor_scene_draw.cpp:689 readOnlyMaterials",
@@ -5741,10 +5743,10 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_actor_material.cpp:107 texture",
+      "retail_actor_material.cpp:105 ?",
       "retail_actor_material.h:55 RetailActorMaterial::setType",
-      "retail_actor_material.h:71 RetailActorMaterial::setTexture",
-      "retail_actor_material.h:99 RetailActorMaterial::?",
+      "retail_actor_material.h:73 RetailActorMaterial::setTexture",
+      "retail_actor_material.h:102 RetailActorMaterial::?",
       "retail_batch_grid.cpp:1134 texture",
       "retail_batch_grid.h:358 ?",
       "retail_batch_grid.h:396 Assumptions::?",
@@ -6522,7 +6524,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_actor_material.cpp:207 std::logic_error",
+      "retail_actor_material.cpp:187 std::logic_error",
       "retail_actor_scene_draw.cpp:458 std::runtime_error",
       "retail_actor_scene_draw.cpp:587 readOnlyMaterials",
       "retail_actor_scene_draw.cpp:689 readOnlyMaterials",
@@ -6608,10 +6610,10 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_actor_material.cpp:107 texture",
+      "retail_actor_material.cpp:105 ?",
       "retail_actor_material.h:55 RetailActorMaterial::setType",
-      "retail_actor_material.h:71 RetailActorMaterial::setTexture",
-      "retail_actor_material.h:99 RetailActorMaterial::?",
+      "retail_actor_material.h:73 RetailActorMaterial::setTexture",
+      "retail_actor_material.h:102 RetailActorMaterial::?",
       "retail_batch_grid.cpp:1134 texture",
       "retail_batch_grid.h:358 ?",
       "retail_batch_grid.h:396 Assumptions::?",
@@ -7115,9 +7117,9 @@
      "source": "above",
      "native_citations": [
       "retail_actor_material.h:25 ?",
-      "retail_actor_material.h:158 refreshRetailActorMaterialPasses",
-      "retail_actor_material.h:162 ?",
-      "retail_actor_material.h:174 retailActorColladaMeshClass",
+      "retail_actor_material.h:154 refreshRetailActorMaterialPasses",
+      "retail_actor_material.h:158 ?",
+      "retail_actor_material.h:170 retailActorColladaMeshClass",
       "retail_actor_scene_draw.cpp:426 materialPasses",
       "retail_actor_scene_draw.h:22 ?",
       "retail_actor_scene_draw.h:56 ?",
@@ -7181,10 +7183,10 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_actor_material.cpp:107 texture",
+      "retail_actor_material.cpp:105 ?",
       "retail_actor_material.h:55 RetailActorMaterial::setType",
-      "retail_actor_material.h:71 RetailActorMaterial::setTexture",
-      "retail_actor_material.h:99 RetailActorMaterial::?",
+      "retail_actor_material.h:73 RetailActorMaterial::setTexture",
+      "retail_actor_material.h:102 RetailActorMaterial::?",
       "retail_batch_grid.cpp:1134 texture",
       "retail_batch_grid.h:358 ?",
       "retail_batch_grid.h:396 Assumptions::?",
@@ -8184,7 +8186,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:878 CityCinematicWalk::arriveCityCinematicWalk",
+      "city_assets.h:879 CityCinematicWalk::arriveCityCinematicWalk",
       "city_view.cpp:6041 ?",
       "city_view.cpp:7232 goToNextPoint",
       "retail_npc.h:269 RetailNpc::goToNextPoint"
@@ -8448,7 +8450,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:868 CityCinematicWalk::?",
+      "city_assets.h:869 CityCinematicWalk::?",
       "city_view.cpp:4655 combatRunToLocation",
       "city_view.cpp:7451 runToLocation",
       "retail_npc.h:253 RetailNpc::runToLocation",
@@ -8970,7 +8972,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:721 CityMeleeClipName::?",
+      "city_assets.h:722 CityMeleeClipName::?",
       "city_view.cpp:6891 ?",
       "city_view.cpp:7259 flee",
       "city_view.cpp:7494 flee",
@@ -9927,7 +9929,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -10067,7 +10069,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_vehicle_physics.cpp:2377 addAI",
       "city_vehicle_physics.cpp:2417 addAI",
       "city_vehicle_physics.h:118 Side::?",
@@ -12033,7 +12035,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:735 CityMeleeClipName::?",
+      "city_assets.h:736 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:999 getOutOfVehicle",
       "city_vehicle_physics.cpp:1120 spawnNpcInVehicle",
       "city_vehicle_physics.cpp:1126 unreachable",
@@ -12247,7 +12249,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_vehicle_physics.cpp:2377 addAI",
       "city_vehicle_physics.cpp:2417 addAI",
       "city_vehicle_physics.h:118 Side::?",
@@ -14427,7 +14429,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -14646,9 +14648,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:370 bindCityStopWaits",
-      "city_assets.cpp:4186 record",
-      "city_assets.h:998 BlockingTutorial::?",
+      "city_assets.cpp:372 bindCityStopWaits",
+      "city_assets.cpp:4344 record",
+      "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3255 std::sqrt",
       "city_view.h:1458 AiScope::failureScreenDestroyed",
       "city_view.h:1463 AiScope::playerTestStop",
@@ -18904,8 +18906,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3479 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1607 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3637 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1640 CityBresTexture::loadCitySpawnCars",
       "city_vehicle_physics.h:610 SceneNodeWords::?",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:12 retailVehicleIsLow",
@@ -18997,7 +18999,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:736 CityMeleeClipName::?",
+      "city_assets.h:737 CityMeleeClipName::?",
       "city_view.cpp:7771 cityPedestrianMelee",
       "retail_player.cpp:16 retailVehicleSeatedAnimation",
       "retail_player.h:60 RetailPlayerVehicleFields::retailVehicleIsLow",
@@ -20520,7 +20522,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:367 ?",
+      "city_assets.cpp:369 ?",
       "retail_character.h:216 RetailCharacter::characterWalkToLocation",
       "retail_mission.cpp:347 walkToLocation",
       "retail_player_object.cpp:460 walkTo",
@@ -20535,7 +20537,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:722 CityMeleeClipName::?",
+      "city_assets.h:723 CityMeleeClipName::?",
       "city_view.cpp:4806 npcCharacterRunToLocation",
       "city_view.cpp:6522 cityPedestrianMelee",
       "city_view.cpp:6892 ?",
@@ -20553,9 +20555,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:358 ?",
-      "city_assets.h:868 CityCinematicWalk::?",
-      "city_assets.h:957 PathWait::?",
+      "city_assets.cpp:360 ?",
+      "city_assets.h:869 CityCinematicWalk::?",
+      "city_assets.h:958 PathWait::?",
       "retail_npc.h:252 RetailNpc::walkToLocation",
       "world_host_script_facade.cpp:171 RetailScriptHostWorldRows::walkToLocation"
      ]
@@ -20568,7 +20570,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:868 CityCinematicWalk::?",
+      "city_assets.h:869 CityCinematicWalk::?",
       "city_view.cpp:4655 combatRunToLocation",
       "city_view.cpp:7451 runToLocation",
       "retail_npc.h:253 RetailNpc::runToLocation",
@@ -21840,9 +21842,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -22291,9 +22293,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -22345,7 +22347,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:736 CityMeleeClipName::?",
+      "city_assets.h:737 CityMeleeClipName::?",
       "city_view.cpp:7771 cityPedestrianMelee",
       "retail_player.cpp:16 retailVehicleSeatedAnimation",
       "retail_player.h:60 RetailPlayerVehicleFields::retailVehicleIsLow",
@@ -23672,7 +23674,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:730 CityMeleeClipName::?",
+      "city_assets.h:731 CityMeleeClipName::?",
       "city_view.cpp:4460 playerGun",
       "city_view.cpp:4622 combatShoot",
       "city_view.cpp:8795 shoot",
@@ -24068,8 +24070,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:682 CityMeleeClipName::?",
-      "city_assets.h:701 CityMeleeClipName::?",
+      "city_assets.h:683 CityMeleeClipName::?",
+      "city_assets.h:702 CityMeleeClipName::?",
       "city_view.cpp:4379 ?",
       "city_view.h:860 CityPlayerArmory::cityPlayerGunCarried",
       "city_view.h:863 CityPlayerArmory::cityPlayerSpecificAnimation",
@@ -24913,7 +24915,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:738 CityMeleeClipName::?",
+      "city_assets.h:739 CityMeleeClipName::?",
       "city_view.cpp:3972 cityPedestrianExitVehicle",
       "city_view.cpp:4694 cityPedestrianExitVehicle",
       "city_view.cpp:7651 CityPlayback::addPedestrianAi",
@@ -26834,7 +26836,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_view.cpp:4939 addNpcAi",
       "city_view.cpp:7136 ?",
       "city_view.cpp:7389 ?",
@@ -31385,8 +31387,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:682 CityMeleeClipName::?",
-      "city_assets.h:701 CityMeleeClipName::?",
+      "city_assets.h:683 CityMeleeClipName::?",
+      "city_assets.h:702 CityMeleeClipName::?",
       "city_view.cpp:4379 ?",
       "city_view.h:860 CityPlayerArmory::cityPlayerGunCarried",
       "city_view.h:863 CityPlayerArmory::cityPlayerSpecificAnimation",
@@ -31773,7 +31775,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_view.cpp:4939 addNpcAi",
       "city_view.cpp:7136 ?",
       "city_view.cpp:7389 ?",
@@ -32306,7 +32308,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:997 BlockingTutorial::?",
+      "city_assets.h:998 BlockingTutorial::?",
       "city_view.cpp:3765 ?",
       "retail_player.cpp:330 playSound",
       "retail_player.cpp:644 ?",
@@ -33362,8 +33364,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3479 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1607 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3637 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1640 CityBresTexture::loadCitySpawnCars",
       "city_vehicle_physics.h:610 SceneNodeWords::?",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:12 retailVehicleIsLow",
@@ -36212,8 +36214,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:690 CityMeleeClipName::?",
-      "city_assets.h:709 CityMeleeClipName::?",
+      "city_assets.h:691 CityMeleeClipName::?",
+      "city_assets.h:710 CityMeleeClipName::?",
       "city_view.cpp:4384 ?",
       "city_view.cpp:4461 playerGun",
       "city_view.cpp:8393 ?",
@@ -36293,9 +36295,9 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:708 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:709 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4383 ?",
       "city_view.h:1497 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
@@ -37205,7 +37207,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:997 BlockingTutorial::?",
+      "city_assets.h:998 BlockingTutorial::?",
       "city_view.cpp:3765 ?",
       "retail_player.cpp:330 playSound",
       "retail_player.cpp:644 ?",
@@ -38874,7 +38876,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -41085,9 +41087,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:764 CityActor::?",
-      "city_assets.h:1603 CityBresTexture::?",
-      "city_assets.h:1670 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.h:765 CityActor::?",
+      "city_assets.h:1636 CityBresTexture::?",
+      "city_assets.h:1703 CityAnimationLibraries::loadCityDoorClips",
       "city_vehicle_physics.cpp:76 constructScene",
       "city_vehicle_physics.h:4 ?",
       "city_vehicle_physics.h:443 CityVehiclePhysics::CityVehiclePhysics",
@@ -41121,11 +41123,11 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3429 bindCityVehicleRecord",
-      "city_assets.cpp:3506 readCityVehicleDefinition",
-      "city_assets.h:428 CityMetatypeCatalog::readCityVehicleDefinition",
-      "city_assets.h:764 CityActor::?",
-      "city_assets.h:1603 CityBresTexture::?",
+      "city_assets.cpp:3587 bindCityVehicleRecord",
+      "city_assets.cpp:3664 readCityVehicleDefinition",
+      "city_assets.h:429 CityMetatypeCatalog::readCityVehicleDefinition",
+      "city_assets.h:765 CityActor::?",
+      "city_assets.h:1636 CityBresTexture::?",
       "city_vehicle_physics.h:443 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3507 ?",
       "city_view.cpp:3610 CityVehicleBody::attach"
@@ -41202,7 +41204,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:395 CityWeaponMetatype::?",
+      "city_assets.h:396 CityWeaponMetatype::?",
       "city_combat_draw.cpp:279 refuse",
       "city_combat_draw.h:9 ?",
       "city_items.cpp:616 flags4",
@@ -41297,7 +41299,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2335 std::runtime_error",
+      "city_assets.cpp:2474 std::runtime_error",
       "city_view.h:779 CityPedestrianNpc::?",
       "retail_npc.h:224 RetailNpc::load",
       "retail_world_load.h:131 RetailCanonicalGameObjectFactory::createNpc"
@@ -41665,8 +41667,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:7263 signedInteger",
-      "city_assets.h:830 CityCinematicPlacement::cityTransformationTriangle",
+      "city_assets.cpp:7421 signedInteger",
+      "city_assets.h:831 CityCinematicPlacement::cityTransformationTriangle",
       "retail_level_object_kinds.h:224 RetailTransformation::load",
       "retail_world_load.h:151 RetailCanonicalGameObjectFactory::createTransformation"
      ]
@@ -41691,11 +41693,11 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:4327 signedInteger",
-      "city_assets.cpp:7263 signedInteger",
-      "city_assets.h:820 CityCinematicPlacement::?",
-      "city_assets.h:830 CityCinematicPlacement::cityTransformationTriangle",
-      "city_assets.h:839 CityCinematicPlacement::loadCityRespawnTargets",
+      "city_assets.cpp:4485 signedInteger",
+      "city_assets.cpp:7421 signedInteger",
+      "city_assets.h:821 CityCinematicPlacement::?",
+      "city_assets.h:831 CityCinematicPlacement::cityTransformationTriangle",
+      "city_assets.h:840 CityCinematicPlacement::loadCityRespawnTargets",
       "city_view.cpp:3273 ?",
       "retail_game_object_manager.cpp:244 finish",
       "retail_level_object_kinds.h:224 RetailTransformation::load"
@@ -46579,7 +46581,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:835 CityCinematicPlacement::?",
+      "city_assets.h:836 CityCinematicPlacement::?",
       "city_view.h:1381 SniperInput::?",
       "retail_player.h:340 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:347 RetailPlayerObject::respawn",
@@ -46645,9 +46647,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:370 bindCityStopWaits",
-      "city_assets.cpp:4186 record",
-      "city_assets.h:998 BlockingTutorial::?",
+      "city_assets.cpp:372 bindCityStopWaits",
+      "city_assets.cpp:4344 record",
+      "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3255 std::sqrt",
       "city_view.h:1458 AiScope::failureScreenDestroyed",
       "city_view.h:1463 AiScope::playerTestStop",
@@ -48758,9 +48760,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:370 bindCityStopWaits",
-      "city_assets.cpp:4186 record",
-      "city_assets.h:998 BlockingTutorial::?",
+      "city_assets.cpp:372 bindCityStopWaits",
+      "city_assets.cpp:4344 record",
+      "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3255 std::sqrt",
       "city_view.h:1458 AiScope::failureScreenDestroyed",
       "city_view.h:1463 AiScope::playerTestStop",
@@ -52811,7 +52813,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:902 CityMissionCinematic::?",
+      "city_assets.h:903 CityMissionCinematic::?",
       "menu_runtime_fx.cpp:3658 ?",
       "menu_runtime_map.cpp:303 bound",
       "menu_runtime_map.h:172 World::int32_t",
@@ -53505,7 +53507,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1336 CityPayphoneRoute::?",
+      "city_assets.h:1337 CityPayphoneRoute::?",
       "retail_actor_scene.h:299 RetailActorSceneNode::firstAnimator",
       "retail_level_object.cpp:122 retailFirstAnimatorTimeline",
       "world_host_explosion.cpp:233 node",
@@ -54910,7 +54912,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -54985,7 +54987,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -55060,7 +55062,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -59741,9 +59743,9 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -66884,9 +66886,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -69099,7 +69101,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -70607,7 +70609,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:870 CityCinematicWalk::?",
+      "city_assets.h:871 CityCinematicWalk::?",
       "city_view.cpp:6503 cityPedestrianNeed",
       "city_view.h:732 CityMeleeState::?",
       "city_view.h:784 CityPedestrianNpc::?",
@@ -70706,7 +70708,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:722 CityMeleeClipName::?",
+      "city_assets.h:723 CityMeleeClipName::?",
       "city_view.cpp:4806 npcCharacterRunToLocation",
       "city_view.cpp:6522 cityPedestrianMelee",
       "city_view.cpp:6892 ?",
@@ -70767,7 +70769,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:367 ?",
+      "city_assets.cpp:369 ?",
       "retail_character.h:216 RetailCharacter::characterWalkToLocation",
       "retail_mission.cpp:347 walkToLocation",
       "retail_player_object.cpp:460 walkTo",
@@ -71181,7 +71183,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2354 emplace",
+      "city_assets.cpp:2493 emplace",
       "city_view.cpp:3810 ?",
       "city_view.cpp:6887 ?",
       "city_view.cpp:6906 sfx",
@@ -71518,7 +71520,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:738 CityMeleeClipName::?",
+      "city_assets.h:739 CityMeleeClipName::?",
       "city_view.cpp:4690 combatExitVehicle",
       "city_view.cpp:9222 ?",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
@@ -71584,9 +71586,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:708 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:709 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4383 ?",
       "city_view.h:1497 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
@@ -71816,7 +71818,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -71911,7 +71913,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.h:720 CityMeleeClipName::?",
+      "city_assets.h:721 CityMeleeClipName::?",
       "city_view.cpp:4780 npcCharacterDie",
       "city_view.h:760 Weapon::?",
       "city_view.h:1267 ExplosionShape::void",
@@ -72073,7 +72075,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1644 ?",
+      "city_assets.h:1677 ?",
       "city_view.cpp:4444 context",
       "retail_character.h:40 RetailCharacterGlobals::?",
       "retail_character.h:226 RetailCharacter::attachAnimation",
@@ -72203,7 +72205,7 @@
       "city_items.cpp:380 setRetailActorMaterialType",
       "city_vehicle_physics.cpp:313 ?",
       "city_vehicle_physics.h:567 EffectNode::?",
-      "retail_actor_material.h:151 setRetailActorMaterialType",
+      "retail_actor_material.h:147 setRetailActorMaterialType",
       "retail_actor_scene_draw.h:57 ?",
       "vulkan.cpp:15413 emplace_back",
       "world_host_explosion.h:35 ?",
@@ -72530,7 +72532,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1333 CityPayphoneRoute::?",
+      "city_assets.h:1334 CityPayphoneRoute::?",
       "city_combat_draw.h:80 Owners::update",
       "city_items.cpp:650 weaponUnreachable",
       "city_view.cpp:4122 ?",
@@ -73063,7 +73065,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1333 CityPayphoneRoute::?",
+      "city_assets.h:1334 CityPayphoneRoute::?",
       "city_combat_draw.h:80 Owners::update",
       "city_items.cpp:650 weaponUnreachable",
       "city_view.cpp:4122 ?",
@@ -74103,7 +74105,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:720 CityMeleeClipName::?",
+      "city_assets.h:721 CityMeleeClipName::?",
       "city_view.cpp:4780 npcCharacterDie",
       "city_view.h:760 Weapon::?",
       "city_view.h:1267 ExplosionShape::void",
@@ -74176,7 +74178,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:870 CityCinematicWalk::?",
+      "city_assets.h:871 CityCinematicWalk::?",
       "city_view.cpp:6503 cityPedestrianNeed",
       "city_view.h:732 CityMeleeState::?",
       "city_view.h:784 CityPedestrianNpc::?",
@@ -74241,7 +74243,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:722 CityMeleeClipName::?",
+      "city_assets.h:723 CityMeleeClipName::?",
       "city_view.cpp:4806 npcCharacterRunToLocation",
       "city_view.cpp:6522 cityPedestrianMelee",
       "city_view.cpp:6892 ?",
@@ -74316,7 +74318,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:877 CityCinematicWalk::arriveCityCinematicWalk",
+      "city_assets.h:878 CityCinematicWalk::arriveCityCinematicWalk",
       "city_view.cpp:4814 npcTurnToward",
       "retail_actor_heading.h:32 RetailActorHeadingHost::retailActorTurnTowardPoint",
       "retail_character.h:205 RetailCharacter::turnToward",
@@ -75565,7 +75567,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:738 CityMeleeClipName::?",
+      "city_assets.h:739 CityMeleeClipName::?",
       "city_view.cpp:3972 cityPedestrianExitVehicle",
       "city_view.cpp:4694 cityPedestrianExitVehicle",
       "city_view.cpp:7651 CityPlayback::addPedestrianAi",
@@ -77995,8 +77997,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:682 CityMeleeClipName::?",
-      "city_assets.h:701 CityMeleeClipName::?",
+      "city_assets.h:683 CityMeleeClipName::?",
+      "city_assets.h:702 CityMeleeClipName::?",
       "city_view.cpp:4379 ?",
       "city_view.h:860 CityPlayerArmory::cityPlayerGunCarried",
       "city_view.h:863 CityPlayerArmory::cityPlayerSpecificAnimation",
@@ -78077,7 +78079,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2363 _stricmp",
+      "city_assets.cpp:2502 _stricmp",
       "city_view.cpp:2713 cityPlayerRunReplacesClip",
       "city_view.cpp:2781 ?",
       "city_view.cpp:3814 ?",
@@ -79815,9 +79817,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -83218,9 +83220,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:708 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:709 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4383 ?",
       "city_view.h:1497 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
@@ -83744,9 +83746,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:710 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:711 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4380 ?",
       "city_view.cpp:4384 ?",
       "city_view.cpp:4460 playerGun",
@@ -84503,7 +84505,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1644 ?",
+      "city_assets.h:1677 ?",
       "city_view.cpp:4444 context",
       "retail_character.h:40 RetailCharacterGlobals::?",
       "retail_character.h:226 RetailCharacter::attachAnimation",
@@ -85344,7 +85346,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:816 CityCinematicPlacement::?",
+      "city_assets.h:817 CityCinematicPlacement::?",
       "city_view.h:1697 AttackControl::setTeleportedPlayerRotation",
       "city_view.h:2486 BillboardMeshRange::cityCinematicWalkSkipped",
       "menu_runtime_map.cpp:232 startMissionScript",
@@ -88254,7 +88256,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:902 CityMissionCinematic::?",
+      "city_assets.h:903 CityMissionCinematic::?",
       "menu_runtime_fx.cpp:3658 ?",
       "menu_runtime_map.cpp:303 bound",
       "menu_runtime_map.h:172 World::int32_t",
@@ -89095,7 +89097,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:835 CityCinematicPlacement::?",
+      "city_assets.h:836 CityCinematicPlacement::?",
       "city_view.h:1381 SniperInput::?",
       "retail_player.h:340 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:347 RetailPlayerObject::respawn",
@@ -94233,9 +94235,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -94315,9 +94317,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:370 bindCityStopWaits",
-      "city_assets.cpp:4186 record",
-      "city_assets.h:998 BlockingTutorial::?",
+      "city_assets.cpp:372 bindCityStopWaits",
+      "city_assets.cpp:4344 record",
+      "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3255 std::sqrt",
       "city_view.h:1458 AiScope::failureScreenDestroyed",
       "city_view.h:1463 AiScope::playerTestStop",
@@ -95510,7 +95512,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:367 ?",
+      "city_assets.cpp:369 ?",
       "retail_character.h:216 RetailCharacter::characterWalkToLocation",
       "retail_mission.cpp:347 walkToLocation",
       "retail_player_object.cpp:460 walkTo",
@@ -95575,7 +95577,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:722 CityMeleeClipName::?",
+      "city_assets.h:723 CityMeleeClipName::?",
       "city_view.cpp:4806 npcCharacterRunToLocation",
       "city_view.cpp:6522 cityPedestrianMelee",
       "city_view.cpp:6892 ?",
@@ -95770,7 +95772,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:736 CityMeleeClipName::?",
+      "city_assets.h:737 CityMeleeClipName::?",
       "city_vehicle_physics.h:607 SceneNodeWords::?",
       "city_view.h:807 RandomEdge::?",
       "city_view.h:1165 PedestrianSlot::pedestrianInitInVehicle",
@@ -95906,7 +95908,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -96480,7 +96482,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1343 WeaponModel::?",
+      "city_assets.h:1344 WeaponModel::?",
       "city_view.cpp:4709 npcWeaponType",
       "city_view.h:1070 CityPlayback::?",
       "city_view.h:1727 AttackControl::setNpcWeapon",
@@ -99395,7 +99397,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:997 BlockingTutorial::?",
+      "city_assets.h:998 BlockingTutorial::?",
       "city_view.cpp:3765 ?",
       "retail_player.cpp:330 playSound",
       "retail_player.cpp:644 ?",
@@ -99667,7 +99669,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_view.cpp:4939 addNpcAi",
       "city_view.cpp:7136 ?",
       "city_view.cpp:7389 ?",
@@ -100949,7 +100951,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "retail_gs_blocking_tutorial.h:6 ?",
       "retail_gs_blocking_tutorial.h:78 RetailGSBlockingTutorial::retailPushGSBlockingTutorial",
       "vulkan.cpp:21104 ?",
@@ -100967,7 +100969,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -101103,7 +101105,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:902 CityMissionCinematic::?",
+      "city_assets.h:903 CityMissionCinematic::?",
       "city_items.h:219 Owners::limitToWeapon",
       "vulkan.cpp:5486 cityHudLimitToWeapon",
       "vulkan.cpp:5717 cityHudLimitToWeapon",
@@ -101714,7 +101716,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:902 CityMissionCinematic::?",
+      "city_assets.h:903 CityMissionCinematic::?",
       "menu_runtime_fx.cpp:3658 ?",
       "menu_runtime_map.cpp:303 bound",
       "menu_runtime_map.h:172 World::int32_t",
@@ -104696,10 +104698,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6229 std::runtime_error",
-      "city_assets.h:816 CityCinematicPlacement::?",
-      "city_assets.h:823 CityCinematicPlacement::?",
-      "city_assets.h:857 CityCinematicWalk::?",
+      "city_assets.cpp:6387 std::runtime_error",
+      "city_assets.h:817 CityCinematicPlacement::?",
+      "city_assets.h:824 CityCinematicPlacement::?",
+      "city_assets.h:858 CityCinematicWalk::?",
       "city_view.h:1008 skipped",
       "city_view.h:2475 BillboardMeshRange::cityStagedVehiclePose",
       "retail_player.cpp:418 stopDriving",
@@ -108811,7 +108813,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -108886,7 +108888,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -109179,9 +109181,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -110639,7 +110641,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2363 _stricmp",
+      "city_assets.cpp:2502 _stricmp",
       "city_view.cpp:2713 cityPlayerRunReplacesClip",
       "city_view.cpp:2781 ?",
       "city_view.cpp:3814 ?",
@@ -110954,7 +110956,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_view.cpp:4939 addNpcAi",
       "city_view.cpp:7136 ?",
       "city_view.cpp:7389 ?",
@@ -111014,7 +111016,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:877 CityCinematicWalk::arriveCityCinematicWalk",
+      "city_assets.h:878 CityCinematicWalk::arriveCityCinematicWalk",
       "city_view.cpp:4814 npcTurnToward",
       "retail_actor_heading.h:32 RetailActorHeadingHost::retailActorTurnTowardPoint",
       "retail_character.h:205 RetailCharacter::turnToward",
@@ -111392,7 +111394,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -113494,7 +113496,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2353 emplace",
+      "city_assets.cpp:2492 emplace",
       "city_view.cpp:4939 addNpcAi",
       "city_view.cpp:7136 ?",
       "city_view.cpp:7389 ?",
@@ -114349,6 +114351,8 @@
      ],
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2375 load",
+      "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
       "retail_trail.h:76 RetailTrailManager::retailLoadGs3dTrailManager",
@@ -115896,7 +115900,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:368 ?",
+      "city_assets.cpp:370 ?",
       "city_view.cpp:3763 ?",
       "city_view.cpp:5883 cityPlayerSwitchAnimOwnCase",
       "city_view.cpp:9812 cityPlayerCheckWeaponReload",
@@ -118487,9 +118491,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:764 CityActor::?",
-      "city_assets.h:1603 CityBresTexture::?",
-      "city_assets.h:1670 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.h:765 CityActor::?",
+      "city_assets.h:1636 CityBresTexture::?",
+      "city_assets.h:1703 CityAnimationLibraries::loadCityDoorClips",
       "city_vehicle_physics.cpp:76 constructScene",
       "city_vehicle_physics.h:4 ?",
       "city_vehicle_physics.h:443 CityVehiclePhysics::CityVehiclePhysics",
@@ -118653,10 +118657,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2618 require",
-      "city_assets.h:1645 ?",
-      "city_assets.h:1650 ?",
-      "city_assets.h:1671 CityAnimationLibraries::loadCityDoorClips",
+      "city_assets.cpp:2757 require",
+      "city_assets.h:1678 ?",
+      "city_assets.h:1683 ?",
+      "city_assets.h:1704 CityAnimationLibraries::loadCityDoorClips",
       "city_vehicle_physics.cpp:274 constructAnimator",
       "city_vehicle_physics.cpp:1393 Impl::constructAnimator",
       "city_vehicle_physics.h:238 CityVehicleWorld::setExplosionAnimators",
@@ -119320,7 +119324,7 @@
       "city_items.cpp:380 setRetailActorMaterialType",
       "city_vehicle_physics.cpp:313 ?",
       "city_vehicle_physics.h:567 EffectNode::?",
-      "retail_actor_material.h:151 setRetailActorMaterialType",
+      "retail_actor_material.h:147 setRetailActorMaterialType",
       "retail_actor_scene_draw.h:57 ?",
       "vulkan.cpp:15413 emplace_back",
       "world_host_explosion.h:35 ?",
@@ -123388,6 +123392,8 @@
      ],
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2375 load",
+      "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
       "retail_trail.h:76 RetailTrailManager::retailLoadGs3dTrailManager",
@@ -123811,7 +123817,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:997 BlockingTutorial::?",
+      "city_assets.h:998 BlockingTutorial::?",
       "city_view.cpp:3765 ?",
       "retail_player.cpp:330 playSound",
       "retail_player.cpp:644 ?",
@@ -130646,7 +130652,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1336 CityPayphoneRoute::?",
+      "city_assets.h:1337 CityPayphoneRoute::?",
       "retail_actor_scene.h:299 RetailActorSceneNode::firstAnimator",
       "retail_level_object.cpp:122 retailFirstAnimatorTimeline",
       "world_host_explosion.cpp:233 node",
@@ -131045,7 +131051,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1618 CitySpawnCar::readCityParticleClip",
+      "city_assets.h:1651 CitySpawnCar::readCityParticleClip",
       "retail_weapon_effects.h:275 RetailBulletTraceDraw::retailConstructDefaultFactoryScene",
       "retail_weapon_effects.h:284 RetailBulletTraceDraw::retailConstructBulletImpact",
       "world_host_boundary.cpp:2032 RetailActorLoadedResource::load",
@@ -131138,7 +131144,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1617 CitySpawnCar::readCityParticleClip",
+      "city_assets.h:1650 CitySpawnCar::readCityParticleClip",
       "retail_collada_animator.h:178 RetailColladaAnimatorDatabase::?",
       "retail_lock.cpp:38 constructScene",
       "retail_lock.h:54 RetailLock::?",
@@ -133553,6 +133559,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2375 load",
       "world_session.cpp:445 loadCityVisual"
      ]
     },
@@ -133564,14 +133571,14 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2376 load",
+      "city_assets.h:1608 CityBresTexture::?",
       "retail_actor_graph.h:50 RetailActorGraphReference::?",
       "retail_batch_grid.h:389 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_visibility.h:441 RetailCityScene::loadPart",
       "world_host_boundary.cpp:871 collectedNodes",
       "world_host_boundary.h:413 RetailTrailMeshNode::?",
-      "world_host_boundary.h:554 CameraProjection::addCityNode",
-      "world_host_boundary.h:640 Registration::?",
-      "world_session.cpp:445 loadCityVisual"
+      "world_host_boundary.h:554 CameraProjection::addCityNode"
      ]
     },
     {
@@ -133948,7 +133955,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1549 CityMissionDefinition::loadCityNavigation",
+      "city_assets.h:1550 CityMissionDefinition::loadCityNavigation",
       "city_vehicle_physics.cpp:127 ?",
       "city_vehicle_physics.h:446 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3326 ?",
@@ -137133,7 +137140,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -137467,8 +137474,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:714 CityMeleeClipName::?",
-      "city_assets.h:719 CityMeleeClipName::?",
+      "city_assets.h:715 CityMeleeClipName::?",
+      "city_assets.h:720 CityMeleeClipName::?",
       "city_view.cpp:6316 ?",
       "retail_character.h:198 RetailCharacter::hitByCar",
       "retail_character.h:616 RetailCharacterShootedVictim::~RetailHitByCarVictim",
@@ -139078,7 +139085,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -142581,7 +142588,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:735 CityMeleeClipName::?",
+      "city_assets.h:736 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:999 getOutOfVehicle",
       "city_vehicle_physics.cpp:1120 spawnNpcInVehicle",
       "city_vehicle_physics.cpp:1126 unreachable",
@@ -148643,7 +148650,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -150513,9 +150520,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:710 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:711 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4380 ?",
       "city_view.cpp:4384 ?",
       "city_view.cpp:4460 playerGun",
@@ -151189,9 +151196,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6341 find",
-      "city_assets.cpp:7239 std::runtime_error",
-      "city_assets.h:783 CityActor::?",
+      "city_assets.cpp:6499 find",
+      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:886 raisePlayerEvent4",
       "city_view.cpp:4525 npcMetatype",
@@ -152407,7 +152414,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2363 _stricmp",
+      "city_assets.cpp:2502 _stricmp",
       "city_view.cpp:2713 cityPlayerRunReplacesClip",
       "city_view.cpp:2781 ?",
       "city_view.cpp:3814 ?",
@@ -155282,9 +155289,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:710 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:711 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4380 ?",
       "city_view.cpp:4384 ?",
       "city_view.cpp:4460 playerGun",
@@ -155738,6 +155745,8 @@
      ],
      "source": "above",
      "native_citations": [
+      "city_assets.cpp:2375 load",
+      "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
       "retail_trail.h:76 RetailTrailManager::retailLoadGs3dTrailManager",
@@ -157658,7 +157667,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:997 BlockingTutorial::?",
+      "city_assets.h:998 BlockingTutorial::?",
       "city_view.cpp:3765 ?",
       "retail_player.cpp:330 playSound",
       "retail_player.cpp:644 ?",
@@ -158259,7 +158268,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:816 CityCinematicPlacement::?",
+      "city_assets.h:817 CityCinematicPlacement::?",
       "city_view.h:1697 AttackControl::setTeleportedPlayerRotation",
       "city_view.h:2486 BillboardMeshRange::cityCinematicWalkSkipped",
       "menu_runtime_map.cpp:232 startMissionScript",
@@ -161127,7 +161136,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2354 emplace",
+      "city_assets.cpp:2493 emplace",
       "city_vehicle_physics.cpp:1016 attackTarget",
       "city_view.cpp:3810 ?",
       "city_view.cpp:3811 ?",
@@ -161316,7 +161325,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:737 CityMeleeClipName::?",
+      "city_assets.h:738 CityMeleeClipName::?",
       "city_vehicle_physics.cpp:1001 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7280 getOutOfVehicle",
@@ -162436,7 +162445,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:947 VehicleDrive::?",
+      "city_assets.h:948 VehicleDrive::?",
       "city_items.cpp:179 pushCarRentalMenu",
       "city_items.cpp:180 pushWeaponShopMenu",
       "city_items.cpp:181 pushCarRepairMenu",
@@ -164711,8 +164720,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:682 CityMeleeClipName::?",
-      "city_assets.h:701 CityMeleeClipName::?",
+      "city_assets.h:683 CityMeleeClipName::?",
+      "city_assets.h:702 CityMeleeClipName::?",
       "city_view.cpp:4379 ?",
       "city_view.h:860 CityPlayerArmory::cityPlayerGunCarried",
       "city_view.h:863 CityPlayerArmory::cityPlayerSpecificAnimation",
@@ -164821,9 +164830,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2355 emplace",
-      "city_assets.h:710 CityMeleeClipName::?",
-      "city_assets.h:729 CityMeleeClipName::?",
+      "city_assets.cpp:2494 emplace",
+      "city_assets.h:711 CityMeleeClipName::?",
+      "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4380 ?",
       "city_view.cpp:4384 ?",
       "city_view.cpp:4460 playerGun",

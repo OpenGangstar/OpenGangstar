@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -1132,10 +1134,23 @@ std::vector<std::string> cityTextureLoadOrder;
 std::set<std::string> cityTextureLoadNames;
 // OG-583: getTexture's result for each BRES image at the load that first named it (cityBresTextureLoaded).
 std::map<std::string, bool> cityBresTextureResults;
+// OG-598: every name a BRES load asked getTexture for (updateExternalResources 0x2adb90), so a name whose ITexture an
+// image record held (cityBresTextureLoads, releaseCityBresTextureLoads).
+std::set<std::string> cityBresTextureNames;
+// OG-582: set while loadCityAssets decodes the city. Its BRES loads join the load order afterwards, in the original's
+// order (recordCityAssetsTextureLoads), not in the port's decode order.
+thread_local bool cityTextureLoadsDeferred = false;
 
 void appendCityTextureLoad(const std::string& name)
 {
     if (cityTextureLoadNames.insert(name).second) cityTextureLoadOrder.push_back(name);
+}
+
+// A BRES load's getTexture for one image record (callers hold cityImageOwnerMutex).
+void appendCityBresTextureLoad(const std::string& image)
+{
+    cityBresTextureNames.insert(image);
+    appendCityTextureLoad(image);
 }
 
 void registerCityImageOwners(FileSystemBase& assets, const CityScene& scene)
@@ -1161,8 +1176,8 @@ void registerCityImageOwners(FileSystemBase& assets, const CityScene& scene)
         auto& owners = cityImageOwnerTable[image];
         if (std::find(owners.begin(), owners.end(), scene.path) == owners.end()) owners.push_back(scene.path);
         // OG-535: CResFileManager::updateExternalResources 0x2adb90 asks getTexture for each image record, in record
-        // order, when the BRES loads.
-        appendCityTextureLoad(image);
+        // order, when the BRES loads. OG-582: loadCityAssets reports its BRES loads afterwards, in the original's order.
+        if (!cityTextureLoadsDeferred) appendCityBresTextureLoad(image);
     }
 }
 
@@ -2315,6 +2330,130 @@ std::vector<std::string> cityTextureLoads(std::size_t from)
     return {cityTextureLoadOrder.begin() + static_cast<std::ptrdiff_t>(from), cityTextureLoadOrder.end()};
 }
 
+bool cityOg582DecodeOrderTextureLoads()
+{
+    static const bool on = [] {
+        char* value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS") != 0 || !value) return false;
+        const bool set = std::string(value) == "1";
+        std::free(value);
+        return set;
+    }();
+    return on;
+}
+
+void recordCityAssetsTextureLoads(const CityAssets& city, const std::function<bool(const std::string&)>& driverLoads)
+{
+    // CResFileManager::get 0x2aea69 finds a file already loaded and returns it; only a new CResFile runs
+    // postLoadProcess 0x2ae0a8, whose updateExternalResources 0x2adb90 (0x2ae0fe) asks getTexture for its image table.
+    std::set<std::string> loaded;
+    const auto load = [&](const CityScene& scene) {
+        if (!loaded.insert(scene.path).second) return;
+        const std::lock_guard lock(cityImageOwnerMutex);
+        for (const auto& image : scene.images)
+            if (!image.empty()) appendCityBresTextureLoad(image);
+    };
+    const auto library = [&](const std::string& path) -> const CityScene& {
+        const auto found = city.geometryLibraries.find(path);
+        if (found == city.geometryLibraries.end())
+            throw std::runtime_error("OG-582: the city library " + path + " was not decoded.");
+        return found->second;
+    };
+    const auto external = [](const CityScene& scene) {
+        for (const auto& node : scene.nodes)
+            for (const auto& instance : node.instances) {
+                if (instance.kind != 3 || !instance.geometry) continue;
+                const auto& geometry = node.geometry[*instance.geometry];
+                if (!geometry.sourcePath.empty()) return true;
+                for (const auto& material : geometry.materials)
+                    if (!material.sourcePath.empty()) return true;
+            }
+        return false;
+    };
+    for (const auto& district : city.districts) {
+        // GS3DStuff::load step 3 (0x2dfb15) runs loadCityVisual 0x2df2e5 for each part in cityparts order.
+        // loadCityPart 0x2df1f5 constructs only WorldDescriptor+8 (0x2df222); the low-detail scene (+12) is never
+        // constructed, so its images are never asked for. A part with no scene gives a NULL node and returns
+        // (0x2df22e) before its getTexture calls.
+        const auto& scene = district.scene;
+        if (scene.path.empty()) continue;
+        load(scene);
+        // constructNode 0x29692d builds the nodes depth first (the node's instances, then its children: 0x296a0c).
+        // Instance kind 3 (jump table 0x40ea90) is constructGeometry 0x2966f9: a library path loads that BRES through
+        // CResFileManager::get(CResFile*, const char*, bool) 0x2aec91 (0x2965aa), then each material with a library
+        // path loads its BRES through getMaterial(const char*, const char*) 0x2966b5. Lights (kind 4) resolve locally.
+        for (const auto& node : scene.nodes)
+            for (const auto& instance : node.instances) {
+                if (instance.kind != 3 || !instance.geometry) continue;
+                const auto& geometry = node.geometry[*instance.geometry];
+                if (!geometry.sourcePath.empty()) load(library(geometry.sourcePath));
+                for (const auto& material : geometry.materials)
+                    if (!material.sourcePath.empty()) load(library(material.sourcePath));
+            }
+        // Then driver vt+0x54 getTexture("props_alpha.tga") and ("props_alpha_01.tga") (0x2df236 and on). findTexture
+        // 0x2b852d answers a name already asked for; a new one is added only when it loads.
+        for (const std::string name : {"props_alpha.tga", "props_alpha_01.tga"}) {
+            bool known;
+            {
+                const std::lock_guard lock(cityImageOwnerMutex);
+                known = cityTextureLoadNames.count(name) != 0;
+            }
+            if (known || !driverLoads(name)) continue;
+            const std::lock_guard lock(cityImageOwnerMutex);
+            appendCityTextureLoad(name);
+        }
+        // AddXRef 0x2deebd then constructs each library scene again (CResFileManager finds it loaded). Its own
+        // library references would load at that point; the port decodes none, so it refuses such data.
+        for (const auto& node : scene.nodes)
+            for (const auto& instance : node.instances)
+                if (instance.kind == 3 && instance.geometry &&
+                    !node.geometry[*instance.geometry].sourcePath.empty() &&
+                    external(library(node.geometry[*instance.geometry].sourcePath)))
+                    throw std::runtime_error("OG-582: the city library " + node.geometry[*instance.geometry].sourcePath +
+                                             " references another BRES.");
+    }
+}
+
+std::vector<std::string> cityBresTextureLoads()
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    std::vector<std::string> names;
+    for (const auto& name : cityTextureLoadOrder)
+        if (cityBresTextureNames.count(name)) names.push_back(name);
+    return names;
+}
+
+std::vector<std::string> releaseCityBresTextureLoads(const std::set<std::string>& kept)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    std::set<std::string> released;
+    for (auto name = cityBresTextureNames.begin(); name != cityBresTextureNames.end();) {
+        if (kept.count(*name)) {
+            ++name;
+            continue;
+        }
+        if (cityTextureLoadNames.erase(*name)) released.insert(*name);
+        name = cityBresTextureNames.erase(name);
+    }
+    std::vector<std::string> order;
+    for (const auto& name : cityTextureLoadOrder)
+        if (released.count(name)) order.push_back(name);
+    cityTextureLoadOrder.erase(std::remove_if(cityTextureLoadOrder.begin(), cityTextureLoadOrder.end(),
+                                              [&](const std::string& name) { return released.count(name) != 0; }),
+                               cityTextureLoadOrder.end());
+    return order;
+}
+
+bool releaseCityTextureLoad(const std::string& name)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    cityBresTextureNames.erase(name);
+    if (!cityTextureLoadNames.erase(name)) return false;
+    cityTextureLoadOrder.erase(std::find(cityTextureLoadOrder.begin(), cityTextureLoadOrder.end(), name));
+    return true;
+}
+
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,
                                                  CityAnimationLibraries& libraries)
 {
@@ -3080,6 +3219,13 @@ bool CitySpawnGroup::canSpawn(const CitySpawnPoint& point, const CitySpawnContex
 
 CityAssets loadCityAssets(FileSystemBase& assets)
 {
+    // OG-582: the city's BRES loads join the texture load order in the original's order once decoded
+    // (recordCityAssetsTextureLoads); OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1 keeps the port's decode order.
+    struct DeferTextureLoads {
+        bool previous = cityTextureLoadsDeferred;
+        DeferTextureLoads() { cityTextureLoadsDeferred = !cityOg582DecodeOrderTextureLoads(); }
+        ~DeferTextureLoads() { cityTextureLoadsDeferred = previous; }
+    } deferTextureLoads;
     const std::string listPath = "cityparts.array";
     const auto listBytes = readAsset(assets, listPath, 64 * 1024);
     CityDataReader list(listPath, listBytes);
@@ -3157,6 +3303,18 @@ CityAssets loadCityAssets(FileSystemBase& assets)
             }
         }
     }
+    if (!cityOg582DecodeOrderTextureLoads())
+        recordCityAssetsTextureLoads(city, [&](const std::string& name) {
+            // CTextureManager::getTexture 0x2b8665 by name: no file or no image is NULL and adds nothing.
+            const std::unique_ptr<IFileStream> file(assets.openResource(name.c_str()));
+            if (!file) return false;
+            try {
+                (void)readTexture(*file, true);
+                return true;
+            } catch (const std::exception&) {
+                return false;
+            }
+        });
     return city;
 }
 
