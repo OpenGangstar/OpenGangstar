@@ -4102,6 +4102,31 @@ CControlManager's sniper part (`RetailSnipingControls`, retail_controls.h).
   LimitToWeapon(7) (CityRender plays neither); script 41's Abuelita_00 holds it (NPCWeapon). Bind clips 65, 66, 67
   (combat_gun_rifle_hi_reload2), 69, 70, 72 and getSpecificAnimation's 169 / 192 / 206. Coordinate with the vehicle effect / explosion owner (OG-511)."
 
+## OG-523: the aim sign and limits match the original
+
+The port's W adds +1 degree and lowers the sight; the limits are +30 / -55. The original does the same, so nothing was
+changed. Disassembly is in `build/reviews/OG-523/arm`.
+
+- **Keys.** In SniperControlHandler::onKeyboardEvent 0x32f201, the jump table at 0x426a74 is indexed by key - 0x25.
+  'W' (0x57) and 38 go to 0x32f2e6, which calls incVerticalAngle(+1.0f) (0x3f800000 at 0x32f378). 'S' (0x53) and 40 go
+  to 0x32f2d8, which calls incVerticalAngle(-1.0f) (0xbf800000 at 0x32f374). `RetailSniperControlHandler` maps the same
+  keys to the same deltas.
+- **Limits.** FPSCamera::incVerticalAngle 0x333db9 adds the delta when it is > 0 and the angle is < 30.0f (0x41f00000),
+  or when it is < 0 and the angle is > -55.0f (0xc25c0000). Both comparisons are strict, and the angle can overshoot a
+  limit by less than one delta. `RetailFpsCamera::incVerticalAngle` uses the same tests.
+- **Rotation.** FPSCamera::update 0x3344f5 sets the eye to GetPosition + scene z axis * 75 (0x42960000). It then
+  calls fromAngleAxis 0x27b345 (GOT +0xea0) with 0.017453292 (0x3c8efa35) * verticalAngle and GetRight (vt+0x38),
+  then normalize 0x1c8d11 (GOT +0x27a8). It computes the look-at as (rotation * GetFront (vt+0x3c)) * 300
+  (0x43960000) + GetPosition through operator*(vector3d) 0x251d99 (GOT +0x19fc). `RetailFpsCamera::update` makes the
+  same calls, in the same order, on the same objects.
+- **Execution.** The OG-126 oracle (`retail_camera` test, `scenario_fps`) runs the original FPSCamera code under
+  unicorn. Its drags move verticalAngle in both directions, and the test compares the port's verticalAngle and lookAt
+  with the original's bit for bit after every update.
+- **Why W lowers the sight.** Retail behaves the same way. The look-at starts from the owner's position, which is 75
+  units below the eye, so at angle 0 the sight points down (pitch -75 over 300). A positive angle about GetRight
+  points it further down. Levelling the sight takes about -14 degrees: the OG-504 smoke needs 17 presses of S, going
+  0 -> -15.
+
 ## Evidence (`build/reviews/OG-504/logs`)
 
 See `build/reviews/OG-504/notes.md`.

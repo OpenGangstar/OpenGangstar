@@ -10145,9 +10145,9 @@
     },
     {
       "id": "OG-406",
-      "status": "AVAILABLE",
+      "status": "DONE",
       "description": "Test temp leak: many stale %TEMP%/OpenGangstar-jump-child-<tick> directories, probably from retail_jump_surface child-process runs; trace and clean them up on every exit path (OG-403 review).",
-      "notes": ""
+      "notes": "Landed BATCH201: retail_jump_surface.cpp OwnedTemporary guard removes the jump-child folder on destructor, SIGABRT, terminate, SEH crash and catch(...); dialogs/WER off in that test only; startup sweep removes only dead-pid OpenGangstar-jump-child-<pid>-<tick> real directories (reviewer: ERROR_INVALID_PARAMETER only, no reparse points, ASCII digits). Self-test probes for each exit path. 0 folders left after ctest runs."
     },
     {
       "id": "OG-407",
@@ -10829,9 +10829,9 @@
     },
     {
       "id": "OG-523",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Check RetailFpsCamera::update rotation sign against FPSCamera::update (W +1 lowers the sight in the port; limits +30 / -55) (OG-504 review).",
-      "notes": ""
+      "notes": "Landed BATCH201: no code change; retail SniperControlHandler::onKeyboardEvent 0x32f201 W/S -> incVerticalAngle(+1/-1), incVerticalAngle 0x333db9 strict limits <30 / >-55, FPSCamera::update 0x3344f5 order all match RetailFpsCamera; W lowers the sight in retail too (look-at starts 75 below the eye). Documented in VEHICLE.md."
     },
     {
       "id": "OG-524",

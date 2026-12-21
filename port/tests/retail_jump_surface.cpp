@@ -3,16 +3,31 @@
 #include "retail_jump.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cmath>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <process.h>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <crtdbg.h>
 
 namespace {
 using Point = std::array<float, 3>;
@@ -23,6 +38,152 @@ void require(bool value, const char* message) {
 }
 void close(float actual, float expected, const char* message) {
     require(std::abs(actual - expected) < .002f, message);
+}
+
+// OG-406: the raw generated-child fixture folder %TEMP%/OpenGangstar-jump-child-<pid>-<tick>.
+// Up to 8e67a76 the folder guard's `owned` flag was never set, so every run left one folder
+// behind. Each folder this process creates is now listed in ownedTemporaries and removed on
+// every exit path: scope exit and a caught failure (the OwnedTemporary destructor),
+// std::terminate, abort (where a failed assert ends) and an unhandled SEH crash (the
+// handlers installed by installTemporaryCleanup). A folder whose process was killed
+// outright (a ctest timeout's TerminateProcess) is swept by the next run once that pid has
+// ended (sweepAbandonedTemporaries). temporaryExitPaths proves each path in a child process.
+const std::wstring temporaryPrefix = L"OpenGangstar-jump-child-";
+std::vector<std::filesystem::path> ownedTemporaries;
+std::wstring faultMode; // --og406-exit=<mode>: the child process of temporaryExitPaths.
+
+void removeOwnedTemporaries() noexcept {
+    try {
+        while (!ownedTemporaries.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(ownedTemporaries.back(), ignored);
+            ownedTemporaries.pop_back();
+        }
+    } catch (...) {
+    }
+}
+
+void installTemporaryCleanup() {
+    // No dialog or fault report may stop an unattended run on these paths.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    std::signal(SIGABRT, [](int) { removeOwnedTemporaries(); }); // abort then exits with 3
+    std::set_terminate([] {
+        removeOwnedTemporaries();
+        std::abort();
+    });
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG {
+        removeOwnedTemporaries();
+        return EXCEPTION_EXECUTE_HANDLER; // the process ends with the exception code
+    });
+}
+
+std::wstring temporaryName() {
+    return temporaryPrefix + std::to_wstring(_getpid()) + L"-" +
+           std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+// The pid of an exact OpenGangstar-jump-child-<pid>-<tick> name.
+std::optional<DWORD> temporaryOwner(const std::wstring& name) {
+    if (name.compare(0, temporaryPrefix.size(), temporaryPrefix) != 0)
+        return std::nullopt;
+    const auto dash = name.find(L'-', temporaryPrefix.size());
+    const auto digits = [&](size_t first, size_t last) {
+        return first < last && std::all_of(name.begin() + first, name.begin() + last,
+                                           [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+    };
+    if (dash == std::wstring::npos || !digits(temporaryPrefix.size(), dash) || !digits(dash + 1, name.size()) ||
+        dash - temporaryPrefix.size() > 10)
+        return std::nullopt;
+    const auto pid = std::stoull(name.substr(temporaryPrefix.size(), dash - temporaryPrefix.size()));
+    if (pid > 0xffffffffull)
+        return std::nullopt;
+    return static_cast<DWORD>(pid);
+}
+
+bool processRunning(DWORD pid) {
+    if (const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
+        const bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        CloseHandle(process);
+        return running;
+    }
+    // Only ERROR_INVALID_PARAMETER means no such process. Any other failure (access denied, or
+    // anything unexpected) counts as running, so a live run's folder is never removed.
+    return GetLastError() != ERROR_INVALID_PARAMETER;
+}
+
+// Folders of this test whose process has ended. Returns how many were removed.
+size_t sweepAbandonedTemporaries() {
+    size_t removed = 0;
+    std::error_code error;
+    std::filesystem::directory_iterator entry(std::filesystem::temp_directory_path(), error), end;
+    for (; !error && entry != end; entry.increment(error)) {
+        const auto owner = temporaryOwner(entry->path().filename().wstring());
+        if (!owner || *owner == static_cast<DWORD>(_getpid()) || processRunning(*owner))
+            continue;
+        // A plain folder only: never a symlink or junction, whose target may lie outside %TEMP%.
+        std::error_code status;
+        if (entry->symlink_status(status).type() != std::filesystem::file_type::directory || status)
+            continue;
+        std::error_code ignored;
+        if (std::filesystem::remove_all(entry->path(), ignored) != static_cast<std::uintmax_t>(-1))
+            ++removed;
+    }
+    return removed;
+}
+
+// Folders named for this process that still exist in `parent`.
+size_t ownTemporariesIn(const std::filesystem::path& parent) {
+    size_t count = 0;
+    std::error_code error;
+    std::filesystem::directory_iterator entry(parent, error), end;
+    for (; !error && entry != end; entry.increment(error)) {
+        const auto owner = temporaryOwner(entry->path().filename().wstring());
+        count += owner && *owner == static_cast<DWORD>(_getpid());
+    }
+    require(!error, "List the temporary folder");
+    return count;
+}
+
+struct OwnedTemporary {
+    std::filesystem::path directory;
+    explicit OwnedTemporary(const std::filesystem::path& parent) : directory(parent / temporaryName()) {
+        ownedTemporaries.reserve(ownedTemporaries.size() + 1);
+        require(std::filesystem::create_directory(directory), "Create raw generated-child fixture folder");
+        ownedTemporaries.push_back(directory);
+    }
+    OwnedTemporary(const OwnedTemporary&) = delete;
+    OwnedTemporary& operator=(const OwnedTemporary&) = delete;
+    ~OwnedTemporary() {
+        ownedTemporaries.erase(std::remove(ownedTemporaries.begin(), ownedTemporaries.end(), directory),
+                               ownedTemporaries.end());
+        std::error_code ignored;
+        std::filesystem::remove_all(directory, ignored);
+    }
+};
+
+// The child's failure after it has written the fixture folder.
+void injectTemporaryFault() {
+    if (faultMode.empty())
+        return;
+    if (faultMode == L"throw")
+        require(false, "OG-406 failure probe");
+    if (faultMode == L"assert") {
+        assert(!"OG-406 assert probe");
+        std::abort(); // NDEBUG compiles the assert out; a failed assert ends in abort
+    }
+    if (faultMode == L"abort")
+        std::abort();
+    if (faultMode == L"terminate")
+        std::terminate();
+    if (faultMode == L"crash")
+        RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+    throw std::invalid_argument("Unknown --og406-exit mode");
 }
 uint32_t bits(float value) {
     uint32_t b;
@@ -449,24 +610,10 @@ void rawSceneChildIdentity(bool emit) {
     outer.scalar(instance + 28, 1);
     outer.scalar(instance + 36, 0); // Exact quaternion (0,1,0,0).
     outer.visual(1, instance);
-    struct Temporary {
-        std::filesystem::path directory;
-        bool owned = false;
-        ~Temporary() {
-            if (!owned)
-                return;
-            std::error_code ignored;
-            std::filesystem::remove(directory / "zero-model.bdae", ignored);
-            std::filesystem::remove(directory / "zero-root.bdae", ignored);
-            std::filesystem::remove(directory, ignored);
-        }
-    } temporary{std::filesystem::temp_directory_path() /
-                ("OpenGangstar-jump-child-" + std::to_string(_getpid()) + "-" +
-                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
-    temporary.owned = std::filesystem::create_directory(temporary.directory);
-    require(temporary.owned, "Create raw generated-child fixture folder");
+    const OwnedTemporary temporary(std::filesystem::temp_directory_path());
     library.write(temporary.directory / "zero-model.bdae");
     outer.write(temporary.directory / "zero-root.bdae");
+    injectTemporaryFault();
     ResourceFileSystem files(temporary.directory);
     CityAssets assets;
     assets.geometryLibraries.emplace("zero-model.bdae", loadCityScene(files, "zero-model.bdae"));
@@ -629,9 +776,101 @@ void retail(const std::filesystem::path& root, bool emit) {
     require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
             "Supplied producer completely releases actual world ownership");
 }
+// OG-406: runs this test as a child once per failing exit path, with TMP/TEMP pointing at
+// a folder of its own, and requires the child's fixture folder to be gone afterwards.
+void temporaryExitPaths() {
+    wchar_t self[MAX_PATH * 4];
+    const DWORD length = GetModuleFileNameW(nullptr, self, DWORD(std::size(self)));
+    require(length > 0 && length < std::size(self), "Locate the jump surface test executable");
+    const OwnedTemporary root(std::filesystem::temp_directory_path());
+    struct Environment {
+        const wchar_t* name;
+        std::optional<std::wstring> saved;
+    } environment[] = {{L"TMP", {}}, {L"TEMP", {}}};
+    struct Restore {
+        Environment (&items)[2];
+        ~Restore() {
+            for (auto& item : items)
+                SetEnvironmentVariableW(item.name, item.saved ? item.saved->c_str() : nullptr);
+        }
+    } restore{environment};
+    for (auto& item : environment) {
+        wchar_t value[32768];
+        const DWORD size = GetEnvironmentVariableW(item.name, value, DWORD(std::size(value)));
+        if (size > 0 && size < std::size(value))
+            item.saved = std::wstring(value, size);
+        require(SetEnvironmentVariableW(item.name, root.directory.c_str()) != 0, "Point TMP/TEMP at the probe");
+    }
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    const HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                                   OPEN_EXISTING, 0, nullptr);
+    require(nul != INVALID_HANDLE_VALUE, "Open NUL for the probe output");
+    struct Close {
+        HANDLE handle;
+        ~Close() { CloseHandle(handle); }
+    } closeNul{nul};
+    const struct {
+        const wchar_t* mode;
+        DWORD exitCode;
+    } probes[] = {{L"throw", 1},
+                  {L"assert", 3},
+                  {L"abort", 3},
+                  {L"terminate", 3},
+                  {L"crash", DWORD(EXCEPTION_ACCESS_VIOLATION)}};
+    for (const auto& probe : probes) {
+        std::wstring command = L"\"" + std::wstring(self, length) + L"\" --og406-exit=" + probe.mode;
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = nul;
+        startup.hStdOutput = nul;
+        startup.hStdError = nul;
+        PROCESS_INFORMATION process{};
+        require(CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                               nullptr, &startup, &process) != 0,
+                "Start the OG-406 exit path probe");
+        CloseHandle(process.hThread);
+        const DWORD wait = WaitForSingleObject(process.hProcess, 60000);
+        if (wait != WAIT_OBJECT_0)
+            TerminateProcess(process.hProcess, 0xdead);
+        DWORD exitCode = 0;
+        GetExitCodeProcess(process.hProcess, &exitCode);
+        CloseHandle(process.hProcess);
+        require(wait == WAIT_OBJECT_0, "OG-406 exit path probe finished");
+        size_t left = 0;
+        std::error_code error;
+        for (std::filesystem::directory_iterator entry(root.directory, error), end; !error && entry != end;
+             entry.increment(error))
+            ++left;
+        require(!error, "List the OG-406 probe folder");
+        std::string mode;
+        for (const wchar_t* c = probe.mode; *c; ++c)
+            mode += static_cast<char>(*c); // the modes are ASCII
+        std::cout << "OG-406: --og406-exit=" << mode << " exit code 0x" << std::hex << exitCode << std::dec << ", " << left
+                  << " fixture folders left.\n";
+        require(exitCode == probe.exitCode, "OG-406 exit path probe took the expected exit path");
+        require(left == 0, "OG-406 exit path removed the raw generated-child fixture folder");
+    }
+}
 } // namespace
 int wmain(int argc, wchar_t** argv) {
+    installTemporaryCleanup();
+    if (argc == 2 && std::wstring(argv[1]).rfind(L"--og406-exit=", 0) == 0) {
+        faultMode = std::wstring(argv[1]).substr(13);
+        try {
+            rawSceneChildIdentity(false);
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+        std::cerr << "OG-406 probe reached no failure.\n";
+        return 2;
+    }
     try {
+        const bool dumping = argc >= 2 && std::wstring(argv[argc - 1]).find(L"-oracle-dump") != std::wstring::npos;
+        const size_t swept = sweepAbandonedTemporaries();
+        if (!dumping)
+            std::cout << "OG-406: " << swept << " fixture folders of ended runs removed.\n";
         const auto baseline = b2_byteCount;
         descriptorAndNativeSnapshot();
         skipsAndFirstVertex();
@@ -647,10 +886,17 @@ int wmain(int argc, wchar_t** argv) {
             retail(argv[1], argc == 3 && std::wstring(argv[2]) == L"--oracle-dump");
         require(b2_byteCount == baseline,
                 "Authored jump producer/probes/bodies release all native physics allocations");
+        require(ownTemporariesIn(std::filesystem::temp_directory_path()) == 0,
+                "The raw generated-child fixture folder is removed on success");
+        if (!dumping)
+            temporaryExitPaths();
         std::cout << "Original authored jump definition, scene binding, native body/filter/snapshot and "
                      "lifetime fixtures passed.\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
+        return 1;
+    } catch (...) {
+        std::cerr << "Unknown exception.\n";
         return 1;
     }
 }
