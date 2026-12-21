@@ -422,12 +422,56 @@ RetailCheckpointGame retailCheckpointLoadGame(const SaveBytes& file, RetailScrip
 // anything LoadAndApply accepts (a trailing partial block, another version word) loads as in the original.
 std::optional<RetailCheckpointGame> loadWindowsCheckpointGame(const ResourceFileSystem& files,
                                                               const CityScriptProgram& program);
+// OG-591: one Shop's lock as the original keeps it, apart from any script's stage. CityRender's weaponShopUnlocked is
+// script 18's stage (the entrance marker, routeIntroRunning, the stage label); the Shop's own lock is this.
+// - The lock is LevelObject +4 bit 0: Shop::unlocked 0x305cc5 (+4 & 1) and LevelObject::isEnabled 0x31683d read it.
+//   Shop::lock 0x306341 is MiniMap::deregisterForMapTracking, then LevelObject::disable (vt+0x78 0x316e81: +4 &=
+//   0xfffffbfc on an enabled object). Shop::unlock 0x3060dd sets it again on either branch (a squared camera distance
+//   above 1e8, i.e. 100 m: +4 |= 1 and GameObjectManager::Add(shop, 1); otherwise Checkpoint::enable vt+0x74, +4 |= 3),
+//   then MiniMap::registerForMapTracking.
+// - ScriptManager::resetGame 0x33ed95 locks every list-0 Shop (s_type 13: Shop::lock at 0x33edc8). New Game and
+//   Continue both run it. After LevelObject::Load stores the record's flags, Shop::Load 0x305d81 neither locks nor
+//   unlocks the shop.
+// - A script records the shop in its action map (Script::setScriptObjectAction 0x33999d). LockShop 76 sets 8 (Shop::lock
+//   0x33a6dc, set 0x33a6e6). UnlockShop 77 sets 16 (Shop::unlock 0x33a6be, set 0x33a6c8). WaitCheckpoint 64 / 105 on a
+//   Shop source sets 16 on every run (Shop::unlock 0x33b7ec, set 0x33b7f6). No unsetScriptObjectAction call clears 8 or
+//   16, so 77 and 64 leave 8 set.
+// - Script::rewind 0x3399f1 walks the action map only for a script that is not ended (isEnded 0x339a06, beq
+//   0x339a0c). The shop statement is "bit 8: Shop::unlock (0x339a80 / 0x339b24), else bit 16: Shop::lock (0x339a84 /
+//   0x339bca)". clearScriptObjectAction 0x339a10 then drops the map, whether or not the script ended.
+// Script 18 is the only script that touches the weapon shop (CheckpointShopWeapon_santamonica00): 141 LockShop,
+// 144 UnlockShop, 146 WaitCheckpoint. A rewind before 141 leaves the shop as resetGame left it (locked). A rewind at or
+// after 141 unlocks it.
+// Only the +4 bit 0 and the action map are modelled. Shop::lock / unlock's MiniMap register / deregister and
+// Shop::unlock's GameObjectManager list move are out of scope: CityRender has no Shop LevelObject. Scripts run by
+// RetailScriptVm on the world session already port all of this: the commands and Script::rewind in
+// retail_script_vm.cpp, and RetailShopObject::lock / RetailWorldScriptObjects::shopUnlock. Use those there, not this
+// class.
+class RetailShopLock {
+public:
+    bool unlocked() const { return enabled; } // Shop::unlocked 0x305cc5
+    void lock() { enabled = false; }          // Shop::lock 0x306341
+    void unlock() { enabled = true; }         // Shop::unlock 0x3060dd
+    void resetGame() { lock(); }              // ScriptManager::resetGame 0x33ed95: Shop::lock 0x33edc8
+    // `script` runs `opcode` on this shop: LockShop 76, UnlockShop 77 or WaitCheckpoint 64 / 105 (a Shop source).
+    // Each calls Shop::lock or Shop::unlock, then records the action bit in the script's action map. Any other
+    // opcode throws.
+    void scriptCommand(uint32_t script, int32_t opcode);
+    // Script::rewind 0x3399f1's shop statement for `script`'s entry, then clearScriptObjectAction 0x339a10.
+    void rewind(uint32_t script, bool ended);
+    // The action bits `script` recorded for this shop (0: no entry).
+    int32_t actions(uint32_t script) const;
+
+private:
+    bool enabled = false; // LevelObject +4 bit 0
+    std::map<uint32_t, int32_t> scriptActions;
+};
 // OG-474: the CityRender state after restoreOpeningCheckpoint (vulkan.cpp) that the recorded cityCalls rely on.
 struct RetailCheckpointCityState {
     int32_t missionState = 0;      // Mission +28 (Mission::getState 0x335c99)
     int32_t missionId = -1;        // Mission +4
     int32_t missionConditions = 0; // Mission +228
-    bool shopUnlocked = false;     // CityRender::weaponShopUnlocked
+    bool shopUnlocked = false;     // CityRender::weaponShopUnlocked (script 18's stage, not RetailShopLock: OG-591)
     bool shopTriggered = false;    // the weapon shop's Shop +0x68
     bool shopOpen = false;         // GSWeaponShopMenu shown
     int32_t playerHealth = 0;      // PlayerTest +0xe0 (CityPlayback::playerHealth)

@@ -2277,3 +2277,42 @@ void bindRetailCheckpointMarker(RetailTravelHooks& travel, std::string_view chec
         return marker.has_value();
     };
 }
+
+void RetailShopLock::scriptCommand(uint32_t script, int32_t opcode)
+{
+    switch (opcode) {
+    case 76: // LockShop 0x33a6d2
+        lock();                        // Shop::lock 0x33a6dc
+        scriptActions[script] |= 8;    // setScriptObjectAction(8) 0x33a6e6
+        return;
+    case 77: // UnlockShop 0x33a6b4
+        unlock();                      // Shop::unlock 0x33a6be
+        scriptActions[script] |= 16;   // setScriptObjectAction(16) 0x33a6c8
+        return;
+    case 64:  // WaitCheckpoint
+    case 105: // WaitCheckpointCar: the same body (0x33a8fe), a Shop source (s_type 13, 0x33a9bc)
+        unlock();                      // Shop::unlock 0x33b7ec
+        scriptActions[script] |= 16;   // setScriptObjectAction(16) 0x33b7f6
+        return;
+    default:
+        throw std::logic_error("RetailShopLock: opcode " + std::to_string(opcode) +
+                               " records no shop action (only LockShop 76, UnlockShop 77 and WaitCheckpoint 64 / 105 do).");
+    }
+}
+
+void RetailShopLock::rewind(uint32_t script, bool ended)
+{
+    const auto entry = scriptActions.find(script);
+    if (entry == scriptActions.end()) return; // no map entry for the shop: the walk never reaches it
+    if (!ended) { // Script::isEnded 0x339a06: an ended script skips the walk (beq 0x339a0c)
+        if (entry->second & 8) unlock();       // 0x339a80, Shop::unlock 0x339b24
+        else if (entry->second & 16) lock();   // 0x339a84, Shop::lock 0x339bca
+    }
+    scriptActions.erase(entry); // clearScriptObjectAction 0x339a10
+}
+
+int32_t RetailShopLock::actions(uint32_t script) const
+{
+    const auto entry = scriptActions.find(script);
+    return entry == scriptActions.end() ? 0 : entry->second;
+}

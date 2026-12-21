@@ -3332,3 +3332,65 @@ Open:
   seated in it (CityRender's one-car model, as in the title >= 4 branch).
 - LC_00, Juan_00 and Matadore_00 are scene actors only on CityRender (not world objects after their scene), so their
   disable has no CityRender statement.
+
+## OG-591: the weapon shop's lock apart from script 18's stage (shared part)
+
+OG-573's open item: CityRender's `weaponShopUnlocked` is both script 18's stage (the entrance marker,
+`routeIntroRunning`, the stage label) and the weapon shop's lock. The shared mission code now holds the lock on its
+own, as `RetailShopLock` (retail_mission.h / .cpp). CityRender does not use it yet. The wiring is a vulkan.cpp
+follow-up (`build/reviews/OG-591/notes.md`), so runtime output does not move.
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-591/arm/`):
+- **The lock** is LevelObject +4 bit 0. Shop::unlocked 0x305cc5 reads +4 & 1, the same bit as
+  LevelObject::isEnabled 0x31683d. Its only caller is MenuManager::_drawMap 0x2e6c06, which draws only unlocked shops.
+  - Shop::lock 0x306341 calls MiniMap::deregisterForMapTracking, then LevelObject::disable (vt+0x78).
+  - Shop::unlock 0x3060dd has two branches. When the squared camera distance is above 1e8 (100 m), it sets
+    +4 |= 1 and calls GameObjectManager::Add(shop, 1). Otherwise it calls Checkpoint::enable (vt+0x74). Both branches
+    then call MiniMap::registerForMapTracking.
+- **The first entrance.** ScriptManager::resetGame 0x33ed95 calls Shop::lock (0x33edc8) on every list-0 object of
+  s_type 13. New Game and Continue both run it. After LevelObject::Load stores the record's flags, Shop::Load 0x305d81
+  neither locks nor unlocks the shop.
+  - Script 18 is the only script that names CheckpointShopWeapon_santamonica00 (allscripts.gmap). Its commands are
+    141 LockShop, 144 UnlockShop and 146 WaitCheckpoint.
+  - So the shop is locked from the start until 144.
+- **The action map.** Script::setScriptObjectAction 0x33999d records three shop actions:
+  - LockShop 76 sets 8 (0x33a6e6);
+  - UnlockShop 77 sets 16 (0x33a6c8);
+  - WaitCheckpoint 64 / 105 on a Shop source (s_type 13, 0x33a9bc) calls Shop::unlock (0x33b7ec) and sets 16
+    (0x33b7f6) on every run.
+
+  No unsetScriptObjectAction call passes 8 or 16 (all 56 call sites checked: 27 set, 29 unset), so 8 stays set
+  after 144 and 146.
+- **Script::rewind 0x3399f1** walks the map only for a script that is not ended (isEnded 0x339a06, beq 0x339a0c). The
+  shop statement is: bit 8, Shop::unlock (0x339a80 / 0x339b24); else bit 16, Shop::lock (0x339a84 / 0x339bca).
+  clearScriptObjectAction (0x339a10) then drops the map in both cases.
+  - A rewind of script 18 before 141 leaves the shop as resetGame left it: locked.
+  - A rewind at or after 141 unlocks it, including 141..143, where the shop is still locked before the rewind.
+
+`RetailShopLock` ports these statements:
+- `unlocked`, `lock`, `unlock`;
+- `resetGame`, for resetGame's Shop::lock;
+- `scriptCommand(script, opcode)` for 76 / 77 / 64 / 105. It calls Shop::lock or Shop::unlock and records 8 or 16.
+  Any other opcode throws;
+- `rewind(script, ended)`, the shop statement, then the entry's clear;
+- `actions(script)`.
+
+Tests (`retail_mission_lifecycle`):
+- After resetGame the shop is locked, whatever the record loaded with.
+- For every command k of script 18 (its 200 commands; with `--assets` the decoded script's own count), commands
+  0..k run, then the rewind:
+  - before the rewind, the shop is locked before 144 and unlocked from 144 on;
+  - the entry is 0 before 141, 8 for 141..143, and 24 from 144 on;
+  - after the rewind, the shop is unlocked exactly when k >= 141, and the entry is gone.
+- An ended script's rewind does not unlock the shop.
+- Bit 16 alone (64, 77 or 105) is locked by the rewind.
+- Another script's rewind does not touch script 18's entry.
+- With `--assets`, allscripts.gmap's commands naming the shop are exactly 18:141 LockShop, 18:144 UnlockShop and
+  18:146 WaitCheckpoint, and the sweep runs over them.
+
+Open (follow-ups in the notes):
+- CityRender's wiring: a `RetailShopLock` member, resetGame at New Game / Continue, the commands at the stage points,
+  the rewind in `rewindCityTitleMission`, and the entrance and map gating.
+- Continue: the original's resetGame locks the shop, and LoadAndApply does not unlock it again, because only script 18
+  names it and that script is finished in a checkpoint after it. `requireCheckpointResetState` checks the stage flag
+  (unlocked after a handoff past script 18), not this lock.

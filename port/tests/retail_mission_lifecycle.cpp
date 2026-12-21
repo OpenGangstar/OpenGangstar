@@ -459,6 +459,76 @@ void testScriptBinding()
     std::cout << "retail_mission_lifecycle: Script VM MissionStart/Objective/Over drive the ported Mission\n";
 }
 
+// OG-591: the weapon shop's lock over script 18's shop commands, (command index, opcode) in script order. For every
+// command k, the script runs commands 0..k (resetGame first: the first entrance), then Script::rewind restarts it.
+constexpr uint32_t script18 = 18;
+void sweepScript18ShopRewind(const std::vector<std::pair<uint32_t, int32_t>>& shopCommands, uint32_t commandCount)
+{
+    for (uint32_t k = 0; k < commandCount; ++k) {
+        RetailShopLock shop;
+        shop.unlock(); // whatever the record loaded with
+        shop.resetGame();
+        require(!shop.unlocked() && shop.actions(script18) == 0,
+                "OG-591: resetGame did not leave the weapon shop locked at the first entrance");
+        for (const auto& [index, opcode] : shopCommands)
+            if (index <= k) shop.scriptCommand(script18, opcode);
+        const bool lockRan = k >= 141, unlockRan = k >= 144;
+        require(shop.unlocked() == unlockRan, "OG-591: the shop lock before the rewind after command " +
+                                                  std::to_string(k) + " is " +
+                                                  (shop.unlocked() ? "unlocked" : "locked"));
+        require(shop.actions(script18) == (lockRan ? 8 : 0) + (unlockRan ? 16 : 0),
+                "OG-591: script 18's shop action after command " + std::to_string(k) + " is " +
+                    std::to_string(shop.actions(script18)));
+        shop.rewind(script18, false);
+        require(shop.unlocked() == lockRan, "OG-591: Script::rewind after command " + std::to_string(k) +
+                                                " left the weapon shop " + (shop.unlocked() ? "unlocked" : "locked"));
+        require(shop.actions(script18) == 0, "OG-591: Script::rewind kept the shop's action entry");
+    }
+}
+
+void testShopLock()
+{
+    // Script 18's shop commands as allscripts.gmap holds them (the asset test checks them against the file).
+    const std::vector<std::pair<uint32_t, int32_t>> commands{{141, 76}, {144, 77}, {146, 64}};
+    sweepScript18ShopRewind(commands, 200);
+    {
+        // An ended script skips the walk; the map is still cleared.
+        RetailShopLock shop;
+        shop.scriptCommand(script18, 76);
+        shop.rewind(script18, true);
+        require(!shop.unlocked() && shop.actions(script18) == 0, "OG-591: an ended script's rewind unlocked the shop");
+    }
+    {
+        // Bit 16 alone (a shop WaitCheckpoint or UnlockShop without a LockShop): the else branch, Shop::lock.
+        for (const int32_t opcode : {64, 77, 105}) {
+            RetailShopLock shop;
+            shop.scriptCommand(29, opcode);
+            require(shop.unlocked() && shop.actions(29) == 16, "OG-591: opcode " + std::to_string(opcode) +
+                                                                   " did not unlock the shop and record 16");
+            shop.rewind(29, false);
+            require(!shop.unlocked() && shop.actions(29) == 0, "OG-591: a rewind of bit 16 alone did not lock the shop");
+        }
+    }
+    {
+        // Another script's rewind does not reach script 18's entry.
+        RetailShopLock shop;
+        shop.scriptCommand(script18, 76);
+        shop.scriptCommand(script18, 77);
+        shop.rewind(25, false);
+        require(shop.unlocked() && shop.actions(script18) == 24, "OG-591: script 25's rewind changed script 18's shop");
+    }
+    bool threw = false;
+    try {
+        RetailShopLock shop;
+        shop.scriptCommand(script18, 21);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "OG-591: Enable 21 recorded a shop action");
+    std::cout << "retail_mission_lifecycle: the weapon shop lock: first entrance locked, a rewind before 141 keeps it "
+                 "locked, at or after 141 unlocks it (Script::rewind 0x339b24 / 0x339bca)\n";
+}
+
 void testAssets(const std::string& assetsPath)
 {
     ResourceFileSystem files(assetsPath.c_str());
@@ -479,6 +549,26 @@ void testAssets(const std::string& assetsPath)
             "RetailMission::load count");
     std::cout << "retail_mission_lifecycle: Mission::load over Missions.gmap matches the original (" << records.size()
               << " records)\n";
+
+    // OG-591: the weapon shop's commands in allscripts.gmap. Script 18 is the only script that names the shop.
+    const auto scripts = decodeRetailScriptProgram(loadCityScriptProgram(files));
+    const std::string weaponShop = "CheckpointShopWeapon_santamonica00";
+    std::vector<std::pair<uint32_t, int32_t>> shopCommands;
+    for (uint32_t id = 0; id < scripts.size(); ++id)
+        for (uint32_t i = 0; i < scripts[id].size(); ++i) {
+            const auto& command = scripts[id][i];
+            const bool shopOpcode = command.opcode == 76 || command.opcode == 77 || command.opcode == 64 ||
+                                    command.opcode == 105;
+            if (!shopOpcode || command.text(1) != weaponShop) continue;
+            require(id == script18, "OG-591: script " + std::to_string(id) + " command " + std::to_string(i) +
+                                        " names the weapon shop");
+            shopCommands.emplace_back(i, command.opcode);
+        }
+    require(shopCommands == std::vector<std::pair<uint32_t, int32_t>>{{141, 76}, {144, 77}, {146, 64}},
+            "OG-591: script 18's weapon shop commands differ from 141 LockShop, 144 UnlockShop, 146 WaitCheckpoint");
+    sweepScript18ShopRewind(shopCommands, static_cast<uint32_t>(scripts.at(script18).size()));
+    std::cout << "retail_mission_lifecycle: script 18's weapon shop commands (141 / 144 / 146) rewound at each of its "
+              << scripts.at(script18).size() << " commands\n";
 }
 }
 
@@ -487,6 +577,7 @@ int main(int argc, char** argv)
     try {
         testOriginalCases();
         testScriptBinding();
+        testShopLock();
         if (argc == 3 && std::string(argv[1]) == "--assets") testAssets(argv[2]);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

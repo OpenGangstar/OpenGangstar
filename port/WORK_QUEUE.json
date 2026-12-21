@@ -11237,9 +11237,9 @@
     },
     {
       "id": "OG-591",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Give the weapon shop's lock state its own flag apart from script 18's stage (weaponShopUnlocked), then port Script::rewind's shop unlock for a rewind at or after command 141 and check the shop lock at the first entrance.",
-      "notes": "OG-573 review FU-1."
+      "notes": "OG-573 review FU-1. Landed in BATCH216 (shared part; CityRender wiring OG-611)."
     },
     {
       "id": "OG-592",
@@ -11359,7 +11359,7 @@
       "id": "OG-611",
       "status": "TODO",
       "description": "Wire OG-591 RetailShopLock into CityRender (vulkan.cpp): weaponShopLock member; resetGame at New Game and restoreOpeningCheckpoint; scriptCommand(18,76) at weaponShopCinematic end (CityRender program starts at 142); scriptCommand(18,77) in setShopUnlocked(true), unlock=false throws; rewind(18,false) in rewindCityTitleMission title==1, rewind(18,true) at script 18 completion; gate the shop entrance (~vulkan.cpp:18826) on the lock, marker/stage stay on weaponShopUnlocked; smoke reaching a title-1 failure after 141; toggle. Settle Continue after script 18: by ARM the shop is locked (resetGame, LoadAndApply restores no object flags), vs requireCheckpointResetState (retail_mission.cpp ~1533).",
-      "notes": "From OG-591 notes.md follow-up and finding."
+      "notes": "From OG-591 notes.md follow-up and finding. OG-591 review: RetailShopLock mirrors statements that already exist on the VM path (retail_script_vm.cpp cases 76/77 ~1427, WaitCheckpoint shop ~657, rewind 418-419, resetGame ~1735; RetailShopObject::lock retail_level_object_kinds.cpp:182; RetailWorldScriptObjects::shopUnlock world_host_script_objects.cpp:359). It is a bool-level mirror for CityRender only; if CityRender moves onto the VM, drop the class with OG-611."
     }
   ],
   "orchestrator_resources": [
