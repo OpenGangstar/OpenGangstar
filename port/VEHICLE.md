@@ -4479,3 +4479,25 @@ Tests: tests/retail_player.cpp `testCityCheckPlayerDestination` (flat heightmap)
 PhysicAttributes exist from prepareCharacterBodies with group = index + 1 and CheckDestination runs before Init; a clear
 run from Z 100 to Z 0.1 copies the destination itself and sets +0x78; a run through a payphone fight NPC's circle clears it
 and stores canGoToPoint's adjusted point.
+
+# OG-608: the jump-out above 18 km/h (the car's side)
+
+The car button above 18 km/h now runs PlayerTest::stopDriving's jump branch (0x304856) and updateCarInteraction cases 9 / 10 / 11.
+This replaces the OG-604 refusal described above. HUD.md "OG-608" lists the PlayerTest statements and the player's side.
+The car's part:
+- Vehicle::stopDriving's setDriver(0) is CityRender's seat (CityVehiclePose::occupied). It is left at case 9's placement
+  (CityPlayback::placeJumpOutPlayer), with gear 1 and the lights off. No Vehicle::immobilize or Stop runs on this path.
+  The car keeps its speed, and drive()'s unoccupied step coasts it with zero input. The smoke's car went on 1009 cm.
+- Vehicle::openDoorFromInside 0x3139f9 runs twice: at stopDriving's 0x30485a and at case 9's 0x30450e. Each starts the
+  left door's `car_exit_car` clip on CityVehiclePose::jumpOutDoor and plays playEx(122) (0x313a40..0x313a5a). drive()
+  advances the clip by deltaMs * doorAnimationScale (setDoorAnim 0x30a52d's setScale). vehicleDoorFrame draws it while
+  there is no doorAction. At its end, CityRender plays the closed sound 113, as the timeline callback's
+  Vehicle::onDoorClosed 0x3138d5 does.
+- CityPlayerCarHost::vehicleFields returns the Vehicle's doorAnimationScale / entryAnimationScale (RetailVehicle::Tuning,
+  the Car record +120 / +112) once the car's Vehicle exists. Before, they were 1. Only the jump-out reads them: the clip-7
+  rate and the door clip rate.
+- GetRotation (LevelObject 0x316899) and GetRight (0x317855) come from the car's RetailVehicle scene: its root rotation and
+  its cached absolute matrix.
+- Partial: the door clip is not RetailVehicle::openDoorFromInside on the Vehicle's door animators (+760 / +764).
+  CityRender draws the player car's doors from the actor's door clips. Vehicle::toggleInterior, enableSkinning and
+  enableBackfaceCulling have no counterpart.

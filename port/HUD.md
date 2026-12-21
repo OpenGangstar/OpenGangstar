@@ -1138,8 +1138,8 @@ every other driving element, and its RetailControlHost rows (vulkan.cpp CityDriv
   CityVehiclePhysics::loadScene runs it at Load's position). stepVehiclePhysics reports a car model without either dummy when its Vehicle is made (doorlessVehicleLoads).
 - cameraUpdateUpVector: the city CameraManager's updateUpVector.
 - stopDriving(6, left) (`cityCarButtonStopDriving`): above 18 km/h (PlayerTest::stopDriving 0x3047f6) the original
-  jumps out (+372 9); CityRender has no presentation for it, so that press is refused and counted
-  (carButtonJumpOutsUnported, missionUnboundCalls) and the player stays seated. Otherwise, with the player car clips,
+  jumps out (+372 9); since OG-608 CityRender runs that jump-out too (see "OG-608" below; before it the press was
+  refused and counted). Otherwise, with the player car clips,
   the native PlayerTest's stopDriving(6, left) and the CControlManager lock; Character::positionInVehicle(left) is
   CityVehiclePose::buttonExitSide, which Vehicle::getNearestDoorDummy answers. The next PlayerTest::Update's case 6
   (immobilize, goToSide, openDoorFromInside) sets scriptedVehicleExit, and drive()'s exit animation leaves the seat on
@@ -1193,15 +1193,6 @@ driving element, so it keeps the stand-in too.
 - **No `isInCinematic` source.** vulkan.cpp has no live ScriptManager, so the integration passes
   `inCinematic = false`.
 - **Collapsed requests.** Several requests between two rendered frames reduce to the last one.
-- **No jump-out from a moving car (OG-604).** PlayerTest::stopDriving 0x304701 compares Vehicle::GetSpeed (vt+0x58,
-  km/h) with 18.0f (`__aeabi_fcmpgt` at 0x3047fa, literal 0x41900000 at 0x304888). Above it, with state 6, the
-  original calls Vehicle::openDoorFromInside(true) (0x30485a) and stores +372 = 9 (0x304864): the player jumps out
-  of the moving car (updateCarInteraction case 9). CityRender has no presentation for case 9
-  (CityPlayerCarHost::syncBodyToPosition / faceAwayFromVehicleRight refuse), so `cityCarButtonStopDriving` refuses
-  the car button above 18 km/h before any of stopDriving runs: the player stays seated, and the press is counted
-  (CityRender::carButtonJumpOutsUnported, plus a missionUnboundCalls entry; the driving-controls smoke prints it).
-  Before OG-604 the stand-in exit refused every press at 90 cm/s (3.24 km/h) or more, so no exit was lost. Open
-  item: port case 9 on CityRender, then drop the refusal (port/build/reviews/OG-604/notes.md follow-up 4).
 - **message176's -2/-3 animations are not ported.** `IsAnimOver` would read `GetAnimDuration(-2)`
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.
@@ -1571,3 +1562,68 @@ Open:
 - After the final SetPosition the CityPlayback player's ground triangle is unset (the smoke prints "none"). GetHeight's
   selection is not kept across `setTeleportedPlayerPosition`.
 - A smoke that blocks both doors for real (canGoToPoint false on each side) is still missing (OG-607 description; OG-609).
+
+# OG-608: the car button's jump-out above 18 km/h
+
+The car button's PlayerTest::stopDriving(6, left) 0x304701 above 18 km/h now jumps out, as the original does. This replaces
+the OG-604 refusal (the stopDriving(6, left) item above and the removed "No jump-out from a moving car" limitation).
+
+Original (ARM in `build/reviews/OG-608/arm`, `llvm-objdump --mcpu=arm1136jf-s`):
+- stopDriving: GetSpeed (vt+0x58, 0x3047f6) `__aeabi_fcmpgt` 18.0f (0x41900000) at 0x3047fa; with state 6 (0x304804) the
+  branch at 0x304856 calls Vehicle::openDoorFromInside(vehicle, 1) 0x30485a and stores +372 = 9 0x304864.
+- updateCarInteraction case 9 (0x30449c..0x30457e): the left door dummy (Vehicle +316) getAbsolutePosition, Character::SetPosition
+  0x3044c2; b2Body::SetXForm(GetPosition X / 100, Y / 100, 0.0f) 0x3044f6; outside a cinematic CameraManager::enterMode(0,
+  player, 0.0, 1) 0x30463a and setTouchScreenInputs(0) 0x304644; openDoorFromInside(1) 0x30450e; facing = -GetRight
+  (0x30451c, sign words flipped); setAnimation(7, Vehicle +312 doorAnimationScale, false, true, false) 0x304550;
+  _SetTarget(0, !cinematic) 0x304568; CControlManager::exitCar(1) 0x304574; +372 = 10 0x30457e.
+- Case 10: +372 = 11 once neither 7 nor 8 is current. Case 11: finishedStopDriving 0x301df9 (the unlock 0x301e9a).
+- switchAnim 0x303bb9, jump table words 7 and 8 -> 0x303e76: alignRotationToSceneUp, +372 = 11 0x303ed0, setAnimation(-1)
+  0x303eea, then the common tail 0x303cac (+0xf0 &= ~0x200).
+- PlayerTest::Update: after updateAnim 0x30539a, isCurrentAnimation(-1) with health > 0 selects 164 (0x3053f6..0x305444);
+  resetCollisions 0x30558c only once the animation is none of 13..16, 30..33, 7, 8. No call on the jump path changes the
+  health: the landing does no damage.
+
+CityRender (`vulkan.cpp` CityPlayerCarHost, `city_view.cpp` CityPlayback), over the shared RetailPlayer body:
+- `cityCarButtonStopDriving` runs the native stopDriving for a press above 18 km/h too (`carButtonJumpOuts`), without
+  `buttonExitSide` (case 9 uses the left door).
+- openDoorFromInside for the jump branch (+372 still 0, flags240 0x400 clear) and for case 9 (+372 9) starts the left
+  door's `car_exit_car` clip on the car (CityVehiclePose::jumpOutDoor, drawn by vehicleDoorFrame, advanced at
+  doorAnimationScale) and plays sound 122. The clip's end plays the close sound 113 (Vehicle::onDoorClosed 0x3138d5).
+- rotateSceneToVehicle keeps retailPlayerSceneRotationFromVehicle(GetRotation of the car's Vehicle scene) as a pose yaw.
+  moveToDoor at +372 9 stands the player at the left door dummy, on the ground, with that yaw, and leaves CityRender's
+  seat (gear 1, lights off). The car keeps its speed and coasts driverless.
+- syncBodyToPosition is SetXForm on the player's CityCharacterBody. faceAwayFromVehicleRight is the Vehicle's GetRight,
+  negated.
+- setAnimation(7 / 8) and switchAnim's -1 also run on the player's Character clock (playerCombat). CityRender loads
+  anim_ingame clips 7 "car_eject_low_left" and 8 "car_eject_low_right" for the Player (the names are checked).
+- The clip's end in updatePlayerReaction runs the native switchAnim (CityPlayback::playerCarSwitchAnim), clears 0x200 and
+  selects 164. The next update's case 11 runs finishedStopDriving. Its unlock also clears the playback's control word,
+  which no door action ends on this path.
+- While the clock holds 7 or 8, the player's collisions stay removed (cityCharacterCollisionsRemoved).
+- The door feed's seated step does nothing during +372 9 / 10 / 11 (`RetailPlayerDoorFeed::step`). Before, it would have
+  run stopDriving a second time.
+- vehicleFields now reads entry/doorAnimationScale from the car's Vehicle tuning (Car record +112 / +120). Before, both were
+  1. Only the jump-out reads them.
+
+Partial (documented stand-ins):
+- Root motion: Character::updateAnimation 0x2f3489's +149 root delta into the body's velocity (0x2f3582..0x2f3658) is
+  not ported for the player. `cityPlayerJumpOutRootMotion` moves the pose by the clip's whole Bip01-node displacement,
+  split linearly by the cursor's progress, onto CityRender's ground. The draw removes the same linear root part. The
+  collisions are removed while the clip plays, so no wall stops the player (as in the original, whose body is not
+  filtered then).
+- CityRender's seat is left at case 9's placement, in the press's own frame after drive(). The original's
+  Vehicle::stopDriving setDriver(0) 0x3047ba runs at the press, so drive() applies the frame's input once more.
+- The door clip is CityRender's CityVehiclePose clip, not RetailVehicle::openDoorFromInside on the car's door animators
+  (CityRender's player car draws its doors from the actor's door clips). toggleInterior, enableSkinning and
+  enableBackfaceCulling have no CityRender counterpart.
+- Without the player car clips there is no native PlayerTest: a press above 18 km/h is refused and counted
+  (`carButtonJumpOutsWithoutPlayerTest`, missionUnboundCalls).
+- The thrown-out exit (+372 14, Character.cpp:2510 stopDriving(14)) shares syncBodyToPosition / faceAwayFromVehicleRight.
+  It still has no CityRender caller.
+
+Diagnostics:
+- `OPENGANGSTAR_OG608_JUMP_OUT_SMOKE=1` with `--driving-controls-smoke-test` or `--leave-car-smoke-test` adds
+  `cityJumpOutSmoke` at the smoke's end. It holds W past 30 km/h, releases it and taps E. It checks +372 0 10 11 0, the
+  counters, clip 7 and the get-up, the unlock and the car moving on. Then it re-seats the player.
+- The driving-controls smoke summary now ends "OG-608: N jump-outs above 18 km/h, M refused without the player car clips"
+  in place of "N refused above 18 km/h".

@@ -65,6 +65,7 @@
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "world_host_controls_drive.h" // OG-604: the car button's retailDrivingExitBlocked / DoorCanExit
 #include "world_host_controls_foot.h"  // OG-607: the car button's no-door exit (retailCarButtonExitToSidewalk)
+#include "world_host_player_vehicle.h" // OG-608: retailPlayerSceneRotationFromVehicle (PlayerTest::stopDriving's setRotation)
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
 #include "retail_device_screen.h"   // OG-508: the device screen (2D, touch, camera ray, HUD)
@@ -1449,10 +1450,13 @@ struct CityRender : CityMaterialPipelines {
     std::optional<float> drivingThrottle;
     int exitButtonReleases = 0; // OPENGANGSTAR_OG527_LEGACY_EXIT=1 only
     // OG-604: the car button on the CDrivingControlHandler: `carButtonKeyTap` the E / gamepad A tap posted on the exit
-    // button (lifted in the next frame, as copBribeKeyTap); the stopDriving(6) exits, the presses refused above 18 km/h
-    // (the jump-out has no CityRender presentation), the no-door exits, and the key taps posted (smoke evidence).
+    // button (lifted in the next frame, as copBribeKeyTap); the stopDriving(6) exits, the no-door exits, and the key taps
+    // posted (smoke evidence).
     std::optional<LPARAM> carButtonKeyTap;
-    uint64_t carButtonExits = 0, carButtonJumpOutsUnported = 0, carButtonSidewalkExits = 0, carButtonKeyTaps = 0;
+    uint64_t carButtonExits = 0, carButtonSidewalkExits = 0, carButtonKeyTaps = 0;
+    // OG-608: the car button's jump-outs (PlayerTest::stopDriving above 18 km/h) and the presses refused without the
+    // player car clips (no native PlayerTest).
+    uint64_t carButtonJumpOuts = 0, carButtonJumpOutsWithoutPlayerTest = 0;
     // OG-525 smoke evidence: routing passes, EvVirtualButton raises by type (0 attack, 2 exit, 4 / 5 pedals, 8 radio
     // toggle), the raises onEvent dropped under a CControlManager lock or a cinematic, the handler's Vehicle::accelerate /
     // brake calls and the throttles drive() took from them, Vehicle::shoot (Fists: the original's return at 0x310954; a
@@ -6885,6 +6889,39 @@ void bindCityArrest(CityRender& city, Win32TouchInput* touch)
     city.playback.arrestPayphoneTargetLocked = [render] { return render->payphoneTargetLocked; }; // OG-605
 }
 
+// OG-608: the player's jump-out clips, PlayerTest::updateCarInteraction case 9's Character::setAnimation(7) 0x304550
+// (Vehicle::getLeftEjectAnimation's constant 7) and switchAnim's 8 twin: anim_ingame clips 7 "car_eject_low_left" and 8
+// "car_eject_low_right", by their index (Character::setAnimation's id), whose name the load checks (OG-537's rule),
+// bound to the Player's model as the opening's combat clips are (the transform classes readClipIndexed keeps).
+void cityLoadPlayerJumpOutClips(CityOpening& opening, CityAnimationLibraries& libraries)
+{
+    const auto player = std::find_if(opening.actors.begin(), opening.actors.end(),
+                                     [](const CityActor& actor) { return actor.name == "Player"; });
+    if (player == opening.actors.end()) return; // no Player actor: no PlayerTest car interaction to answer
+    const auto& library = *libraries.require(retailActorAnimationResource);
+    static constexpr std::array<std::pair<int32_t, const char*>, 2> clips{{{7, "car_eject_low_left"},
+                                                                          {8, "car_eject_low_right"}}};
+    for (const auto& [id, name] : clips) {
+        if (static_cast<size_t>(id) >= library.clips.size() ||
+            _stricmp(library.clips[static_cast<size_t>(id)].name.c_str(), name) != 0)
+            throw std::runtime_error("Retail anim_ingame clip " + std::to_string(id) + " is not " + name);
+        auto clip = cutRetailAnimationClip(library, &player->model, static_cast<uint32_t>(id), name, false);
+        clip.channels.erase(std::remove_if(clip.channels.begin(), clip.channels.end(),
+                                           [](const CityAnimationChannel& channel) {
+                                               switch (channel.transform) {
+                                               case CityAnimationTransform::translation:
+                                               case CityAnimationTransform::translationZ:
+                                               case CityAnimationTransform::rotation:
+                                               case CityAnimationTransform::scale: return false;
+                                               default: return true;
+                                               }
+                                           }),
+                            clip.channels.end());
+        if (clip.channels.empty()) throw std::runtime_error(std::string("No matching animation tracks for ") + name);
+        player->combatClips.insert_or_assign(id, std::move(clip));
+    }
+}
+
 // OG-255: the object word of an opening actor name (interned; never the empty word).
 RetailPlayerObjectWord cityPlayerObjectWord(CityRender& city, std::string_view name)
 {
@@ -6923,8 +6960,15 @@ public:
                                                      car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs)
             (car->doorAction->side == 0 ? fields.leftDoorClosed : fields.rightDoorClosed) = false;
         // The production cars carry no driver Character (Vehicle +0x2b8 stays NULL).
-        // entry/doorAnimationScale (+308/+312) are not loaded natively; the native clips play at
-        // their authored rate, so these values never reach a production animation.
+        // entry/doorAnimationScale (+308/+312): OG-608: Vehicle::Load's words of the car's Vehicle (the Car record +112 /
+        // +120, RetailVehicle::Tuning) once CityRender made it; the native door / seat / exit clips play at their authored
+        // rate and ignore them; the jump-out's clip 7 (updateCarInteraction case 9's setAnimation 0x304550) and its door
+        // timeline (setDoorAnim 0x30a52d) take doorAnimationScale. Before the car's Vehicle exists the words stay 1.
+        if (const auto& car = city.playback.vehicle; car && car->physics) {
+            const auto& tune = car->physics->vehicle().tuning();
+            fields.entryAnimationScale = tune.entryAnimationScale;
+            fields.doorAnimationScale = tune.doorAnimationScale;
+        }
         fields.immobilized = immobilizedCar == vehicle;
         return fields;
     }
@@ -6948,7 +6992,13 @@ public:
     // CControlManager::lock 0x32d1bd / unlock 0x32d445: CityPlayback::drive returns before it reads the
     // input while the door animation (doorAction) plays.
     void lockControls() override { playbackPlayer("CControlManager::lock 0x0032d1bd"); }
-    void unlockControls() override { playbackPlayer("CControlManager::unlock 0x0032d445"); }
+    // OG-608: the jump-out's finishedStopDriving 0x301df9 (+372 11) unlocks the playback's control word the car button
+    // locked (0x3047c6): no CityRender door action ends it (the other exits unlock at endDoorAction).
+    void unlockControls() override
+    {
+        playbackPlayer("CControlManager::unlock 0x0032d445");
+        if (city.scriptPlayerCar.carState == RetailPlayerCarState::jumpedOut) city.playback.controlUnlock();
+    }
     void enterCar(bool changeCamera) override
     {
         // CControlManager::enterCar 0x32d38d: PlayerTest::startDriving, then (OG-506) the radio toggle from the car's
@@ -7029,7 +7079,8 @@ public:
     // getSpecificAnimation's request 165 (idle): the native player has no Character weapon or
     // +212 model context; the id is only compared with the door animation ids, which it never is.
     int32_t specificAnimation(int32_t id) override { return id; }
-    void setAnimation(RetailPlayerObjectWord actor, int32_t id, float, bool, bool, bool) override
+    void setAnimation(RetailPlayerObjectWord actor, int32_t id, float speed, bool loop, bool rootMotion,
+                      bool directional) override
     {
         // Another Character is only the car's driver (the pull-driver / eject cases), and the
         // production cars carry no driver (vehicleFields leaves it NULL).
@@ -7038,6 +7089,10 @@ public:
                                     cityPlayerObjectName(city, actor, "Character::setAnimation") +
                                     " (no production driver Character)");
         characterSetAnimation(id); // the clip the door animation plays
+        // OG-608: the jump-out's clips 7 / 8 (case 9's 0x304550) and switchAnim's -1 after them (0x303eea) are the
+        // Character clock's too (playerCombat), which draws and moves the player and whose end runs switchAnim.
+        if (city.playback.playerJumpOutAnimation(city.opening, city.terrain, id, speed, loop, rootMotion, directional))
+            ++jumpOutAnimations;
     }
     void setAnim(int32_t id, bool, bool, bool, float) override
     {
@@ -7054,23 +7109,32 @@ public:
     // Character::positionInVehicle: vehicleCharacterTransform seats the player from the car pose.
     void positionInVehicle(bool) override { playbackPlayer("Character::positionInVehicle"); }
     // getAbsolutePosition(door dummy), SetPosition: vehicleCharacterTransform places the player at the
-    // door of the car_open_door clip.
-    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor) override
+    // door of the car_open_door clip. OG-608: the jump-out (case 9, +372 9: 0x30449c..0x3044c2) places the player at
+    // the left door dummy's absolute position (doorPosition), facing the scene rotation stopDriving gave it
+    // (rotateSceneToVehicle), and leaves CityRender's seat (CityPlayback::placeJumpOutPlayer).
+    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override
     {
         playbackCar(vehicle, "PlayerTest::updateCarInteraction door placement (ISceneNode::getAbsolutePosition)");
+        if (city.scriptPlayerCar.carState != RetailPlayerCarState::jumpOut) return;
+        if (!sceneYawFromVehicle)
+            throw std::logic_error("OG-608: PlayerTest::updateCarInteraction case 9 before PlayerTest::stopDriving's "
+                                   "setRotation 0x3047b4.");
+        city.playback.placeJumpOutPlayer(city.terrain, doorPosition(vehicle, door), *sceneYawFromVehicle);
     }
-    // b2Body::SetXForm / LevelObject::GetRight: only the jump-out (+372 9) and thrown-out (+372 14) exits
-    // call them. CityPlayback::drive has no presentation for either (its exit waits for |speed| < 90 and
-    // plays car_exit_car), so they have no production owner.
+    // b2Body::SetXForm / LevelObject::GetRight: the jump-out (+372 9) and thrown-out (+372 14) exits call them.
+    // OG-608: the jump-out's (0x3044f6 / 0x30451c) on the player's CityCharacterBody and CityPlayback facing. The
+    // thrown-out exit (Character.cpp:2510 stopDriving(14): a car hit while driving) has no CityRender caller.
     void syncBodyToPosition() override
     {
-        throw RetailScriptError("unbound host: b2Body::SetXForm (PlayerTest jump-out / thrown-out exit: no production presentation)");
+        if (!city.playback.syncPlayerBodyToPosition())
+            throw RetailScriptError("unbound host: b2Body::SetXForm (PlayerTest +184: no player body)");
     }
     void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) override
     {
-        throw RetailScriptError("unbound host: LevelObject::GetRight (" +
-                                cityPlayerObjectName(city, vehicle, "LevelObject::GetRight") +
-                                ", PlayerTest jump-out / thrown-out exit: no production presentation)");
+        playbackCar(vehicle, "LevelObject::GetRight 0x00317855");
+        // LevelObject::GetRight 0x317855 of the car's Vehicle: its scene's cached absolute matrix, first column negated.
+        city.playback.playerCarVehicle(city.opening, city.terrain);
+        city.playback.facePlayerAwayFromVehicleRight(playbackCar(vehicle, "LevelObject::GetRight 0x00317855").physics->vehicle().getRight());
     }
     // rotationFromTo(up, node Z) * GetRotation (RetailPlayerObject::alignRotationToSceneUp on the
     // canonical Player): CityPlayerPose carries only a yaw, so its node Z is the scene up and the
@@ -7078,9 +7142,17 @@ public:
     void alignRotationToSceneUp() override { playbackPlayer("PlayerTest::switchAnim alignRotationToSceneUp (rotationFromTo 0x002f03a1)"); }
     // GetRotation(vehicle) * (0, 0, pi/2) into the player scene: vehicleCharacterTransform derives the
     // seated / exiting player from the car pose.
+    // OG-608: the rotation is kept (sceneYawFromVehicle) for the jump-out's placement (case 9), the one exit whose
+    // player pose CityRender does not derive from the car (the seat and exit clips do).
     void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) override
     {
-        playbackCar(vehicle, "PlayerTest::stopDriving ISceneNode::setRotation (vehicle rotation)");
+        const auto& car = playbackCar(vehicle, "PlayerTest::stopDriving ISceneNode::setRotation (vehicle rotation)");
+        // LevelObject::GetRotation 0x316899 (sceneNode vt+0xa8 getRotation) of the car's Vehicle, then
+        // retailPlayerSceneRotationFromVehicle (operator* 0x24eb35 by quaternion::set(0, 0, 1.5707964f) 0x2185c9).
+        // A car CityRender has not made a Vehicle with a scene for keeps none: the jump-out's placement then throws.
+        sceneYawFromVehicle.reset();
+        if (const auto* scene = car.physics ? car.physics->vehicle().sceneNode() : nullptr)
+            sceneYawFromVehicle = cityPlayerSceneYaw(retailPlayerSceneRotationFromVehicle(scene->root().rotation()));
     }
     // PhysicAttributes::SetPhysicInfo from the car: CityPlayback::drive's exit stores the player's
     // groundTriangle from the exit point's ground contact.
@@ -7171,12 +7243,27 @@ public:
         if (!city.playback.doorWalkOnPlayerTest || car.occupied || car.doorAction) return;
         if (city.playback.beginPlayerCarEntry(city.opening, left ? 0 : 1)) city.scriptPlayerDoorOpened = true;
     }
-    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool) override
+    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) override
     {
         // Vehicle::openDoorFromInside 0x3139f9: the car_exit_car door clip. An exit PlayerTest started
         // itself (a script's ActorGetOut): the native exit animation runs from
         // CityPlayback::scriptedVehicleExit; at the exit press it already plays (doorAction).
         auto& car = playbackCar(vehicle, "Vehicle::openDoorFromInside 0x003139f9");
+        // OG-608: the jump-out's two calls: PlayerTest::stopDriving's 0x30485a above 18 km/h (the player has left
+        // the seat words: +372 still the driving 0, flags240 0x400 cleared by 0x3047e4..0x3047ee) and case 9's 0x30450e (+372 9).
+        // The door clip plays on the car's door timeline with the door sound (playEx(122) bracketed by +140,
+        // 0x313a40..0x313a5a); no CityRender exit animation (no player clip: case 9 plays clip 7).
+        const auto& player = city.scriptPlayerCar;
+        const bool jumpOut = player.carState == RetailPlayerCarState::jumpOut ||
+                             (player.carState == RetailPlayerCarState::none && !(player.flags240 & RetailPlayer::inVehicleFlag));
+        if (jumpOut && !car.doorAction) {
+            const float rate = vehicleFields(vehicle).doorAnimationScale;
+            if (!city.playback.beginJumpOutDoor(city.opening, left ? 0 : 1, rate))
+                throw RetailScriptError("unbound host: Vehicle::openDoorFromInside 0x003139f9 (no CityPlayback car actor)");
+            ++jumpOutDoors;
+            playSound(122, false);
+            return;
+        }
         if (car.occupied && !car.doorAction) city.playback.scriptedVehicleExit = true;
     }
     // Vehicle::closeDoor 0x30a58d: the door animation's close-door clip (doorAction) and its closed sound.
@@ -7306,6 +7393,10 @@ public:
     // Set by teleportCityPlayer for the duration of PlayerTest::teleportTo.
     bool teleporting = false;
     RetailPlayerObjectWord doorVehicle; // GS3DStuff::s_vehicle
+    // OG-608: PlayerTest::stopDriving's setRotation 0x3047b4 (GetRotation(vehicle) * quaternion(0, 0, pi / 2)) as a
+    // CityRender yaw, for the jump-out's placement; the jump-out's door clips and clip 7 / 8 / -1 selections.
+    std::optional<float> sceneYawFromVehicle;
+    uint64_t jumpOutDoors = 0, jumpOutAnimations = 0;
 
 private:
     CityRender& city;
@@ -7424,6 +7515,9 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
 {
     if (!city.opening.vehicleCharacterClips) return {}; // the state machine is not bound (bindRetailScriptWorld)
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    // OG-608: PlayerTest::switchAnim 0x303bb9 at the end of the jump-out clip on the player's Character clock.
+    if (!city.playback.playerCarSwitchAnim)
+        city.playback.playerCarSwitchAnim = [&city] { city.scriptPlayerCar.switchAnim(*city.scriptPlayerCarHost); };
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
     city.scriptPlayerDoorOpened = false;
@@ -8630,6 +8724,122 @@ void citySidewalkExitSmoke(CityRender& render, const std::function<void(double)>
                  "player " << entryFrames << " frames later.\n" << std::flush;
 }
 
+// OG-608 smoke hook only: OPENGANGSTAR_OG608_JUMP_OUT_SMOKE=1 with --driving-controls-smoke-test or --leave-car-smoke-test
+// adds, at the smoke's end (the player seated again), the car button's jump-out above 18 km/h (cityJumpOutSmoke). Off in
+// every normal run.
+bool cityOg608JumpOutSmoke()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG608_JUMP_OUT_SMOKE");
+        return value && std::string_view(value) == "1";
+    }();
+    return enabled;
+}
+
+// OG-608: the car button above 18 km/h on the seated CityRender player, with real input only: W held until the car
+// passes 30 km/h, W released, then the E tap on the exit button (CDrivingControlHandler: stopDriving(6, left), whose
+// GetSpeed test takes the jump branch). Checks the native PlayerTest's +372 through 9 / 10 / 11 back to 0, the seat left
+// at case 9 with the car going on driverless, clip 7 on the player's Character clock with its root motion, switchAnim's
+// end and the get-up, finishedStopDriving's unlock; then waits for the car to stop and re-enters it (one E press).
+void cityJumpOutSmoke(CityRender& render, const std::function<void(double)>& update,
+                      const std::function<void(WPARAM, bool)>& key, const char* label)
+{
+    auto& playback = render.playback;
+    if (!playback.vehicle || !playback.player || !render.opening.vehicleCharacterClips || !render.scriptPlayerCarHost)
+        throw std::runtime_error(std::string("OG-608 smoke: ") + label + " has no car, player or native PlayerTest.");
+    auto& car = *playback.vehicle;
+    auto& player = render.scriptPlayerCar;
+    auto& host = static_cast<CityPlayerCarHost&>(*render.scriptPlayerCarHost);
+    const auto seated = [&] { return (player.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    const auto unlocked = [&] { return !playback.controlsLocked() && !car.doorAction; };
+    for (int frame = 0; frame < 400 && !(unlocked() && seated() && car.occupied); ++frame) update(16);
+    if (!seated() || !car.occupied || !unlocked())
+        throw std::runtime_error(std::string("OG-608 smoke: the player is not seated in ") + label + "'s car.");
+    key('W', true);
+    int accelerateFrames = 0;
+    for (; accelerateFrames < 600 && cityVehicleGetSpeed(car) <= 30.f; ++accelerateFrames) update(16);
+    key('W', false);
+    const float pressKmh = cityVehicleGetSpeed(car);
+    if (pressKmh <= 18.f)
+        throw std::runtime_error(std::string("OG-608 smoke: ") + label + "'s car did not pass 18 km/h (" +
+                                 std::to_string(pressKmh) + ").");
+    const auto jumpOuts = render.carButtonJumpOuts, exits = render.carButtonExits;
+    const auto doors = host.jumpOutDoors, animations = host.jumpOutAnimations;
+    const auto placements = playback.jumpOutPlacements, clipEnds = playback.jumpOutClipEnds;
+    const float travelBefore = playback.jumpOutRootTravelCm;
+    const auto carAtPress = car.position;
+    key('E', true);
+    update(16);
+    key('E', false);
+    // +372 after each frame (the press frame's case 9 runs in the same frame's PlayerTest::Update), the seat, the clock.
+    std::vector<int32_t> states{player.carState};
+    std::optional<std::array<float, 3>> placedAt;
+    std::optional<std::array<float, 3>> carAtPlacement;
+    bool sawClip7 = playback.playerCombat.clock.animation == 7, sawGetUp = false, doorClipSeen = car.jumpOutDoor.has_value();
+    if (!car.occupied) {
+        placedAt = playback.player->position;
+        carAtPlacement = car.position;
+    }
+    int frames = 0;
+    for (; frames < 900; ++frames) {
+        if (player.carState == RetailPlayerCarState::none && !car.occupied && unlocked() &&
+            playback.playerCombat.clock.animation != 7 && playback.playerCombat.clock.animation != 164 && frames > 0)
+            break;
+        update(16);
+        if (states.back() != player.carState) states.push_back(player.carState);
+        if (!placedAt && !car.occupied) {
+            placedAt = playback.player->position;
+            carAtPlacement = car.position;
+        }
+        sawClip7 = sawClip7 || playback.playerCombat.clock.animation == 7;
+        sawGetUp = sawGetUp || playback.playerCombat.clock.animation == 164;
+        doorClipSeen = doorClipSeen || car.jumpOutDoor.has_value();
+    }
+    std::string sequence;
+    for (const auto state : states) sequence += (sequence.empty() ? "" : " ") + std::to_string(state);
+    const auto at = playback.player->position;
+    const float carTravel = carAtPlacement ? std::hypot(car.position[0] - (*carAtPlacement)[0],
+                                                        car.position[1] - (*carAtPlacement)[1]) : 0.f;
+    const float landed = placedAt ? std::hypot(at[0] - (*placedAt)[0], at[1] - (*placedAt)[1]) : 0.f;
+    // The distance of the placement and of the landing from the driverless car's line (its position at the placement
+    // to where it went): the jump moves the player away from the car's side.
+    const auto fromCarLine = [&](const std::array<float, 3>& point) {
+        if (!carAtPlacement || carTravel <= 0.f) return -1.f;
+        const float dx = (car.position[0] - (*carAtPlacement)[0]) / carTravel, dy = (car.position[1] - (*carAtPlacement)[1]) / carTravel;
+        return std::fabs((point[0] - (*carAtPlacement)[0]) * dy - (point[1] - (*carAtPlacement)[1]) * dx);
+    };
+    std::cout << "OG-608: " << label << "'s car button at " << pressKmh << " km/h (W held " << accelerateFrames
+              << " frames): +372 after each frame " << sequence << "; jump-outs " << render.carButtonJumpOuts - jumpOuts
+              << ", stopDriving(6) exits " << render.carButtonExits - exits << ", openDoorFromInside door clips "
+              << host.jumpOutDoors - doors << " (door clip seen " << doorClipSeen << "), clip 7/8/-1 selections "
+              << host.jumpOutAnimations - animations << ", case 9 placements " << playback.jumpOutPlacements - placements
+              << ", switchAnim clip ends " << playback.jumpOutClipEnds - clipEnds << ", clip 7 seen " << sawClip7
+              << ", get-up 164 seen " << sawGetUp << "; placed " << (placedAt ? std::hypot((*placedAt)[0] - carAtPress[0],
+                                                                                       (*placedAt)[1] - carAtPress[1]) : -1.f)
+              << " cm from the car at the press, root motion " << playback.jumpOutRootTravelCm - travelBefore
+              << " cm, landed " << landed << " cm from the placement at (" << at[0] << ", " << at[1] << ", " << at[2]
+              << "), " << (placedAt ? fromCarLine(*placedAt) : -1.f) << " -> " << fromCarLine(at)
+              << " cm from the car's line; the driverless car went on " << carTravel << " cm; on foot and unlocked after " << frames
+              << " frames, health " << playback.playerHealth << ".\n" << std::flush;
+    const bool sequenceOk = states.size() >= 2 && states.back() == RetailPlayerCarState::none &&
+                            std::find(states.begin(), states.end(), RetailPlayerCarState::jumpingOut) != states.end();
+    if (render.carButtonJumpOuts != jumpOuts + 1 || render.carButtonExits != exits || !sequenceOk || !placedAt ||
+        playback.jumpOutPlacements != placements + 1 || playback.jumpOutClipEnds != clipEnds + 1 || !sawClip7 ||
+        !sawGetUp || host.jumpOutDoors - doors != 2 || car.occupied || seated() || !unlocked() || carTravel < 50.f)
+        throw std::runtime_error(std::string("OG-608 smoke: the jump-out from ") + label + "'s car did not run as "
+                                 "PlayerTest's +372 9 / 10 / 11.");
+    int stopFrames = 0;
+    for (; stopFrames < 900 && std::fabs(car.speed) >= 1; ++stopFrames) update(16);
+    cityPressEnterAtSmokeCar(render, car, update, key, true, 16);
+    int entryFrames = 0;
+    for (; entryFrames < 800 && !(seated() && car.occupied && unlocked()); ++entryFrames) update(16);
+    if (!seated() || !car.occupied)
+        throw std::runtime_error(std::string("OG-608 smoke: one press did not seat the player in ") + label +
+                                 "'s car again after the jump-out.");
+    std::cout << "OG-608: the car stopped " << stopFrames << " frames later; one press re-seated the player "
+              << entryFrames << " frames after it.\n" << std::flush;
+}
+
 // OG-500 (--leave-car-smoke-test): the player leaves the mission car while script 19, 20 or 33's drive waits in
 // WaitCheckpointCar (105), then gets back in. Everything is the game's own path with real input: the exit press
 // (PlayerTest::stopDriving 0x304701 and its CControlManager lock 0x3047c6), the end of the exit animation
@@ -8689,6 +8899,7 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
               << (carCheckpoint ? "enabled again " : "stayed enabled, the player seated ") << entryFrames
               << " frames later.\n" << std::flush;
     if (cityOg607SidewalkExitSmoke()) citySidewalkExitSmoke(render, update, key, label); // OG-607 smoke hook
+    if (cityOg608JumpOutSmoke()) cityJumpOutSmoke(render, update, key, label);           // OG-608 smoke hook
 }
 
 // OG-525 smoke summary: the driving IHud's routing passes, the EvVirtualButton raises by button, the CDrivingControlHandler's
@@ -8714,7 +8925,9 @@ std::string cityDrivingControlsSummary(const CityRender& city)
            (cityOg527LegacyExit() ? std::string()
                                   : "; OG-604 car button: " + std::to_string(city.carButtonExits) + " stopDriving(6), " +
                                         std::to_string(city.carButtonSidewalkExits) + " no-door exits, " +
-                                        std::to_string(city.carButtonJumpOutsUnported) + " refused above 18 km/h") +
+                                        "OG-608: " + std::to_string(city.carButtonJumpOuts) + " jump-outs above 18 km/h, " +
+                                        std::to_string(city.carButtonJumpOutsWithoutPlayerTest) +
+                                        " refused without the player car clips") +
            ".\n";
 }
 
@@ -8847,6 +9060,10 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
         throw std::runtime_error("Driving-controls smoke: the player did not get back into the car.");
     std::cout << "OG-525: left the car by the exit button (exit lock " << lockedFrames << " frames), re-entered by E.\n"
               << snapshot() << std::flush;
+    if (cityOg608JumpOutSmoke()) { // OG-608 smoke hook
+        cityJumpOutSmoke(render, update, key, "script 19");
+        std::cout << "After the jump-out: " << snapshot() << std::flush;
+    }
 }
 
 // OG-511: a SpawnPoint car's wreck as presentCity last drew it: its pool nodes' words and particles, the explode
@@ -11461,10 +11678,14 @@ void cityPlayerGoToIdle(CityRender& city)
 
 // OG-604: CDrivingControlHandler::onEvent's button 2 stopDriving(6, left) (0x32dd2a left door clear / 0x32e190 right
 // door clear) on the CityRender player: PlayerTest::stopDriving 0x304701.
-//   - At GetSpeed above 18 km/h (0x3047f6..0x3047fa) the original jumps out (+372 9: Vehicle::openDoorFromInside(true),
-//     then updateCarInteraction case 9's SetXForm / GetRight / animation 7). CityRender has no presentation for it
-//     (CityPlayerCarHost::syncBodyToPosition / faceAwayFromVehicleRight refuse), so the press is refused before
-//     stopDriving and counted (carButtonJumpOutsUnported, missionUnboundCalls): the player stays seated.
+//   - OG-608: at GetSpeed above 18 km/h (0x3047f6..0x3047fa) the original jumps out: the same stopDriving with the
+//     jump branch (0x304856: Vehicle::openDoorFromInside(true) 0x30485a, +372 = 9 0x304864) and no exit side
+//     (buttonExitSide: case 9 uses the left door dummy). The native PlayerTest's case 9 / 10 / 11 and switchAnim's
+//     cases 7 / 8 then run on CityPlayerCarHost (the placement at the left door, the body's SetXForm, the facing, the
+//     door clip and its sound, clip 7 on the player's Character clock with its root motion, exitCar) while the car
+//     goes on driverless; the clip's end is switchAnim, then the get-up (164) and finishedStopDriving's unlock.
+//     Without the player car clips there is no native PlayerTest to jump: the press is refused and counted
+//     (carButtonJumpOutsWithoutPlayerTest, missionUnboundCalls).
 //   - With the player car clips: the native PlayerTest's stopDriving(6, left) (RetailPlayer::stopDriving: the ambient
 //     sound, +0x178 / +256, Vehicle::stopDriving, flags240 &= ~0x400, +372 = 6, EvPlayer 10, playerDrives(NULL)), and its
 //     CControlManager::lock 0x3047c6 (the playback's control word: CityPlayerCarHost::lockControls has no word of its
@@ -11487,14 +11708,18 @@ void cityCarButtonStopDriving(CityRender& city, int32_t state, bool left)
         throw std::logic_error("OG-604: PlayerTest::stopDriving 0x304701 (the car button) without the seated CityPlayback "
                                "car (Character vehicle).");
     auto& car = *playback.vehicle;
-    if (cityVehicleGetSpeed(car) > 18.0f) {
-        ++city.carButtonJumpOutsUnported;
-        ++city.missionUnboundCalls["PlayerTest::stopDriving 0x304701 above 18 km/h (the car button's jump-out, +372 9: "
-                                   "no CityRender presentation; the press was refused)"];
+    const bool jumpOut = cityVehicleGetSpeed(car) > 18.0f;
+    if (jumpOut && !city.opening.vehicleCharacterClips) {
+        ++city.carButtonJumpOutsWithoutPlayerTest;
+        ++city.missionUnboundCalls["PlayerTest::stopDriving 0x304701 above 18 km/h without the player car clips (no "
+                                   "native PlayerTest for the jump-out's +372 9; the press was refused)"];
         return;
     }
-    car.buttonExitSide = left ? 0u : 1u;
-    ++city.carButtonExits;
+    if (jumpOut) ++city.carButtonJumpOuts;
+    else {
+        car.buttonExitSide = left ? 0u : 1u;
+        ++city.carButtonExits;
+    }
     if (!city.opening.vehicleCharacterClips) {
         playback.scriptedVehicleExit = true;
         return;
@@ -22164,6 +22389,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->playback.itemDrops = render->itemWorld.get();
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
+                    cityLoadPlayerJumpOutClips(render->opening, *render->animatorDatabase); // OG-608
                     render->respawnTargets = loadCityRespawnTargets(city); // OG-468: Respawn's list-2 objects
                     // OG-431: GS3DStuff::load step 12's BulletTraceManager() 0x2f0f89 scenes and the NPC Weapon scenes
                     // (CGameFactory, the load's animation library) the CityPlayback fight draws.

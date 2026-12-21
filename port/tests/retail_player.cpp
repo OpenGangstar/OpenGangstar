@@ -2239,9 +2239,9 @@ void testCityMoveToSteering()
 // needs the player's body and its PhysicAttributes group (PlayerTest(b2World*) 0x303960..0x303966: index + 1); a clear
 // run copies the destination itself (+0x5c, 0x2f215e..0x2f2168) and sets +0x74; a run through a fight NPC's circle
 // stores canGoToPoint's adjusted point and clears +0x74.
-void testCityCheckPlayerDestination()
+// A +-2000 cm flat heightmap at Z 0 (buffer 2, ground 0 and 1), as city_collision's armedTestTerrain.
+std::unique_ptr<CityTerrain> flatPlayerTestTerrain()
 {
-    // A +-2000 cm flat heightmap (buffer 2, ground 0 and 1), as city_collision's armedTestTerrain.
     auto terrain = std::make_unique<CityTerrain>();
     const float e = 2000;
     terrain->ground = {{{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}}}, {{{-e, -e, 0}, {e, e, 0}, {-e, e, 0}}}};
@@ -2261,6 +2261,12 @@ void testCityCheckPlayerDestination()
     }
     arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
     terrain->bindHeightmap(heightmap, arrays, {0, 0, 0});
+    return terrain;
+}
+
+void testCityCheckPlayerDestination()
+{
+    const auto terrain = flatPlayerTestTerrain();
     // The fight NPC a payphone attack enables (Character::initPhysic's body, owner category 5).
     auto opening = std::unique_ptr<CityOpening>(new CityOpening());
     auto& attacker = opening->actors.emplace_back();
@@ -2319,6 +2325,96 @@ void testCityCheckPlayerDestination()
               << num(adjusted[0]) << ", " << num(adjusted[1]) << ", " << num(adjusted[2]) << ", refusals)\n";
 }
 
+// OG-608: the car button above 18 km/h through CityRender's door feed. cityCarButtonStopDriving runs PlayerTest::stopDriving
+// 0x304701 at the press with the seat still occupied; GetSpeed > 18.0f (0x3047fa) with state 6 takes the jump branch
+// (openDoorFromInside(true) 0x30485a, +372 = 9 0x304864). Case 9 then leaves CityRender's seat at its door placement, so the
+// feed observes onFoot with +372 10: its seated step must neither call stopDriving again nor feed an exiting phase (no exit
+// clip plays); the jump clip's end is switchAnim on CityRender's Character clock (+372 11, setAnimation(-1)), and the next
+// update's finishedStopDriving leaves the player on foot without the car.
+void testDoorFeedJumpOut()
+{
+    DoorWorld w;
+    for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
+        w.frame(phase);
+    require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle,
+            "jump-out fixture did not seat the player");
+    w.host.c["speed"] = "30";
+    w.host.c["cinematic"] = "0";
+    w.player.stopDriving(w.host, RetailPlayerCarState::exitDoor, true); // the car button's press
+    require(w.player.carState == RetailPlayerCarState::jumpOut, "stopDriving above 18 km/h must store +372 9");
+    std::vector<int32_t> states{w.player.carState};
+    w.host.log.clear();
+    w.frame(Phase::seated); // the press frame's PlayerTest::Update: case 9 (CityRender leaves the seat in it)
+    states.push_back(w.player.carState);
+    const auto has = [&](const std::string& call) {
+        return std::find(w.host.log.begin(), w.host.log.end(), call) != w.host.log.end();
+    };
+    require(has("Vehicle::openDoorFromInside(car,1)") && has("b2Body::SetXForm(body,0)") && has("LevelObject::GetRight(car)") &&
+                has("Character::setAnimation(7,1.5,0,1,0)") && w.player.currentAnimation == 7,
+            "case 9 did not run its callees");
+    w.host.log.clear();
+    w.frame(Phase::onFoot); // the seat left: case 10 with clip 7 playing, then the feed's seated step
+    states.push_back(w.player.carState);
+    w.frame(Phase::onFoot);
+    states.push_back(w.player.carState);
+    require(!has("Vehicle::GetSpeed(car)") && !has("CControlManager::lock()") && w.feed.phase() == Phase::onFoot,
+            "the feed's seated step ran stopDriving again during the jump-out");
+    require(w.player.currentAnimation == 7, "the feed's step played the exit's switchAnim during the jump-out");
+    w.player.switchAnim(w.host); // clip 7's end on the Character clock
+    require(w.player.carState == RetailPlayerCarState::jumpedOut && w.player.currentAnimation == -1 &&
+                !(w.player.flags240 & RetailPlayer::flag200),
+            "switchAnim 7 must store +372 11 and setAnimation(-1)");
+    states.push_back(w.player.carState);
+    w.frame(Phase::onFoot); // case 11: finishedStopDriving
+    states.push_back(w.player.carState);
+    require(states == std::vector<int32_t>{9, 10, 10, 10, 11, 0}, "jump-out +372 sequence");
+    require(!w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.door == RetailPlayerDoor::none,
+            "finishedStopDriving did not leave the player on foot");
+    std::cout << "Door feed: the car button's jump-out above 18 km/h (+372 9, 10, 11, 0)\n";
+}
+
+// OG-608: the CityPlayback parts of the jump-out CityRender's CityPlayerCarHost answers: case 9's placement at the door
+// (Character::SetPosition at the ground's height, the scene yaw, CityRender's seat left with the car's speed kept), the
+// body's b2Body::SetXForm(pos / 100, 0.0f), the facing = -GetRight, and the door clip on the car's door timeline.
+void testCityJumpOutPlayback()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    auto& self = opening->actors.emplace_back();
+    self.name = "Player";
+    auto& carActor = opening->actors.emplace_back();
+    carActor.name = "car";
+    CityAnimationClip exitClip;
+    exitClip.name = "car_exit_car";
+    exitClip.durationMs = 500;
+    carActor.doorClips[0].push_back(exitClip);
+    opening->vehicleActor = 1;
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->vehicle = CityVehiclePose{{0, 0, 0}, 30};
+    playback->vehicle->occupied = true;
+    playback->vehicle->speed = 1200;
+    playback->vehicle->gear = 3;
+    playback->vehicle->buttonExitSide = 1;
+    playback->prepareCharacterBodies(*opening, *terrain);
+    playback->placeJumpOutPlayer(*terrain, {150.f, -40.f, 75.f}, 120.f);
+    const auto& pose = *playback->player;
+    const auto& car = *playback->vehicle;
+    require(pose.position == std::array<float, 3>{150.f, -40.f, 0.f} && pose.yaw == 120.f && !pose.walking,
+            "the jump-out's SetPosition must stand the player at the door on the ground, with the scene yaw");
+    require(!car.occupied && car.gear == 1 && car.speed == 1200 && !car.buttonExitSide && !playback->scriptedVehicleExit &&
+                playback->jumpOutPlacements == 1,
+            "the jump-out must leave CityRender's seat and keep the car's speed");
+    require(playback->syncPlayerBodyToPosition(), "the jump-out's SetXForm needs the player's body");
+    playback->facePlayerAwayFromVehicleRight({0.6f, -0.8f, 0.f});
+    require(playback->playerFacing == std::array<float, 3>{-0.6f, 0.8f, -0.f}, "the facing must be -GetRight");
+    require(playback->beginJumpOutDoor(*opening, 0, 1.5f) && playback->vehicle->jumpOutDoor &&
+                playback->vehicle->jumpOutDoor->side == 0 && playback->vehicle->jumpOutDoor->elapsedMs == 0 &&
+                playback->vehicle->jumpOutDoor->rate == 1.5f,
+            "openDoorFromInside must start the left door's car_exit_car clip at doorAnimationScale");
+    std::cout << "CityPlayback: the jump-out's door placement, SetXForm, facing and door clip\n";
+}
+
 int main()
 {
     try {
@@ -2335,6 +2431,8 @@ int main()
         testDoorFeedTransitions();
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();
+        testDoorFeedJumpOut();
+        testCityJumpOutPlayback();
         testVehicleDisabled();
         testMoveTargetWriters();
         testRewindAfterObjectPass();

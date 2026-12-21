@@ -525,6 +525,16 @@ struct CityVehiclePose {
     // updateCarInteraction case 6 (CityPlayerCarHost::nearestDoor), and the exit animation drive() starts for case 6's
     // Vehicle::openDoorFromInside plays on that side. Cleared when that exit starts.
     std::optional<size_t> buttonExitSide;
+    // OG-608: Vehicle::openDoorFromInside 0x3139f9 of the jump-out (PlayerTest::stopDriving's 0x30485a above 18 km/h,
+    // updateCarInteraction case 9's 0x30450e): setDoorAnim("car_exit_car", left) 0x313a2e on that door's Vehicle timeline,
+    // whose scale is Vehicle::Load's doorAnimationScale (the Car record +120), with no player clip of CityRender's door
+    // animation (doorAction) and no seat or drive change: the car goes on driverless. `elapsedMs` is the door clip's time.
+    struct InsideDoor {
+        size_t side;
+        double elapsedMs;
+        float rate;
+    };
+    std::optional<InsideDoor> jumpOutDoor;
     double seatedMs = 0;
     double wheelTravel = 0;
     bool airborne = false;
@@ -1799,6 +1809,37 @@ struct CityPlayback {
     // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
     void beginDoorAction(size_t side, bool exiting);
     void endDoorAction();
+    // ---- OG-608: the car button's jump-out above 18 km/h (PlayerTest::stopDriving 0x304856..0x304864, then
+    // PlayerTest::updateCarInteraction case 9 0x30449c..0x30457e, case 10, switchAnim's cases 7 / 8 0x303e76..0x303eec and
+    // case 11's finishedStopDriving), the CityPlayback parts CityRender's CityPlayerCarHost answers with.
+    // Vehicle::openDoorFromInside 0x3139f9's door clip on `side` (CityVehiclePose::jumpOutDoor, restarted by a second
+    // call as setDoorAnim restarts the timeline), at the Vehicle's doorAnimationScale `rate`. False without the car.
+    bool beginJumpOutDoor(const CityOpening& opening, size_t side, float rate);
+    // Case 9's Character::SetPosition 0x2f2c61 (vt+0x40 at 0x3044c2) of the left door dummy's absolute position
+    // (`door`): the pose stands there at the ground's height under it (PlayerTest::Update's PhysicAttributes::GetHeight
+    // 0x3053bc), facing the scene rotation PlayerTest::stopDriving's setRotation gave it (`yaw`, CityRender degrees). CityRender's
+    // seat (CityVehiclePose::occupied, which draws the seated player) is left here: Vehicle::stopDriving's setDriver(0)
+    // at the press, with that exit's gear 1 and lights off; the car keeps its speed (no Vehicle::immobilize on this path).
+    void placeJumpOutPlayer(const CityTerrain& terrain, const std::array<float, 3>& door, float yaw);
+    // Case 9's b2Body::SetXForm 0x3044f6 of PlayerTest +184 (the player's CityCharacterBody), (GetPosition X / 100,
+    // GetPosition Y / 100), angle 0.0f. False without the player's body (the original's NULL +184 faults).
+    bool syncPlayerBodyToPosition();
+    // Case 9's facing (Character +0x38) = -LevelObject::GetRight 0x317855 of the car (`right`; 0x30451c..0x304532: the
+    // sign words flipped by `adds 0x80000000`).
+    void facePlayerAwayFromVehicleRight(const std::array<float, 3>& right);
+    // Character::setAnimation 0x2f1d91 (vt+0xa0) of the jump-out clips 7 / 8 (case 9's 0x304550: 7, doorAnimationScale,
+    // loop false, +149 true, +150 false) and of switchAnim's -1 after them (0x303eea) on the player's Character clock
+    // (playerCombat), which CityRender draws (cityPlayerCombatClip) and whose end runs PlayerTest::switchAnim.
+    bool playerJumpOutAnimation(const CityOpening& opening, const CityTerrain& terrain, int32_t id, float speed, bool loop,
+                                bool rootMotion, bool directional);
+    // PlayerTest::switchAnim 0x303bb9's cases 7 / 8 (0x303e76) at the jump-out clip's end on the player's clock
+    // (updateAnim 0x303fe9 -> switchAnim): the native PlayerTest's body (RetailPlayer::switchAnim), bound by CityRender
+    // (CityPlayerCarHost). Empty: the clip end throws (no PlayerTest to answer it).
+    std::function<void()> playerCarSwitchAnim;
+    // The jump-out's counters: case 9's door placements, the clip ends switchAnim took, and the root displacement the
+    // clip moved the pose by (cm, summed; Character::updateAnimation's +149 root motion, see updatePlayerReaction).
+    uint64_t jumpOutPlacements = 0, jumpOutClipEnds = 0;
+    float jumpOutRootTravelCm = 0;
     // OG-425: one game frame of the car's original Vehicle (CityVehiclePhysics) with the drive input (throttle
     // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
     void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
@@ -2799,6 +2840,9 @@ std::vector<float> cityVehicleWheelOffsets(const CityActor& actor, const CityVeh
 // Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000 * 3600 (km/h). The production car's
 // speed is cm/s along its heading.
 float cityVehicleGetSpeed(const CityVehiclePose& vehicle);
+// OG-608: the CityPlayerPose yaw (degrees) of a Character scene rotation (X, Y, Z, W): its GetFront as the pose's front
+// (sin yaw, -cos yaw), the convention PlayerTest::orientTowards' pose rotation uses.
+float cityPlayerSceneYaw(const std::array<float, 4>& rotation);
 // OG-269: the production owner of a PlayerTest car callee on a Vehicle (vulkan.cpp CityPlayerCarHost): the
 // one CityPlayback car, the opening vehicle actor. Without it, or for any other name, the callee has no
 // production owner: throws RetailScriptError "unbound host: <callee> (<vehicle> is not the production car)".

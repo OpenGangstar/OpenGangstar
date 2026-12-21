@@ -11339,9 +11339,9 @@
     },
     {
       "id": "OG-608",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port the car-exit jump-out above 18 km/h (PlayerTest::stopDriving case 9: syncBodyToPosition / faceAwayFromVehicleRight) for CityRender; today the press is refused and counted (carButtonJumpOutsUnported) (OG-604 follow-up 4).",
-      "notes": "From OG-604 notes.md. HUD.md Limitations bullet added by the OG-604 review (0x3047fa, 0x304888, 0x30485a, 0x304864); remove it when ported."
+      "notes": "From OG-604 notes.md. HUD.md Limitations bullet added by the OG-604 review (0x3047fa, 0x304888, 0x30485a, 0x304864); remove it when ported. Landed in BATCH224. Partial: root motion is a linear Bip01 stand-in (OG-614); the seat is left in the press frame (original 0x3047ba, one frame later); the door clip is a CityVehiclePose clip, not RetailVehicle::openDoorFromInside on the door animators; the thrown-out exit (+372 14) has no CityRender caller. In cp19/cp20 leave-car the roll ends inside a static shape and Box2D pushes the player out when collisions return."
     },
     {
       "id": "OG-609",

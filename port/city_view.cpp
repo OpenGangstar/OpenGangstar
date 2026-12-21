@@ -1030,7 +1030,13 @@ const CityAnimationClip* doorClip(const CityActor& actor, size_t side, const cha
 std::pair<const CityAnimationClip*, double> vehicleDoorFrame(const CityActor& actor, const CityVehiclePose& car,
                                                            const CityOpening& opening)
 {
-    if (!car.doorAction) return {};
+    if (!car.doorAction) {
+        // OG-608: the jump-out's door clip on the Vehicle's door timeline (elapsedMs is the scaled clip time).
+        if (!car.jumpOutDoor) return {};
+        const auto* clip = doorClip(actor, car.jumpOutDoor->side, "car_exit_car");
+        if (!clip || car.jumpOutDoor->elapsedMs >= clip->durationMs) return {};
+        return {clip, car.jumpOutDoor->elapsedMs};
+    }
     const auto [side, exiting, elapsedMs] = *car.doorAction;
     const auto* first = doorClip(actor, side, exiting ? "car_exit_car" : "car_open_door");
     if (opening.vehicleCharacterClips) {
@@ -2948,6 +2954,17 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
     // lock as it stood before this frame's door progress.
     interact = interact && carButtonAccepted();
     CityDoorSounds sounds;
+    // OG-608: the jump-out's Vehicle::openDoorFromInside door clip runs on the Vehicle's door timeline (setDoorAnim
+    // 0x30a52d: scale doorAnimationScale) while the car goes on (no doorAction: no player clip, no early return); at its
+    // end the timeline callback's Vehicle::onDoorClosed 0x3138d5 plays sound 113, as at the exit's door clip.
+    if (car.jumpOutDoor) {
+        car.jumpOutDoor->elapsedMs += deltaMs * car.jumpOutDoor->rate;
+        const auto* clip = doorClip(actor, car.jumpOutDoor->side, "car_exit_car");
+        if (!clip || car.jumpOutDoor->elapsedMs >= clip->durationMs) {
+            car.jumpOutDoor.reset();
+            sounds.closed = true;
+        }
+    }
     if (car.doorAction) {
         car.doorAction->elapsedMs += deltaMs;
         if (!vehicleDoorFrame(actor, car, opening).first) {
@@ -6037,6 +6054,46 @@ bool cityPlayerSwitchAnimOwnCase(int32_t animation)
     return std::find(ownCases.begin(), ownCases.end(), animation) != ownCases.end();
 }
 
+// OG-608 STAND-IN (partial) for Character::updateAnimation 0x2f3489's root motion of the jump-out clips 7 / 8 (+149 set,
+// +150 clear: each frame the root node's position delta, rotated by the scene node's absolute transformation, divided by
+// the frame time into the collision body's velocity, 0x2f3582..0x2f3658; the root then goes back to 0, 0, 0 with its Z
+// kept in +156). The body's collisions are removed until the clip ends (PlayerTest::stopDriving's +260, reset by
+// PlayerTest::Update 0x30558c after 7 / 8), so nothing stops it. CityRender moves the pose by the clip's whole Bip01-node
+// displacement (its end minus its start, through the skeleton's parents and the pose's placement) times the cursor's
+// progress this frame, the linear split animatedSkeleton's root removal draws with (removeRootMotion), on CityRender's
+// ground (Z and triangle from the ground under the new point; no ground there: the pose stays, counted in the travel
+// only when it moved). The per-frame sampled delta is not used: the drawn root plus the pose is the clip's root either
+// way.
+void cityPlayerJumpOutRootMotion(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                 float cursorBefore, float cursorAfter)
+{
+    auto& pose = *playback.player;
+    const auto& actor = openingPlayer(opening);
+    const auto found = actor.combatClips.find(playback.playerCombat.clock.animation);
+    const auto root = std::find_if(actor.model.nodes.begin(), actor.model.nodes.end(),
+                                   [](const CityNode& node) { return node.name == "Bip01-node"; });
+    if (found == actor.combatClips.end() || !found->second.durationMs || root == actor.model.nodes.end())
+        throw std::logic_error("OG-608: the jump-out clip's root motion without the Player's clip " +
+                               std::to_string(playback.playerCombat.clock.animation) + " or its Bip01-node.");
+    const auto& clip = found->second;
+    const auto rootIndex = static_cast<size_t>(root - actor.model.nodes.begin());
+    const double duration = clip.durationMs;
+    const auto fraction = [&](float cursor) { return std::clamp(double(cursor) / duration, 0., 1.); };
+    const double progress = fraction(cursorAfter) - fraction(cursorBefore);
+    if (progress <= 0) return;
+    const auto kept = animatedSkeleton(actor.model, clip, duration, false).at(rootIndex)[3];
+    const auto removed = animatedSkeleton(actor.model, clip, duration, true).at(rootIndex)[3];
+    const auto travel = direction(actorTransform(actor, &pose), add(kept, scale(removed, -1)));
+    std::array<float, 3> next{pose.position[0] + float(travel[0] * progress), pose.position[1] + float(travel[1] * progress),
+                              pose.position[2]};
+    const auto hit = terrain.groundContact(next, pose.groundTriangle);
+    if (!hit) return;
+    next[2] = hit->height;
+    playback.jumpOutRootTravelCm += std::hypot(next[0] - pose.position[0], next[1] - pose.position[1]);
+    pose.position = next;
+    pose.groundTriangle = hit->triangle;
+}
+
 void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
                           int32_t elapsed)
 {
@@ -6046,7 +6103,11 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
                      nullptr, "Player", true};
     const float advance = float(elapsed) * clock.rate;
     const bool last = retailAnimationLastFrame(clock, advance);
+    const float cursorBefore = clock.cursor;
     clock.cursor += advance;
+    // OG-608: the jump-out clips' root motion (Character::updateAnimation 0x2f3489 with +149, case 9's setAnimation).
+    if (clock.rootMotion && (clock.animation == 7 || clock.animation == 8))
+        cityPlayerJumpOutRootMotion(playback, opening, terrain, cursorBefore, clock.cursor);
     if (!last) return;
     MeleeNpc self(playback, opening, terrain, player);
     if (clock.nextAnimation != -1) {
@@ -6063,6 +6124,22 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
         switch (animation) {
         case 17: case 18: case 19: case 20: case 21:
             meleeSetAnimation(player, -1, 1.f, false, false, false);
+            playback.playerCombat.movementFlags &= ~0x200u;
+            if (clock.animation == -1 && playback.playerHealth > 0)
+                meleeSetAnimation(player, 164, 1.f, false, false, false);
+            return;
+        case 7: case 8:
+            // OG-608: the jump-out clips (0x303e76, the jump table's words for 7 and 8): the native PlayerTest's
+            // switchAnim (RetailPlayer::switchAnim: alignRotationToSceneUp, +372 = 11 0x303ed0, setAnimation(-1, 1.0f,
+            // false, false, false) 0x303eea, which clears this clock through CityPlayerCarHost), then the common tail
+            // 0x303cac's +0xf0 &= ~0x200 on this clock's copy of the word; PlayerTest::Update's isCurrentAnimation(-1)
+            // with health then selects 164 (the get-up, 0x3053f6..0x305444). The landing has no damage: neither
+            // switchAnim's case nor Update's tail touches the health.
+            if (!playback.playerCarSwitchAnim)
+                throw std::logic_error("CityPlayback: the jump-out clip " + std::to_string(animation) +
+                                       " ended without the native PlayerTest's switchAnim (no player car clips).");
+            ++playback.jumpOutClipEnds;
+            playback.playerCarSwitchAnim();
             playback.playerCombat.movementFlags &= ~0x200u;
             if (clock.animation == -1 && playback.playerHealth > 0)
                 meleeSetAnimation(player, 164, 1.f, false, false, false);
@@ -6127,8 +6204,12 @@ MeleeBody cityCharacterNeed(const CityCharacterBodies::Entry& e, const char* cal
 bool cityCharacterCollisionsRemoved(const CityPlayback& p)
 {
     // Character::getInVehicle 0x2f390d's removeCollisions (the entry's start) until Character::Update's
-    // resetCollisions after the exit clips (0x2f4116..0x2f4154): CityRender's door action and the seat.
-    return p.vehicle && (p.vehicle->occupied || p.vehicle->doorAction);
+    // resetCollisions after the exit clips (0x2f4116..0x2f4154): CityRender's door action and the seat. OG-608: the
+    // jump-out leaves the seat at case 9 with PlayerTest::stopDriving's +260 set; PlayerTest::Update resets the
+    // collisions (0x30558c) only once the current animation is none of 13..16, 30..33, 7, 8: the jump-out clips on the
+    // player's clock.
+    const auto jumpOutClip = p.playerCombat.clock.animation == 7 || p.playerCombat.clock.animation == 8;
+    return (p.vehicle && (p.vehicle->occupied || p.vehicle->doorAction)) || (p.player && jumpOutClip);
 }
 
 // The NPC part of NPC::Update 0x2ffe0d for a Character with a body: its pose follows the body (NPC::UpdateSceneNode
@@ -8562,6 +8643,76 @@ void CityPlayback::endDoorAction()
 {
     vehicle->doorAction.reset();
     controlUnlock(); // PlayerTest::updateCarInteraction 0x304288, PlayerTest::finishedStopDriving 0x301e9a
+}
+
+bool CityPlayback::beginJumpOutDoor(const CityOpening& opening, size_t side, float rate)
+{
+    if (!vehicle || !opening.vehicleActor) return false;
+    // Vehicle::openDoorFromInside 0x3139f9: the door flag (+0x3ea left / +0x3eb right) = 0 and setDoorAnim("car_exit_car")
+    // restart the door's timeline at its clip start.
+    vehicle->jumpOutDoor = CityVehiclePose::InsideDoor{side, 0., rate};
+    return true;
+}
+
+void CityPlayback::placeJumpOutPlayer(const CityTerrain& terrain, const std::array<float, 3>& door, float yaw)
+{
+    if (!player || !vehicle) throw std::logic_error("OG-608: the jump-out's Character::SetPosition without the player or car.");
+    auto& pose = *player;
+    auto& car = *vehicle;
+    pose.position = door;
+    if (const auto hit = terrain.groundContact(door, pose.groundTriangle)) {
+        pose.position[2] = hit->height;
+        pose.groundTriangle = hit->triangle;
+    }
+    pose.yaw = yaw;
+    pose.walking = false;
+    pose.clipTimeMs = 0;
+    // Character::SetPosition 0x2f2c61 places the collision body too (CityCharacterBody::place).
+    if (characterBodies && characterBodies->player && characterBodies->player->body)
+        characterBodies->player->body->place(pose.position);
+    // Vehicle::stopDriving 0x309188 (stopDriving 0x3047ba): the driver leaves; the drive input stops. The exit's own
+    // seat leaving (drive()'s exit block) also sets the gear and lights; no Vehicle::immobilize here: the car coasts.
+    car.occupied = false;
+    car.gear = 1;
+    car.updateLights(false);
+    car.buttonExitSide.reset();
+    scriptedVehicleExit = false;
+    ++jumpOutPlacements;
+}
+
+bool CityPlayback::syncPlayerBodyToPosition()
+{
+    auto* bodies = characterBodies.get();
+    auto* body = bodies && bodies->player ? bodies->player->body.get() : nullptr;
+    if (!body || !player) return false;
+    auto* b2 = body->collisionBody();
+    if (!b2) return false;
+    // 0x3044c4..0x3044f6: GetPosition().X / 100, GetPosition().Y / 100 (two GetPosition calls), angle 0.0f.
+    b2->SetXForm(b2Vec2(player->position[0] / 100.f, player->position[1] / 100.f), 0.0f);
+    return true;
+}
+
+void CityPlayback::facePlayerAwayFromVehicleRight(const std::array<float, 3>& right)
+{
+    playerFacing = {-right[0], -right[1], -right[2]};
+}
+
+float cityPlayerSceneYaw(const std::array<float, 4>& rotation) { return meleeYaw(rotation); }
+
+bool CityPlayback::playerJumpOutAnimation(const CityOpening& opening, const CityTerrain& terrain, int32_t id, float speed,
+                                          bool loop, bool rootMotion, bool directional)
+{
+    (void)terrain;
+    auto& clock = playerCombat.clock;
+    if (id != 7 && id != 8 && !(id == -1 && (clock.animation == 7 || clock.animation == 8))) return false;
+    // The clock CityRender advances on the player is updatePlayerFight's (PlayerTest::Update's updateAnim), which runs
+    // with the opening's player Character (CityOpening::payphone); without it the clip would never end.
+    if (!player || !opening.payphone)
+        throw std::logic_error("OG-608: Character::setAnimation " + std::to_string(id) +
+                               " of the jump-out without the player's Character clock (pose / CityOpening::payphone).");
+    MeleeBody self{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
+    meleeSetAnimation(self, id, speed, loop, rootMotion, directional);
+    return true;
 }
 
 void CityPlayback::controlLock()
@@ -11165,7 +11316,10 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         }
         const bool removeRootMotion = (player && player->walking &&
                                        (clip == &opening.run || clip == cityPlayerOwnClip(playback, actor, true))) ||
-            ((walk || pursuer || loco) && clip->name == "move_walk") || (motion && clip == &motion->clip);
+            ((walk || pursuer || loco) && clip->name == "move_walk") || (motion && clip == &motion->clip) ||
+            // OG-608: the jump-out clips' root motion moves the pose (cityPlayerJumpOutRootMotion's linear split).
+            (player && (playback.playerCombat.clock.animation == 7 || playback.playerCombat.clock.animation == 8) &&
+             clip == cityPlayerCombatClip(actor, playback).first);
         const auto transforms = animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
         if (range.node) range.node->origin = point(world, transforms.at(range.nodeIndex)[3]);
         // OG-431: an armed melee body's gun hangs from its hand weapon nodes on the skeleton drawn here (NPC::equipWeapon

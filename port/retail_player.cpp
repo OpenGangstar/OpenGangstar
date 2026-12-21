@@ -761,6 +761,13 @@ void RetailPlayerDoorFeed::step(RetailPlayer& player, RetailPlayerHost& host, co
         fed = Phase::seated;
         break;
     case Phase::seated:
+        // OG-608: the jump-out (stopDriving's +372 9 above 18 km/h, then cases 9 / 10 / 11) leaves the seat at case 9's
+        // door placement with no exit animation: the player is on foot; the jump-out clip's end is switchAnim on the
+        // host's Character clock, not an exiting phase.
+        if (player.carState == jumpOut || player.carState == jumpingOut || player.carState == jumpedOut) {
+            fed = Phase::onFoot;
+            break;
+        }
         // The exit press (CDrivingControlHandler: stopDriving(6, left door clear)) unless the
         // exit already started through PlayerTest::stopDriving (a script's ActorGetOut).
         if (player.carState != exitDoor && player.carState != exiting)
