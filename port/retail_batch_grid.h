@@ -355,8 +355,11 @@ void retailHeapsort(std::vector<RetailSolidEntry>&);
 //   root is hidden at compile time (CustomBillboardSceneNode ctor setParent(NULL), AddXRef,
 //   BuildRootNodes), so no node of a billboard subtree is compiled; those subtrees stay
 //   attached and are drawn per frame through the visibility pass.
-// - CMaterial::get 0x2a2625 syncs the layer-0 texture from the effect on first use and ORs
-//   SMaterial dirty bit 1 (+0x58 |= 2).
+// - CMaterial::get 0x2a2625 changes no word: its effect library image (+0x18) is always NULL
+//   with the supplied data, so it returns at 0x2a2630 (OG-585). Layer 0 and SMaterial dirty bit 1
+//   (+0x58 |= 2) of a textured material come from prepareMaterial's SMaterial::setTexture(0,
+//   SImage+0x10) over the ctor's NULL word (0x2a0984 / 0x2a0d26; bit 1 at 0x21d7fe only when the
+//   word changes, so a NULL image sets none).
 // - Absent vertex components keep the CColladaMeshBuffer types (texcoord 1: 6, colour: 1);
 //   the second texcoord set has a zero scale/bias.
 // - windowWidth > 800 applies the drawAll heapsorts (camera position (0,0,0): no camera
@@ -397,8 +400,9 @@ void retailLoadCityPartMaterialFlags(RetailMaterialState&);
 // load's material passes ran): the decoded CityMaterial (resolveCityMaterial of the node's mesh buffer: prepareMaterial
 // 0x2a2cb1 binds one CMaterial per mesh buffer, mesh vt+0 at 0x2a2d26, by the buffer's library material UID), with
 // loadCityPart's SetMaterialFlag 2 / 4 / 16, SetMaterialTypeCondition 0x2dc41d's type (dirty bit 0 when it changes),
-// the layer textures as identities from `texture` (dirty bit 1 for a textured layer 0: CMaterial::get's first-use
-// sync) and the non-identity texture matrices (`textureMatrices` counts them when not NULL). The compile's draws
+// the layer textures as identities from `texture` (dirty bit 1 for a textured layer 0: prepareMaterial's
+// setTexture(0, SImage+0x10) over the ctor's NULL, 0x21d7fe; CMaterial::get changes nothing, OG-585) and the
+// non-identity texture matrices (`textureMatrices` counts them when not NULL). The compile's draws
 // (retailBatchCityStream) and the session's city mesh registrations (world_host_boundary.cpp) both use it.
 RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial&,
                                                 const std::function<std::uint32_t(const std::string&)>& texture,
@@ -426,11 +430,13 @@ inline bool retailOg535FirstSortIdentities() {
 }
 // OG-583: the compile stream's texture identity for `name`, the ITexture* its SMaterial holds when the load step 4
 // compile renders it. CResFileManager::updateExternalResources 0x2adb90 got that pointer from getTexture when the
-// image's BRES loaded and stored it in the image record, NULL included (0x2adc6e); CMaterial::get 0x2a2625 copies the
-// effect's texture (+0x18) into SMaterial layer 0 only when it differs from the cached one (+0x28), so a NULL texture
-// stays NULL (no dirty bit 1). getTexture 0x2b8665 adds nothing for a NULL result (0x2b8766 no file, 0x2b8758 no
-// image), so a NULL texture takes no ITexture. `loaded` is that getTexture result (cityBresTextureLoaded): false gives
-// 0 and the name joins stream.nullTextures; otherwise the name keeps or takes the next slot of stream.textures
+// image's BRES loaded and stored it in the image record, NULL included (0x2adc6e); prepareMaterial's
+// SMaterial::setTexture(0, SImage+0x10) (0x2a0984 / 0x2a0d26) puts that pointer in layer 0, and for NULL over the
+// ctor's NULL word it is a no-op (0x21d7fa / 0x21d7fc), so a NULL texture stays NULL (no dirty bit 1). CMaterial::get
+// 0x2a2625 copies nothing: the effect +0x18 is always NULL with the supplied data (returns at 0x2a2630). getTexture
+// 0x2b8665 adds nothing for a NULL result (0x2b8766 no file, 0x2b8758 no image), so a NULL texture takes no
+// ITexture. `loaded` is that getTexture result (cityBresTextureLoaded): false gives 0 and the name joins
+// stream.nullTextures; otherwise the name keeps or takes the next slot of stream.textures
 // (0x0A000000 + 0x40 * k, OG-144's first-use stand-in for the pointer order). std::nullopt (no BRES load named the
 // image: a CityAssets built in memory) is numbered, as before OG-583: no getTexture result exists to apply. Under
 // retailOg535FirstSortIdentities every name is numbered.

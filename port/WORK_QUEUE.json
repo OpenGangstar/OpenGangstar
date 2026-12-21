@@ -11291,9 +11291,9 @@
     },
     {
       "id": "OG-600",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Correct the docs that say CMaterial::get copies the effect texture into layer 0 (OG-585 FU-3): HUD.md OG-515 and OG-583 sections, retail_batch_grid.h comments, BATCH_GRID.md:52/:262, ACTOR_MATERIAL.md, MATERIAL_RENDERERS.md. With retail data +0x18 is always NULL; layer 0 comes from prepareMaterial setTexture. Also check VEHICLE.md OG-419 count (6) vs MISSIONS.md other 7.",
-      "notes": "From OG-585 review/review.md. Also HUD.md OG-535 list still includes low_city_01/02 (15 numbered names now, OG-582); WORLD_LOAD.md needs OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS; OG-599 FU-A HUD lines 1189-1193, 1201-1204, 1247, 1299-1301 and FU-B retail_batch_grid.h:358/:400/:429, retail_batch_grid.cpp:1134 comments."
+      "notes": "From OG-585 review/review.md. Also HUD.md OG-535 list still includes low_city_01/02 (15 numbered names now, OG-582); WORLD_LOAD.md needs OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS; OG-599 FU-A HUD lines 1189-1193, 1201-1204, 1247, 1299-1301 and FU-B retail_batch_grid.h:358/:400/:429, retail_batch_grid.cpp:1134 comments. Landed in BATCH213."
     },
     {
       "id": "OG-601",
@@ -11324,6 +11324,30 @@
       "status": "TODO",
       "description": "CityRender: CityPlayback::clearPlayerTarget (city_view.cpp ~8320) must notify the old fight NPC (notifyTargeted(false): read getCurrentWeapon, raise EvNPC {16,4,npc}, no +312 write) as PlayerTest::_SetTarget 0x301261 does for Stop, Respawn and the arrest; pass opening/terrain from playerTestStop, cityPlayerClearTarget (vulkan.cpp ~10670), the arrest adapter (city_view.cpp ~5001) and FPSCamera::enter (~9611). Toggle OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY, run the matrix.",
       "notes": "From OG-564 notes.md."
+    },
+    {
+      "id": "OG-606",
+      "status": "TODO",
+      "description": "RetailVehicle loadUnpooledScene stores the +316 / +320 door words at load as Vehicle::Load does (UID lookups 0x3101de / 0x3101ee); then retailDrivingDoorNode drops its lookup fallback (OG-604 follow-up 3).",
+      "notes": "From OG-604 notes.md."
+    },
+    {
+      "id": "OG-607",
+      "status": "TODO",
+      "description": "Factor the K25 no-door exit (stopDriving(7,true), sidewalk GetRandomDestination placement, initPhysicAttributes, clearTarget, goToIdle) into one shared function in world_host_controls_foot so CityRender cityCarButtonExitToSidewalk calls it instead of mirroring statements; add a both-doors-blocked smoke (OG-604 follow-ups 2, 7).",
+      "notes": "From OG-604 notes.md."
+    },
+    {
+      "id": "OG-608",
+      "status": "TODO",
+      "description": "Port the car-exit jump-out above 18 km/h (PlayerTest::stopDriving case 9: syncBodyToPosition / faceAwayFromVehicleRight) for CityRender; today the press is refused and counted (carButtonJumpOutsUnported) (OG-604 follow-up 4).",
+      "notes": "From OG-604 notes.md."
+    },
+    {
+      "id": "OG-609",
+      "status": "TODO",
+      "description": "Win32TouchInput: give E / pad A a real driving-button finger and delete the key-tap posting; move tests off the old 1-argument Stop and 2-argument fpsEnter signatures; remove WANTED.md OG-532 open item; smokes for a held lock at Stop, Respawn, arrest and FPSCamera::enter (OG-604 follow-ups 1, 5, 6, 7).",
+      "notes": "From OG-604 notes.md."
     }
   ],
   "orchestrator_resources": [

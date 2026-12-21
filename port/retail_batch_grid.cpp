@@ -1131,8 +1131,10 @@ RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial& material,
         m.dirty |= 1;
     }
     m.texture[0] = texture(material.texture);
-    // CMaterial::get 0x2a2625: the first get() copies the effect's layer-0 texture into
-    // the SMaterial and ORs dirty bit 1 (original execution: every textured material).
+    // prepareMaterial's SMaterial::setTexture(0, SImage+0x10) (0x2a0984 / 0x2a0d26) over the
+    // ctor's NULL word ORs dirty bit 1 when the image is not NULL (0x21d7fe; equal words skip it,
+    // 0x21d7fc). CMaterial::get 0x2a2625 adds nothing: the effect +0x18 is always NULL with the
+    // supplied data, so it returns at 0x2a2630 (OG-585).
     if (m.texture[0]) m.dirty |= 2;
     for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
         m.texture[t + 1] = texture(material.additionalTextures[t]);

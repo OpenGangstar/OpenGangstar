@@ -1849,7 +1849,16 @@ The renderer should read the following and delete its own copies:
 updateExternalResources path) is a second, uncached texture path over the same files; both map a
 decode failure to getTexture's NULL (OG-535). OG-151 merges the two into the driver's texture manager.
 The session's SMaterial texture words (the ITexture pointers drawAll's sorts compare) have one owner,
-`RetailTextureIdentities` (OG-535, HUD.md "OG-535").
+`RetailTextureIdentities` (OG-535, HUD.md "OG-535"). It numbers names in the process's texture load order
+(`cityTextureLoads`), which since OG-582 reports the city's BRES loads in the original's GS3DStuff::load step 3 order:
+each part's image table, then its libraries, then the props_alpha requests, and never the `_low` scenes
+(TEXTURES.md "OG-582"). Two diagnostic switches, unset in every normal run, restore earlier texture numbering:
+
+* `OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1` (`cityOg582DecodeOrderTextureLoads`, city_assets.h): the port's
+  decode order for the city's texture loads, each district's scene then its low-detail scene, then every library
+  (the OG-535 order, 47 city names instead of 45).
+* `OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1` (`retailOg535FirstSortIdentities`, retail_batch_grid.h): OG-515's
+  first-sort numbering, with no load order and an identity for every name (HUD.md "OG-535").
 
 ## Production Player host (OG-190, cluster K04)
 

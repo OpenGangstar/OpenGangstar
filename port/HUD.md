@@ -1191,8 +1191,12 @@ port/build/reviews/OG-527/notes.md.
 bytes, bits 1..11 the other flags and the colours), then `type << 4 | flags & 0x1f`, then each texture word (only "below" decides), then memcmp from +0x28
 (0x2c bytes when flags bit 2, else 0x30). The texture words are ITexture pointers, so both the hash and the texture
 compare follow heap addresses. collada::CMaterial::get 0x2a2625 (called by CColladaMeshSceneNode::OnRegisterSceneNode
-0x2a2b1a and CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6278 before each registration) re-references the effect
-image into layer 0 when it differs (0x2a263a..0x2a2640: +0x58 |= 2). ITextures are created by
+0x2a2b1a and CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6278 before each registration) would re-reference an
+effect library image (CMaterial +0x18) into layer 0 when it differs (0x2a263a..0x2a2640: +0x58 |= 2), but with the
+supplied data +0x18 is always NULL and get returns at 0x2a2630 without touching a word (OG-585, "OG-585" below). The
+layer words are prepareMaterial 0x2a0905's SMaterial::setTexture(i, SImage +0x10) stores over the ctor's NULL (0x2a0984
+/ 0x2a09da / 0x2a0ce2 / 0x2a0d26), then any later setTexture store; setTexture sets +0x58 bit 1 only when the word changes
+(0x21d7fa compares, 0x21d7fe sets). ITextures are created by
 CTextureManager::getTexture 0x2b8665 / addTexture 0x2b8279, which CResFileManager::updateExternalResources 0x2adb90
 calls for the whole image table of a BRES, in record order, when it loads; findTexture 0x2b852d answers an already
 loaded name with the same ITexture. SDefaultNodeEntry::operator< 0x29f205 compares getRenderVertexCount (vt+0x20) when
@@ -1205,21 +1209,21 @@ vertex count.
 **The port.**
 
 - `retailActorMaterialWords` (retail_actor_material.h): the SMaterial word image (RetailBatchMaterial) of an actor
-  CMaterial: word0 / dirty / flags / colours from the live state, the type, the layer words (layer 0 of a material with
-  an effect image is that image's identity even after a setTexture store, because CMaterial::get re-stores it before
-  every registration; any other layer a setTexture store, else the decoded image name's identity; NULL for an unbound
-  layer), CMaterial::get's dirty bit 1 for a textured layer 0, the non-identity texture matrices, the SMaterial ctor's
-  other words (the same derivation as the city CMaterials', retailCityMeshMaterialWords, without loadCityPart's flags
-  and SetMaterialTypeCondition).
+  CMaterial: word0 / dirty / flags / colours from the live state, the type, the layer words (a setTexture store on any
+  layer, layer 0 included since OG-599; else the decoded image name's identity; NULL for an unbound layer), dirty bit 1
+  for a textured decoded layer 0 (prepareMaterial's setTexture(0, image), 0x21d7fe), the non-identity texture
+  matrices, the SMaterial ctor's other words (the same derivation as the city CMaterials',
+  retailCityMeshMaterialWords, without loadCityPart's flags and SetMaterialTypeCondition).
 - `RetailSceneDrawAllHost::actorMaterialWords` (retail_scene_manager.h): drawAll's sorts ask it once per sort for every
   actor entry, then run the unchanged heapsorts (the default host throws: no texture identity owner).
 - `RetailWorldSessionBoundary::actorMaterialWords`: the session's texture identities are retailBatchCityTextureIdentity's
   numbering (0x0A000000 + 0x40 * k: the compile stream's table, then the names past it). One identity per name (an
   actor image named as a city image is the city's identity, as findTexture). OG-535 moved the numbering into one owner,
-  `RetailTextureIdentities` (below): image tables are numbered at their loads, not at a resource's first sort. A setTexture store that CMaterial::get does
-  not overwrite is its RetailVideoDriverTextures record's name's identity (Vehicle::repair's car_texture /
-  car_texture_damage stores land on layer 0 of the repairMaterial node's material 0: with an effect image its sorted
-  layer 0 stays the effect image's, OG-515 review).
+  `RetailTextureIdentities` (below): image tables are numbered at their loads, not at a resource's first sort.
+  A setTexture store is its RetailVideoDriverTextures record's name's identity. Vehicle::repair's car_texture /
+  car_texture_damage stores are the sorted layer 0 of the repairMaterial node's material 0 (OG-599: CMaterial::get
+  returns at 0x2a2630 because +0x18 is always NULL with the supplied data, so nothing overwrites the store; until
+  OG-599 the port kept the decoded image's identity on layer 0).
 - `RetailActorSceneRenderNode::renderVertexCount`: getRenderVertexCount 0x2a26cd (the mesh's positions; data 0 or past
   the buffers throws).
 
@@ -1263,8 +1267,8 @@ image: "Could not load texture" at ELL_ERROR, NULL returned, nothing added, 0x2b
 record order: driver vt+0x58 getTexture(getFileDir(bres) + "/" + name) (0x2adce0), then, when that is NULL, vt+0x54
 getTexture(name) (0x2add2c), storing the result (NULL included) in the record (0x2adc6e). So ITextures are allocated in load order and a
 texture that does not open or decode stays NULL: prepareMaterial's SMaterial::setTexture(0, NULL) over the ctor's NULL
-changes nothing (0x21d7fc) and CMaterial::get 0x2a2625 leaves layer 0 NULL, so no dirty bit 1 (OG-585: get never re-binds
-layer 0 with the supplied data).
+changes nothing (0x21d7fc: equal words, no store and no dirty bit 1), and CMaterial::get 0x2a2625 returns at 0x2a2630
+because the effect +0x18 is NULL, so layer 0 stays NULL (OG-585: get never re-binds layer 0 with the supplied data).
 
 **The port.** `RetailTextureIdentities` (world_host_boundary.h) is the one owner of every SMaterial texture word the
 session builds: city mesh registrations (`retailCityMeshMaterialWords`), actor CMaterials (`actorMaterialWords`), the
@@ -1294,14 +1298,16 @@ own load order (traced by OG-585, see "OG-585" below; the port's second session 
 updateExternalResources has a third attempt, not ported: when both getTexture calls are NULL and its IReadFile argument is non-NULL, it asks that file for the name's embedded data (vt+0x18) and decodes it from a CMemoryReadFile through driver vt+0x5c (0x2add3a..0x2addc2). CResFileManager::load(const char*) 0x2aec78 (the load loadCityScene stands for) goes through get(const char*) 0x2aea69, which passes NULL there (0x2aec3c), so those loads never make it; get(IReadFile*, bool, bool) 0x2aea25 passes a stack IReadFile word there (0x2aea22) instead.
 
 **What moved, against the original.** In `--opening-smoke-test --retail-session` the compile table holds 33 names and
-the load order adds low_city_01, low_city_02, gloweffects, char_all, car_texture, car_interior, smoke, fire, backgroundTex,
-add-sun, add-glow, lock, ... (17 numbered, 12 NULL). OG-515's first-sort numbering had car_interior (k 33), car_texture
-(34), char_all (35), gloweffects (36): the order the resources first reached a sort. The original allocates them when
-their BRES load, so the city parts' low_city textures, the effects' gloweffects and the characters' char_all come before
-the cars' textures, which is what the load order gives. Only two sorts change their order: the solid lists of the Player
-frames (updates 685 and 686), where actor entries textured with char_all and with car_texture swap places (their
-layer-0 words, which updateHashValue also hashes into word0, swapped order). The glow's word
-(raw 5 -> add-glow's identity) changes no order: the transparent sorts decide it by layer and distance.
+the load order adds gloweffects, char_all, car_texture, car_interior, smoke, fire, backgroundTex, add-sun, add-glow,
+lock, ... (15 numbered, 12 NULL). At OG-535 the list also began with low_city_01 and low_city_02 (17 numbered); OG-582
+removed them, because only the `_low` scenes name them and the original never constructs those scenes (TEXTURES.md
+"OG-582"). OG-515's first-sort numbering had car_interior (k 33), car_texture (34), char_all (35), gloweffects (36): the
+order the resources first reached a sort. The original allocates them when their BRES load, so the effects'
+gloweffects and the characters' char_all come before the cars' textures, which is what the load order gives. Only two
+sorts change their order: the solid lists of the Player frames (updates 685 and 686), where actor entries textured
+with char_all and with car_texture swap places (their layer-0 words, which updateHashValue also hashes into word0,
+swapped order). The glow's word (raw 5 -> add-glow's identity) changes no order: the transparent sorts decide it by
+layer and distance.
 
 | Frame | OG-515 (`OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1`) | OG-535 |
 | --- | --- | --- |
@@ -1318,14 +1324,16 @@ identity for every name, the glow's raw driver words. Tests: tests/world_host_bo
 **The original** (listings in port/build/reviews/OG-583/arm). Retail keeps no texture table for the compile. The load
 step 4 compile renders each registered city node. CColladaMeshSceneNode::render 0x2a2f5d takes the buffer's CMaterial
 (+0x160[i]), calls it through the GOT (CMaterial::get, BATCH_GRID.md), passes the result to driver vt+0x44 setMaterial
-(0x2a3044..0x2a3034), then calls vt+0xe4 drawMeshBuffer. CMaterial::get 0x2a2625 copies the effect's ITexture (+0x18)
-into SMaterial layer 0 (CMaterial+0x28, which is SMaterial+0x08; get returns this+0x20) only when the two differ, and
-only then sets dirty bit 1 (0x2a2632..0x2a2668). That effect texture is the image record's pointer, which
-updateExternalResources 0x2adb90 stored at the BRES load (0x2adc6e), NULL included. A NULL texture therefore stays NULL
-in the compiled SMaterial. The compile treats a NULL word like any other pointer: SMaterial::matches 0x2b6485 compares
-the texture words +0x08 / +0x10 / +0x18 / +0x20 with a plain cmp (0x2b6540..0x2b6560), and operator< 0x29ef81
-compares them unsigned (0x29efc4..0x29efd2). getTexture 0x2b8665 added no ITexture for the NULL result (0x2b8766,
-0x2b8758). So a NULL texture takes no index.
+(0x2a3044..0x2a3034), then calls vt+0xe4 drawMeshBuffer. CMaterial::get 0x2a2625 copies nothing with the supplied
+data: its effect library image (+0x18) is always NULL, so it returns this+0x20 at 0x2a2630 and leaves SMaterial layer 0
+(CMaterial+0x28, which is SMaterial+0x08) as it is (OG-585, "OG-585" below). Layer 0 holds what prepareMaterial
+0x2a0905 stored with SMaterial::setTexture(0, SImage +0x10) (0x2a0984, 0x2a0d26): the image record's pointer, which
+updateExternalResources 0x2adb90 stored at the BRES load (0x2adc6e), NULL included. setTexture of NULL over the ctor's
+NULL word is a no-op (0x21d7fa compares, 0x21d7fc returns): no store and no dirty bit 1. A NULL texture therefore
+stays NULL in the compiled SMaterial. The compile treats a NULL word like any other pointer: SMaterial::matches
+0x2b6485 compares the texture words +0x08 / +0x10 / +0x18 / +0x20 with a plain cmp (0x2b6540..0x2b6560), and
+operator< 0x29ef81 compares them unsigned (0x29efc4..0x29efd2). getTexture 0x2b8665 added no ITexture for the NULL
+result (0x2b8766, 0x2b8758). So a NULL texture takes no index.
 
 **The port.** `retailBatchCompileTextureIdentity` (retail_batch_grid.h) numbers the compile stream's table. A name
 whose BRES load got NULL takes no slot: its word is 0 and it goes into `RetailBatchCityStream::nullTextures`. Other
@@ -1449,11 +1457,11 @@ retail assets, get always takes the early return:
   the compare at 0x2a2636 differs, so +0x78 |= 2 (0x2a263a..0x2a2640). Nothing is grabbed (r5 NULL, 0x2a2642), X is
   dropped (0x2a265a..0x2a2666) and +0x28 = NULL (0x2a2668). The next get finds NULL == NULL and returns at 0x2a2638.
 
-The port's `retailActorMaterialWords` (retail_actor_material.cpp) treats every non-empty decoded layer-0 name as an
-effect image. It always answers that image's identity and ignores a setTexture store on layer 0. In the original the
-store stays. A damaged car's body (setTexture(0, car_texture_damage)) therefore sorts with car_texture_damage's ITexture
-in the original, and with the decoded image's identity in the port. The same assumption appears in the "OG-515" section
-above ("an effect image is that image's identity even after a setTexture store", "with an effect image its sorted layer 0
-stays the effect image's"), BATCH_GRID.md ("CMaterial::get copies the effect's texture into SMaterial layer 0": the bit 1
-of every textured material comes from prepareMaterial's setTexture, not from get), ACTOR_MATERIAL.md and
-MATERIAL_RENDERERS.md. Follow-up: OG-585 notes.md FU-2 (code) and FU-3 (those documents).
+At OG-585 the port's `retailActorMaterialWords` (retail_actor_material.cpp) treated every non-empty decoded layer-0
+name as an effect image. It always answered that image's identity and ignored a setTexture store on layer 0. In the
+original the store stays. A damaged car's body (setTexture(0, car_texture_damage)) therefore sorts with
+car_texture_damage's ITexture in the original. OG-599 (FU-2) fixed the port: a setTexture store on layer 0 now stays,
+so the damaged body sorts with car_texture_damage's identity (ACTOR_MATERIAL.md "OG-599"). BATCH_GRID.md and
+MATERIAL_RENDERERS.md were corrected with it. OG-600 (FU-3) corrected the same assumption in the "OG-515", "OG-535" and
+"OG-583" sections above and in the retail_batch_grid.h / .cpp comments: the bit 1 of every textured material comes
+from prepareMaterial's setTexture, not from get.

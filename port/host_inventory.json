@@ -4687,10 +4687,10 @@
       "retail_actor_material.h:55 RetailActorMaterial::setType",
       "retail_actor_material.h:73 RetailActorMaterial::setTexture",
       "retail_actor_material.h:102 RetailActorMaterial::?",
-      "retail_batch_grid.cpp:1134 texture",
+      "retail_batch_grid.cpp:1136 texture",
       "retail_batch_grid.h:358 ?",
-      "retail_batch_grid.h:396 Assumptions::?",
-      "retail_batch_grid.h:429 Assumptions::?"
+      "retail_batch_grid.h:399 Assumptions::?",
+      "retail_batch_grid.h:436 Assumptions::?"
      ]
     }
    ],
@@ -5258,10 +5258,10 @@
       "retail_actor_material.h:55 RetailActorMaterial::setType",
       "retail_actor_material.h:73 RetailActorMaterial::setTexture",
       "retail_actor_material.h:102 RetailActorMaterial::?",
-      "retail_batch_grid.cpp:1134 texture",
+      "retail_batch_grid.cpp:1136 texture",
       "retail_batch_grid.h:358 ?",
-      "retail_batch_grid.h:396 Assumptions::?",
-      "retail_batch_grid.h:429 Assumptions::?"
+      "retail_batch_grid.h:399 Assumptions::?",
+      "retail_batch_grid.h:436 Assumptions::?"
      ]
     }
    ],
@@ -5413,7 +5413,7 @@
      "native_citations": [
       "retail_actor_material.h:171 retailActorColladaMeshClass",
       "retail_actor_scene_draw.cpp:570 ActorMeshRender",
-      "retail_batch_grid.cpp:1221 push_back",
+      "retail_batch_grid.cpp:1223 push_back",
       "world_host_boundary.cpp:1559 CityMeshRenderNode",
       "world_host_boundary.cpp:1602 databasePathFiltered",
       "world_host_boundary.cpp:1794 cityWorld",
@@ -5766,10 +5766,10 @@
       "retail_actor_material.h:55 RetailActorMaterial::setType",
       "retail_actor_material.h:73 RetailActorMaterial::setTexture",
       "retail_actor_material.h:102 RetailActorMaterial::?",
-      "retail_batch_grid.cpp:1134 texture",
+      "retail_batch_grid.cpp:1136 texture",
       "retail_batch_grid.h:358 ?",
-      "retail_batch_grid.h:396 Assumptions::?",
-      "retail_batch_grid.h:429 Assumptions::?"
+      "retail_batch_grid.h:399 Assumptions::?",
+      "retail_batch_grid.h:436 Assumptions::?"
      ]
     }
    ],
@@ -6633,10 +6633,10 @@
       "retail_actor_material.h:55 RetailActorMaterial::setType",
       "retail_actor_material.h:73 RetailActorMaterial::setTexture",
       "retail_actor_material.h:102 RetailActorMaterial::?",
-      "retail_batch_grid.cpp:1134 texture",
+      "retail_batch_grid.cpp:1136 texture",
       "retail_batch_grid.h:358 ?",
-      "retail_batch_grid.h:396 Assumptions::?",
-      "retail_batch_grid.h:429 Assumptions::?"
+      "retail_batch_grid.h:399 Assumptions::?",
+      "retail_batch_grid.h:436 Assumptions::?"
      ]
     }
    ],
@@ -7206,10 +7206,10 @@
       "retail_actor_material.h:55 RetailActorMaterial::setType",
       "retail_actor_material.h:73 RetailActorMaterial::setTexture",
       "retail_actor_material.h:102 RetailActorMaterial::?",
-      "retail_batch_grid.cpp:1134 texture",
+      "retail_batch_grid.cpp:1136 texture",
       "retail_batch_grid.h:358 ?",
-      "retail_batch_grid.h:396 Assumptions::?",
-      "retail_batch_grid.h:429 Assumptions::?"
+      "retail_batch_grid.h:399 Assumptions::?",
+      "retail_batch_grid.h:436 Assumptions::?"
      ]
     }
    ],
@@ -27218,7 +27218,7 @@
       "city_vehicle_physics.cpp:328 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
-      "retail_batch_grid.h:391 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:754 setRetailActorMaterialFlag",
@@ -119095,7 +119095,7 @@
       "city_vehicle_physics.cpp:328 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
-      "retail_batch_grid.h:391 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:754 setRetailActorMaterialFlag",
@@ -119546,7 +119546,7 @@
       "city_vehicle_physics.cpp:328 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
-      "retail_batch_grid.h:391 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:754 setRetailActorMaterialFlag",
@@ -127546,7 +127546,7 @@
       "city_vehicle_physics.cpp:328 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
-      "retail_batch_grid.h:391 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:754 setRetailActorMaterialFlag",
@@ -131426,7 +131426,7 @@
       "city_vehicle_physics.cpp:328 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
-      "retail_batch_grid.h:391 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_level_object.cpp:16 setLevelObjectMaterialFlags",
       "retail_level_object.h:155 RetailLevelObject::?",
       "retail_player_object.cpp:754 setRetailActorMaterialFlag",
@@ -133715,7 +133715,7 @@
       "city_assets.cpp:2376 load",
       "city_assets.h:1608 CityBresTexture::?",
       "retail_actor_graph.h:50 RetailActorGraphReference::?",
-      "retail_batch_grid.h:389 Assumptions::retailLoadCityPartMaterialFlags",
+      "retail_batch_grid.h:392 Assumptions::retailLoadCityPartMaterialFlags",
       "retail_visibility.h:441 RetailCityScene::loadPart",
       "world_host_boundary.cpp:871 collectedNodes",
       "world_host_boundary.h:413 RetailTrailMeshNode::?",
