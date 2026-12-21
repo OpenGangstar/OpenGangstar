@@ -237,3 +237,13 @@ bool retailCanGoToPoint(b2World& world, const RetailSteeringActor& actor,
     hit = interpolate(current, destination, closest);
     return closest == 1.f;
 }
+
+RetailSteeringDestination retailCheckDestination(b2World& world, const RetailSteeringActor& actor,
+                                                 const RetailSteeringPoint& destination)
+{
+    // 0x2f2136..0x2f2146: the hit (sp+0xc) and adjusted (sp) temporaries are the literal 0 (0x2f2180).
+    RetailSteeringPoint hit{0.f, 0.f, 0.f}, adjusted{0.f, 0.f, 0.f};
+    if (retailCanGoToPoint(world, actor, destination, hit, adjusted))
+        return {true, destination}; // 0x2f2158..0x2f2168: +0x74 = 1, +0x68..+0x70 = +0x5c..+0x64
+    return {false, adjusted};       // 0x2f216e..0x2f217c: +0x74 = 0, +0x68..+0x70 = adjusted
+}

@@ -11363,9 +11363,9 @@
     },
     {
       "id": "OG-612",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityCharacterBody gets a b2Body accessor so CityRender finds the player physics body directly instead of the OG-602 owner search; port the player canGoToPoint used by moveTo CheckDestination (OG-602 follow-ups).",
-      "notes": "From OG-602 notes.md."
+      "notes": "From OG-602 notes.md. Landed in BATCH219 (shared part; CityRender wiring OG-615). BATCH219 found an intermittent Release-only crash, see OG-616."
     },
     {
       "id": "OG-613",
@@ -11378,6 +11378,18 @@
       "status": "TODO",
       "description": "Port the player's sampled root motion (Character::updateAnimation 0x2f3489) for CityRender, replacing the partial stand-in CityPlayback::runPlayerMoveTo (cityPlayerRunSpeed, anim 188 with +368 gate, one-frame lag); then consider retiring OPENGANGSTAR_OG602_LEGACY_DOOR_FEED. Also let tests/world_host_player_frame.cpp use retailPlayerOrientTurn.",
       "notes": "OG-602 review F1, F5, F6."
+    },
+    {
+      "id": "OG-615",
+      "status": "TODO",
+      "description": "Wire OG-612 into CityRender: playerDoorClear becomes car.isDoorClear(left, body ? body->collisionBody() : nullptr) (drop the owner search and the unused terrain parameter; city_view.h ~1777, vulkan.cpp ~7255); add CityPlayback::checkPlayerDestination + playerDestinationReachable and call it in feedCityPlayerDoorAnimation when !cinematic || flags240 & moveToTargetFlag (else adjusted = destination); re-pin moved walk outputs with a toggle. Also switch RetailCharacter::checkDestination (retail_character.cpp) to retailCheckDestination so 0x2f2135 has one body, and check whether RetailCharacter should store GetPosition Z in its owner before steering.",
+      "notes": "From OG-612 notes.md follow-ups F3/F4. OG-612 review: RetailCharacter::checkDestination and RetailDirectPlayerController::checkDestination (retail_actor_controller.cpp) have the same body as retailCheckDestination; both should call it, and neither stores GetPosition Z into the owner before the query."
+    },
+    {
+      "id": "OG-616",
+      "status": "TODO",
+      "description": "Intermittent Release-only silent exit (rc 127, no message) in --arrest-smoke-test from checkpoint 18: the process dies right after \"OG-561: the rewind after the Continue (entrance rewind 1)...\" before \"Entered aHummer_00\". Debug passes and matches the reference. On BATCH219 Release: 3 of 4 runs died; on the same tree without OG-612 (which adds no executed code, only two non-virtual methods and a free function) 2 of 2 passed, so code layout changes how often it hits: a latent memory or UB bug. Also matrix case 25:2 under OPENGANGSTAR_OG508_LEGACY_480=1 OPENGANGSTAR_OG505_SCENE_BOUNDS=1 ended rc -1 twice mid-script-25. Find the root cause (RelWithDebInfo + crash dump / ASan / page heap), fix it, and add whatever check makes it deterministic.",
+      "notes": "Logs: port/build/orch/s219_arrest18.*, b219with_arrest18.*, b219base_arrest18.*, matrix/logs/b219L*/cp25_2.*."
     }
   ],
   "orchestrator_resources": [

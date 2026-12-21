@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+class b2Body;
 class b2ContactFilter;
 class b2ContactListener;
 class b2World;
@@ -357,6 +358,19 @@ class CityCharacterBody {
     std::uint16_t categoryBits() const;
     // The Box2DUserInfo owner (the player's: the world's PlayerTest identity, category 8; an NPC's: category 5).
     const RetailPhysicsOwnerState &owner() const;
+    // OG-612: the b2Body (PlayerTest +184 collisionBody for the player; Character::initPhysic's body for an NPC), kept
+    // with or without its collisions (removeCollisions zeroes the filter only). NULL once the world went.
+    b2Body *collisionBody() const;
+    // OG-612: Character::CheckDestination 0x2f2135 (PlayerTest::Update's call 0x304f5a passes the Character at
+    // PlayerTest +4) over this body: LevelObject::canGoToPoint 0x317fb5 (retailCheckDestination, the one shared body)
+    // with the Character as its LevelObject: s_type (+0x24 byte, the owner's category: 8 for the player, 5 for an NPC),
+    // the Box2DUserInfo owner the candidate filter skips (this body's), `positionCm` = GetPosition (vt+0x30, stored as
+    // the owner's positionZCm like RetailVehicle's steering actor) and the PhysicAttributes index (+0x18 ->[0], the
+    // shape group - 1). `destinationCm` is Character +0x5c. Returns +0x74 (reachable); `adjustedCm` receives +0x68.
+    // Throws without a body or with group 0 (port-side guard: no PhysicAttributes index bound yet; retail initPhysic
+    // always allocates PhysicAttributes, and a NULL +0x18 would fault at 0x31821c on the first category-0 shape).
+    bool checkDestination(const std::array<float, 3> &positionCm, const std::array<float, 3> &destinationCm,
+                          std::array<float, 3> &adjustedCm);
     // ContactListener::Add's Character +196 (lastHitVehicle): set by characterVehicle, cleared by
     // Character::switchCombatAnimation's 164 end (the player's hit-by-car clear) here.
     bool hitByVehicle() const;

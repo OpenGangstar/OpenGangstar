@@ -23,6 +23,7 @@
 #include "retail_raycast.h"
 #include "retail_scene.h"
 #include "retail_scene_pool.h"
+#include "retail_steering.h"
 #include "retail_timeline.h"
 #include "retail_trail.h"
 #include "retail_vehicle.h"
@@ -1844,6 +1845,27 @@ float CityCharacterBody::mass() const { return state->requireBody("b2Body::GetMa
 std::int16_t CityCharacterBody::groupIndex() const { return state->filter.groupIndex; }
 std::uint16_t CityCharacterBody::categoryBits() const { return state->filter.categoryBits; }
 const RetailPhysicsOwnerState &CityCharacterBody::owner() const { return *state->owner; }
+b2Body *CityCharacterBody::collisionBody() const { return state->body; }
+
+bool CityCharacterBody::checkDestination(const std::array<float, 3> &positionCm, const std::array<float, 3> &destinationCm,
+                                         std::array<float, 3> &adjustedCm) {
+    auto &s = *state;
+    s.requireBody("Character::CheckDestination"); // the world went: no PhysicAttributes::s_world to query
+    // LevelObject::canGoToPoint 0x31821a..0x31821e: the PhysicAttributes word +0x18 ->[0] (its pool index), read for a
+    // category-0 shape's group test. CityCharacterBody's group is that index + 1 (initPhysic 0x2f4580..0x2f45a4; the
+    // player's setGroupIndex). Port-side guard: retail initPhysic always gives the Character PhysicAttributes
+    // (0x2f45ea..0x2f45fa allocates one when +0x18 is NULL), so group 0 is a body whose index the port has not bound
+    // yet; a NULL +0x18 would fault at 0x31821c on the first category-0 shape. Refuse instead of inventing an index.
+    if (s.filter.groupIndex == 0)
+        throw std::logic_error("OG-612: Character::CheckDestination with no PhysicAttributes index bound (group 0).");
+    // canGoToPoint's GetPosition (vt+0x30): XY and the owner's Z, as RetailVehicle's steering actor stores it.
+    s.owner->positionZCm = positionCm[2];
+    const RetailSteeringActor actor{*s.owner, b2Vec2(positionCm[0], positionCm[1]), s.filter.groupIndex - 1};
+    const auto result =
+        retailCheckDestination(*s.physics, actor, {destinationCm[0], destinationCm[1], destinationCm[2]});
+    adjustedCm = {result.adjustedCm.x, result.adjustedCm.y, result.adjustedCm.z};
+    return result.reachable;
+}
 bool CityCharacterBody::hitByVehicle() const { return state->contact.lastHitVehicle != nullptr; }
 void CityCharacterBody::clearHitByVehicle() { state->contact.lastHitVehicle = nullptr; }
 RetailVehicle* CityCharacterBody::lastHitVehicle() const

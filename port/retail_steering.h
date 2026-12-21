@@ -25,3 +25,16 @@ bool retailCanGoToPoint(b2World& world, const RetailSteeringActor& actor,
 bool retailCanGoToPoint(b2World& world, const RetailSteeringActor& actor,
                        const RetailSteeringPoint& destinationCm,
                        RetailSteeringPoint& hitCm, RetailSteeringPoint& adjustedCm);
+
+// OG-612: Character::CheckDestination 0x002f2135 (Character +0x5c destination,
+// +0x68 adjustedDestination, +0x74 reachable byte; PlayerTest's Character is at
+// +4, so +0x60 / +0x6c / +0x78 there). Both canGoToPoint outputs start at zero
+// (0x2f2136..0x2f2146); the call is the three-output 0x00317fb5 above. Clear:
+// +0x74 = 1 and adjusted = destination; else +0x74 = 0 and adjusted = the
+// query's adjusted output (its zero when no shape was selected).
+struct RetailSteeringDestination {
+    bool reachable;
+    RetailSteeringPoint adjustedCm;
+};
+RetailSteeringDestination retailCheckDestination(b2World& world, const RetailSteeringActor& actor,
+                                                 const RetailSteeringPoint& destinationCm);

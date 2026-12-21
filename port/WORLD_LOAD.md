@@ -2327,3 +2327,41 @@ String literals resolve through the GOT base 0x4b0048 (0x30ff4c `ldr r2, =0x1a00
 The stand-in already runs +316 / +320 (OG-610), +324 (0x3101fe, str 0x310208), +676..+688 (0x3102ea..0x310376,
 str through 0x310380) and +692 (0x310386, str 0x31038e). The flags4 bit 0 CreateBody (0x310390..0x310394,
 0x31046e) is RetailVehicle::load's.
+
+## The player's b2Body and Character::CheckDestination on CityCharacterBody (OG-612)
+
+Addresses are from `llvm-objdump -d --mcpu=arm1136jf-s --triple=thumbv6-none-eabi` of libsanangeles.so; dumps in
+`port/build/reviews/OG-612/arm/`.
+
+PlayerTest::Update calls `Character::CheckDestination` 0x2f2135 at 0x304f5a with `r0 = PlayerTest + 4` (the
+Character sub-object), outside a cinematic or with flags240 0x1000 (0x304f46..0x304f56); the cinematic branch
+0x305050..0x30505a copies the destination (+0x60..+0x68) to adjustedDestination (+0x6c..+0x74) and leaves +0x78.
+CheckDestination zeroes its hit / adjusted temporaries (0x2f2136..0x2f2146, the literal 0 at 0x2f2180) and calls the
+three-output `LevelObject::canGoToPoint` 0x317fb5 (`bl` at 0x2f2150), not the point overload 0x318be5 (that one is
+the car button's door test, `RetailVehicle::canGoToPoint`). Clear: +0x74 = 1 and adjusted = destination
+(0x2f2158..0x2f2168); else +0x74 = 0 and adjusted = the call's adjusted output (0x2f216e..0x2f217c). Character
+offsets: destination +0x5c, adjusted +0x68, reachable +0x74. `Vehicle::CheckDestination` 0x309429 is a separate
+function (destination +0xf8) over the same canGoToPoint.
+
+canGoToPoint 0x317fb5 is one LevelObject body. It reads the object's s_type through the +0x24 byte (0x317fdc..0x317fe4:
+category 3 margin 1.5 m, 5 or 8 margin 0.5 m, else 0), GetPosition (vt+0x30, read at each use), the PhysicAttributes
+index through +0x18 ->[0] (0x31821a..0x31821e, for a category-0 shape's group test only) and compares each shape's
+Box2DUserInfo owner with `this` (0x318246..0x318252). A Character, the player included (s_type 8), takes the same body
+as a Vehicle. The native body is `retailCanGoToPoint` (retail_steering, OG-017), already shared by
+`RetailCharacter::checkDestination`, `RetailVehicle::checkDestination` and the actor controller; no second copy.
+
+OG-612 adds:
+- `retailCheckDestination` (retail_steering): CheckDestination 0x2f2135 over that body (zeroed outputs, the reachable
+  / adjusted selection).
+- `CityCharacterBody::collisionBody()`: the Character's b2Body (PlayerTest +184 for the player), NULL once the world
+  went. It replaces OG-602's owner search in `CityPlayback::playerDoorClear` (follow-up, city_view.cpp).
+- `CityCharacterBody::checkDestination(position, destination, adjusted)`: the body's owner as the LevelObject (its
+  category, the identity the filter skips), `position` = GetPosition (its Z stored as the owner's positionZCm, as
+  RetailVehicle's steering actor does), the PhysicAttributes index = the shape group - 1. A body with group 0 has no
+  PhysicAttributes index bound yet and throws (port-side guard: retail initPhysic always allocates PhysicAttributes,
+  0x2f45ea..0x2f45fa, and its group is the index + 1 for the player and NPCs alike, 0x2f4580..0x2f458a; a NULL +0x18
+  would fault at 0x31821c on the first category-0 shape).
+
+CityRender does not call `checkDestination` yet: `feedCityPlayerDoorAnimation` (vulkan.cpp) still stores
+adjustedDestination = destination in both branches (OG-602 deviation 1). The call-site wiring is a follow-up for the
+vulkan.cpp / city_view.cpp owner (`port/build/reviews/OG-612/notes.md`). No output moved.
