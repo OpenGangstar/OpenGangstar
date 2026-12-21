@@ -9,9 +9,9 @@
 //   size and calls glViewport(0, 0, w, h). Later readers: CCommonGLDriver::genericDriverInit 0x2c7c05 and setViewPort
 //   0x2c636d (glViewport(x0, H - y1, sWindowWidth, sWindowHeight): every device viewport is shown on the whole
 //   surface), Application::LogoDraw 0x2d4a6d (PaintFrame(0, sWindowWidth / 3, 165, 0)), CLowResCitySceneManager::
-//   drawAll 0x2d809d and CCustomSceneManager::drawAll 0x2d87a9 (the list sorts when > 800), the CHudManager ctor
-//   0x324c85 (huds.bsprite when > 800, else huds_2.bsprite, 0x3253e0) and ScriptManager::setup 0x33ea89
-//   (cinematics_hud.bsprite when > 800, else cinematics_hud_2.bsprite).
+//   drawAll 0x2d809d (never run: the class is never constructed, VISIBILITY.md OG-517) and CCustomSceneManager::drawAll
+//   0x2d87a9 (the list sorts when > 800), the CHudManager ctor 0x324c85 (huds.bsprite when > 800, else huds_2.bsprite,
+//   0x3253e0) and ScriptManager::setup 0x33ea89 (cinematics_hud.bsprite when > 800, else cinematics_hud_2.bsprite).
 //   The port has no Android display: its window's client area is created at the .data default (main.cpp createWindow).
 // appInit 0x2d2758: createDevice(9, dimension2d(d2iz(sWindowWidth / 1.5), d2iz(sWindowHeight / 1.5)), 16, ...)
 //   (__aeabi_ddiv by the double 1.5 at 0x2d279c / 0x2d27b4, d2iz at 0x2d27a0 / 0x2d27b8; createDevice 0x2d27ce): the

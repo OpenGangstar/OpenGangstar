@@ -298,6 +298,31 @@ order:
 
   The city_assets loader, owned elsewhere, still decodes
   `CityDistrict::lowDetailScene`. No renderer code reads it.
+
+  OG-517: `CLowResCitySceneManager` has no instance in the original, so the
+  port has no model of it. Evidence (llvm-objdump --mcpu=arm1136jf-s of the
+  pinned libsanangeles.so, sha256 b322b642...ea8a, plus a raw scan of every
+  Thumb BL/BLX halfword pair, every ARM BL/BLX word and every loaded data word):
+  - The ctors C1 0x2d7395 and C2 0x2d7431 have no BL/BLX caller, no PLT slot,
+    no dynamic relocation and no data reference. They appear only as .dynsym
+    exports, and no NEEDED library or JNI entry calls them.
+  - `_ZTV23CLowResCitySceneManager` 0x4a6568 (GOT +0x4138) and the VTT
+    0x4a6860 (GOT +0x3cc) are loaded only by C1 (literals 0x2d7420 / 0x2d7424)
+    and by the D0 / D1 dtors (0x2da6c0, 0x2da76c), which run on an existing
+    object. C2 takes its vptrs from a VTT argument, and it has no caller.
+  - drawAll 0x2d809d has no BL/BLX caller. Its only reference is its
+    `_ZTV23CLowResCitySceneManager` slot at 0x4a671c (+0x1b4). No construction
+    vtable holds it. So it runs only through an object that C1 built.
+  - `CCustomSceneManager::getLowResCitySceneManager` 0x2d6de1 returns the field
+    at +0x3e0. Both CCustomSceneManager ctors store 0 there (C2 `str r2` at
+    0x2d7388 after `movs r2, #0` 0x2d7342; C1 `str r5` at 0x2d7ff6 after
+    `movs r5, #0` 0x2d7f4e). The only other CCustomSceneManager method that
+    touches it, removeAll 0x2d7135, drops a non-null value and stores 0. The
+    getter has no BL/BLX caller and no vtable slot.
+
+  The reader `sWindowWidth > 800` at 0x2d8260..0x2d826e (GOT +0x35f8,
+  `movs #0xc8; lsls #2`, `ble`) therefore never runs in the original. The port
+  gives it no code (see retail_device_screen.h).
 - **lodmax and alternate-LOD culling.** These were `CityLodLimit`,
   `CitySurface::lodLimit` and `lodAlternative`, the appended LOD levels 1+, and
   the per-surface distance tests. AddXRef keeps level 0 and drops the

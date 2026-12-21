@@ -443,6 +443,31 @@ the hit warning, misses, and a fight NPC in the line of fire taking the shot (84
 mutate.py` (no record gun, a 5 cm body circle, armour bypassed, no OnAnimate, the armed delay at
 500, no Fists switch, no shooted reaction, no fight bodies in the ray) all fail it.
 
+OG-433 (the two mutations the OG-422 review left alive; ARM in `build/reviews/OG-433/arm/`):
+
+* NPCWeapon on a Fists NPC. Opcode 82 (0x33a616) runs NPC::SetWeapon 0x2fda11, then
+  NPC::equipWeapon(0, 0) at 0x33a642. SetWeapon stores +392 and replaces only a gun (by
+  createWeapon(0)); a Fists NPC keeps its Fists. So only the equipWeapon call (createWeapon(+392) at
+  0x2fe302) arms an NPC that NPCWeapon gives a gun. Dropping that call from
+  `CityPlayback::setNpcWeapon` passes every landed test: no test sets a gun with NPCWeapon.
+* NPC::applyDamage 0x2fed91 on a shot NPC without LevelObject +4 bit 2: `if (+4 & 4)` (0x2fed96,
+  `lsls #29; bpl`) guards both the damage and NPC::notifyAttacked. Character::shoot never reaches
+  it for such an NPC: at 0x2f5b3c it blocks any CastRay hit that is not the player, not the
+  player's car and has no +4 bit 2, so Character::shooted is not called. On that path the
+  mutation is equivalent, in the original and in the port (`objectFlags4` and
+  `meleeNpcApplyDamage` read the same +4 | kill tag). PlayerTest::snipe 0x30577d does reach it: it
+  calls Character::shooted on any category 5 (or 3) hit (0x3058a8..0x30594a) and makes no +4 test.
+  The punch filter (Character::punch 0x2f71cc) blocks such NPCs too.
+* Both live only in city_view.cpp, so only the tests that build city_view.cpp can kill them:
+  `city_collision_test` and `city_items_test`. These tests kill both, and also a Character::shoot
+  that drops its own 0x2f5b3c block:
+  * `verifyArmedNpc`: NPCWeapon(Loco_00, 1) on the Fists NPC equips the Beretta (type 1,
+    metatype 8, clip 12);
+  * `verifyArmedNpc`: Character::shoot's shots stop at an NPC without bit 2 (blood splash, the
+    player unhit) with no 84 / 85, no damage and no target;
+  * `playerSniper`: a snipe at a Loco_00 without bit 2 plays 84 / 85, takes no health, sets no
+    target and raises only EvPlayer(22, 2), not the kill's 22 / 1.
+
 ## CityRender armed-combat draw (OG-431)
 
 OG-422 recorded the armed fight's visible state without drawing it. CityRender (the switch-off

@@ -612,6 +612,13 @@ void verifyArmedNpc()
             require(melee.weapon.type == 0, "The +392 0 NPC equipped a gun.");
         }
         require(melee.clock.animation == 39, "The +392 0 NPC did not run to the player once its punch ended.");
+        // OG-433: NPCWeapon(Loco_00, 1) on the Fists NPC. NPC::SetWeapon 0x2fda11 sets +392 and keeps the Fists (it
+        // replaces only a gun); opcode 82's NPC::equipWeapon(0, 0) at 0x33a642 then creates the +392 Beretta
+        // (createWeapon(+392) at 0x2fe302: alive, +356 bit 18 clear).
+        playback.setNpcWeapon(opening, terrain, "Loco_00", 1);
+        require(melee.weapon.type == 1 && melee.weapon.metatype == 8 && melee.weapon.clip == 12 &&
+                    playback.npcWeaponTypes.at("Loco_00") == 1,
+                "OG-433: NPCWeapon(1) on a Fists NPC did not equip the Beretta (opcode 82's equipWeapon(0, 0)).");
     }();
     [&] {
         // The cadence, the hit test and the damage: in the 800..1200 band the NPC turns, then fires one shot per
@@ -737,6 +744,41 @@ void verifyArmedNpc()
         require(juan.melee.clock.animation == 84 || juan.melee.clock.animation == 85 || juan.melee.lastAnimation == 84 ||
                     juan.melee.lastAnimation == 85,
                 "The shot NPC did not take Character::shooted's 84 / 85 reaction.");
+    }();
+    [&] {
+        // OG-433: the same shots at an NPC without LevelObject +4 bit 2 (record +4 0x240, not tagged for kill).
+        // Character::shoot 0x2f55d1 blocks a CastRay hit that is not the player, not its car and has no +4 bit 2
+        // (0x2f5b3c: ldr [hit, #4]; lsls #29; bpl): the shot stops at the NPC with its blood splash and trace, and
+        // Character::shooted never runs (no 84 / 85, no damage, no NPC::notifyAttacked). So NPC::applyDamage
+        // 0x2fed91's own +4 test is unreachable from this path (the sniper reaches it: city_items playerSniper).
+        auto opening = armedTestOpening(0);
+        auto& other = opening.actors.emplace_back(opening.actors.front());
+        other.name = "Juan_00";
+        other.npcRecord = meleeTestRecord(0x240, 0);
+        other.npcRecord->fields[4] = 1;
+        CityPlayback playback;
+        armed(playback);
+        playback.player = CityPlayerPose{{0, -1000, 0}, 0};
+        playback.spawnFightOpponent(opening, terrain, {0, "Juan_00", {0, -900, 0}, {0, 0, 0}, true}, false);
+        auto& juan = playback.locoOpponents.at("Juan_00");
+        juan.health = 100000;
+        require(!(juan.melee.flags4 & 4u) && !juan.taggedForKill && !juan.melee.target,
+                "OG-433: the Juan_00 fixture has +4 bit 2, a kill tag or a target.");
+        // A shot whose ray stops at Juan shows Character::showBloodSplash (the player is never hit here).
+        bool reacted = false;
+        int stopped = 0;
+        for (int frame = 0; frame < 12000 && stopped < 3; ++frame) {
+            const auto shots = playback.npcShots;
+            playback.bloodSplash.reset();
+            playback.updateLocoFight(opening, terrain, 16);
+            reacted = reacted || juan.melee.clock.animation == 84 || juan.melee.clock.animation == 85 ||
+                      juan.melee.lastAnimation == 84 || juan.melee.lastAnimation == 85;
+            if (playback.npcShots != shots && playback.bloodSplash) ++stopped;
+        }
+        require(stopped == 3 && playback.playerHealth == 300,
+                "OG-433: shots through an NPC without +4 bit 2 did not stop at it (Character::shoot 0x2f5b3c).");
+        require(!reacted && juan.health == 100000 && !juan.melee.target,
+                "OG-433: Character::shoot reached Character::shooted on an NPC without +4 bit 2.");
     }();
     [&] {
         // OG-489: a SpawnPoint pedestrian between the armed NPC and the player takes the shots (CastRay's nearest

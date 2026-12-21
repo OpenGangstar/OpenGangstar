@@ -18,6 +18,8 @@
 #include "menu_runtime_fx.h"
 #include "retail_achievements.h"
 #include "retail_actor_graph.h"
+#include "retail_controls.h"
+#include "retail_events.h"
 #include "retail_game_object_manager.h"
 #include "retail_hud.h"
 #include "retail_level_object.h"
@@ -42,6 +44,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <process.h>
 #include <stdexcept>
 #include <string>
@@ -464,7 +467,12 @@ struct Logged final : RetailSideMissionHost {
     void freezeRunningScripts() override { k39("freezeRunningScripts"); }
     void unlockFrozenScripts() override { k39("unlockFrozenScripts"); }
     void displayOnMinimap(RetailSideMissionObject, bool, bool) override { k39("displayOnMinimap"); }
-    int32_t missionState() override { k39("missionState"); }
+    // OG-529: SideMissionManager::isMissionAvailable 0x347925's Mission::getState read, scripted by radioButtonPress.
+    std::optional<int32_t> missionStateValue;
+    int32_t missionState() override {
+        if (!missionStateValue) k39("missionState");
+        return log.push_back("Mission::getState"), *missionStateValue;
+    }
     void pauseScripts() override { log.push_back("ScriptManager::pause"), h.pauseScripts(); }
     void resumeScripts() override { log.push_back("ScriptManager::resume"), h.resumeScripts(); }
     void message172(int32_t, int32_t, int32_t) override { k39("message172"); }
@@ -880,6 +888,170 @@ void menuLifecycle(Rig &r) {
         }
     }
 }
+
+// OG-529: the CDrivingControlHandler's callees outside CControlManager. Only onEvent's guards (isInCinematic
+// 0x32dabe, getRace / Race::getState 0x32dacc) and activate's PlayerTest::getVehicle may be reached; every other
+// row throws, naming itself.
+struct DrivingHost final : RetailControlHost {
+    Log &log;
+    explicit DrivingHost(Log &l) : log(l) {}
+    [[noreturn]] static void unreached(const char *what) {
+        throw std::logic_error(std::string("OG-529: the +128 radio button press reached RetailControlHost::") + what);
+    }
+    bool inCinematic() override { return log.push_back("ScriptManager::isInCinematic"), false; }
+    bool raceStarting() override { return log.push_back("Race::getState"), false; }
+    RetailControlObject playerVehicle() override { return log.push_back("PlayerTest::getVehicle"), 0x1000; }
+    bool tutorialsEnabled() override { unreached("tutorialsEnabled"); }
+    void skipCutscene() override { unreached("skipCutscene"); }
+    uint32_t realTime() override { unreached("realTime"); }
+    bool playerExists() override { unreached("playerExists"); }
+    uint32_t playerFlags240() override { unreached("playerFlags240"); }
+    int32_t playerHealth() override { unreached("playerHealth"); }
+    bool playerIsDown() override { unreached("playerIsDown"); }
+    bool playerTargetLocked() override { unreached("playerTargetLocked"); }
+    bool playerCombatMode() override { unreached("playerCombatMode"); }
+    void setPlayerCombatMode(bool) override { unreached("setPlayerCombatMode"); }
+    int32_t playerWeaponType() override { unreached("playerWeaponType"); }
+    int32_t currentWeaponType() override { unreached("currentWeaponType"); }
+    void goFromCombatToIdle() override { unreached("goFromCombatToIdle"); }
+    void goToCombatIdle() override { unreached("goToCombatIdle"); }
+    void startDriving() override { unreached("startDriving"); }
+    void setMovementKey(int32_t, bool) override { unreached("setMovementKey"); }
+    void stopMoving(bool) override { unreached("stopMoving"); }
+    void resumeAttacking() override { unreached("resumeAttacking"); }
+    void move(float, float) override { unreached("move"); }
+    void attack(bool) override { unreached("attack"); }
+    void toggleLock() override { unreached("toggleLock"); }
+    void initDriving(bool) override { unreached("initDriving"); }
+    void switchWeapon(bool) override { unreached("switchWeapon"); }
+    bool hasClosestShop() override { unreached("hasClosestShop"); }
+    void triggerClosestShop() override { unreached("triggerClosestShop"); }
+    void stopDriving(int32_t, bool) override { unreached("stopDriving"); }
+    void exitVehicleToSidewalk(RetailControlObject) override { unreached("exitVehicleToSidewalk"); }
+    void rotatePlayer(float) override { unreached("rotatePlayer"); }
+    void hudWalking() override { unreached("hudWalking"); }
+    void hudDriving() override { unreached("hudDriving"); }
+    void hudSniping() override { unreached("hudSniping"); }
+    void minimapFollow(RetailControlCameraTarget) override { unreached("minimapFollow"); }
+    void setRadioToggle(bool) override { unreached("setRadioToggle"); }
+    bool radioToggleToggled() override { unreached("radioToggleToggled"); }
+    bool vehicleRadioOn(RetailControlObject) override { unreached("vehicleRadioOn"); }
+    void setVehicleRadioOn(RetailControlObject, bool) override { unreached("setVehicleRadioOn"); }
+    void vehicleAccelerate(RetailControlObject, float) override { unreached("vehicleAccelerate"); }
+    void vehicleBrake(RetailControlObject, float) override { unreached("vehicleBrake"); }
+    void vehicleTurn(RetailControlObject, bool, float) override { unreached("vehicleTurn"); }
+    void vehicleShoot(RetailControlObject) override { unreached("vehicleShoot"); }
+    void setVehicleControl(RetailControlObject, int32_t, float) override { unreached("setVehicleControl"); }
+    bool vehicleExitBlocked(RetailControlObject) override { unreached("vehicleExitBlocked"); }
+    bool vehicleCanExit(RetailControlObject, bool) override { unreached("vehicleCanExit"); }
+    void cameraEnterMode(int32_t, RetailControlCameraTarget, float, int32_t) override { unreached("cameraEnterMode"); }
+    void cameraUpdateUpVector(float) override { unreached("cameraUpdateUpVector"); }
+    void fpsZoom(int32_t) override { unreached("fpsZoom"); }
+    void fpsIncVerticalAngle(float) override { unreached("fpsIncVerticalAngle"); }
+    int32_t orientation() override { unreached("orientation"); }
+    void pauseAllSounds() override { unreached("pauseAllSounds"); }
+    void pushInGameMenu() override { unreached("pushInGameMenu"); }
+    void playRadio(int32_t) override { unreached("playRadio"); }
+    void stopRadio() override { unreached("stopRadio"); }
+    void nextRadioStation() override { unreached("nextRadioStation"); }
+    void setTutorialIds(int32_t, int32_t) override { unreached("setTutorialIds"); }
+    int32_t menuDepth() override { unreached("menuDepth"); }
+    void popAllMenus(bool) override { unreached("popAllMenus"); }
+    void pushMenu(const char *, bool) override { unreached("pushMenu"); }
+    void debugKey(RetailControlHandlerKind, int32_t, bool) override { unreached("debugKey"); }
+};
+// The CControlManager side of driving: Application +0x38 EventManager and CControlManager::isLocked 0x32d1e9.
+struct DrivingOwner final : RetailDrivingControls {
+    DrivingHost host;
+    RetailEventManager &events;
+    Log &log;
+    DrivingOwner(Log &l, RetailEventManager &e) : host(l), events(e), log(l) {}
+    RetailControlHost &drivingHost() override { return host; }
+    RetailEventManager &drivingEvents() override { return events; }
+    bool isLocked() const override { return log.push_back("CControlManager::isLocked"), false; }
+};
+// Every EvVirtualButton (event 13) the press raises, in raise order.
+struct ButtonEvents final : RetailEventReceiver {
+    Log log;
+    void onEvent(const RetailEvent &event, RetailEventManager &) override {
+        const auto &button = static_cast<const RetailVirtualButtonEvent &>(event);
+        log.push_back("EvVirtualButton action " + std::to_string(button.action) + " type " +
+                      std::to_string(button.buttonType));
+    }
+};
+
+// OG-529: the radioButton +128 press (CHudManager::CHudManager 0x324ee0..0x324eee: AnimatedButton(sprite, 42,
+// EvVButton type 11) stored at +0x80) while SideMissionManager waits in step 2 with its offer (toggleRadioCB(true),
+// animation 43). VirtualButton::processTouch 0x32c729 / processTouchRelease 0x32c68d raise EvVirtualButton type 11
+// through EventManager::raise 0x35494d. Event 13's only receiver while driving is CDrivingControlHandler
+// (activate attaches 9, 11, 14, 13, 0, 6): onEvent 0x32da91 runs its guards, takes event case 13 (0x32db56) and
+// returns at 0x32db5a (`cmp r3, #9; bhi`: the button switch covers types 0..9 only). Nothing calls
+// SideMissionManager::start 0x347b69 (no BL, GOT slot, relocation or table word in libsanangeles.so), so the
+// press reaches no SideMissionManager code: no GSSideMissionMenu, no toggleRadioCB, no sound, s_step stays 2.
+void radioButtonPress(Rig &r, const RetailSprite &sprite) {
+    Logged logged(*r.host, r.log);
+    startMission(r, logged);
+    // SideMissionManager::update step 1: the timer runs out, isMissionAvailable (Mission state 0): sound 116,
+    // toggleRadioCB(true), SideMission::init, step 2.
+    logged.missionStateValue = 0;
+    logged.log.clear();
+    r.sideMissions.update(logged, 3000);
+    compare("SideMissionManager::update step 1", logged.log,
+            {"Mission::getState", "playSound 116 loop 0", "CHudManager::toggleRadioCB 1"});
+    require(r.sideMissions.currentStep() == 2 && r.hud.radioButton.animation.animation == 43,
+            "SideMissionManager step 2 with the radio button's animation 43");
+
+    RetailEventManager events;
+    Log driving;
+    DrivingOwner owner(driving, events);
+    RetailDrivingControlHandler handler(owner);
+    handler.activate();
+    ButtonEvents raised;
+    events.attach(RetailControlEventId::virtualButton, &raised);
+    RetailControlHudInput input(r.touch, events);
+    r.hud.radioButton.input = &input;
+    r.hud.radioButton.show(); // CDrivingHud::show bit 4 for the taxi's metatype 153
+    require(r.hud.radioButton.buttonType == RetailButtonType::radio, "radioButton +0x80 is EvVButton type 11");
+    const auto &region = r.hud.radioButton.touchRegion;
+    require(region[2] > region[0] && region[3] > region[1], "radioButton +0x80 has a touch region");
+    const Point2D<short> inside(short((region[0] + region[2]) / 2), short((region[1] + region[3]) / 2));
+    const Point2D<short> outside(short(region[2] + 40 < 479 ? region[2] + 40 : region[0] - 40), inside.y);
+    const Log guards{"CControlManager::isLocked", "ScriptManager::isInCinematic", "Race::getState"};
+    const auto frame = [&](const Log &wantRaised, const Log &calls, const std::string &what) {
+        raised.log.clear();
+        driving.clear();
+        logged.log.clear();
+        r.log.clear();
+        r.hud.radioButton.update(sprite); // AnimatedButton::update 0x327035 (regUpdatableComponents)
+        compare(what + ": raised", raised.log, wantRaised);
+        compare(what + ": CDrivingControlHandler::onEvent", driving, calls);
+        require(logged.log.empty() && r.log.empty(), what + ": no SideMissionManager, sound or HUD call");
+        require(r.sideMissions.currentStep() == 2 && r.host->sideMissionMenu() == nullptr &&
+                    r.hud.radioButton.animation.animation == 43,
+                what + ": SideMissionManager stays in step 2, no GSSideMissionMenu, animation 43");
+    };
+    // A tap: Pressed, Held, then Released (the touch was in the region the frame before).
+    r.touch.touchBegan(inside, 0);
+    frame({"EvVirtualButton action 0 type 11"}, guards, "press");
+    frame({"EvVirtualButton action 1 type 11"}, guards, "hold");
+    r.touch.touchEnded(inside, 0);
+    frame({"EvVirtualButton action 2 type 11"}, guards, "release");
+    require(!r.hud.radioButton.isUsed(), "the release clears VirtualButton flag 2");
+    // A slide off the button: Pressed, Held outside the region, then Canceled.
+    r.touch.touchBegan(inside, 0);
+    frame({"EvVirtualButton action 0 type 11"}, guards, "slide press");
+    r.touch.touchMoved(outside, 0);
+    frame({"EvVirtualButton action 1 type 11"}, guards, "slide hold");
+    r.touch.touchEnded(outside, 0);
+    frame({"EvVirtualButton action 3 type 11"}, guards, "slide cancel");
+    // No touch: nothing is raised.
+    frame({}, {}, "idle");
+
+    handler.deactivate();
+    events.detach(RetailControlEventId::virtualButton, &raised);
+    r.hud.radioButton.input = nullptr;
+    r.sideMissions.clean();
+}
 } // namespace
 
 namespace {
@@ -899,6 +1071,10 @@ void run(const std::filesystem::path &directory) {
     {
         Rig r(files, huds);
         menuLifecycle(r);
+    }
+    {
+        Rig r(files, huds);
+        radioButtonPress(r, huds);
     }
     {
         Rig r(files, huds);

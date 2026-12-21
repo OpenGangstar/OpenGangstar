@@ -175,6 +175,15 @@ std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel& ch
 std::array<float, 4> sampleRetailAnimationChannelAt(const CityAnimationChannel& channel,
     int32_t absoluteMs, RetailAnimationInterpolation interpolation)
 {
+    // OG-538: a material colour channel's keys carry only the times (readCityAnimationLibrary); the values
+    // are the library track's byte keys, which sampleRetailColorTrack reads.
+    if (channel.transform == CityAnimationTransform::materialColor)
+        throw std::logic_error("A material colour channel carries no key values (CityAnimationLibraryTrack::color).");
+    if (channel.transform == CityAnimationTransform::visibility) {
+        // OG-538: CVisibility::applyKeyBasedValue 0x296129 / 0x296141: key k alone, never a blend.
+        validateChannel(channel, interpolation);
+        return channel.keys[retailAnimationKeyIndex(channel.keys, absoluteMs)].value;
+    }
     return sampleBracket(bracketAt(channel, absoluteMs, interpolation), channel.transform);
 }
 
@@ -260,15 +269,68 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform& pose, const CityA
     case CityAnimationTransform::translationZ: pose.translation[2] = value[0]; break;
     case CityAnimationTransform::rotation: pose.rotation = value; break;
     case CityAnimationTransform::scale: pose.scale = {value[0], value[1], value[2]}; break;
-    case CityAnimationTransform::visibility:
-        throw std::logic_error("A clipped channel never carries a CVisibility track.");
+    // OG-538: CPositionX / CPositionY write lane +0 / +4 (getKeyBasedValue 0x2922d5 / 0x292319).
+    case CityAnimationTransform::translationX: pose.translation[0] = value[0]; break;
+    case CityAnimationTransform::translationY: pose.translation[1] = value[0]; break;
+    // OG-538: CVisibility: the node is visible while key k's value is >= 1 (RetailColladaAnimator::applyAt).
+    case CityAnimationTransform::visibility: pose.visible = value[0] >= 1.0f; break;
+    case CityAnimationTransform::emitterParameter:
+        throw std::logic_error("A CFloat channel writes its IParticleContext parameter (forceBind 0x2b3614), not a "
+                               "node pose.");
+    case CityAnimationTransform::materialColor:
+        throw std::logic_error("A material colour channel writes its material, not a node pose.");
+    }
+}
+
+bool retailAnimationClipKeeps(CityAnimationTransform transform)
+{
+    switch (transform) {
+    case CityAnimationTransform::translation:
     case CityAnimationTransform::translationX:
     case CityAnimationTransform::translationY:
-        throw std::logic_error("A clipped channel never carries a CPositionX / CPositionY track.");
-    case CityAnimationTransform::materialColor:
-    case CityAnimationTransform::emitterParameter:
-        throw std::logic_error("A clipped channel never carries a material color or CFloat emitter track.");
+    case CityAnimationTransform::translationZ:
+    case CityAnimationTransform::rotation:
+    case CityAnimationTransform::scale:
+    case CityAnimationTransform::visibility:
+    case CityAnimationTransform::emitterParameter: return true;
+    // The colour keys are bytes plus a base word in CityAnimationLibraryTrack::color; a clip channel holds
+    // float keys only, so the library track stays the colour track's one carrier.
+    case CityAnimationTransform::materialColor: return false;
     }
+    throw std::logic_error("Unsupported original animation track class.");
+}
+
+CityAnimationClip cutRetailAnimationClip(const CityAnimationLibrary& library, const CityScene* model, uint32_t index,
+    const std::string& name, bool allowEmpty)
+{
+    if (index >= library.clips.size() || !library.clips[index].source)
+        throw std::runtime_error("Missing retail animation clip " + name + " in " + library.path);
+    const auto source = *library.clips[index].source;
+    if (source.endMs <= source.startMs) throw std::runtime_error("Missing or empty retail animation clip " + name);
+    CityAnimationClip result{name, static_cast<uint32_t>(int64_t(source.endMs) - source.startMs), {}, source};
+    for (const auto& track : library.tracks) {
+        if (!retailAnimationClipKeeps(track.transform)) continue;
+        std::optional<size_t> nodeIndex;
+        if (model) {
+            const auto& nodes = model->nodes;
+            const auto node = track.transform == CityAnimationTransform::emitterParameter
+                ? std::find_if(nodes.begin(), nodes.end(), [&](const CityNode& entry) {
+                      return std::find(entry.particleEmitters.begin(), entry.particleEmitters.end(), track.target) !=
+                             entry.particleEmitters.end();
+                  })
+                : std::find_if(nodes.begin(), nodes.end(),
+                               [&](const CityNode& entry) { return entry.name == track.target; });
+            if (node == nodes.end()) continue;
+            nodeIndex = static_cast<size_t>(node - nodes.begin());
+        }
+        // OG-379: the whole library track plus the clip start (the shared decoded array, OG-386); an empty
+        // track never reaches here (readCityAnimationLibrary stops on it).
+        result.channels.push_back(CityAnimationChannel{nodeIndex, track.transform, track.keys, track.target,
+                                                       source.startMs, track.interpolationSelector});
+    }
+    if (result.channels.empty() && !allowEmpty)
+        throw std::runtime_error("No matching animation tracks for " + name);
+    return result;
 }
 
 bool retailAnimationCanBeInterrupted(int32_t animation)

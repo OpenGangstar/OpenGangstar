@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
 
 enum class RetailAnimationInterpolation { step, linear };
 
@@ -81,6 +82,8 @@ struct RetailAnimationPoseTransform {
     std::array<float, 3> translation{};
     RetailAnimationQuaternion rotation{0, 0, 0, 1};
     std::array<float, 3> scale{1, 1, 1};
+    // OG-538: the node's visible flag as a CVisibility track writes it (ISceneNode::setVisible).
+    bool visible = true;
 };
 // Times are relative to the clip: the whole library track is sampled at channel.clipStartMs + relativeMs
 // (OG-379; an int32 overflow of that sum is an explicit stop). A rotation's interpolation is original
@@ -89,6 +92,9 @@ struct RetailAnimationPoseTransform {
 // applyAnimationValues 0x2af335 passes; linear for the constructor's mode 0). The track's own sampler
 // selector (CityAnimationChannel::interpolationSelector) gates it as applyValue does: selector 0 applies
 // the key alone whatever the flag.
+// OG-538: a CVisibility channel applies key k alone whatever the flag (CVisibility::applyKeyBasedValue
+// 0x296129 and its bracket variant 0x296141 both forward the selected key index only); a material colour
+// channel carries no values (its byte keys live in CityAnimationLibraryTrack::color) and throws.
 std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 // OG-386: the same sampler at an absolute track time: the time the original hands applyValue after its
@@ -96,8 +102,32 @@ std::array<float, 4> sampleRetailAnimationChannel(const CityAnimationChannel&,
 // not read.
 std::array<float, 4> sampleRetailAnimationChannelAt(const CityAnimationChannel&,
     int32_t absoluteMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
+// OG-538: every node track class the animator binds: CPosition, CPositionX / Y / Z (lanes +0 / +4 / +8,
+// getKeyBasedValue 0x2922d5 / 0x292319), the quaternion, CScale and CVisibility (pose.visible, key value
+// >= 1 as RetailColladaAnimator::applyAt). A CFloat channel writes its IParticleContext parameter, not a
+// node pose, and throws here, as does a material colour channel.
 void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
+
+// OG-538: the clip cut of a decoded library: the shared reader the CityAssets clip loader
+// (readClipIndexed, city_assets.cpp) is to delegate to. The original has no per-clip track filter:
+// CColladaDatabase::constructAnimator() 0x297c51 adds every non-NULL constructAnimation(i) 0x297c3d /
+// 0x297495 track of the library to the CSceneNodeAnimator (addAnimationTrack 0x2af67d, the loop at
+// 0x297cc4..0x297cf6), and the clip (SLibraryAnimationClips) only bounds the timeline. So a clip channel
+// is kept for every class of the library (readCityAnimationLibrary already drops the NULL classes and
+// stops on an unported one), in library order, each the whole track plus the clip start (OG-379):
+// - node tracks (CPosition, CPositionX / Y / Z, the quaternion, CScale, CVisibility) bind to the model
+//   node the track target names (forceBind 0x2b3614's node search);
+// - CFloat emitter tracks (properties 28..46) bind to the node holding the particle emitter the target
+//   names (forceBind's IParticleContext parameter of that emitter);
+// - material colour tracks (21..25) are not clip channels: their byte keys and base word stay in the
+//   library track (CityAnimationLibraryTrack::color, read by RetailColladaAnimator and
+//   readCityColorAnimationTracks), which CityAnimationChannel cannot hold.
+// With a model, a track whose target the model lacks stays unbound (no channel); without one, every
+// kept track is a channel with no node. A clip with no channel throws unless allowEmpty.
+bool retailAnimationClipKeeps(CityAnimationTransform);
+CityAnimationClip cutRetailAnimationClip(const CityAnimationLibrary&, const CityScene* model, uint32_t index,
+    const std::string& name, bool allowEmpty);
 // Full signed source-domain counterpart, sharing the existing search/typed
 // interpolation. Equal times select the rightmost key. Original ARM time
 // differences wrap in int32 before float conversion. Scratch is an output.

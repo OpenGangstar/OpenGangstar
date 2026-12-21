@@ -190,6 +190,109 @@ void typedCases(bool dump) {
                     sampleRow(track, time, interpolation);
 }
 constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+// OG-538: the shared clip cut (cutRetailAnimationClip) keeps every track class constructAnimator() 0x297c51
+// binds, not only the four transform classes: CPositionX / Y, CVisibility and CFloat channels survive,
+// bind to their node (a CFloat track to its emitter's node), and sample / apply as the animator does.
+template <class F> void rejectsLogic(F f, const char *message) {
+    bool failed = false;
+    try {
+        f();
+    } catch (const std::logic_error &) {
+        failed = true;
+    }
+    require(failed, message);
+}
+CityAnimationLibraryTrack og538Track(uint32_t index, const std::string &target, CityAnimationTransform transform,
+                                     std::vector<CityAnimationKey> keys, uint32_t property) {
+    return CityAnimationLibraryTrack{index, "uid" + std::to_string(index), target, transform, 1, 0, 1,
+                                     CityAnimationKeys(std::move(keys)), property, {}};
+}
+void clipCut() {
+    using T = CityAnimationTransform;
+    CityAnimationLibrary library{"og538.bdae", 0, {}};
+    library.tracks.push_back(og538Track(0, "root-node", T::translation, {{0, {1, 2, 3, 0}}, {100, {5, 6, 7, 0}}}, 1));
+    library.tracks.push_back(og538Track(1, "lamp-node", T::visibility, {{0, {1, 0, 0, 0}}, {50, {0, 0, 0, 0}},
+                                                                        {80, {1, 0, 0, 0}}}, 20));
+    library.tracks.push_back(og538Track(2, "smoke-fx", T::materialColor, {{0, {}}, {100, {}}}, 21));
+    library.tracks.push_back(og538Track(3, "flash-node", T::translationX, {{0, {10, 0, 0, 0}}, {100, {20, 0, 0, 0}}}, 2));
+    library.tracks.push_back(og538Track(4, "dust-emitter", T::emitterParameter, {{0, {4, 0, 0, 0}}, {100, {8, 0, 0, 0}}},
+                                        28));
+    library.tracks.push_back(og538Track(5, "flash-node", T::translationY, {{0, {-1, 0, 0, 0}}, {100, {-3, 0, 0, 0}}}, 3));
+    library.tracks.push_back(og538Track(6, "missing-node", T::rotation, {{0, {0, 0, 0, 1}}}, 5));
+    library.clips.push_back(CityAnimationClip{"AUTO_SceneAnims_Range", 80, {}, CityAnimationSource{0, 20, 100}});
+    library.clips.push_back(CityAnimationClip{"broken", 0, {}, std::nullopt});
+
+    require(!retailAnimationClipKeeps(T::materialColor) && retailAnimationClipKeeps(T::visibility) &&
+                retailAnimationClipKeeps(T::emitterParameter) && retailAnimationClipKeeps(T::translationX) &&
+                retailAnimationClipKeeps(T::translationY),
+            "OG-538: the clip keeps every float-keyed class");
+    // No model: every kept class is a channel with no node, in library order, the colour track excluded.
+    const auto plain = cutRetailAnimationClip(library, nullptr, 0, "AUTO_SceneAnims_Range", false);
+    require(plain.channels.size() == 6 && plain.durationMs == 80 && plain.source && plain.source->startMs == 20,
+            "OG-538: an unbound cut keeps six of the seven tracks");
+    const T order[] = {T::translation, T::visibility, T::translationX, T::emitterParameter, T::translationY,
+                       T::rotation};
+    const size_t sources[] = {0, 1, 3, 4, 5, 6};
+    for (size_t i = 0; i < 6; ++i) {
+        const auto &channel = plain.channels[i];
+        const auto &track = library.tracks[sources[i]];
+        require(channel.transform == order[i] && !channel.node && channel.target == track.target &&
+                    channel.clipStartMs == 20 && &channel.keys[0] == &track.keys[0] &&
+                    channel.interpolationSelector == track.interpolationSelector,
+                "OG-538: an unbound channel is its library track plus the clip start, in library order");
+    }
+    // A model: node tracks bind by node name, the CFloat track to the node holding its emitter, and a
+    // target the model lacks stays unbound.
+    CityScene model;
+    for (const char *name : {"root-node", "lamp-node", "flash-node", "emitter-holder-node"}) {
+        CityNode node{};
+        node.name = name;
+        node.parent = -1;
+        model.nodes.push_back(node);
+    }
+    model.nodes[3].particleEmitters = {"other-emitter", "dust-emitter"};
+    const auto bound = cutRetailAnimationClip(library, &model, 0, "AUTO_SceneAnims_Range", false);
+    require(bound.channels.size() == 5, "OG-538: the rotation of a missing node stays unbound");
+    const size_t nodes[] = {0, 1, 2, 3, 2};
+    for (size_t i = 0; i < 5; ++i)
+        require(bound.channels[i].node == nodes[i] && bound.channels[i].transform == order[i],
+                "OG-538: each kept track binds to its node");
+    rejects([&] { cutRetailAnimationClip(library, nullptr, 1, "broken", true); }, "OG-538: a clip without a range");
+    rejects([&] { cutRetailAnimationClip(library, nullptr, 2, "absent", true); }, "OG-538: a clip index out of range");
+    CityScene empty;
+    require(cutRetailAnimationClip(library, &empty, 0, "x", true).channels.empty(),
+            "OG-538: allowEmpty returns a clip with no channel");
+    rejects([&] { cutRetailAnimationClip(library, &empty, 0, "x", false); }, "OG-538: an empty cut stops");
+
+    // CVisibility: key k alone at every time, interpolation flag or not; visible while the value is >= 1.
+    const auto &visibility = bound.channels[1];
+    for (auto mode : {RetailAnimationInterpolation::linear, RetailAnimationInterpolation::step}) {
+        require(sampleRetailAnimationChannel(visibility, 0, mode)[0] == 1.f, "OG-538: key 0 at clip time 0 (t 20)");
+        require(sampleRetailAnimationChannel(visibility, 29, mode)[0] == 1.f, "OG-538: key 0 before t 50, no blend");
+        require(sampleRetailAnimationChannel(visibility, 30, mode)[0] == 0.f, "OG-538: key 1 at t 50");
+        require(sampleRetailAnimationChannel(visibility, 59, mode)[0] == 0.f, "OG-538: key 1 before t 80, no blend");
+        require(sampleRetailAnimationChannel(visibility, 60, mode)[0] == 1.f, "OG-538: key 2 at t 80");
+    }
+    RetailAnimationPoseTransform pose;
+    applyRetailAnimationChannel(pose, visibility, 40);
+    require(!pose.visible, "OG-538: CVisibility hides the node at key 1");
+    applyRetailAnimationChannel(pose, visibility, 70);
+    require(pose.visible, "OG-538: CVisibility shows the node again at key 2");
+    // CPositionX / Y: lanes +0 / +4 only, interpolated as the other position classes.
+    pose.translation = {100, 200, 300};
+    applyRetailAnimationChannel(pose, bound.channels[2], 30); // t 50: 10 + (20 - 10) * 0.5
+    applyRetailAnimationChannel(pose, bound.channels[4], 30); // t 50: -1 + (-3 + 1) * 0.5
+    require(pose.translation[0] == 15.f && pose.translation[1] == -2.f && pose.translation[2] == 300.f,
+            "OG-538: CPositionX / CPositionY write lanes +0 / +4");
+    // CFloat: sampled as one float lane; it never writes a node pose.
+    near(sampleRetailAnimationChannel(bound.channels[3], 30)[0], 6.f, "OG-538: CFloat interpolates its lane");
+    rejectsLogic([&] { applyRetailAnimationChannel(pose, bound.channels[3], 30); },
+                 "OG-538: a CFloat channel is not a node pose");
+    CityAnimationChannel colour{std::nullopt, T::materialColor, library.tracks[2].keys, "smoke-fx", 0, 1};
+    rejectsLogic([&] { sampleRetailAnimationChannel(colour, 0); }, "OG-538: a colour channel has no key values");
+    rejectsLogic([&] { applyRetailAnimationChannel(pose, colour, 0); }, "OG-538: a colour channel is not a node pose");
+}
+
 void clockSeam() {
     RetailAnimationClock clock;
     uint32_t flags = 0;
@@ -335,6 +438,7 @@ int wmain(int argc, wchar_t **argv) {
         quaternionCases(syntheticDump);
         typedCases(syntheticDump);
         clockSeam();
+        clipCut(); // OG-538
         if (argc > 1 && !syntheticDump)
             retail(argv[1], argc > 2 && std::wstring(argv[2]) == L"--oracle-dump");
         std::cout << "Original quaternion slerp, typed channel and whole-pose clock seam checks passed.\n";

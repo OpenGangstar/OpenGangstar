@@ -1221,6 +1221,97 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
 }
 } // namespace
 
+// OG-538: every retail scene's clips through the shared cut (cutRetailAnimationClip) against the current
+// CityAssets cut (cityAnimationCatalog -> readClipIndexed): the current channels are an ordered subset of
+// the shared cut's, and the shared cut adds exactly the CVisibility / CPositionX / CPositionY / CFloat
+// tracks the original animator binds (constructAnimator() 0x297c51 adds every non-NULL track). The scenes
+// holding such tracks are enumerated (port/build/reviews/OG-538/arm/audit_out.txt is the same census over
+// the raw SChannel words), and each of their kept tracks binds to a node of the scene's own model.
+void clipCutCensus(const std::filesystem::path &directory) {
+    ResourceFileSystem files(directory);
+    std::vector<std::string> names;
+    for (const auto &entry : std::filesystem::directory_iterator(directory))
+        if (entry.is_regular_file() && entry.path().extension() == ".bdae")
+            names.push_back(entry.path().filename().string());
+    std::sort(names.begin(), names.end());
+    require(names.size() == 359, "OG-538: the 359 retail .bdae scenes");
+    std::map<CityAnimationTransform, size_t> added;
+    std::map<std::string, size_t> scenes;
+    size_t clips = 0, kept = 0;
+    for (const auto &name : names) {
+        const auto path = "./" + name;
+        const auto library = loadCityAnimationLibrary(files, path);
+        if (library.clips.empty())
+            continue;
+        const auto current = cityAnimationCatalog(library);
+        for (std::uint32_t i = 0; i < library.clips.size(); ++i) {
+            const auto cut = cutRetailAnimationClip(library, nullptr, i, library.clips[i].name, true);
+            require(cut.durationMs == current[i].durationMs && cut.source && current[i].source &&
+                        cut.source->startMs == current[i].source->startMs,
+                    "OG-538: " + name + " clip range");
+            size_t next = 0;
+            for (const auto &channel : cut.channels) {
+                const auto &old = current[i].channels;
+                if (next < old.size() && old[next].transform == channel.transform && old[next].target == channel.target &&
+                    &old[next].keys[0] == &channel.keys[0] && old[next].clipStartMs == channel.clipStartMs &&
+                    old[next].node == channel.node && old[next].interpolationSelector == channel.interpolationSelector) {
+                    ++next;
+                    continue;
+                }
+                switch (channel.transform) {
+                case CityAnimationTransform::visibility:
+                case CityAnimationTransform::translationX:
+                case CityAnimationTransform::translationY:
+                case CityAnimationTransform::emitterParameter:
+                    ++added[channel.transform];
+                    ++scenes[name];
+                    break;
+                default:
+                    throw std::runtime_error("OG-538: " + name + " track " + channel.target +
+                                             " differs from the current cut");
+                }
+            }
+            require(next == current[i].channels.size(), "OG-538: " + name + " current channels are kept in order");
+            ++clips;
+            kept += cut.channels.size();
+        }
+    }
+    for (const auto &[name, count] : scenes) {
+        // The model the animator binds binds every kept track (node name, or the node holding the emitter):
+        // the scene's own for the pool scenes; anim_car_explode's animator (constructAnimator
+        // ("./anim_car_explode.bdae"), OG-511) binds over a car's Vehicle scene, here the police car's.
+        const auto library = loadCityAnimationLibrary(files, "./" + name);
+        const auto model = loadCityScene(files, name == "anim_car_explode.bdae" ? "./car_cop.bdae" : "./" + name);
+        const auto tracks = static_cast<size_t>(std::count_if(library.tracks.begin(), library.tracks.end(), [](const auto &t) {
+            return retailAnimationClipKeeps(t.transform);
+        }));
+        for (std::uint32_t i = 0; i < library.clips.size(); ++i) {
+            const auto cut = cutRetailAnimationClip(library, &model, i, library.clips[i].name, true);
+            if (cut.channels.size() != tracks) {
+                std::string unbound;
+                for (const auto &track : library.tracks)
+                    if (retailAnimationClipKeeps(track.transform) &&
+                        std::none_of(cut.channels.begin(), cut.channels.end(),
+                                     [&](const auto &channel) { return &channel.keys[0] == &track.keys[0]; }))
+                        unbound += " " + track.target;
+                throw std::runtime_error("OG-538: " + name + " leaves tracks unbound:" + unbound);
+            }
+            for (const auto &channel : cut.channels)
+                require(channel.node.has_value(), "OG-538: " + name + " channel without a node");
+        }
+        std::cout << "OG-538 " << name << ": " << count << " channels the current cut drops\n";
+    }
+    std::cout << "OG-538 clip census: " << clips << " clips, " << kept << " channels; added CVisibility "
+              << added[CityAnimationTransform::visibility] << ", CPositionX "
+              << added[CityAnimationTransform::translationX] << ", CPositionY "
+              << added[CityAnimationTransform::translationY] << ", CFloat "
+              << added[CityAnimationTransform::emitterParameter] << " over " << scenes.size() << " scenes\n";
+    require(added[CityAnimationTransform::visibility] == 10 &&
+                added[CityAnimationTransform::translationX] == 1 && added[CityAnimationTransform::translationY] == 0 &&
+                added[CityAnimationTransform::emitterParameter] == 10 && scenes.size() == 9,
+            "OG-538: the census of the tracks the current cut drops");
+}
+
 int main(int argc, char **argv) {
     try {
         std::string assetsDir, dump, clipDump;
@@ -1243,6 +1334,7 @@ int main(int argc, char **argv) {
             assets(assetsDir, dump);
             sharedActorLibrary(assetsDir); // OG-389
             sharedVehicleLibraries(assetsDir); // OG-393
+            clipCutCensus(assetsDir); // OG-538
         }
         // OG-379: the clip sampling corpora (the dump is og379_clip.py's input; written before the
         // digest checks so a mismatch can be replayed).

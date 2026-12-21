@@ -291,6 +291,9 @@ public:
     void init(RetailSideMissionHost& host);                 // 0x347b01
     void clean();                                           // 0x347ab1
     void update(RetailSideMissionHost& host, uint32_t elapsed); // 0x347bad
+    // OG-529: start has no caller in libsanangeles.so (no BL, GOT slot, relocation or data word). The radioButton
+    // +0x80 press (EvVButton type 11) is not it: CDrivingControlHandler::onEvent returns for button types above 9
+    // (0x32db58..0x32db5a), so the offer update step 1 makes (s_step 2) is never taken (SIDE_MISSIONS.md "OG-529").
     void start(RetailSideMissionHost& host);                // 0x347b69
     void stop(RetailSideMissionHost& host, bool showMessage); // 0x3479c5
     void draw(RetailSideMissionHost& host);                 // 0x34783d

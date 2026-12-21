@@ -268,6 +268,49 @@ feature would call the following, in the in-game state:
 - `manager.stop(false)` on world teardown;
 - the menu `ctor/update/dtor` from the StateMachine state.
 
+### OG-529: the radio button +128 press
+
+OG-525 review D assumed that pressing the driving HUD's radio button (CHudManager +0x80) starts the side-mission
+offer through `SideMissionManager::start`. The original code says otherwise (`llvm-objdump --mcpu=arm1136jf-s`,
+port/build/reviews/OG-529/arm/):
+
+| Address | What it does |
+| --- | --- |
+| 0x324ee0..0x324eee (`CHudManager::CHudManager` 0x324c85) | `new AnimatedButton(sprite, 42, 11)` (`movs r2, #0x2a; movs r3, #0xb`), stored at +0x80: the radio button is EvVButton type 11 |
+| 0x3237bc `CHudManager::toggleRadioCB` | its only callers are `SideMissionManager::stop` 0x3479f6, `start` 0x347b8a and `update` 0x347c86: animation 43 while an offer waits, else 42 |
+| `VirtualButton::processTouch` 0x32c729 / `processTouchRelease` 0x32c68d | Pressed, Held, then Released (or Canceled) of EvVirtualButton type 11 through `EventManager::raise` 0x35494d; no sound |
+| `CDrivingControlHandler::activate` 0x32d98d | attaches events 9, 11, 14, 13, 0, 6. While driving, event 13's only receiver is this handler (`COnFootControlHandler` and `SniperControlHandler` attach 13 only while they are active) |
+| 0x32dab2..0x32dad2 (`onEvent` 0x32da91) | the guards: `CControlManager::isLocked`, `ScriptManager::isInCinematic`, `getRace` / `Race::getState() == 1`; a dropped event only tests type 18 Released (skip) |
+| 0x32dadc..0x32daea | event switch through the table at 0x425978: entry 13 is 0x32db56 |
+| 0x32db56..0x32db5a | `ldr r3, [r4, #0xc]; cmp r3, #9; bhi 0x32daf8`: button types above 9 return. The button table at 0x4259b4 has entries 0..9 only (1 and 3 also return) |
+| 0x347b68 `SideMissionManager::start` | `isMissionAvailable() && s_step == 2`: `toggleRadioCB(false)`, `pushState<GSSideMissionMenu>` (0x347a30: its only reference is GOT slot 0x4b498c, R_ARM_RELATIVE, whose only offset literal is 0x347ba8 in `start`) |
+
+Nothing calls `SideMissionManager::start`, `update`, `init`, `draw` or `clean`: no BL or B in .text, no
+relocation in .rel.dyn / .rel.plt names them, and their addresses (with or without the Thumb bit) appear only in
+.dynsym and .symtab. The only calls into the manager are `GSSideMissionMenu::update`'s `stop` (0x2e36b4) and
+`confirm` (0x2e36f6). `isMissionAvailable` is called only by the manager itself.
+
+So a press of the radio button in retail raises three EvVirtualButton type 11 events that the driving handler
+drops after its guards. It plays no sound, pushes no GS menu (`GSSideMissionMenu` is pushed only by `start`), and
+changes no state besides the button's own VirtualButton flag 2 and `wasInRegionLastFrame`. Because the manager
+never runs, the button always shows animation 42. It is drawn for the taxi (153), ambulance (5) and delivery (39)
+metatypes (`CDrivingHud::show` bit 4), but nothing happens when it is pressed.
+
+The port already matches this. `RetailDrivingControlHandler::onEvent` (retail_controls.cpp) has no case for
+`RetailButtonType::radio` (11), so the event falls out of its button switch after the guards, and
+`RetailSideMissionManager::start` keeps no caller. `radioButtonPress` (tests/world_host_side_mission_ui.cpp)
+runs the chain on production code: the manager is brought to step 2 by its own update (sound 116,
+`toggleRadioCB(true)`, animation 43), and the HUD's radio button (`RetailHud::radioButton`, the huds.bsprite
+region) is pressed through `AnimatedButton::update` over `RetailControlHudInput`, the native TouchScreenBase and a
+RetailEventManager with an active `RetailDrivingControlHandler`. The test covers a tap (Pressed, Held,
+Released), a slide off the button (Pressed, Held, Canceled) and an idle frame. It checks the raised events and
+that the handler made only its guard calls (every other RetailControlHost row throws). It also checks that the
+manager stays in step 2, no GSSideMissionMenu is pushed, no sound or HUD call is made and animation 43 is kept.
+
+CityRender (vulkan.cpp, not changed here) still leaves +0x80 out of its routing pass, so a touch on the drawn
+button reaches the camera instead of the button. The original consumes that touch and raises the dropped events.
+port/build/reviews/OG-529/notes.md describes the wiring.
+
 `MissionConditionDriveWell` is live in retail: Script opcode 72 has 3 commands in the retail
 scripts (script 2 record 71, script 45 records 101 and 174). OG-166 binds it into the Mission
 condition slots. Before OG-166 the raw opcode-72 command reached `RetailMissionConditions::apply`,

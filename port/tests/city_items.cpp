@@ -892,6 +892,33 @@ void playerSniper()
     playback.stepSniping(opening, terrain, {});
     require(!playback.sniperHandlerActive() && playback.snipingExits == 2 && cameraMode == 0 && !playback.playerMeshHidden(),
             "The player's death did not end sniper mode (CControlManager::update's health test).");
+    // OG-433: a snipe at an NPC without LevelObject +4 bit 2 (Loco_00 spawned again with +4 0x240, not tagged for
+    // kill). PlayerTest::snipe 0x30577d calls Character::shooted on any category 5 hit (0x3058a8 .. 0x30594a: no +4
+    // test, unlike Character::shoot's 0x2f5b3c); Character::shooted 0x2f6b31 plays 84 / 85, but NPC::applyDamage
+    // 0x2fed91 (0x2fed96: lsls #29, bpl) takes no health and skips NPC::notifyAttacked, so nothing dies (no 22 / 1).
+    playback.playerHealth = 100000;
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x240, 0);
+    playback.spawnFightOpponent(opening, terrain, {0, "Loco_00", {0, 0, 0}, {0, 0, 0}, true}, false);
+    auto& untagged = playback.locoOpponents.at("Loco_00");
+    const auto untaggedHealth = untagged.health;
+    require(!(untagged.melee.flags4 & 4u) && !untagged.taggedForKill && untaggedHealth > 0 && !untagged.melee.target,
+            "OG-433: the respawned Loco_00 has +4 bit 2, a kill tag, no health or a target.");
+    clock(120);
+    playback.punchLocoOpponent(opening, terrain, 16, true, false);
+    playback.fpsEnter(opening, terrain);
+    require(playback.sniperHandlerActive(), "OG-433: the third enterSniping did not enter.");
+    events.clear();
+    const auto snipeHits = playback.playerSnipeHits;
+    playback.stepSniping(opening, terrain, fire);
+    require(playback.playerSnipeHits == snipeHits + 1 &&
+                (untagged.melee.clock.animation == 84 || untagged.melee.clock.animation == 85),
+            "OG-433: the snipe did not reach Character::shooted (84 / 85) on the NPC without +4 bit 2.");
+    require(untagged.health == untaggedHealth && !untagged.melee.target && events == std::vector<std::int32_t>{2},
+            "OG-433: a sniped NPC without +4 bit 2 took damage, NPC::notifyAttacked or died (NPC::applyDamage 0x2fed91).");
+    playback.stepSniping(opening, terrain, release);
+    playback.stepSniping(opening, terrain, exit);
+    require(!playback.sniperHandlerActive(), "OG-433: the exit sight button did not leave the third sniper mode.");
+    opening.actors.front().npcRecord = city_collision::meleeTestRecord(0x244, 0);
     // The weapon button from the Sniper to a double gun: PlayerTest::switchWeapon's Weapon::show 0x3303d1 shows its
     // second gun (Weapon +0x6c; it threw "Weapon::show of a double weapon without its second gun" before OG-504).
     playback.playerHealth = 100000;

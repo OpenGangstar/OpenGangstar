@@ -14578,10 +14578,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailAnimationPoseEvaluator::evaluate@141",
+   "id": "RetailAnimationPoseEvaluator::evaluate@171",
    "interface": "RetailAnimationPoseEvaluator",
    "method": "evaluate",
-   "header": "retail_animation.h:141",
+   "header": "retail_animation.h:171",
    "signature": "std::array<float, 3> evaluate(int32_t relativeMs, int32_t absoluteMs)",
    "role": "seam",
    "open": false,
@@ -35162,6 +35162,9 @@
      "tests/retail_controls.cpp:QuietHost",
      "tests/world_host_controls_drive.cpp:Host",
      "tests/world_session_strict_hosts.h:StrictControlHost"
+    ],
+    "recorded": [
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ]
    },
    "cluster": "K44",
@@ -35239,6 +35242,9 @@
      "tests/retail_controls.cpp:QuietHost",
      "tests/world_host_controls_drive.cpp:Host",
      "tests/world_session_strict_hosts.h:StrictControlHost"
+    ],
+    "recorded": [
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ]
    },
    "cluster": "K44",
@@ -35293,7 +35299,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35386,7 +35393,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35450,7 +35458,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35528,7 +35537,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35585,7 +35595,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35642,7 +35653,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35720,7 +35732,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35777,7 +35790,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35834,7 +35848,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35897,7 +35912,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -35975,7 +35991,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36059,7 +36076,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36141,7 +36159,8 @@
      "tests/world_session_strict_hosts.h:StrictControlHost"
     ],
     "recorded": [
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ]
    },
    "cluster": "K25",
@@ -36216,7 +36235,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36296,7 +36316,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36376,7 +36397,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36435,7 +36457,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36514,7 +36537,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36592,7 +36616,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36672,7 +36697,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36755,7 +36781,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36836,7 +36863,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36914,7 +36942,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -36994,7 +37023,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37050,7 +37080,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37113,7 +37144,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37193,7 +37225,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37258,7 +37291,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37321,7 +37355,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37402,7 +37437,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37485,7 +37521,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37568,7 +37605,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37638,7 +37676,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37699,7 +37738,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37758,7 +37798,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37818,7 +37859,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37878,7 +37920,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -37940,7 +37983,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38002,7 +38046,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38067,7 +38112,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38126,7 +38172,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38194,7 +38241,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38254,7 +38302,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38314,7 +38363,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38384,7 +38434,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38463,7 +38514,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38547,7 +38599,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38626,7 +38679,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38701,7 +38755,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38765,7 +38820,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38846,7 +38902,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38904,7 +38961,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -38966,7 +39024,8 @@
    ],
    "test_implementations": {
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39031,7 +39090,8 @@
      "tests/retail_controls.cpp:QuietHost"
     ],
     "notReached": [
-     "tests/retail_world_load.cpp:ControlHost"
+     "tests/retail_world_load.cpp:ControlHost",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39096,7 +39156,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39155,7 +39216,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39218,7 +39280,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39280,7 +39343,8 @@
     ],
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39339,7 +39403,8 @@
    "test_implementations": {
     "notReached": [
      "tests/retail_world_load.cpp:ControlHost",
-     "tests/world_host_controls_drive.cpp:Host"
+     "tests/world_host_controls_drive.cpp:Host",
+     "tests/world_host_side_mission_ui.cpp:DrivingHost"
     ],
     "real": [
      "tests/retail_controls.cpp:Host",
@@ -39886,7 +39951,8 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_controls.cpp:DrivingOwner"
+     "tests/retail_controls.cpp:DrivingOwner",
+     "tests/world_host_side_mission_ui.cpp:DrivingOwner"
     ]
    },
    "cluster": null,
@@ -39930,7 +39996,8 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_controls.cpp:DrivingOwner"
+     "tests/retail_controls.cpp:DrivingOwner",
+     "tests/world_host_side_mission_ui.cpp:DrivingOwner"
     ]
    },
    "cluster": null,
@@ -39990,6 +40057,9 @@
    "test_implementations": {
     "real": [
      "tests/retail_controls.cpp:DrivingOwner"
+    ],
+    "recorded": [
+     "tests/world_host_side_mission_ui.cpp:DrivingOwner"
     ]
    },
    "cluster": null,
@@ -40278,6 +40348,7 @@
      "tests/world_host_npc.cpp:EventLog",
      "tests/world_host_player_frame.cpp:Receiver",
      "tests/world_host_player_script.cpp:Receiver",
+     "tests/world_host_side_mission_ui.cpp:ButtonEvents",
      "tests/world_host_vehicle_physics.cpp:Deactivated",
      "tests/world_host_wanted.cpp:RaiseListener"
     ],
@@ -65595,7 +65666,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_mission.h:576 ?",
-      "retail_side_mission.h:363 RetailMissionConditionDriveWell::cause"
+      "retail_side_mission.h:366 RetailMissionConditionDriveWell::cause"
      ]
     }
    ],
@@ -106462,7 +106533,9 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_side_mission.cpp:Recorder",
+     "tests/retail_side_mission.cpp:Recorder"
+    ],
+    "recorded": [
      "tests/world_host_side_mission_ui.cpp:Logged"
     ],
     "throw": [
@@ -110912,10 +110985,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::vehicleHealth@339",
+   "id": "RetailDriveWellHost::vehicleHealth@342",
    "interface": "RetailDriveWellHost",
    "method": "vehicleHealth",
-   "header": "retail_side_mission.h:339",
+   "header": "retail_side_mission.h:342",
    "signature": "int32_t vehicleHealth()",
    "role": "host",
    "open": false,
@@ -110993,10 +111066,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::vehicleFlags511@340",
+   "id": "RetailDriveWellHost::vehicleFlags511@343",
    "interface": "RetailDriveWellHost",
    "method": "vehicleFlags511",
-   "header": "retail_side_mission.h:340",
+   "header": "retail_side_mission.h:343",
    "signature": "uint8_t vehicleFlags511()",
    "role": "host",
    "open": false,
@@ -111035,10 +111108,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::setVehicleFlags511@341",
+   "id": "RetailDriveWellHost::setVehicleFlags511@344",
    "interface": "RetailDriveWellHost",
    "method": "setVehicleFlags511",
-   "header": "retail_side_mission.h:341",
+   "header": "retail_side_mission.h:344",
    "signature": "void setVehicleFlags511(uint8_t value)",
    "role": "host",
    "open": false,
@@ -111077,10 +111150,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::vehicleSpeed@342",
+   "id": "RetailDriveWellHost::vehicleSpeed@345",
    "interface": "RetailDriveWellHost",
    "method": "vehicleSpeed",
-   "header": "retail_side_mission.h:342",
+   "header": "retail_side_mission.h:345",
    "signature": "float vehicleSpeed()",
    "role": "host",
    "open": false,
@@ -111158,10 +111231,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::wheelContacts@343",
+   "id": "RetailDriveWellHost::wheelContacts@346",
    "interface": "RetailDriveWellHost",
    "method": "wheelContacts",
-   "header": "retail_side_mission.h:343",
+   "header": "retail_side_mission.h:346",
    "signature": "std::array<bool, 4> wheelContacts()",
    "role": "host",
    "open": false,
@@ -111200,10 +111273,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::skidAmount@344",
+   "id": "RetailDriveWellHost::skidAmount@347",
    "interface": "RetailDriveWellHost",
    "method": "skidAmount",
-   "header": "retail_side_mission.h:344",
+   "header": "retail_side_mission.h:347",
    "signature": "float skidAmount()",
    "role": "host",
    "open": false,
@@ -111242,10 +111315,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::wantedLevel@345",
+   "id": "RetailDriveWellHost::wantedLevel@348",
    "interface": "RetailDriveWellHost",
    "method": "wantedLevel",
-   "header": "retail_side_mission.h:345",
+   "header": "retail_side_mission.h:348",
    "signature": "int32_t wantedLevel()",
    "role": "host",
    "open": false,
@@ -111281,10 +111354,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::showSpyGauge@346",
+   "id": "RetailDriveWellHost::showSpyGauge@349",
    "interface": "RetailDriveWellHost",
    "method": "showSpyGauge",
-   "header": "retail_side_mission.h:346",
+   "header": "retail_side_mission.h:349",
    "signature": "void showSpyGauge(bool show)",
    "role": "host",
    "open": false,
@@ -111340,10 +111413,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::useDriveWellBackground@347",
+   "id": "RetailDriveWellHost::useDriveWellBackground@350",
    "interface": "RetailDriveWellHost",
    "method": "useDriveWellBackground",
-   "header": "retail_side_mission.h:347",
+   "header": "retail_side_mission.h:350",
    "signature": "void useDriveWellBackground()",
    "role": "host",
    "open": false,
@@ -111395,10 +111468,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::useSpyBackground@348",
+   "id": "RetailDriveWellHost::useSpyBackground@351",
    "interface": "RetailDriveWellHost",
    "method": "useSpyBackground",
-   "header": "retail_side_mission.h:348",
+   "header": "retail_side_mission.h:351",
    "signature": "void useSpyBackground()",
    "role": "host",
    "open": false,
@@ -111455,10 +111528,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::setSpyGauge@349",
+   "id": "RetailDriveWellHost::setSpyGauge@352",
    "interface": "RetailDriveWellHost",
    "method": "setSpyGauge",
-   "header": "retail_side_mission.h:349",
+   "header": "retail_side_mission.h:352",
    "signature": "void setSpyGauge(float percentage)",
    "role": "host",
    "open": false,
@@ -111516,10 +111589,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailDriveWellHost::log@351",
+   "id": "RetailDriveWellHost::log@354",
    "interface": "RetailDriveWellHost",
    "method": "log",
-   "header": "retail_side_mission.h:351",
+   "header": "retail_side_mission.h:354",
    "signature": "void log(int32_t kind, double value)",
    "role": "host",
    "open": true,
@@ -146608,7 +146681,7 @@
      "source": "above",
      "native_citations": [
       "retail_application.h:26 ?",
-      "retail_device_screen.h:13 ?",
+      "retail_device_screen.h:14 ?",
       "retail_script_manager_draw.cpp:83 scriptManagerHost",
       "world_host_mission_flow.cpp:145 RetailWorldScriptManagerSetupObjects::k29",
       "world_host_mission_flow.cpp:149 host",
@@ -161532,7 +161605,7 @@
      "source": "above",
      "native_citations": [
       "retail_application.h:26 ?",
-      "retail_device_screen.h:13 ?",
+      "retail_device_screen.h:14 ?",
       "retail_script_manager_draw.cpp:83 scriptManagerHost",
       "world_host_mission_flow.cpp:145 RetailWorldScriptManagerSetupObjects::k29",
       "world_host_mission_flow.cpp:149 host",
@@ -166721,18 +166794,18 @@
    "size": 27,
    "open_methods": 1,
    "methods": [
-    "RetailDriveWellHost::vehicleHealth@339",
-    "RetailDriveWellHost::vehicleFlags511@340",
-    "RetailDriveWellHost::setVehicleFlags511@341",
-    "RetailDriveWellHost::vehicleSpeed@342",
-    "RetailDriveWellHost::wheelContacts@343",
-    "RetailDriveWellHost::skidAmount@344",
-    "RetailDriveWellHost::wantedLevel@345",
-    "RetailDriveWellHost::showSpyGauge@346",
-    "RetailDriveWellHost::useDriveWellBackground@347",
-    "RetailDriveWellHost::useSpyBackground@348",
-    "RetailDriveWellHost::setSpyGauge@349",
-    "RetailDriveWellHost::log@351",
+    "RetailDriveWellHost::vehicleHealth@342",
+    "RetailDriveWellHost::vehicleFlags511@343",
+    "RetailDriveWellHost::setVehicleFlags511@344",
+    "RetailDriveWellHost::vehicleSpeed@345",
+    "RetailDriveWellHost::wheelContacts@346",
+    "RetailDriveWellHost::skidAmount@347",
+    "RetailDriveWellHost::wantedLevel@348",
+    "RetailDriveWellHost::showSpyGauge@349",
+    "RetailDriveWellHost::useDriveWellBackground@350",
+    "RetailDriveWellHost::useSpyBackground@351",
+    "RetailDriveWellHost::setSpyGauge@352",
+    "RetailDriveWellHost::log@354",
     "RetailWantedHost::raise@32",
     "RetailWantedHost::attach@34",
     "RetailWantedHost::detach@35",

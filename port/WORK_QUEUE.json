@@ -10301,9 +10301,9 @@
     },
     {
       "id": "OG-433",
-      "status": "TODO",
+      "status": "DONE",
       "description": "OG-422 test gaps: NPCWeapon setting a gun, and a shot at an NPC without +4 bit 2 (two surviving mutations).",
-      "notes": "From the OG-422 review."
+      "notes": "From the OG-422 review. Landed in BATCH204."
     },
     {
       "id": "OG-434",
@@ -10799,9 +10799,9 @@
     },
     {
       "id": "OG-517",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CLowResCitySceneManager::drawAll 0x2d809d (sWindowWidth > 800 reader at 0x2d8260..0x2d826e): low priority, unreachable in the original (ctor never called, setLowResCity empty); if ever ported, read retail_device_screen.h.",
-      "notes": ""
+      "notes": "Landed in BATCH204."
     },
     {
       "id": "OG-518",
@@ -10865,9 +10865,9 @@
     },
     {
       "id": "OG-529",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Radio button +128 press: SideMissionManager type 11 (OG-525 review D).",
-      "notes": ""
+      "notes": "Landed in BATCH204."
     },
     {
       "id": "OG-530",
@@ -10919,9 +10919,9 @@
     },
     {
       "id": "OG-538",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Audit pool / effect / highlight scenes for CVisibility / CFloat tracks that readClipIndexed drops (OG-531 extended only cop_lights); fix at the root if more scenes need them.",
-      "notes": ""
+      "notes": "Landed in BATCH204."
     },
     {
       "id": "OG-539",
@@ -11216,6 +11216,24 @@
       "status": "TODO",
       "description": "Parked spawn point 2746 (another district): check depenetration against the OG-419 rules.",
       "notes": "OG-419 review; point 175's later push needs the camera-visibility static bodies of OG-487."
+    },
+    {
+      "id": "OG-588",
+      "status": "TODO",
+      "description": "Route the CityRender driving HUD radio button (+0x80): add it to cityDrivingHudSlots, give cityDrivingButtonRaise a RetailButtonType::radio case that raises the press into CDrivingControlHandler (which drops type 11 as retail does), keep it unrouted under legacy 480, smoke it, and correct HUD.md ~1018/1067/1102.",
+      "notes": "OG-529 follow-up; seven steps in port/build/reviews/OG-529/notes.md. Today a touch on the button goes to the camera."
+    },
+    {
+      "id": "OG-589",
+      "status": "TODO",
+      "description": "Wire cutRetailAnimationClip: readClipIndexed (city_assets.cpp) delegates to it and its own body is deleted; bindCityAnimationTracks shares the emitter-holder rule for CFloat; drop readCityCopLightsClip's CVisibility append; give city_view applyAnimationChannel CPositionX/Y and unblended CVisibility cases.",
+      "notes": "OG-538 follow-up; exact steps in port/build/reviews/OG-538/review/review.md."
+    },
+    {
+      "id": "OG-590",
+      "status": "TODO",
+      "description": "NPC SetWeapon emulation: handle an NPC whose weapon slot (+388) is NULL as retail does.",
+      "notes": "OG-433 review."
     }
   ],
   "orchestrator_resources": [

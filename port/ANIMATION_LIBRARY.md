@@ -164,6 +164,63 @@ constructAnimator() const 0x297c51 applies to every SAnimation:
 
 The clipped readers are unchanged and never see visibility.
 
+### OG-538: the shared clip cut keeps every float-keyed class
+
+`constructAnimator() const` 0x297c51 has no per-clip filter: the loop at
+0x297cc4..0x297cf6 calls `constructAnimation(i)` 0x297c3d for every root+16
+SAnimation and hands each non-NULL track to `addAnimationTrack` 0x2af67d. The
+clip records (root+28/+32) only bound the timeline. `readClipIndexed`
+(city_assets.cpp) still keeps the four transform classes (1/4/5/10) only.
+
+`cutRetailAnimationClip` (retail_animation.h) is the shared cut that reader
+should delegate to. It keeps every class whose keys are floats, in library
+order, each the whole track plus the clip start:
+
+- Node tracks bind to the model node the target names: CPosition, CPositionX /
+  Y / Z, the quaternion, CScale and CVisibility.
+- CFloat tracks (28..46) bind to the node holding the emitter the target names.
+- Material colour tracks (21..25) stay library-only. Their byte keys and base
+  word live in `CityAnimationLibraryTrack::color`, which `CityAnimationChannel`
+  cannot hold. `RetailColladaAnimator` and `readCityColorAnimationTracks` read
+  them there.
+
+The channel sampler follows the animator. A CVisibility channel applies key k
+alone (`CVisibility::applyKeyBasedValue` 0x296129 / 0x296141).
+`applyRetailAnimationChannel` writes CPositionX / Y to lanes +0 / +4 and
+CVisibility to `RetailAnimationPoseTransform::visible`. It throws for CFloat and
+colour channels, which do not write a node pose.
+
+Census of the retail assets (`retail_collada_animator_test --assets`, and the raw
+SChannel audit in `port/build/reviews/OG-538/arm/`): 435 clips. The current cut
+drops 21 channels over 9 scenes:
+
+- CVisibility: anim_car_explode (4 wheel tracks x 2 clips) and cop_lights (2).
+- CPositionX: beretta_flash (1).
+- CFloat: p_explosion_00 (5) and one each in p_blood_00, p_fire_00, p_sand_00,
+  p_sand_01 and p_smoke_00.
+
+Material colour tracks are left out of the cut by design. They are in
+car_light_00/01, p_explosion_00, p_fire_00, p_sand_00/01 and p_smoke_00.
+
+Every consumer of these scenes reads the dropped tracks another way today:
+
+- anim_car_explode: the full `RetailColladaAnimator` (OG-511).
+- cop_lights: `readCityCopLightsClip` appends its CVisibility tracks (OG-531).
+- beretta_flash: the weapon effects' `RetailColladaAnimator`.
+- CFloat: the emitter's own `CityParticleEmitter::tracks`.
+- Colour: `readCityColorAnimationTracks`.
+
+So no scene renders differently yet. Two follow-ups are open, in files outside
+OG-538's ownership:
+
+- city_assets.cpp: make `readClipIndexed` delegate to `cutRetailAnimationClip`,
+  and give `bindCityAnimationTracks` the cut's binding rule (a CFloat channel
+  binds to the node holding its emitter, not a node of the emitter's name).
+  Today it rebinds by node name only, so a CFloat channel of a catalog cut with
+  no model would lose its node. No door or actor library holds a CFloat track.
+- city_view.cpp: drop the CVisibility append in `readCityCopLightsClip`, and
+  give `applyAnimationChannel` the CPositionX / Y and CVisibility cases.
+
 ## Original validation
 
 Original ELF SHA256:
