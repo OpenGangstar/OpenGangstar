@@ -88,7 +88,11 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // RetailPlayerHost callees (RetailPlayer::updateMoveTo / moveTo); a Player host must answer them.
     void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override = 0;
     bool vehicleIsDead(RetailPlayerObjectWord vehicle) override = 0;  // Vehicle vt+0x54 isDead
-    virtual bool moveTo(RetailPlayerObjectWord vehicle) = 0;         // PlayerTest::moveTo 0x302361
+    // PlayerTest::moveTo 0x302361 as the Update move-to block calls it (RetailPlayer::updateMoveTo's
+    // RetailPlayerHost::runMoveTo, which this Player's CarHost forwards here). OG-603: the owner of the
+    // Player's Vehicle words answers it; the world session (RetailWorldPlayerFrame::moveTo) runs the one body,
+    // RetailPlayerObject::moveToVehicle, over its door reads (RetailPlayerMoveToDoors).
+    virtual bool moveTo(RetailPlayerObjectWord vehicle) = 0;
     virtual void onObjectKilled(RetailLevelObject *target) = 0;  // PlayerTest::onObjectKilled 0x304c05
     // The callees of PlayerTest::_SetTarget 0x301261 (OG-170: ported as RetailPlayerObject::
     // setPlayerTarget over setRetailPlayerTarget, retail_character_target.h): NPC::notifyTargeted
@@ -222,6 +226,20 @@ class RetailPlayerObjectWords {
     std::uint64_t next = 0;
 };
 
+// OG-603: the three door reads of PlayerTest::moveTo 0x302361 (the RetailPlayerHost callees doorPosition,
+// isDoorClear and doorFront), answered by the owner of the Player's Vehicle words (the world session's K05
+// RetailWorldPlayerFrame). RetailPlayerObject::moveToVehicle binds one for the duration of the body.
+class RetailPlayerMoveToDoors {
+  public:
+    virtual ~RetailPlayerMoveToDoors() = default;
+    // ISceneNode vt+0xb8 getAbsolutePosition of the Vehicle's door dummy (+316 left / +320 right).
+    virtual std::array<float, 3> doorPosition(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) = 0;
+    // Vehicle::isDoorClear 0x30a731(left, PlayerTest +184: the Player's collisionBody).
+    virtual bool isDoorClear(RetailPlayerObjectWord vehicle, bool left) = 0;
+    // ISceneNode vt+0x38 getAbsoluteTransformation of the door dummy, elements 4, 5, 6.
+    virtual std::array<float, 3> doorFront(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) = 0;
+};
+
 class RetailPlayerObject : public RetailCharacter {
   public:
     // PlayerTest(b2World*) 0x303701.
@@ -241,6 +259,12 @@ class RetailPlayerObject : public RetailCharacter {
     void hideMesh();                                   // 0x300d85
     void showMesh();                                   // 0x301595
     void onTargetCancelled();                          // 0x301569
+    // OG-603: PlayerTest::moveTo 0x302361 on this Player (the one body, RetailPlayer::moveTo over this
+    // Character), its door reads answered by `doors` (the owner of the Vehicle words) while it runs.
+    bool moveToVehicle(RetailPlayerObjectWord vehicle, RetailPlayerMoveToDoors &doors);
+    // OG-603: PlayerTest::Update's move-to block 0x3052cc..0x305354 (RetailPlayer::updateMoveTo over this
+    // Character; update() runs it): its PlayerTest::moveTo is RetailPlayerObjectHost::moveTo.
+    void updateMoveTo();
     bool isFacingTarget();                             // 0x3025cd
     std::int32_t getAmbientSound() const;              // 0x300e0d
     // PlayerTest::clearPhotoTargets 0x301061: the +0x1e4 irr::core::array's clear() (operator delete

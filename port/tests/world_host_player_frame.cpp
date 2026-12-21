@@ -165,6 +165,8 @@ struct Timer final : RetailScenePoolTimer {
 struct CharacterHost final : StrictCharacterHost {
     RetailCharacter *who = nullptr;
     RetailCharacter *player() override { return who; }
+    // ScriptManager::isInCinematic, setAnimation's guard (OG-603: the move-to walk's setAnim): no cinematic.
+    bool inCinematic() override { return false; }
 };
 struct TestPhysics final : RetailCharacterPhysics {
     using RetailCharacterPhysics::RetailCharacterPhysics;
@@ -385,6 +387,13 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     // K05 rows.
     std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord v) override;
     RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *seat) override;
+    // OG-603: the K05 rows of PlayerTest::Update's move-to block and of PlayerTest::moveTo, forwarded to the rig's
+    // RetailWorldPlayerFrame as RetailWorldPlayerHost forwards them (world_host_player_context.cpp).
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord v) override;
+    bool vehicleIsDead(RetailPlayerObjectWord v) override;
+    bool moveTo(RetailPlayerObjectWord v) override;
+    bool orientTowards(const RetailActorHeadingPoint &direction) override;
+    RetailActorHeadingPoint rootBonePosition() override;
 };
 
 struct Rig {
@@ -546,6 +555,11 @@ RetailPlayerObjectWord PlayerHost::vehicleWord(const RetailCharacterVehicle *sea
     record("vehicleWord");
     return rig->part->vehicleWord(seat);
 }
+void PlayerHost::raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord v) { rig->part->raiseNpcVehicleEvent(id, v); }
+bool PlayerHost::vehicleIsDead(RetailPlayerObjectWord v) { return rig->part->vehicleIsDead(v); }
+bool PlayerHost::moveTo(RetailPlayerObjectWord v) { return rig->part->moveTo(v); }
+bool PlayerHost::orientTowards(const RetailActorHeadingPoint &direction) { return rig->part->orientTowards(direction); }
+RetailActorHeadingPoint PlayerHost::rootBonePosition() { return rig->part->rootBonePosition(); }
 
 // ------------------------------------------------------------------ PlayerTest::orientTowards 0x302241
 void orientTowards() {
@@ -843,10 +857,12 @@ void owners() {
             "the empty, an unissued and a dead word hold no object (no throw)");
     require(contains(rejection([&] { rig.part->vehicleStop(rig.word(marker)); }), "not a RetailVehicle"),
             "a word of a LevelObject that is not a Vehicle");
-    // moveTo (OG-273): this Vehicle has no scene, so its door dummy +316 (getAbsolutePosition at 0x3023a6,
-    // before Vehicle::isDoorClear) is NULL. The door-dummy path through RetailVehicle::isDoorClear is
-    // checked in world_host_vehicle_physics (og273).
-    require(contains(rejection([&] { rig.part->moveTo(carWord); }), "left door dummy (+316)"),
+    // moveTo (OG-273, OG-603): this Vehicle has no scene, so its door dummy +316 (getAbsolutePosition at 0x3023a6,
+    // after the Player's GetPosition and before Vehicle::isDoorClear) is NULL. moveToWorldSession runs the body over
+    // a Vehicle with door dummies.
+    Store::scene(player, std::make_shared<RetailActorScene>(sourceFixture())); // GetPosition (vt+0x30) reads it
+    require(isNullDereference([&] { rig.part->moveTo(carWord); }) &&
+                contains(rejection([&] { rig.part->moveTo(carWord); }), "0x3023a6: the Vehicle's left door dummy (+316)"),
             "PlayerTest::moveTo dereferences the left door dummy first");
 
     // ---- before step 9 / step 2
@@ -1060,6 +1076,258 @@ void enterUnnamedSpawnedCar() {
     rig.playerHost.enter = nullptr;
     std::cout << "enterUnnamedSpawnedCar: initDriving, startDriving, stopDriving over K05 / K06 by identity\n";
 }
+
+// ------------------------------------------------------------------ OG-603: PlayerTest::moveTo in the world session
+// A Vehicle through Vehicle::Load's non-pooled scene block (RetailVehicle::loadUnpooledScene: the door dummies
+// dummy_door_front_left-node / _right-node at +316 / +320), placed at (1000, 2000, 0) cm with its doors at
+// (+-150, 0, 50) cm and a yawed left door; the Player with a bound animation (setAnim's clips), its scene, its
+// physics body and context 1 (getSpecificAnimation 165 -> 36, 188 -> 39). PlayerTest::moveTo runs through the
+// K05 part (RetailWorldPlayerFrame::moveTo -> RetailPlayerObject::moveToVehicle, the one RetailPlayer::moveTo body)
+// and PlayerTest::Update's block through RetailPlayerObject::updateMoveTo (RetailPlayer::updateMoveTo).
+struct DoorAnimator final : RetailActorSceneAnimator {
+    void onBind(RetailActorSceneNode &) override {}
+    void onUnbind(RetailActorSceneNode &) noexcept override {}
+    void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+};
+// The K08 rows of Vehicle::Load's non-pooled block (RetailVehicle::loadUnpooledScene).
+struct DoorCarHost final : StrictVehicleHost {
+    int repairTexture = 0, damageTexture = 0;
+    std::vector<std::shared_ptr<RetailActorSceneAnimator>> animators;
+    void *rootRecord(RetailActorScene &) override { return nullptr; }
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override {
+        animators.push_back(std::make_shared<DoorAnimator>());
+        return animators.back();
+    }
+    const void *texture(const std::string &name) override {
+        return name == "./car_texture.tga" ? &repairTexture : &damageTexture;
+    }
+};
+CityNode sceneNodeFixture(const char *name, std::int32_t parent, const std::array<float, 3> &at,
+                          const std::array<float, 4> &rotation = {0, 0, 0, 1}) {
+    CityNode n{};
+    n.name = name;
+    n.parent = parent;
+    n.translation = at;
+    n.rotation = rotation;
+    n.scale = {1, 1, 1};
+    return n;
+}
+std::shared_ptr<const RetailActorSceneSource> doorCarSource() {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "og603_car.bdae";
+    // The left door dummy is yawed 90 degrees (quaternion (0, 0, sin 45, cos 45)): its absolute row 1 is not the
+    // car's.
+    const float h = 0.70710677f;
+    m.nodes = {sceneNodeFixture("car_body-node", -1, {0, 0, 0}),
+               sceneNodeFixture("dummy_door_front_left-node", 0, {150, 0, 50}, {0, 0, h, h}),
+               sceneNodeFixture("dummy_door_front_right-node", 0, {-150, 0, 50}),
+               sceneNodeFixture("shadow-node", -1, {0, 0, 0}), sceneNodeFixture("shadow-child", 3, {0, 0, 0})};
+    m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+    return result;
+}
+// The Player's AnimationInfo: the 213 clips over a scene with a real Bip01-node (setAnim's root bone read).
+struct WalkAnimationScene final : RetailActorAnimationSceneHost {
+    CityScene model;
+    RetailActorScene &nodes;
+    int actor = 1, mesh = 4;
+    explicit WalkAnimationScene(RetailActorScene &scene) : nodes(scene) {
+        model.nodes = {sceneNodeFixture("Bip01-node", -1, {0, 0, 0}), sceneNodeFixture("shadow-node", -1, {0, 0, 0})};
+    }
+    const CityScene &sourceModel() const override { return model; }
+    const void *actorInstance() const override { return &actor; }
+    void constructAnimator(std::string_view) override {}
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override { return nodes.root().findUid(uid); }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t, std::uint32_t) override {}
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override { return &mesh; }
+};
+b2Body *doorObstacle(b2World &world, float xCm, float yCm) {
+    b2BodyDef def;
+    def.position.Set(xCm / 100.0f, yCm / 100.0f);
+    b2Body *body = world.CreateBody(&def);
+    b2PolygonDef box;
+    box.SetAsBox(0.05f, 0.05f); // categoryBits 1, maskBits 0xffff: a solid shape on both diagonals
+    body->CreateShape(&box);
+    return body;
+}
+std::array<float, 3> row(const RetailSceneMatrix &m, std::size_t first) { return {m[first], m[first + 1], m[first + 2]}; }
+
+struct DoorWalk {
+    Rig rig;
+    TestPlayer &player;
+    DoorCarHost carHost;
+    std::shared_ptr<RetailActorScene> carScene = std::make_shared<RetailActorScene>(doorCarSource());
+    RetailVehicle &car;
+    RetailPlayerObjectWord carWord;
+    std::shared_ptr<RetailActorScene> walkScene;
+    std::unique_ptr<WalkAnimationScene> walkHost;
+    RetailActorAnimationCatalog catalog{shadowClips()};
+    std::unique_ptr<RetailActorAnimationBinding> binding;
+    PlayerHost::Enter enter;
+
+    DoorWalk()
+        : player(rig.player()), car(rig.object(std::make_shared<RetailVehicle>(rig.level, *rig.world, carHost))) {
+        Store::scene(car, carScene);
+        car.loadUnpooledScene(*carScene); // Vehicle::Load 0x3101d6..: +316 / +320
+        carScene->root().setPosition({1000.f, 2000.f, 0.f});
+        carScene->root().updateAbsolutePosition(true);
+        carWord = rig.word(car);
+        Store::scene(player, std::make_shared<RetailActorScene>(sourceFixture()));
+        auto source = std::make_shared<RetailActorSceneSource>();
+        source->model.path = "og603_walk.bdae";
+        source->model.nodes = {sceneNodeFixture("Bip01-node", -1, {0, 0, 0}),
+                               sceneNodeFixture("shadow-node", -1, {0, 0, 0})};
+        source->model.visualScenes.push_back({"visual", "visual", 0, 2});
+        walkScene = std::make_shared<RetailActorScene>(source);
+        walkHost = std::make_unique<WalkAnimationScene>(*walkScene);
+        binding = std::make_unique<RetailActorAnimationBinding>(catalog, *walkHost, player.movementState().animation,
+                                                                player.movementState().movementFlags);
+        player.attachAnimation(*binding, *walkScene->root().findUid("shadow-node"));
+        player.setAnimationContext(1);
+        player.right = RetailActorHeadingPoint{1.f, 0.f, 0.f};
+        player.front = RetailActorHeadingPoint{0.f, 1.f, 0.f};
+        player.unknown336 = 0.f; // orientTowards turns by dot * 700 * unknown336 degrees: no turn
+        enter.car = carWord;
+        rig.playerHost.enter = &enter;
+    }
+    ~DoorWalk() { rig.playerHost.enter = nullptr; }
+    void stand(float x, float y) { player.setPosition({x, y, 0.f}); }
+};
+
+void moveToWorldSession() {
+    {
+        auto walk = std::make_unique<DoorWalk>(); // on the heap: a Rig per case (the Debug stack)
+        auto &w = *walk;
+        const auto &pooled = w.car.pooledScene();
+        require(pooled.leftDoor && pooled.rightDoor, "Vehicle::Load's non-pooled block bound +316 / +320");
+        // ---- the door reads (RetailPlayerMoveToDoors) over the real Vehicle
+        // vt+0xb8: the absolute translation (car (1000, 2000, 0) + door (+-150, 0, 50)).
+        require(w.rig.part->doorPosition(w.carWord, RetailPlayerDoor::left) == std::array<float, 3>{1150.f, 2000.f, 50.f} &&
+                    w.rig.part->doorPosition(w.carWord, RetailPlayerDoor::right) ==
+                        std::array<float, 3>{850.f, 2000.f, 50.f},
+                "doorPosition: ISceneNode::getAbsolutePosition of +316 / +320");
+        // vt+0x38: elements 4..6 of the absolute matrix (the yawed left door's row 1 differs from the right's).
+        const auto leftFront = w.rig.part->doorFront(w.carWord, RetailPlayerDoor::left);
+        const auto rightFront = w.rig.part->doorFront(w.carWord, RetailPlayerDoor::right);
+        require(leftFront == row(pooled.leftDoor->absolute(), 4) && rightFront == row(pooled.rightDoor->absolute(), 4) &&
+                    rightFront == std::array<float, 3>{0.f, 1.f, 0.f} && std::fabs(leftFront[0]) > 0.99f &&
+                    std::fabs(leftFront[1]) < 1e-6f,
+                "doorFront: getAbsoluteTransformation elements 4, 5, 6");
+        require(w.rig.part->isDoorClear(w.carWord, true) && w.rig.part->isDoorClear(w.carWord, false),
+                "isDoorClear: nothing near either door");
+        // The Player's own body (PlayerTest +184) at the left door is the ignored body: still clear.
+        w.stand(1160.f, 2000.f);
+        require(w.player.characterPhysics() && w.player.characterPhysics()->actor().body(), "the Player's body");
+        require(w.rig.part->isDoorClear(w.carWord, true), "isDoorClear(left, +184): the Player's own body is ignored");
+        b2Body *box = doorObstacle(*w.rig.world, 1150.f, 2000.f);
+        require(!w.rig.part->isDoorClear(w.carWord, true) && w.rig.part->isDoorClear(w.carWord, false),
+                "isDoorClear: a box on the left door blocks only the left door");
+        w.rig.world->DestroyBody(box);
+        require(isNullDereference([&] { w.rig.part->doorPosition({}, RetailPlayerDoor::left); }),
+                "a door read of the empty word is the NULL Vehicle&");
+    }
+    {
+        // ---- far: the nearer clear door (left, 550 cm) is chosen; anim 188 (-> 39), destination, orientTowards,
+        // facing; returns 0.
+        auto walk = std::make_unique<DoorWalk>(); // on the heap: a Rig per case (the Debug stack)
+        auto &w = *walk;
+        w.stand(1700.f, 2000.f);
+        w.player.movementState().adjustedDestinationCm = {1700.f, 2100.f, 0.f};
+        w.player.facing = {9.f, 9.f, 9.f};
+        require(!w.rig.part->moveTo(w.carWord), "far: PlayerTest::moveTo returns 0");
+        require(w.player.carState().door == RetailPlayerDoor::left, "far: +324 = the nearer clear door (+316)");
+        require(w.player.movementState().destinationCm == std::array<float, 3>{1150.f, 2000.f, 50.f},
+                "far: destination (+0x60) = the chosen door's absolute position");
+        require(w.player.currentAnimationId() == 39, "far: setAnim(getSpecificAnimation(188)) in context 1");
+        require(w.player.facing == std::array<float, 3>{0.f, 1.f, 0.f}, "far: facing (+0x3c) = GetFront()");
+        require(w.enter.trace.empty(), "far: no initDriving: " + join(w.enter.trace));
+        // The left door blocked: the right door (850 cm away) is chosen.
+        b2Body *box = doorObstacle(*w.rig.world, 1150.f, 2000.f);
+        require(!w.rig.part->moveTo(w.carWord) && w.player.carState().door == RetailPlayerDoor::right &&
+                    w.player.movementState().destinationCm == std::array<float, 3>{850.f, 2000.f, 50.f},
+                "far, left blocked: +324 = +320 and its position");
+        w.rig.world->DestroyBody(box);
+    }
+    {
+        // ---- near (10 cm from the left door, the Player's body on it): anim 165 (-> 36), orientTowards(-front of
+        // the door): GetRight . normalize(-front) = 0 here, so it returns 1.
+        auto walk = std::make_unique<DoorWalk>(); // on the heap: a Rig per case (the Debug stack)
+        auto &w = *walk;
+        w.stand(1160.f, 2000.f);
+        const auto front = w.rig.part->doorFront(w.carWord, RetailPlayerDoor::left);
+        w.player.right = RetailActorHeadingPoint{-front[1], front[0], 0.f}; // perpendicular to the door's row 1
+        require(w.rig.part->moveTo(w.carWord), "near: PlayerTest::moveTo returns orientTowards' 1");
+        require(w.player.carState().door == RetailPlayerDoor::left && w.player.currentAnimationId() == 36,
+                "near: +324 = +316 (its own body ignored by isDoorClear), setAnim(getSpecificAnimation(165))");
+        w.player.right = RetailActorHeadingPoint{front[0], front[1], front[2]};
+        require(!w.rig.part->moveTo(w.carWord), "near, facing the door's row 1: orientTowards returns 0");
+    }
+    {
+        // ---- no clear door: initDriving(true) with an empty +368 stores +368 = +312, cameraGoBehind, touch off.
+        auto walk = std::make_unique<DoorWalk>(); // on the heap: a Rig per case (the Debug stack)
+        auto &w = *walk;
+        w.stand(1700.f, 2000.f);
+        w.player.scriptState().nearVehicle = w.carWord;
+        b2Body *left = doorObstacle(*w.rig.world, 1150.f, 2000.f);
+        b2Body *right = doorObstacle(*w.rig.world, 850.f, 2000.f);
+        require(!w.rig.part->moveTo(w.carWord), "no clear door: returns 0");
+        require(w.player.carState().unknown377 && w.player.scriptState().moveToTarget == w.carWord &&
+                    w.enter.trace == std::vector<std::string>{"cameraGoBehind car", "setTouchScreenInputs 0"},
+                "no clear door: initDriving(true): " + join(w.enter.trace));
+        w.rig.world->DestroyBody(left);
+        w.rig.world->DestroyBody(right);
+    }
+    {
+        // ---- PlayerTest::Update's block (RetailPlayerObject::updateMoveTo) over the world session's rows.
+        auto walk = std::make_unique<DoorWalk>(); // on the heap: a Rig per case (the Debug stack)
+        auto &w = *walk;
+        std::vector<std::string> events;
+        Receiver receiver;
+        receiver.log = &events;
+        receiver.vehicle = &w.car;
+        w.rig.events.attach(19, &receiver);
+        w.stand(1700.f, 2000.f);
+        w.player.scriptState().nearVehicle = w.carWord;
+        w.player.scriptState().moveToTarget = w.carWord;
+        w.player.movementState().movementFlags &= ~0x1000u;
+        w.player.updateMoveTo();
+        require(events == std::vector<std::string>{"raise id=19 +8=10 +12=vehicle"} &&
+                    (w.player.movementState().movementFlags & 0x1000u) &&
+                    w.player.scriptState().moveToTarget == w.carWord &&
+                    w.player.carState().door == RetailPlayerDoor::left && w.player.currentAnimationId() == 39,
+                "block, far frame: EvNPCVehicle(10, +312) once, flags240 |= 0x1000, moveTo walks to +316");
+        w.player.updateMoveTo();
+        require(events.size() == 1, "block: EvNPCVehicle only while 0x1000 is clear");
+        // Arrival: onTargetReached 0x3017b1 stores +356 = 0, then hides the weapon (getWeapon()->hide). This rig's
+        // Player never ran switchContext, so getWeapon's WeaponManager table read is the explicit out-of-range stop
+        // (RetailWeaponManager::checked): the arrival frame ends there, +368 still set.
+        w.stand(1160.f, 2000.f);
+        const auto front = w.rig.part->doorFront(w.carWord, RetailPlayerDoor::left);
+        w.player.right = RetailActorHeadingPoint{-front[1], front[0], 0.f};
+        w.player.carState().combatMode = true;
+        const auto arrival = rejection([&] { w.player.updateMoveTo(); });
+        require(contains(arrival, "WeaponManager context outside 0..1") &&
+                    !w.player.carState().combatMode && w.player.scriptState().moveToTarget == w.carWord,
+                "block, arrival: moveTo returns 1, onTargetReached runs (+356 = 0, then Weapon::hide): " + arrival);
+        // A dead +368: onTargetCancelled (PlayerTest::Stop, touch inputs on, +368 = 0, 0x1000 cleared).
+        w.car.setHealth(0); // Vehicle::isDead 0x307b71: +920 <= 0
+        w.enter.trace.clear();
+        w.player.updateMoveTo();
+        require(!w.player.scriptState().moveToTarget && !(w.player.movementState().movementFlags & 0x1000u) &&
+                    w.enter.trace == std::vector<std::string>{"setTouchScreenInputs 1"},
+                "block, dead car: onTargetCancelled: " + join(w.enter.trace));
+        w.rig.events.detach(19, &receiver);
+    }
+    std::cout << "moveToWorldSession: door reads, far / near / blocked / no door, the Update block\n";
+}
 } // namespace
 
 int main() {
@@ -1069,6 +1337,7 @@ int main() {
         vehicleBookkeeping();
         owners();
         enterUnnamedSpawnedCar();
+        moveToWorldSession();
     } catch (const std::exception &e) {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;

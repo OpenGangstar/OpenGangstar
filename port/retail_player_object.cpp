@@ -150,9 +150,30 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
                               const std::array<float, 3> &position) override {
         h.initPhysicAttributes(material, triangle, position);
     }
-    // ---- OG-594: onTargetCancelled / the Update move-to block / moveTo. The door dummies' reads
-    // (doorPosition, isDoorClear, doorFront) stay unanswered here: this Player's block runs the world
-    // session's own RetailPlayerObjectHost::moveTo, not RetailPlayer::moveTo.
+    // ---- OG-594 / OG-603: onTargetCancelled / the Update move-to block / moveTo. The block's PlayerTest::moveTo
+    // goes to the owner of this Player's Vehicle words (RetailPlayerObjectHost::moveTo); the world session runs
+    // the one body there through moveToVehicle, which binds `doors` for the three door reads.
+    RetailPlayerMoveToDoors *doors = nullptr;
+    RetailPlayerMoveToDoors &moveToDoors(const char *callee) {
+        if (!doors)
+            throw std::logic_error(std::string(callee) + " outside PlayerTest::moveTo 0x302361 (no door reads bound: "
+                                                         "RetailPlayerObject::moveToVehicle binds them).");
+        return *doors;
+    }
+    bool runMoveTo(RetailPlayer &player, RetailPlayerObjectWord v) override {
+        if (&player != &p.car)
+            throw std::logic_error("PlayerTest::moveTo 0x302361 on another Player's car state.");
+        return h.moveTo(v);
+    }
+    std::array<float, 3> doorPosition(RetailPlayerObjectWord v, RetailPlayerDoor door) override {
+        return moveToDoors("ISceneNode::getAbsolutePosition (door dummy vt+0xb8)").doorPosition(v, door);
+    }
+    bool isDoorClear(RetailPlayerObjectWord v, bool left) override {
+        return moveToDoors("Vehicle::isDoorClear 0x30a731").isDoorClear(v, left);
+    }
+    std::array<float, 3> doorFront(RetailPlayerObjectWord v, RetailPlayerDoor door) override {
+        return moveToDoors("ISceneNode::getAbsoluteTransformation (door dummy vt+0x38)").doorFront(v, door);
+    }
     void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord v) override { h.raiseNpcVehicleEvent(id, v); }
     bool vehicleIsDead(RetailPlayerObjectWord v) override { return h.vehicleIsDead(v); }
     void stop() override { p.stop(); } // vt+0xc PlayerTest::Stop on this Player
@@ -406,6 +427,19 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
     nextAnimationWord() = -1; // +0xf8 (Character +244)
 }
 
+// OG-603: PlayerTest::moveTo 0x302361, the one body (RetailPlayer::moveTo) over this Player, with `doors` bound
+// to the CarHost's three door reads while it runs (also when it throws).
+bool RetailPlayerObject::moveToVehicle(RetailPlayerObjectWord vehicle, RetailPlayerMoveToDoors &doors) {
+    struct Binding {
+        CarHost &host;
+        RetailPlayerMoveToDoors *previous;
+        ~Binding() { host.doors = previous; }
+    } binding{*carHost, carHost->doors};
+    carHost->doors = &doors;
+    return car.moveTo(*carHost, vehicle);
+}
+// OG-603: PlayerTest::Update 0x3052cc..0x305354, the one block (RetailPlayer::updateMoveTo) over this Player.
+void RetailPlayerObject::updateMoveTo() { car.updateMoveTo(*carHost); }
 void RetailPlayerObject::onTargetCancelled() {
     // PlayerTest::onTargetCancelled 0x301569: RetailPlayer::onTargetCancelled over this Player's words (one body);
     // its Stop is this Player's stop() and +368 the Player's script word (car.script == &script).
@@ -877,22 +911,7 @@ void RetailPlayerObject::update() {
                     setPlayerTarget(nullptr, true);
             }
         }
-        if (script.moveToTarget) {
-            if (host.isInCinematic() && car.unknown377) {
-                script.moveToTarget.reset();
-            } else {
-                if (!has(0x1000u)) {
-                    host.raiseNpcVehicleEvent(10, script.nearVehicle);
-                    m.movementFlags |= 0x1000u;
-                }
-                if (script.nearVehicle && !host.vehicleIsDead(script.moveToTarget)) {
-                    if (host.moveTo(script.moveToTarget))
-                        car.onTargetReached(*carHost);
-                } else {
-                    onTargetCancelled();
-                }
-            }
-        }
+        updateMoveTo(); // 0x3052cc..0x305354 (OG-603: RetailPlayer::updateMoveTo, the one block)
         car.update(*carHost); // +372 ? updateCarInteraction : (!+376 ? finishedStopDriving)
         if (!scene().root().locallyVisible())
             scene().root().setVisible(true);

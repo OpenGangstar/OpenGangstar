@@ -206,29 +206,61 @@ bool RetailWorldPlayerFrame::vehicleIsDead(RetailPlayerObjectWord word) {
     return vehicle(word, "Vehicle::isDead 0x307b71 (vt+0x54)").isDead();
 }
 
-// PlayerTest::moveTo(Vehicle const&) 0x302361: GetPosition and the door dummies' (+316 then +320, both
-// dereferenced: vt+0xb8 getAbsolutePosition) positions and distances are reads; then (OG-273)
-// Vehicle::isDoorClear(false, PlayerTest +184) 0x302448 and isDoorClear(true, +184) 0x302454 over the
-// native RetailVehicle::isDoorClear. +184 is the Player Character's collisionBody (+180 of the
-// Character base: its RetailCharacterPhysics body; NULL without one). The body after them (the door
-// choice, the +324 store, getSpecificAnimation / setAnim / orientTowards / initDriving / isFacingTarget /
-// updatePosition) is not ported here.
+// PlayerTest::moveTo(Vehicle const&) 0x302361 (OG-603): the one body, RetailPlayer::moveTo over the Player
+// (RetailPlayerObject::moveToVehicle: GetPosition, the NULL Vehicle& check, the door choice, the +324 store,
+// setAnim / orientTowards / the destination / facing, initDriving(true) without a clear door), with this
+// part's three door reads below bound for its duration.
 bool RetailWorldPlayerFrame::moveTo(RetailPlayerObjectWord word) {
-    auto &p = player("PlayerTest::moveTo 0x302361");
-    auto &v = vehicle(word, "PlayerTest::moveTo 0x302361");
-    const auto &doors = v.pooledScene();
-    if (!doors.leftDoor)
-        nullDereference("PlayerTest::moveTo 0x3023a6: the Vehicle's left door dummy (+316) getAbsolutePosition");
-    if (!doors.rightDoor)
-        nullDereference("PlayerTest::moveTo 0x3023b6: the Vehicle's right door dummy (+320) getAbsolutePosition");
+    return player("PlayerTest::moveTo 0x302361").moveToVehicle(word, *this);
+}
+
+namespace {
+// The Vehicle's door dummy: +316 (left) or +320 (right). PlayerTest::moveTo reads both words (0x302390 /
+// 0x30239c), then calls vt+0xb8 of +316 (0x3023a6 `ldr r3, [r2]`) and of +320 (0x3023b6 `ldr r3, [r4]`); a
+// later read of the chosen +324 (0x3024b0 vt+0xb8, 0x302534 vt+0x38) is one of those two nodes.
+const RetailActorSceneNode &doorDummy(RetailVehicle &v, RetailPlayerDoor door, const char *read) {
+    const auto &pooled = v.pooledScene();
+    if (door == RetailPlayerDoor::left) {
+        if (!pooled.leftDoor)
+            nullDereference(std::string("PlayerTest::moveTo 0x3023a6: the Vehicle's left door dummy (+316) ") + read);
+        return *pooled.leftDoor;
+    }
+    if (door == RetailPlayerDoor::right) {
+        if (!pooled.rightDoor)
+            nullDereference(std::string("PlayerTest::moveTo 0x3023b6: the Vehicle's right door dummy (+320) ") + read);
+        return *pooled.rightDoor;
+    }
+    throw std::logic_error(std::string("PlayerTest::moveTo: ") + read + " of no door (the original reads +316 / +320).");
+}
+} // namespace
+
+// ISceneNode::getAbsolutePosition 0x273b3d (vt+0xb8): AbsoluteTransformation (+0x24) words +0x54 / +0x58 / +0x5c,
+// elements 12, 13, 14.
+std::array<float, 3> RetailWorldPlayerFrame::doorPosition(RetailPlayerObjectWord word, RetailPlayerDoor door) {
+    const auto &m = doorDummy(vehicle(word, "PlayerTest::moveTo 0x302361"), door, "vt+0xb8 getAbsolutePosition")
+                        .absolute();
+    return {m[12], m[13], m[14]};
+}
+
+// Vehicle::isDoorClear(left, PlayerTest +184) 0x30a731 (0x302448 / 0x302454 `ldr r2, [r7, r6]`, r6 = 0xb8): +184
+// is the Player Character's collisionBody (+180 of the Character base: its RetailCharacterPhysics body; NULL
+// without one). A NULL door dummy is RetailVehicle::isDoorClear's own explicit stop (unreachable here: moveTo
+// read both dummies first).
+bool RetailWorldPlayerFrame::isDoorClear(RetailPlayerObjectWord word, bool left) {
+    auto &p = player("Vehicle::isDoorClear 0x30a731");
+    auto &v = vehicle(word, "Vehicle::isDoorClear 0x30a731");
     auto *physics = p.characterPhysics();
     b2Body *body = physics ? physics->actor().body() : nullptr; // PlayerTest +184
-    const bool rightClear = v.isDoorClear(false, body);
-    const bool leftClear = v.isDoorClear(true, body);
-    throw std::logic_error(std::string("PlayerTest::moveTo 0x30245a: the body after Vehicle::isDoorClear (right ") +
-                           (rightClear ? "clear" : "blocked") + ", left " + (leftClear ? "clear" : "blocked") +
-                           "; the door choice, the +324 store, setAnim / orientTowards / initDriving) is unported "
-                           "(K05 PlayerTest::moveTo remainder).");
+    return v.isDoorClear(left, body);
+}
+
+// ISceneNode::getAbsoluteTransformation 0x272875 (vt+0x38: `adds r0, #0x24`, the AbsoluteTransformation), copied
+// (CMatrix4(m, EM4CONST_COPY) 0x1ceb29); PlayerTest::moveTo reads elements 4, 5, 6 of the copy (sp+0x38..0x40).
+std::array<float, 3> RetailWorldPlayerFrame::doorFront(RetailPlayerObjectWord word, RetailPlayerDoor door) {
+    const auto &m = doorDummy(vehicle(word, "PlayerTest::moveTo 0x302361"), door,
+                              "vt+0x38 getAbsoluteTransformation (0x302534)")
+                        .absolute();
+    return {m[4], m[5], m[6]};
 }
 
 void RetailWorldPlayerFrame::onObjectKilled(RetailLevelObject *target) {

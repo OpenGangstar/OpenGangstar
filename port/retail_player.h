@@ -84,6 +84,8 @@ struct RetailPlayerNullDereference : std::logic_error {
     using std::logic_error::logic_error;
 };
 
+struct RetailPlayer;
+
 // Every world callee of the ported functions, named after the original. A method that the
 // original reaches through several calls lists them in order.
 class RetailPlayerHost {
@@ -192,6 +194,12 @@ public:
     virtual std::array<float, 3> adjustedDestination();               // Character adjustedDestination (+0x6c)
     // PlayerTest::orientTowards 0x302241(direction), the vector passed by value.
     virtual bool orientTowards(const std::array<float, 3>& direction);
+    // OG-603: PlayerTest::moveTo 0x302361 as the Update move-to block calls it (0x3056ea `bl`, the +368 Vehicle).
+    // The default runs the one body, `player.moveTo(*this, vehicle)`. A host whose Vehicle words (and so the door
+    // reads) belong to another owner routes the call there: the canonical Player's CarHost sends it to
+    // RetailPlayerObjectHost::moveTo, which the world session answers with this same body (RetailPlayerObject::
+    // moveToVehicle over the K05 door reads).
+    virtual bool runMoveTo(RetailPlayer& player, RetailPlayerObjectWord vehicle);
 };
 
 // The Character words the car functions share with the rest of the Character (OG-158). A
@@ -288,8 +296,8 @@ public:
     // goes to, starts the run (anim 188) toward it, or within 30 cm plays 165 and faces away from the door's front
     // row; no clear door falls back to initDriving(true). Returns what the original returns (true: arrived).
     // PlayerTest::onTargetCancelled 0x301569. updateMoveTo is PlayerTest::Update's move-to block 0x3052cc..0x305354
-    // (PlayerTest.cpp:1897-1912), which precedes the +372 dispatch `update` runs; RetailPlayerObject::update keeps
-    // its own copy of the block over the world session's RetailPlayerObjectHost::moveTo.
+    // (PlayerTest.cpp:1897-1912), which precedes the +372 dispatch `update` runs; its moveTo call goes through
+    // RetailPlayerHost::runMoveTo. OG-603: RetailPlayerObject::update runs this block (no second copy).
     bool moveTo(RetailPlayerHost& host, RetailPlayerObjectWord vehicle);
     void onTargetCancelled(RetailPlayerHost& host);
     void updateMoveTo(RetailPlayerHost& host);

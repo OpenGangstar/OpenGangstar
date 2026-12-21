@@ -64,6 +64,11 @@ std::array<float, 3> RetailPlayerHost::adjustedDestination()
     unboundPlayerCallee("Character adjustedDestination read (PlayerTest +0x6c)");
 }
 bool RetailPlayerHost::orientTowards(const std::array<float, 3>&) { unboundPlayerCallee("PlayerTest::orientTowards 0x302241"); }
+// OG-603: the Update block's PlayerTest::moveTo call; the default is the one body over this host.
+bool RetailPlayerHost::runMoveTo(RetailPlayer& player, RetailPlayerObjectWord vehicle)
+{
+    return player.moveTo(*this, vehicle);
+}
 
 RetailPlayerScriptState& RetailPlayer::scriptState()
 {
@@ -573,7 +578,7 @@ void RetailPlayer::updateMoveTo(RetailPlayerHost& host)
         flags240 |= moveToTargetFlag;                 // 0x30532c re-read, orrs 0x1000
     }
     if (nearVehicle() && !host.vehicleIsDead(moveToTarget())) { // 0x305336, 0x305346 +368 vt+0x54
-        if (moveTo(host, moveToTarget())) onTargetReached(host); // 0x3056ea, 0x3056f6
+        if (host.runMoveTo(*this, moveToTarget())) onTargetReached(host); // 0x3056ea, 0x3056f6
     } else {
         onTargetCancelled(host); // 0x305350
     }

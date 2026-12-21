@@ -4337,6 +4337,7 @@ not answer them. `RetailPlayerObject::onTargetCancelled` runs the shared body. t
 original executions (og594_oracle.py) and an ActorGetIn walk (+368 kept while the door is farther than 30 cm, cleared at
 the arrival with +372 = 1). No production output changes: neither CityRender's door feed nor the world session's
 Player (its own block over `RetailPlayerObjectHost::moveTo`, a strict stop after `isDoorClear`) runs the new body yet.
+OG-603 (below) replaces the world session's copy.
 
 Follow-up (vulkan.cpp / city_view.cpp, not in this ticket's files): `CityPlayerCarHost` answers the nine callees (the
 door dummies of the CityPlayback car's actor, the player's `CityPlayback::walk` destination for setDestination /
@@ -4344,3 +4345,23 @@ adjustedDestination, PlayerTest::orientTowards over the player pose, `CityPlayba
 `CityAiManager` event queue for EvNPCVehicle), and `feedCityPlayerDoorAnimation` calls
 `city.scriptPlayerCar.updateMoveTo(*city.scriptPlayerCarHost)` before the door feed's frame, with the player's walk to
 the door started by the anim 188 run. Exact steps: `build/reviews/OG-594/notes.md`.
+
+### OG-603: the world session runs the one body
+
+`RetailPlayerObject::update` runs `RetailPlayer::updateMoveTo` (through `RetailPlayerObject::updateMoveTo`) in place of
+its own copy of the block, and the K05 `RetailWorldPlayerFrame::moveTo` no longer stops strictly after `isDoorClear`.
+The block's `moveTo` call goes through `RetailPlayerHost::runMoveTo` (default: `RetailPlayer::moveTo` over the same
+host). The Player's CarHost forwards it to `RetailPlayerObjectHost::moveTo`, the owner of the Player's Vehicle words,
+so the OG-110 fixture keeps that call as its recorded endpoint. The world session answers it with
+`RetailPlayerObject::moveToVehicle`, which is `RetailPlayer::moveTo` over the Player with the K05 part bound as its
+`RetailPlayerMoveToDoors`:
+- `doorPosition`: ISceneNode::getAbsolutePosition 0x273b3d of +316 / +320 (AbsoluteTransformation elements 12..14).
+- `isDoorClear`: RetailVehicle::isDoorClear with the Player's collisionBody (PlayerTest +184).
+- `doorFront`: ISceneNode::getAbsoluteTransformation 0x272875 (`adds r0, #0x24`), elements 4..6.
+The ISceneNode vtable (0x490830, address point +0x1c) holds 0x272875 at vt+0x38 and 0x273b3d at vt+0xb8, and
+functions.tsv has no other getAbsolutePosition / getAbsoluteTransformation. setDestination / adjustedDestination /
+stop / setAnim / GetPosition / GetFront are this Player's own Character state, and orientTowards / EvNPCVehicle /
+isDead go to the K05 part as before. A NULL +316 / +320 is the original NULL dereference (0x3023a6 / 0x3023b6).
+tests/world_host_player_frame.cpp (`moveToWorldSession`) runs the body over a Vehicle loaded through the non-pooled
+scene block: the far, near, blocked and no-clear-door cases, and the block's EvNPCVehicle, arrival and dead-car cancel.
+Evidence: `build/reviews/OG-603/notes.md`.

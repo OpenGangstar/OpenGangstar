@@ -16,8 +16,15 @@
 //   rootBonePosition       ISceneNode::getPosition 0x272a2d of the AnimationInfo root (+168)
 //   raiseNpcVehicleEvent   EventManager::raise 0x35494d(EvNPCVehicle 19 {type +8, Vehicle +12})
 //   vehicleIsDead          Vehicle vt+0x54 isDead 0x307b71 (RetailVehicle::isDead)
-//   moveTo                 PlayerTest::moveTo 0x302361: Vehicle::isDoorClear 0x30a731 (OG-273,
-//                          RetailVehicle::isDoorClear) for both doors, then stops (see "Strict stops")
+//   moveTo                 PlayerTest::moveTo 0x302361 (OG-603): the one body, RetailPlayer::moveTo over the
+//                          Player (RetailPlayerObject::moveToVehicle), with this part's door reads
+//                          (RetailPlayerMoveToDoors) over the Vehicle the word holds:
+//     doorPosition         ISceneNode::getAbsolutePosition 0x273b3d (vt+0xb8) of the door dummy +316 / +320:
+//                          AbsoluteTransformation (+0x24) elements 12..14 (RetailActorSceneNode::absolute)
+//     isDoorClear          Vehicle::isDoorClear 0x30a731 (OG-273 RetailVehicle::isDoorClear) with PlayerTest
+//                          +184, the Player Character's collisionBody (its RetailCharacterPhysics body or NULL)
+//     doorFront            ISceneNode::getAbsoluteTransformation 0x272875 (vt+0x38, `adds r0, #0x24`) of the
+//                          door dummy, elements 4, 5, 6 of the CMatrix4 copy
 //   onObjectKilled         PlayerTest::onObjectKilled 0x304c05 (ported here:
 //                          retailPlayerOnObjectKilled)
 //   orientTowards          PlayerTest::orientTowards 0x302241 (ported here: retailPlayerOrientTowards)
@@ -55,9 +62,9 @@
 // observer (RetailPlayerObserver) is a test callback, not a host interface (OG-338).
 //
 // Strict stops (explicit throws naming the original):
-//   moveTo                 the body after both Vehicle::isDoorClear calls (0x30245a: the door choice,
-//                          the +324 store, setAnim / orientTowards / initDriving) is unported
 //   updateAnimation        a Player AnimationInfo whose scene operations the K04 part did not build
+// The NULL door dummies are the original NULL dereferences (RetailPlayerNullDereference): +316 at 0x3023a6,
+// +320 at 0x3023b6 (both read before the door choice), the chosen +324 at 0x302534 (vt+0x38).
 
 #include "world_host_player.h"
 
@@ -130,7 +137,7 @@ struct RetailWorldPlayerFrameOwners {
     RetailSaveSource &saveSource;                          // K41: what SaveGame::SampleAndSave reads
 };
 
-class RetailWorldPlayerFrame final : public RetailPlayerFramePart {
+class RetailWorldPlayerFrame final : public RetailPlayerFramePart, public RetailPlayerMoveToDoors {
   public:
     explicit RetailWorldPlayerFrame(const RetailWorldPlayerFrameOwners &owners) : o(owners) {}
     RetailWorldPlayerFrame(const RetailWorldPlayerFrame &) = delete;
@@ -157,6 +164,10 @@ class RetailWorldPlayerFrame final : public RetailPlayerFramePart {
     void releaseRentedVehicle(RetailPlayerObjectWord previous) override;
     void sampleAndSave() override;
     bool switchCombatAnimation() override;
+    // OG-603: PlayerTest::moveTo 0x302361's door reads (RetailPlayerMoveToDoors).
+    std::array<float, 3> doorPosition(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override;
+    bool isDoorClear(RetailPlayerObjectWord vehicle, bool left) override;
+    std::array<float, 3> doorFront(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override;
 
     // OG-255: the Vehicle* a Player object word holds (the Player's RetailPlayerObjectWords). The empty
     // word throws RetailPlayerNullDereference; a dead object's word or a non-Vehicle throws std::logic_error.

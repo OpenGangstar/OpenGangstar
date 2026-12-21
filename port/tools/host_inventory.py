@@ -1022,7 +1022,7 @@ cl('K05', 'Player object frame host (PlayerTest update callees, observer, shop, 
     'port/world_host_player_frame.h',
     'port/world_host_player_frame.cpp (OG-203: production, composed by RetailWorldSession into RetailWorldPlayerHost)'],
    ['K04'],
-   progress='OG-203: done; moveTo stops at Vehicle::isDoorClear 0x30a731')
+   progress='OG-203: done; OG-603: moveTo runs RetailPlayer::moveTo over the K05 door reads')
 cl('K06', 'Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side)', [
     'port/world_host_player_vehicle.h', 'port/world_host_player_vehicle.cpp'], ['K04', 'K09'],
    'vulkan.cpp CityPlayerCarHost implements RetailPlayerHost over city_view playback: consolidation target.')
