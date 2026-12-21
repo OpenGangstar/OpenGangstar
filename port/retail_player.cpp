@@ -1,5 +1,6 @@
 #include "retail_player.h"
 
+#include <cmath>
 #include <string_view>
 
 // Ported from src/game/ai/PlayerTest.cpp (matched) and the pure Vehicle accessors of
@@ -34,6 +35,35 @@ int32_t retailPlayerCarAnimation(std::string_view name, bool left)
     if (name == "car_exit_hi") return left ? 13 : 14;
     return -1;
 }
+
+// OG-594: the callees a host has not bound yet (retail_player.h).
+namespace {
+[[noreturn]] void unboundPlayerCallee(const char* callee)
+{
+    throw std::logic_error(std::string("unbound host: ") + callee + " (RetailPlayerHost)");
+}
+}
+void RetailPlayerHost::raiseNpcVehicleEvent(int32_t, RetailPlayerObjectWord)
+{
+    unboundPlayerCallee("EventManager::raise(EvNPCVehicle) 0x35494d");
+}
+bool RetailPlayerHost::vehicleIsDead(RetailPlayerObjectWord) { unboundPlayerCallee("Vehicle::isDead 0x307b71 (vt+0x54)"); }
+void RetailPlayerHost::stop() { unboundPlayerCallee("PlayerTest::Stop 0x301a3d (vt+0xc)"); }
+std::array<float, 3> RetailPlayerHost::doorPosition(RetailPlayerObjectWord, RetailPlayerDoor)
+{
+    unboundPlayerCallee("ISceneNode::getAbsolutePosition of Vehicle +316 / +320 (vt+0xb8)");
+}
+bool RetailPlayerHost::isDoorClear(RetailPlayerObjectWord, bool) { unboundPlayerCallee("Vehicle::isDoorClear 0x30a731"); }
+std::array<float, 3> RetailPlayerHost::doorFront(RetailPlayerObjectWord, RetailPlayerDoor)
+{
+    unboundPlayerCallee("ISceneNode::getAbsoluteTransformation of Vehicle +316 / +320 (vt+0x38)");
+}
+void RetailPlayerHost::setDestination(const std::array<float, 3>&) { unboundPlayerCallee("Character destination store (PlayerTest +0x60)"); }
+std::array<float, 3> RetailPlayerHost::adjustedDestination()
+{
+    unboundPlayerCallee("Character adjustedDestination read (PlayerTest +0x6c)");
+}
+bool RetailPlayerHost::orientTowards(const std::array<float, 3>&) { unboundPlayerCallee("PlayerTest::orientTowards 0x302241"); }
 
 RetailPlayerScriptState& RetailPlayer::scriptState()
 {
@@ -464,6 +494,89 @@ void RetailPlayer::stopMovingTo(RetailPlayerHost& host)
     initMoveTo(RetailPlayerObjectWord{}); // 0x311678
     stopMoving(host, false);              // 0x311680
     flags240 &= ~moveToTargetFlag;        // 0x311684..0x31168c: & 0xffffefff
+}
+
+namespace {
+// irr::core::vector3d<float>(x - door.X, y - door.Y, 0.0f).getLength() as PlayerTest::moveTo computes it
+// (0x3023c0..0x3023f8): (dx * dx + dy * dy) + 0.0f (the literal 0 at 0x3025b8, the Z term), then sqrt in double. The
+// caller narrows the double (__aeabi_d2f) where the original does. Each float operation is its own statement: no
+// contraction into a fused multiply-add.
+double moveToDoorLength(const std::array<float, 3>& position, const std::array<float, 3>& door)
+{
+    const float dx = position[0] - door[0]; // __aeabi_fsub (X)
+    const float dy = position[1] - door[1]; // __aeabi_fsub (Y)
+    const float xx = dx * dx;
+    const float yy = dy * dy;
+    const float planar = xx + yy;
+    const float squared = planar + 0.f;
+    return std::sqrt(static_cast<double>(squared)); // __aeabi_f2d, sqrt
+}
+}
+
+bool RetailPlayer::moveTo(RetailPlayerHost& host, RetailPlayerObjectWord car)
+{
+    // PlayerTest::moveTo 0x302361 (PlayerTest.cpp:1073).
+    const auto position = host.position(); // 0x302384 vt+0x30 GetPosition (this + 4)
+    require(car, "PlayerTest::moveTo 0x302390 (Vehicle +316 of the NULL Vehicle&)");
+    const auto left = host.doorPosition(car, RetailPlayerDoor::left);   // 0x3023ae +316 vt+0xb8
+    const auto right = host.doorPosition(car, RetailPlayerDoor::right); // 0x3023be +320 vt+0xb8
+    const float leftDistance = static_cast<float>(moveToDoorLength(position, left)); // 0x3023fc d2f
+    const double rightLength = moveToDoorLength(position, right);                    // 0x30243a: kept in double
+    const bool rightClear = host.isDoorClear(car, false); // 0x302448 isDoorClear(false, +184)
+    const bool leftClear = host.isDoorClear(car, true);   // 0x302454 isDoorClear(true, +184)
+    float distance;
+    if (rightClear && (leftDistance > static_cast<float>(rightLength) || !leftClear)) { // 0x302462 d2f, fcmpgt
+        door = RetailPlayerDoor::right; // +324 = +320 (0x30247c / 0x3025a4)
+        distance = static_cast<float>(rightLength);
+    } else if (leftClear) {
+        door = RetailPlayerDoor::left; // +324 = +316 (0x30251e)
+        distance = leftDistance;
+    } else {
+        initDriving(host, true); // 0x3025ac
+        return false;
+    }
+    if (distance <= 30.f) { // __aeabi_fcmple(distance, 30.0f) (0x302482 / 0x302524)
+        // 0x30252e..0x30254e: +324 vt+0x38 getAbsoluteTransformation, CMatrix4(m, EM4CONST_COPY); elements 4, 5, 6.
+        const auto front = host.doorFront(car, door);
+        host.setAnim(host.specificAnimation(165), true, true, false, 1.f); // 0x30255c, 0x30256e
+        // 0x302578..0x302584: each element + 0x80000000 (the sign flipped), orientTowards' result returned.
+        return host.orientTowards({-front[0], -front[1], -front[2]});
+    }
+    host.setAnim(host.specificAnimation(188), true, true, false, 1.f); // 0x302490, 0x3024a2 (mirror: fcmple's 0)
+    host.setDestination(host.doorPosition(car, door)); // 0x3024b4 +324 vt+0xb8, stored at +0x60..+0x68
+    const auto current = host.position();              // 0x3024ca
+    const auto target = host.adjustedDestination();    // +0x6c..+0x74 (0x3024cc..0x3024e0)
+    host.orientTowards({current[0] - target[0], current[1] - target[1], current[2] - target[2]}); // 0x3024f6
+    host.storeFacingFromFront(); // 0x302502 vt+0x3c GetFront, stored at +0x3c..+0x44
+    return false;
+}
+
+void RetailPlayer::onTargetCancelled(RetailPlayerHost& host)
+{
+    // PlayerTest::onTargetCancelled 0x301569 (PlayerTest.cpp:307).
+    host.stop();                     // 0x301570 vt+0xc PlayerTest::Stop
+    host.setTouchScreenInputs(true); // 0x301578
+    moveToTarget().reset();          // 0x301584 +368 = 0
+    flags240 &= ~moveToTargetFlag;   // 0x301586..0x30158c & 0xffffefff
+}
+
+void RetailPlayer::updateMoveTo(RetailPlayerHost& host)
+{
+    // PlayerTest::Update 0x3052c8..0x305354 (PlayerTest.cpp:1897-1912).
+    if (!moveToTarget()) return; // 0x3052cc
+    if (host.isInCinematic() && unknown377) { // 0x3052d6, +0x179 (0x3052e0)
+        moveToTarget().reset();               // 0x305652
+        return;
+    }
+    if (!(flags240 & moveToTargetFlag)) {            // 0x3052f0 lsls #19
+        host.raiseNpcVehicleEvent(10, nearVehicle()); // 0x30531e EvNPCVehicle(10, +312)
+        flags240 |= moveToTargetFlag;                 // 0x30532c re-read, orrs 0x1000
+    }
+    if (nearVehicle() && !host.vehicleIsDead(moveToTarget())) { // 0x305336, 0x305346 +368 vt+0x54
+        if (moveTo(host, moveToTarget())) onTargetReached(host); // 0x3056ea, 0x3056f6
+    } else {
+        onTargetCancelled(host); // 0x305350
+    }
 }
 
 void RetailPlayer::resetPlayerTest(RetailPlayerHost& host)

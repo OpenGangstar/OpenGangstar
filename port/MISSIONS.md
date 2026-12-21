@@ -1011,7 +1011,8 @@ Stops found:
   quaternion), and SpawnPoint::spawn 0x3067d5 applies it with vt+0x48 before
   SetPosition, so the port's yaw -175 is the retail heading. The nose faces
   a raised island: the ground steps from -56 to -4 cm 210..340 cm ahead, and
-  its Plane collision outline (walls 25648..25659, z -67..33) crosses the
+  its heightmap cliff (CityTerrain::walls 25648..25659, z -67..33; the
+  OG-417 review called it a Plane outline, but no Plane is there) crosses the
   car's axis 216 cm ahead. The footprint (front 259 cm, rear 280 cm, half
   width 115.8 cm) is the shape Vehicle::CreateBody 0x30fac8 gives the Box2D
   chassis: a box of half width MaxX / 100 between MinY + MaxX and MaxY - MaxX
@@ -1019,9 +1020,14 @@ Stops found:
   front circle starts 41.8 cm into the island, and forward is blocked in the
   original too. Of the 182 parked SpawnPoints, 175 start clear of every wall
   at their record heading. The other 7 include three more points of this lot
-  (scheduler indices 182, 183 and 185; this car is 184). Not ported: the original's Box2D would push the overlapping car
-  out (about 42 cm back) where the port only refuses a step towards the
-  face. That is the unported vehicle physics (STATUS.md).
+  (scheduler indices 182, 183 and 185; this car is 184). The OG-417
+  expectation that the original's Box2D pushes this car out (about 42 cm
+  back) does not hold: in Box2D the cliff is the car's own local cliff
+  strips (RetailHeightController::updateEdges), and ContactFilter::
+  ShouldCollide 0x31dc7d refuses the spawn pair (strip interval -57.0..-4.2
+  cm against the load-pose box 13.3..142.9 cm), so the original keeps the
+  car nose-in, 30.4 cm inside, and the port (a Box2D body since OG-425) does
+  the same. See VEHICLE.md "OG-419" (points 182..185).
 
 Recorded, not changed:
 

@@ -467,6 +467,19 @@ OG-433 (the two mutations the OG-422 review left alive; ARM in `build/reviews/OG
     player unhit) with no 84 / 85, no damage and no target;
   * `playerSniper`: a snipe at a Loco_00 without bit 2 plays 84 / 85, takes no health, sets no
     target and raises only EvPlayer(22, 2), not the kill's 22 / 1.
+* OG-590: SetWeapon with no Weapon (ARM in `build/reviews/OG-590/arm/`). The Weapon slot is
+  NPC +308 (0x134); +392 (0x188) is the weapon type. SetWeapon 0x2fda11 stores +392 first. When
+  +308 is NULL (0x2fda28 `beq`) it runs the same tail as the gun branch without the
+  RemoveAndDestroy: createWeapon(0), +308 = it, then AddGameObjectOfType(s_type[weapon +0x24]).
+  It does not test createWeapon's result (0x2fda54 reads byte +0x24). equipWeapon 0x2fe269 is what
+  leaves +308 NULL in a live NPC: it calls s_gom vt+0xc (GameObjectManager::RemoveAndDestroy
+  0x315f05, the vtable at 0x4abc40) with no test, and that returns at once for NULL (0x315f0e).
+  `RetailNpc::setWeapon` and `RetailNpcCombatBinding::npcRemoveAndDestroyWeapon` already did
+  this. No runtime code changed. `world_host_npc_test` now pins each +308 state on the production
+  host: NULL, Fists, after equipWeapon's RemoveAndDestroy, and a gun. CityRender's
+  `CityPlayback::setNpcWeapon` cannot hold a NULL Weapon: its Weapon words always exist, and
+  removing them gives Fists words. Retail's NULL path also ends with Fists, so the NULL case is
+  equivalent there apart from the GameObjectManager type counts, which CityRender does not keep.
 
 ## CityRender armed-combat draw (OG-431)
 

@@ -1244,7 +1244,9 @@ image: "Could not load texture" at ELL_ERROR, NULL returned, nothing added, 0x2b
 0x2b8279. CResFileManager::updateExternalResources 0x2adb90 runs, when a BRES loads, over its whole image table in
 record order: driver vt+0x58 getTexture(getFileDir(bres) + "/" + name) (0x2adce0), then, when that is NULL, vt+0x54
 getTexture(name) (0x2add2c), storing the result (NULL included) in the record (0x2adc6e). So ITextures are allocated in load order and a
-texture that does not open or decode stays NULL: CMaterial::get 0x2a2625 then leaves layer 0 NULL and sets no dirty bit.
+texture that does not open or decode stays NULL: prepareMaterial's SMaterial::setTexture(0, NULL) over the ctor's NULL
+changes nothing (0x21d7fc) and CMaterial::get 0x2a2625 leaves layer 0 NULL, so no dirty bit 1 (OG-585: get never re-binds
+layer 0 with the supplied data).
 
 **The port.** `RetailTextureIdentities` (world_host_boundary.h) is the one owner of every SMaterial texture word the
 session builds: city mesh registrations (`retailCityMeshMaterialWords`), actor CMaterials (`actorMaterialWords`), the
@@ -1268,7 +1270,9 @@ record's name's identity). The numbering stays retailBatchCityTextureIdentity's 
 **Stand-ins and gaps (documented).** The values still stand for heap addresses. The names are image names, not the
 absolute paths findTexture compares (the renderer's texture map uses the same names). OG-583 applies the NULL rule to
 the compile stream's own table as well (see "OG-583" below). The load order is process-wide, so a second session in one process numbers names in the order the
-process loaded them (CTextureManager lives as long as the video driver: a texture a first session loaded is the same ITexture in the next unless a driver removeTexture / removeAllTextures, virtual calls not traced here, dropped it).
+process loaded them. The original does not: quitting to the main menu frees every texture whose last holder (besides
+CTextureManager) was an image record of a BRES the unload destroys, and the next session allocates it again in its
+own load order (traced by OG-585, see "OG-585" below; the port's second session is a deviation listed there).
 updateExternalResources has a third attempt, not ported: when both getTexture calls are NULL and its IReadFile argument is non-NULL, it asks that file for the name's embedded data (vt+0x18) and decodes it from a CMemoryReadFile through driver vt+0x5c (0x2add3a..0x2addc2). CResFileManager::load(const char*) 0x2aec78 (the load loadCityScene stands for) goes through get(const char*) 0x2aea69, which passes NULL there (0x2aec3c), so those loads never make it; get(IReadFile*, bool, bool) 0x2aea25 passes a stack IReadFile word there (0x2aea22) instead.
 
 **What moved, against the original.** In `--opening-smoke-test --retail-session` the compile table holds 33 names and
@@ -1322,3 +1326,116 @@ moved to retail_batch_grid.h for that reason.
 decodes. The one city image that does not open, light_parking.tga, is not a compile name. The compile table, the
 batch grid, every pin, smoke and matrix log are unchanged. Tests: tests/retail_batch_grid.cpp `compileTextureNullRule`,
 the retail assets run's OG-583 check, and tests/world_host_boundary.cpp `textureIdentities`.
+
+## OG-522: script tutorials on the in-game Menus::Tutorial (menu side)
+
+The original shows a script tutorial as a MenuFX state, not a HUD caption. Script::executeCommand case 47
+ShowTutorial 0x33abb8 (after the ScriptManager +0x4e "Show Tutorials" test) runs MenuManager::setTutorialIds(command
++8, command +4) and getState("Tutorial") -> MenuState::GetDepth. If that depth is non-zero it runs popAll(true), then
+push("Tutorial", true). Case 48 HideTutorial 0x33ab78 runs popTo("Tutorial", true, true) while getDepth > 0. The push
+runs Menus::Tutorial::Show 0x2ea435 (sound 213), GotFocus 0x2e9255 (widget 0x17 widgetTutorial shown, its listener)
+and the title / body refresh. A press on widget 0x17 is MenuManager::consumeCursor: the menu takes the tap. The
+"btnClose" release is Menus::Tutorial::Notify 0x2ea33d: pop(true), then sound 210. Menus::Tutorial has no Update
+override (vt+0x1c is MenuState::Update 0x2e9511), so the tutorial has no timer and stays until btnClose or
+HideTutorial.
+
+The menu side is `retailMenuScriptShowTutorial` / `retailMenuScriptHideTutorial` / `retailMenuScriptTutorialDepth`
+(menu_runtime_fx.h). They run over the MenuManager's +0xbc MenuFX, which is the in-game MenuRuntime CityRender draws
+(`city.menu->menuManager()`). The MenuFX lookup is shared with the OG-401 achievement popup
+(`retailMenuManagerFX`). Tests: tests/menu_runtime_fx.cpp `og522Rows`. CityRender still draws the raster captions:
+`bindCityScriptTutorialMenu`, `cityScriptMenuDepth` and the caption flags in vulkan.cpp are not changed. The wiring is
+a follow-up in port/build/reviews/OG-522/notes.md.
+
+## OG-585: textures between sessions, and CMaterial::get's layer-0 sync
+
+Listings in port/build/reviews/OG-585/arm (`llvm-objdump -d --mcpu=arm1136jf-s`, libsanangeles.so b322b642...).
+
+**Session transitions (original).** Only three code paths reach the world's load and unload (`bl` scan,
+arm/callers.txt; no data word holds their addresses, so there is no indirect call either): Menus::Map::Update
+0x2ebb31, the confirmed quit to the main menu, calls GS3DStuff::unload 0x2de919 (0x2ebc2a) and then switches to
+GSMainMenu. GSLoading::update 0x2e2c09, which runs a New Game or a Load Game from the menu, calls GS3DStuff::load
+0x2dfb15 (0x2e2c64). Application::Quit 0x2d4cd1 calls GS3DStuff::tearDown 0x2df419 only when
+the process exits (0x2d4d1c). So a session ends in unload, and the next one starts in load, in the same process and
+with the same CTextureManager.
+
+**What unload frees.** Among its steps, GS3DStuff::unload runs Map::clean (driver removeTexture of the map texture) and
+the scene manager's removeAll plus CCustomSceneManager::clean. The scene nodes that die release their
+CColladaDatabase handles:
+
+- ~CColladaDatabase 0x295fbc drops the CResFile (0x295fd6).
+- It then checks CResFileManager::s_Inst +0x18, the auto-unload byte. The ctor sets it to 1 (0x2ad43e). The
+  construct* and get functions clear it only around their own temporary databases (for example 0x297e74 / 0x297e98)
+  and then restore it. If the byte is set and the CResFile's refcount is now 1 (only the manager's map holds it),
+  ~CColladaDatabase calls CResFileManager::unload(name, false) 0x2adabc (0x295ff6).
+- unload(node, false) 0x2ad978 drops the CResFile when its refcount is at most 1 (0x2ad99a) and erases the map node.
+- ~CResFile 0x2ae035 then calls CResFile::releaseTextures 0x2ad2fd (0x2ae046).
+- releaseTextures walks the database's SImage table (+0x34 count, +0x38 records, 0x14 bytes each). For a local image
+  (+0xc == 0) it drops the ITexture at +0x10 (0x2ad350). If the auto-unload byte is set and that ITexture's refcount is
+  then 1, it calls the device's video driver's vt+0x7c, removeTexture (0x2ad414).
+  - Only CTextureManager still holds a reference at that point: the grab from addTexture 0x2b8296.
+  - removeTexture is CNullDriver::removeTexture 0x2c071d, the slot at vtable +0x7c of COpenGLESDriver 0x4a5268. It
+    calls CTextureManager::removeTexture 0x2b7ee9, which finds the pointer in the array, drops it (0x2b7f3a; the last
+    drop runs ~ITexture 0x2b87a1, which frees the object), moves the later entries down one place and stores count - 1.
+  - A frame-list image (+0xc != 0) gets the same treatment for each frame texture (0x2ad38a..0x2ad3f0).
+
+So a texture lives on into the next session when no dying BRES record holds it, or when something else still holds
+it as its last dying record drops it: a live SMaterial store, or a record of a CResFile that the unload does not
+destroy. Driver getTexture returns the pointer without a grab, and nothing calls removeTexture for a driver-only load.
+These driver loads name no image record of any BRES in the supplied data (scan:
+port/build/reviews/OG-585/review/logs/bres_image_names.log), so they survive: ./add-sun.tga, ./backgroundTex.tga (the
+skybox), ./add-glow.tga and the trail texture. The other driver loads are BRES image names. findTexture keeps one
+ITexture per name, whichever load came first, so the BRES rule above decides their fate: props_alpha.tga /
+props_alpha_01.tga (45 / 16 BRES name them; loadCityPart's SetMaterialTypeCondition compares them with the city
+materials' layer-0 words, which only matches because they are the records' ITexture), ./car_texture.tga (22 car BRES)
+and ./car_texture_damage.tga (the two s_scrapyard_gameplay BRES; otherwise a driver-only load). The only game callers
+of removeTexture are Map::clean / Map::setMap, MenuManager, ASprite and RetroEffect.
+
+CTextureManager::removeAllTextures 0x2b7edd is reached only through CNullDriver::removeAllTextures 0x2c070d, the
+virtual at vtable +0x80, and no game source calls it. CTextureManager::deleteAllTextures 0x2b7e91 is also reached from
+CNullDriver::deleteAllTextures 0x2c0769, which only the CNullDriver / COpenGLESDriver destructors call (arm/callers.txt).
+unloadAllTextures 0x2b7c49 (Application::Resume 0x2d4f36, after the GL context is lost) and reloadAllTextures 0x2b7f71 /
+reloadTexture 0x2b7e65 (Application::GlobalResumingUpdate 0x2d4cb0) only call each ITexture's vt+0x30 / vt+0x2c. They keep
+the objects and the array.
+
+**Numbering.** CTextureManager keeps no number: the SMaterial word is the ITexture pointer. A released texture's next
+ITexture is a new allocation made by the next session's getTexture (loadTextureFromFile 0x2b7d31), appended to the
+array by addTexture 0x2b8279. Its address is the allocator's choice and can reuse freed memory. In the port's model
+(identity order = allocation order) this means two things. A survivor keeps its identity. Every released texture is
+numbered again, in the next session's own load order and after the survivors. So retail numbering restarts per session
+for the textures unload released, and does not restart for the survivors.
+
+**Port deviation (not fixed here; the files are outside OG-585).** `RetailTextureIdentities` belongs to the session
+(RetailSessionBoundary). A new session numbers again from the compile table, but it reads `cityTextureLoads(0)`, the
+process's first-ask order. `appendCityTextureLoad` (city_assets.cpp) keys that order by name and never removes a name.
+So a second session in one process numbers its textures in the first session's order, including names it never loads.
+The `--quit-to-menu-smoke-test` (OG-476: Continue, quit, Continue in the same process) reaches this. The single-session
+smokes and pins do not. Follow-up: port/build/reviews/OG-585/notes.md FU-1.
+
+**CMaterial::get 0x2a2625 (the OG-583 review's edge).** get reads CMaterial +0x18, an effect library image. When that is
+NULL it returns this + 0x20 at once (0x2a2630) and touches neither +0x28 (SMaterial layer 0) nor +0x78 (SMaterial
++0x58, the dirty mask). The ctor stores NULL there (0x29d2ee). prepareMaterial 0x2a0905 stores NULL again on its plain
+path (0x2a0942). It sets +0x18 only on the effect-profile path, for a sampler whose SImage has +0xc == 1: there it
+calls IRootSceneNode::getLibraryImage 0x2a07c5 (0x2a0db0..0x2a0dc2), then setTexture(i, image +0x18) and a grab. Every
+other sampler takes SMaterial::setTexture(i, SImage +0x10) instead (0x2a0d26, and 0x2a0984 / 0x2a09da on the plain
+path). All 730 SImage records of the 359 BRES files in the supplied data have +0xc == 0 (scan in
+port/build/reviews/OG-585/logs/simage_scan.log, the same records `rejectCityImageFileList` checks at load). So with
+retail assets, get always takes the early return:
+
+- +0x28 holds whatever the last SMaterial::setTexture(0, ...) on CMaterial +0x20 stored. That is first prepareMaterial's
+  base image, then any later store (Vehicle::repair / Update's car_texture / car_texture_damage).
+- +0x78 keeps setTexture's bit 1 (0x21d7fe..0x21d804) until SMaterial::updateHashValue 0x20e879 clears bits 0..2
+  (0x20e94a..0x20e94e; operator< runs it in every sort). Only a store that changed the word sets the bit (0x21d7fa
+  compares). So a textured layer 0 has bit 1 from prepareMaterial, a NULL image over the ctor's NULL has none, and get
+  never sets it again.
+- In the case the supplied data never reaches (+0x18 non-NULL, the image's ITexture NULL, after a store X != NULL):
+  the compare at 0x2a2636 differs, so +0x78 |= 2 (0x2a263a..0x2a2640). Nothing is grabbed (r5 NULL, 0x2a2642), X is
+  dropped (0x2a265a..0x2a2666) and +0x28 = NULL (0x2a2668). The next get finds NULL == NULL and returns at 0x2a2638.
+
+The port's `retailActorMaterialWords` (retail_actor_material.cpp) treats every non-empty decoded layer-0 name as an
+effect image. It always answers that image's identity and ignores a setTexture store on layer 0. In the original the
+store stays. A damaged car's body (setTexture(0, car_texture_damage)) therefore sorts with car_texture_damage's ITexture
+in the original, and with the decoded image's identity in the port. The same assumption appears in the "OG-515" section
+above ("an effect image is that image's identity even after a setTexture store", "with an effect image its sorted layer 0
+stays the effect image's"), BATCH_GRID.md ("CMaterial::get copies the effect's texture into SMaterial layer 0": the bit 1
+of every textured material comes from prepareMaterial's setTexture, not from get), ACTOR_MATERIAL.md and
+MATERIAL_RENDERERS.md. Follow-up: OG-585 notes.md FU-2 (code) and FU-3 (those documents).

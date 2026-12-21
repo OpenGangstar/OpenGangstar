@@ -81,6 +81,14 @@ port routes both reads through `RetailMenuWidget::localizedString`, so a refresh
 with the ctor's -1 stops naming the caller and the getString read
 (tests/world_host_menu.cpp).
 
+OG-522: the script tutorial texts are two StringManager ids. Script::executeCommand
+case 47 (ShowTutorial 0x33abb8) stores command +8 at MenuManager +0x48 (the title)
+and command +4 at +0x4c (the body) through `setTutorialIds` 0x2e3e8d, before the
+push. `Widgets::Tutorial::UpdateLocalization` 0x2ef6f5 then reads both with
+getString into `widgetTutorial.group.txtTitle` and
+`widgetTutorial.group.btnScroll.txtContent` (`retailMenuScriptShowTutorial`,
+menu_runtime_fx.h).
+
 ## Text styles
 
 `Application` calls `loadStyles("./TextStyles.gmap")`. The file is a

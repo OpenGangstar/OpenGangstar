@@ -353,12 +353,9 @@ struct StrictPlayerObjectHost : RetailPlayerObjectHost {
     RetailActorHeadingPoint cameraPosition() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::cameraPosition"); }
     bool updateAnimation(float elapsed) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::updateAnimation"); }
     RetailActorHeadingPoint rootBonePosition() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::rootBonePosition"); }
-    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::raiseNpcVehicleEvent"); }
-    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleIsDead"); }
     bool moveTo(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::moveTo"); }
     void onObjectKilled(RetailLevelObject *target) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::onObjectKilled"); }
     RetailPlayerTargetHost &targetWorld() override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::targetWorld"); }
-    bool orientTowards(const RetailActorHeadingPoint &direction) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::orientTowards"); }
     std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleObject"); }
     RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleWord"); }
     void ready(float speed) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::ready"); }
@@ -382,6 +379,9 @@ struct StrictPlayerObjectHost : RetailPlayerObjectHost {
     void setMap(std::int32_t type) override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::setMap"); }
     void retroEffect(bool enabled) override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::retroEffect"); }
     void sampleAndSave() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::sampleAndSave"); }
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::raiseNpcVehicleEvent"); }
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleIsDead"); }
+    bool orientTowards(const RetailActorHeadingPoint &direction) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::orientTowards"); }
 };
 
 struct StrictControlHost : RetailControlHost {

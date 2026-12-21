@@ -1048,6 +1048,74 @@ void retail(const std::filesystem::path &directory) {
                     lists.typeCount(npcCategory) == npcCount - 1,
                 "NPC D2 destroys its Weapon (one decrement) with the NPC");
 
+        // OG-590: NPC::SetWeapon 0x2fda11 for each state of the Weapon slot (+308, 0x134; +392 is 0x188) on the
+        // production host (port/build/reviews/OG-590/arm/NPC_SetWeapon_0x2fda11.s):
+        //   0x2fda1e  +392 = type, always first;
+        //   +308 NULL (0x2fda28 beq): createWeapon(0), +308 = it, AddGameObjectOfType(s_type[weapon +0x24]);
+        //   +308 Fists (getWeaponType 0, +308 re-read non-NULL): 0x2fda38 returns, nothing else;
+        //   +308 a gun (getWeaponType != 0, 0x2fda62): s_gom vt+0xc RemoveAndDestroy(+308), +308 = 0, then the
+        //   NULL path. NPC::equipWeapon 0x2fe269 is what leaves +308 NULL in a live NPC: its 0x2fe286 RemoveAndDestroy
+        //   runs with no test and GameObjectManager::RemoveAndDestroy 0x315f05 returns at once for NULL (0x315f0e).
+        {
+            auto &probe = dynamic_cast<RetailNpc &>(manager.spawnGameObject(npcMetatype));
+            auto counts = [&] { return std::pair{manager.ownedCount(), lists.typeCount(weaponCategory)}; };
+            const auto empty = counts();
+            require(!probe.getWeapon(), "a spawned NPC's +308 is NULL before SetWeapon");
+            auto equip = npcHost.combat(probe); // NPC::equipWeapon's combat view of +308
+
+            // +308 NULL: RemoveAndDestroy(NULL) changes nothing.
+            equip.npc.npcRemoveAndDestroyWeapon();
+            require(!probe.getWeapon() && counts() == empty, "RemoveAndDestroy(+308 NULL) returns at once (0x315f0e)");
+
+            // +308 NULL: createWeapon(0) and the second AddGameObjectOfType.
+            probe.setWeapon(5);
+            auto *fists = probe.getWeapon();
+            require(probe.weaponTypeValue() == 5 && fists && fists->weaponType() == 0 &&
+                        npcHost.weaponCategory(*fists) == weaponCategory &&
+                        counts() == std::pair{empty.first + 1, empty.second + 2},
+                    "SetWeapon(+308 NULL): +392 = 5, createWeapon(0) stored at +308, counted twice");
+
+            // +308 Fists: only the +392 store.
+            probe.setWeapon(7);
+            require(probe.weaponTypeValue() == 7 && probe.getWeapon() == fists &&
+                        counts() == std::pair{empty.first + 1, empty.second + 2},
+                    "SetWeapon(+308 Fists): +392 = 7, the Fists kept, no create, no count (0x2fda38)");
+
+            // equipWeapon's RemoveAndDestroy leaves +308 NULL; SetWeapon then creates again.
+            equip.npc.npcRemoveAndDestroyWeapon();
+            require(!probe.getWeapon() && counts() == std::pair{empty.first, empty.second + 1},
+                    "RemoveAndDestroy(Fists): +308 = 0, one decrement");
+            probe.setWeapon(2);
+            fists = probe.getWeapon();
+            require(probe.weaponTypeValue() == 2 && fists && fists->weaponType() == 0 &&
+                        counts() == std::pair{empty.first + 1, empty.second + 3},
+                    "SetWeapon(+308 NULL) after equipWeapon's RemoveAndDestroy: createWeapon(0) again");
+
+            // +308 a gun (equipWeapon's createWeapon(+392) at 0x2fe308): RemoveAndDestroy, then the NULL path.
+            equip.npc.npcRemoveAndDestroyWeapon();
+            equip.npc.npcCreateWeapon(2);
+            auto *gun = probe.getWeapon();
+            require(gun && gun->weaponType() != 0, "createWeapon(2) is a gun");
+            const auto armedCounts = counts();
+            const auto gunCategory = npcHost.weaponCategory(*gun);
+            const auto gunCount = lists.typeCount(gunCategory);
+            probe.setWeapon(4);
+            auto *replaced = probe.getWeapon();
+            require(probe.weaponTypeValue() == 4 && replaced && replaced->weaponType() == 0 &&
+                        manager.ownedCount() == armedCounts.first,
+                    "SetWeapon(+308 gun): RemoveAndDestroy(gun), createWeapon(0) stored at +308");
+            if (gunCategory == weaponCategory)
+                require(lists.typeCount(weaponCategory) == armedCounts.second + 1,
+                        "SetWeapon(+308 gun): -1 (RemoveAndDestroy) +2 (createWeapon, AddGameObjectOfType)");
+            else
+                require(lists.typeCount(gunCategory) == gunCount - 1 &&
+                            lists.typeCount(weaponCategory) == armedCounts.second + 2,
+                        "SetWeapon(+308 gun): the gun's category -1, the Fists' +2");
+
+            lists.removeAndDestroy(&probe); // NPC D2 takes its Weapon with it
+            require(manager.ownedCount() == empty.first - 1, "the probe NPC and its Weapon are destroyed");
+        }
+
         // Session teardown order: GameObjectManager::Clear 0x314fa0 (GS3DStuff::unload 0x2de958) with only
         // armed NPCs linked: each NPC's D2 removes its Weapon while the NPC's list is clearing. OG-384: the loaded
         // world's objects are unlinked for this check only and linked back after it. The original's Load 0x315d41

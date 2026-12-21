@@ -172,6 +172,26 @@ public:
     virtual std::array<float, 3> position() = 0;              // LevelObject::GetPosition (vt+0x30) of the player
     // physicAttributes (PlayerTest +0x1c) PhysicAttributes::Init 0x3200f9(material, triangle, position).
     virtual void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) = 0;
+
+    // ---- OG-594: the callees PlayerTest::moveTo 0x302361, onTargetCancelled 0x301569 and PlayerTest::Update's
+    // move-to block (0x3052cc..0x305354) add. Not every host answers them yet (CityRender's CityPlayerCarHost does
+    // not; port/build/reviews/OG-594/notes.md has its wiring): an unanswered one throws `unbound host: <callee>`.
+    // EventManager::raise 0x35494d(EvNPCVehicle(id, vehicle)): the stack event {vtable, type 19, +8 id, +12 vehicle}
+    // Update builds at 0x3052f4..0x30531c, then its destructor.
+    virtual void raiseNpcVehicleEvent(int32_t id, RetailPlayerObjectWord vehicle);
+    virtual bool vehicleIsDead(RetailPlayerObjectWord vehicle);       // Vehicle vt+0x54 isDead 0x307b71
+    virtual void stop();                                              // PlayerTest vt+0xc (PlayerTest::Stop 0x301a3d)
+    // ISceneNode vt+0xb8 getAbsolutePosition of the Vehicle's door dummy: +316 (left) or +320 (right).
+    virtual std::array<float, 3> doorPosition(RetailPlayerObjectWord vehicle, RetailPlayerDoor door);
+    // Vehicle::isDoorClear 0x30a731(left, PlayerTest +184: the player's collisionBody).
+    virtual bool isDoorClear(RetailPlayerObjectWord vehicle, bool left);
+    // ISceneNode vt+0x38 getAbsoluteTransformation of the door dummy, copied (CMatrix4(m, EM4CONST_COPY)
+    // 0x1ceb29), then its elements 4, 5, 6 (the front row moveTo reads).
+    virtual std::array<float, 3> doorFront(RetailPlayerObjectWord vehicle, RetailPlayerDoor door);
+    virtual void setDestination(const std::array<float, 3>& destination); // Character destination (PlayerTest +0x60)
+    virtual std::array<float, 3> adjustedDestination();               // Character adjustedDestination (+0x6c)
+    // PlayerTest::orientTowards 0x302241(direction), the vector passed by value.
+    virtual bool orientTowards(const std::array<float, 3>& direction);
 };
 
 // The Character words the car functions share with the rest of the Character (OG-158). A
@@ -264,6 +284,15 @@ public:
     void initMoveTo(RetailPlayerObjectWord vehicle);
     void stopMoving(RetailPlayerHost& host, bool fast);
     void stopMovingTo(RetailPlayerHost& host);
+    // OG-594: the +368 consumer. PlayerTest::moveTo 0x302361 (PlayerTest.cpp:1073): picks the door (+324) the walk
+    // goes to, starts the run (anim 188) toward it, or within 30 cm plays 165 and faces away from the door's front
+    // row; no clear door falls back to initDriving(true). Returns what the original returns (true: arrived).
+    // PlayerTest::onTargetCancelled 0x301569. updateMoveTo is PlayerTest::Update's move-to block 0x3052cc..0x305354
+    // (PlayerTest.cpp:1897-1912), which precedes the +372 dispatch `update` runs; RetailPlayerObject::update keeps
+    // its own copy of the block over the world session's RetailPlayerObjectHost::moveTo.
+    bool moveTo(RetailPlayerHost& host, RetailPlayerObjectWord vehicle);
+    void onTargetCancelled(RetailPlayerHost& host);
+    void updateMoveTo(RetailPlayerHost& host);
 
     RetailPlayerObjectWord& nearVehicle() { return scriptState().nearVehicle; }
     RetailPlayerObjectWord& moveToTarget() { return scriptState().moveToTarget; }
@@ -296,7 +325,9 @@ struct RetailPlayerDoorObservation {
 //   enter press, CDrivingControlHandler's stopDriving(6) on the exit press);
 //   then checkVehicleProximity (+312) when +372 == 0 and the player is not in a vehicle.
 // The native animation starts at the door, so PlayerTest::moveTo 0x302361 (the walk to the
-// door) is not run: the enter press is followed by onTargetReached at once. When one frame
+// door; RetailPlayer::moveTo since OG-594) is not run: the enter press is followed by
+// onTargetReached at once, and the feed does not run RetailPlayer::updateMoveTo (a script
+// ActorGetIn's +368 waits for the CityRender wiring in port/build/reviews/OG-594/notes.md). When one frame
 // spans several phases, each phase change is one further frame with its own update.
 class RetailPlayerDoorFeed {
 public:

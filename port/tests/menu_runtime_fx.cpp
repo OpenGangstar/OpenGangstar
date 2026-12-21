@@ -3447,6 +3447,108 @@ void og401Rows()
     }
 }
 
+// OG-522: the script tutorial commands on the in-game MenuManager (Script::executeCommand case 47 ShowTutorial 0x33abb8,
+// case 48 HideTutorial 0x33ab78) over the MenuFX's Menus::Tutorial and widget 0x17, as CityRender reaches them.
+void og522Rows()
+{
+    const auto thrown = [](const std::function<void()>& f) -> std::string {
+        try {
+            f();
+        } catch (const RetailMenuError& error) {
+            return error.what();
+        }
+        return {};
+    };
+    auto o = std::make_unique<OptionRig>();
+    auto& host = o->rig.menuHost;
+    auto& manager = o->rig.manager;
+    auto& menu = o->rig.menu;
+    auto& widget = *menu.widget(0x17);
+    auto* tutorial = menu.getState("Tutorial");
+    require(std::strcmp(widget.kind.className, "Widgets::Tutorial") == 0 && tutorial != nullptr,
+            "widget 0x17 is Widgets::Tutorial and \"Tutorial\" is registered");
+    host.heightOf = [](RetailFxRef) -> std::optional<int32_t> { return 40; };
+    o->name("widgetTutorial.group.btnClose", "btnClose");
+    o->name("widgetTutorial.group.btnScroll", "btnScroll");
+
+    // Without the MenuManager +0xbc MenuFX: ShowTutorial stops before setTutorialIds; the depth read stops too.
+    const auto stop = thrown([&] { retailMenuScriptShowTutorial(manager, 0x306f, 0x306e); });
+    int32_t first = 0, second = 0;
+    manager.getTutorialIds(first, second);
+    require(stop.find("ShowTutorial 0x33abc8") != std::string::npos &&
+                stop.find("MenuManager::getState(\"Tutorial\") 0x2e4229") != std::string::npos &&
+                stop.find("RetailMenuHost::menuFXStack") != std::string::npos && first == -1 && second == -1 &&
+                menu.depth() == 0 && o->calls.empty(),
+            "ShowTutorial without MenuManager +0xbc stops first: " + stop);
+    require(thrown([&] { (void)retailMenuScriptTutorialDepth(manager); }).find("MenuState::GetDepth 0x2e7351") !=
+                std::string::npos,
+            "the Tutorial depth without MenuManager +0xbc stops");
+    host.fxStack = &menu;
+
+    // ShowTutorial over an empty stack: setTutorialIds(+8, +4), GetDepth 0 (no popAll), push("Tutorial", true): the
+    // silent push plays no 0xdf; Menus::Tutorial::Show plays 0xd5 (213); GotFocus shows widget 0x17 and listens to it;
+    // the refresh writes the title (+0x48) and the body (+0x4c).
+    retailMenuScriptShowTutorial(manager, 0x306f, 0x306e);
+    manager.getTutorialIds(first, second);
+    require(first == 0x306f && second == 0x306e, "ShowTutorial: setTutorialIds(command +8, command +4)");
+    require(menu.depth() == 1 && menu.getCurrentState() == tutorial && retailMenuScriptTutorialDepth(manager) == 1 &&
+                widget.isVisible() && widget.listener == tutorial,
+            "ShowTutorial: push(\"Tutorial\", true) shows widget 0x17 at depth 1");
+    require(o->calls == std::vector<std::string>{"sound 0xd5"}, "ShowTutorial: sound 0xd5 only (the push is silent)");
+    require(o->texts["widgetTutorial.group.txtTitle"] == "S0x306f" &&
+                o->texts["widgetTutorial.group.btnScroll.txtContent"] == "S0x306e" && widget.word(0x24) == 40,
+            "ShowTutorial: Widgets::Tutorial::UpdateLocalization writes the title and the body");
+
+    // ShowTutorial while the Tutorial is shown: GetDepth 1 -> popAll(true) (silent: no 0xda; LostFocus's message 0
+    // plays nothing), then the push with the new ids.
+    o->calls.clear();
+    retailMenuScriptShowTutorial(manager, 0x3079, 0x3078);
+    require(menu.depth() == 1 && menu.getCurrentState() == tutorial && widget.isVisible() &&
+                o->texts["widgetTutorial.group.txtTitle"] == "S0x3079" && o->calls == std::vector<std::string>{"sound 0xd5"},
+            "ShowTutorial over a shown Tutorial: popAll(true), then push");
+
+    // A tap on widget 0x17: the press is MenuManager::consumeCursor (the menu takes the tap); the "btnClose" release is
+    // Menus::Tutorial::Notify(1): pop(true), then sound 0xd2 (210).
+    o->calls.clear();
+    const int32_t consumed = manager.consumedCursorCount;
+    const auto press = o->send("widgetTutorial.group.btnScroll", 4);
+    // Widgets::Tutorial::OnEvent's consumeCursor (0x2eeb0a), then MenuState::OnEvent's for the handled event.
+    require(press.handled && manager.consumedCursorCount == consumed + 2 && retailMenuTutorialCursorPressed(widget),
+            "a press on widget 0x17 consumes the cursor");
+    const auto close = o->send("widgetTutorial.group.btnClose", 6);
+    require(close.handled && menu.depth() == 0 && retailMenuScriptTutorialDepth(manager) == 0 && !widget.isVisible() &&
+                widget.listener == nullptr && o->calls == std::vector<std::string>{"sound 0xd2"},
+            "the btnClose release pops the Tutorial and plays 0xd2");
+
+    // HideTutorial at depth 0: nothing.
+    o->calls.clear();
+    retailMenuScriptHideTutorial(manager);
+    require(menu.depth() == 0 && o->calls.empty(), "HideTutorial at depth 0 does nothing");
+
+    // Over another state: ShowTutorial does not pop it (the Tutorial's GetDepth is 0); HideTutorial's popTo pops the
+    // Tutorial only. ShowTutorial over a stack holding the Tutorial pops all of it (the state below too).
+    manager.push("OptionVolumes", true);
+    o->calls.clear();
+    retailMenuScriptShowTutorial(manager, 0x306f, 0x306e);
+    require(menu.depth() == 2 && retailMenuScriptTutorialDepth(manager) == 2 && menu.getCurrentState() == tutorial,
+            "ShowTutorial over OptionVolumes pushes at depth 2");
+    retailMenuScriptShowTutorial(manager, 0x306f, 0x306e);
+    require(menu.depth() == 1 && retailMenuScriptTutorialDepth(manager) == 1 && menu.getState("OptionVolumes")->getDepth() == 0,
+            "ShowTutorial over a stack holding the Tutorial: popAll(true) pops OptionVolumes too");
+    manager.popAll(true);
+    manager.push("OptionVolumes", true);
+    retailMenuScriptShowTutorial(manager, 0x306f, 0x306e);
+    o->calls.clear();
+    retailMenuScriptHideTutorial(manager);
+    require(menu.depth() == 1 && menu.getCurrentState()->name == "OptionVolumes" && retailMenuScriptTutorialDepth(manager) == 0 &&
+                !widget.isVisible() &&
+                std::none_of(o->calls.begin(), o->calls.end(), [](const std::string& c) { return c.rfind("sound", 0) == 0; }),
+            "HideTutorial: popTo(\"Tutorial\", true, true) leaves OptionVolumes, silently");
+    // HideTutorial with no Tutorial on the stack: popTo pops down to the bottom (no state named "Tutorial").
+    retailMenuScriptHideTutorial(manager);
+    require(menu.depth() == 0, "HideTutorial with no Tutorial on the stack pops every state");
+}
+
 int main()
 {
     try {
@@ -3466,6 +3568,7 @@ int main()
         og481Rows();
         og483Rows();
         og401Rows();
+        og522Rows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

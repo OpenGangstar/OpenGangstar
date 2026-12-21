@@ -84,9 +84,10 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     virtual bool updateAnimation(float elapsed) = 0;
     // ISceneNode::getPosition of the AnimationInfo root node (+168, the actor's root bone).
     virtual RetailActorHeadingPoint rootBonePosition() = 0;
-    // EventManager::raise(EvNPCVehicle(10, +312)) 0x35494d.
-    virtual void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) = 0;
-    virtual bool vehicleIsDead(RetailPlayerObjectWord vehicle) = 0;  // Vehicle vt+0x54 isDead
+    // EventManager::raise(EvNPCVehicle(10, +312)) 0x35494d. OG-594: these two and orientTowards are also
+    // RetailPlayerHost callees (RetailPlayer::updateMoveTo / moveTo); a Player host must answer them.
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override = 0;
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override = 0;  // Vehicle vt+0x54 isDead
     virtual bool moveTo(RetailPlayerObjectWord vehicle) = 0;         // PlayerTest::moveTo 0x302361
     virtual void onObjectKilled(RetailLevelObject *target) = 0;  // PlayerTest::onObjectKilled 0x304c05
     // The callees of PlayerTest::_SetTarget 0x301261 (OG-170: ported as RetailPlayerObject::
@@ -98,7 +99,7 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // RetailPlayerHost::setTarget(bool) (the OG-140 `_SetTarget(0, camera)`) is answered by the
     // Player itself and never reaches this host.
     virtual RetailPlayerTargetHost &targetWorld() = 0;
-    virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
+    bool orientTowards(const RetailActorHeadingPoint &direction) override = 0; // 0x302241
     void vehicleStop(RetailPlayerObjectWord vehicle) override = 0; // Vehicle vt+0x70 Stop (also teleportTo's)
     // OG-179: the teleportTo / ResetPlayerTest callees the Player forwards (the inherited
     // RetailPlayerHost methods; the Player answers facing, camera offset, scene rotation, SetPosition

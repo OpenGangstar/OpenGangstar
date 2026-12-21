@@ -4289,10 +4289,10 @@ for disable / OnDespawn, the disable host's `playerClearMoveTarget` (+368 = 0).
 ## Reachability of CityRender's NULL
 
 CityRender's PlayerTest stores +368 in `RetailPlayer::initDriving` (the door feed's enter press, cleared by
-`onTargetReached` in the same frame; and a script's ActorGetIn of the player, `playerInitDriving(false)`). `RetailPlayer::
-update` has no move-to block (PlayerTest::moveTo 0x302361 is not ported: the native door animation starts at the
-door), so after an ActorGetIn +368 keeps the car until the WaitCheckpoint tail, the next initDriving or
-`vehicleDisabled` (OG-466) clears it. In that window the original differs from the NULL answer at:
+`onTargetReached` in the same frame; and a script's ActorGetIn of the player, `playerInitDriving(false)`). The door feed
+does not run the move-to block (`RetailPlayer::updateMoveTo`, ported by OG-594 below, needs callees CityRender's
+`CityPlayerCarHost` does not answer yet; the native door animation starts at the door), so after an ActorGetIn +368
+keeps the car until the WaitCheckpoint tail, the next initDriving or `vehicleDisabled` (OG-466) clears it. In that window the original differs from the NULL answer at:
 - `~Vehicle` of that car: the original runs initMoveTo(0), stopMoving(false), flags240 &= ~0x1000.
 - `isDrivenByPlayer` when +312 is NULL and +372 != 0 (+312 = car takes precedence; +372 == 0 answers false either way).
 The CityRender readers outside the vehicle host already use the word: GS3DStuff's keep (vulkan.cpp
@@ -4314,3 +4314,33 @@ The CityRender readers outside the vehicle host already use the word: GS3DStuff'
    flags240 & 0x1000 cleared, mode 1); isDrivenByPlayer with +312 NULL, +368 the car, +372 7.
 
 Evidence: `build/reviews/OG-545/notes.md`.
+
+## OG-594: PlayerTest::moveTo and the Update move-to block (the +368 consumer)
+
+The original clears an ActorGetIn's +368 in `PlayerTest::Update` 0x3052cc..0x305354: +368 set -> in a cinematic with
++377 -> +368 = 0 (0x305652); else EvNPCVehicle(10, +312) once (flags240 0x1000); +312 set and +368 alive (vt+0x54) ->
+`moveTo(*+368)` 0x302361 and, when it returns true, `onTargetReached` (+368 = 0, +372 = 1); otherwise
+`onTargetCancelled` 0x301569 (PlayerTest::Stop vt+0xc, setTouchScreenInputs(1), +368 = 0, flags240 &= ~0x1000).
+
+`moveTo` (`build/reviews/OG-594/arm/PlayerTest_moveTo.txt`): GetPosition; both door dummies' absolute positions (+316,
++320); each planar length `(dx*dx + dy*dy) + 0.0f` through `sqrt` in double (the left one narrowed at once, the right one
+at its first use); `isDoorClear(false, +184)` then `(true, +184)`. Right door when it is clear and (left farther, or left
+blocked); else the left door when clear; else `initDriving(true)` and false. +324 = the door. Within 30 cm (fcmple):
+the door's absolute transformation copied, setAnim(getSpecificAnimation(165), 1, 1, 0, 1.0f), and orientTowards(-front
+row elements 4..6) is returned. Farther: setAnim(getSpecificAnimation(188), 1, 1, 0, 1.0f), destination = the door's
+absolute position, orientTowards(GetPosition - adjustedDestination), facing = GetFront, false.
+
+Port: `RetailPlayer::moveTo`, `RetailPlayer::onTargetCancelled`, `RetailPlayer::updateMoveTo` (retail_player.cpp), with
+the RetailPlayerHost callees `raiseNpcVehicleEvent`, `vehicleIsDead`, `stop`, `doorPosition`, `isDoorClear`,
+`doorFront`, `setDestination`, `adjustedDestination` and `orientTowards`, which throw `unbound host` where a host does
+not answer them. `RetailPlayerObject::onTargetCancelled` runs the shared body. tests/retail_player.cpp replays 57
+original executions (og594_oracle.py) and an ActorGetIn walk (+368 kept while the door is farther than 30 cm, cleared at
+the arrival with +372 = 1). No production output changes: neither CityRender's door feed nor the world session's
+Player (its own block over `RetailPlayerObjectHost::moveTo`, a strict stop after `isDoorClear`) runs the new body yet.
+
+Follow-up (vulkan.cpp / city_view.cpp, not in this ticket's files): `CityPlayerCarHost` answers the nine callees (the
+door dummies of the CityPlayback car's actor, the player's `CityPlayback::walk` destination for setDestination /
+adjustedDestination, PlayerTest::orientTowards over the player pose, `CityPlayback::stop` for PlayerTest::Stop, the
+`CityAiManager` event queue for EvNPCVehicle), and `feedCityPlayerDoorAnimation` calls
+`city.scriptPlayerCar.updateMoveTo(*city.scriptPlayerCarHost)` before the door feed's frame, with the player's walk to
+the door started by the anim 188 run. Exact steps: `build/reviews/OG-594/notes.md`.

@@ -522,6 +522,27 @@ void retailMenuScriptHideAchievement(const RetailMenuManager& manager);
 // The MenuFX the two above run on, resolved first so a caller can stop before its own effects (the
 // AchievementManager pop); the same stop.
 RetailMenuFX& retailMenuAchievementWidgetOwner(const RetailMenuManager& manager, const char* site);
+// OG-522: the MenuManager +0xbc MenuFX of a ScriptManager-side caller (the achievement popup above, the script
+// tutorial below), resolved before the caller's first effect. A manager without the MenuFX stack stops naming `site`,
+// `what` (the MenuFX member the caller reaches) and RetailMenuHost::menuFXStack's own message.
+RetailMenuFX& retailMenuManagerFX(const RetailMenuManager& manager, const char* site, const char* what);
+// OG-522: the script tutorial commands of Script::executeCommand on the in-game MenuManager (the one CityRender draws).
+//   ShowTutorial (case 47, 0x33abb8): the ScriptManager +0x4e "Show Tutorials" test (0x33abbc) is the caller's; then
+//     MenuManager::setTutorialIds(command +8, command +4) 0x2e3e8d (`first` is +0x48, the title Widgets::Tutorial::
+//     UpdateLocalization 0x2ef6f5 reads; `second` +0x4c, the body), getState("Tutorial") 0x2e4229 -> MenuState::GetDepth
+//     0x2e7351; non-zero -> popAll(true) 0x2e6461 (0x33c1c2); push("Tutorial", true) 0x2e64bd. The push runs
+//     Menus::Tutorial::Show 0x2ea435 (sound 0xd5 = 213), GotFocus 0x2e9255 (widget 0x17 shown, its listener) and the
+//     refresh (the title and body texts). A tap on widget 0x17 is MenuManager::consumeCursor 0x2e3f21 (the menu takes it);
+//     its "btnClose" release is Menus::Tutorial::Notify 0x2ea33d: pop(true), sound 0xd2 (210).
+//   HideTutorial (case 48, 0x33ab78): MenuManager::getDepth 0x2e465d > 0 -> popTo("Tutorial", true, true) 0x2e6419,
+//     every state above the Tutorial and the Tutorial itself (or the whole stack when no Tutorial is on it).
+// Neither has a timer: Menus::Tutorial has no Update override (its vt slot is MenuState::Update 0x2e9511, bx lr). A
+// manager without the MenuFX stack stops ShowTutorial before setTutorialIds; HideTutorial reads only getDepth.
+void retailMenuScriptShowTutorial(RetailMenuManager& manager, int32_t first, int32_t second);
+void retailMenuScriptHideTutorial(RetailMenuManager& manager);
+// MenuManager::getState("Tutorial") 0x2e4229 -> MenuState::GetDepth 0x2e7351 (+0x64) on the MenuManager +0xbc MenuFX:
+// the stack depth at the Tutorial's Show, 0 while it is not on the stack. The same stop as retailMenuScriptShowTutorial.
+int32_t retailMenuScriptTutorialDepth(const RetailMenuManager& manager);
 
 class RetailAchievementState;
 // OG-479: AchievementManager::getAchievementFromID(id) 0x344d91 over a RetailAchievementState (+0 category, +12

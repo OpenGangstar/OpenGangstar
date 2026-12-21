@@ -10823,9 +10823,9 @@
     },
     {
       "id": "OG-522",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender tutorials through the in-game Menus::Tutorial (widget 0x17; Notify 0x2ea33d sound 210, Show 0x2ea435 sound 213) instead of raster captions dismissed by any tap; the menu consumes the tap (OG-504 review).",
-      "notes": ""
+      "notes": "Landed in BATCH208."
     },
     {
       "id": "OG-523",
@@ -11201,15 +11201,15 @@
     },
     {
       "id": "OG-585",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Trace whether retail frees textures between sessions (OG-535 keeps one process-wide load order); also the CMaterial::get dirty-bit edge for a NULL effect texture after an earlier setTexture store.",
-      "notes": "OG-535 review FU-5/6. FU-4 (embedded-data getTexture attempt) applies only if a get(IReadFile*) path is ever ported."
+      "notes": "OG-535 review FU-5/6. FU-4 (embedded-data getTexture attempt) applies only if a get(IReadFile*) path is ever ported. Landed in BATCH208."
     },
     {
       "id": "OG-586",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Fix the stale OG-417 42 cm push expectation in MISSIONS.md ~1018-1024: retail refuses the cp28 car's spawn pair with its own cliff strips (the 'Plane outline' there is the heightmap cliff); point the passage at VEHICLE.md OG-419.",
-      "notes": "OG-419 review."
+      "notes": "OG-419 review. Landed in BATCH208."
     },
     {
       "id": "OG-587",
@@ -11231,9 +11231,9 @@
     },
     {
       "id": "OG-590",
-      "status": "TODO",
+      "status": "DONE",
       "description": "NPC SetWeapon emulation: handle an NPC whose weapon slot (+388) is NULL as retail does.",
-      "notes": "OG-433 review."
+      "notes": "OG-433 review. Landed in BATCH208."
     },
     {
       "id": "OG-591",
@@ -11255,9 +11255,9 @@
     },
     {
       "id": "OG-594",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port PlayerTest::moveTo 0x302361 and PlayerTest::Update's move-to block (0x3052cc/0x305340) so a script ActorGetIn clears +368 as retail does.",
-      "notes": "OG-545 worker suggestion."
+      "notes": "OG-545 worker suggestion. Landed in BATCH208."
     },
     {
       "id": "OG-595",
@@ -11276,6 +11276,48 @@
       "status": "TODO",
       "description": "Gang-member CityRender smoke for CivAgressiveController (punch -> state 6, 8-1-2-1 cycle, EvPlayer 9/10 car/player retarget); guard car retarget smoke once CityFightAi has a car LevelObject.",
       "notes": "OG-533 notes.md."
+    },
+    {
+      "id": "OG-598",
+      "status": "TODO",
+      "description": "Release BRES-loaded texture names at GS3DStuff::unload so a second in-process session numbers its textures in its own load order, as retail frees them (OG-585 FU-1). Release only names whose CResFile dies with no live SMaterial store holding the texture (car_texture_damage too); check session 2 reports its BRES loads again through registerCityImageOwners. Add a quit-to-menu smoke check.",
+      "notes": "From OG-585 notes.md FU-1 and review/review.md."
+    },
+    {
+      "id": "OG-599",
+      "status": "TODO",
+      "description": "retailActorMaterialWords keeps a layer-0 setTexture store as retail does instead of always rebinding to the decoded image, so a damaged car body sorts with car_texture_damage (OG-585 FU-2). State why the port setting dirty bit 1 on every sort is harmless (retail clears it in updateHashValue 0x20e879). Pins move: toggle and re-pin.",
+      "notes": "From OG-585 notes.md FU-2 and review/review.md."
+    },
+    {
+      "id": "OG-600",
+      "status": "TODO",
+      "description": "Correct the docs that say CMaterial::get copies the effect texture into layer 0 (OG-585 FU-3): HUD.md OG-515 and OG-583 sections, retail_batch_grid.h comments, BATCH_GRID.md:52/:262, ACTOR_MATERIAL.md, MATERIAL_RENDERERS.md. With retail data +0x18 is always NULL; layer 0 comes from prepareMaterial setTexture. Also check VEHICLE.md OG-419 count (6) vs MISSIONS.md other 7.",
+      "notes": "From OG-585 review/review.md."
+    },
+    {
+      "id": "OG-601",
+      "status": "TODO",
+      "description": "Wire OG-522 into CityRender: script tutorial commands 47/48 call retailMenuScriptShowTutorial / HideTutorial; sniper path and Checkpoint::enable use the MenuManager; drop the raster captions; fire/weapon buttons respect consumedCursorCount. Use separate hooks: popAll to menuManager().popAll and menuStateDepth to retailMenuScriptTutorialDepth (retail_mission.cpp routes menuPopTo and menuPopAll to hideTutorial today). Run the drafted world_host_menu newmenu.swf tap test.",
+      "notes": "From OG-522 notes.md follow-ups 1-2 and review/review.md."
+    },
+    {
+      "id": "OG-602",
+      "status": "TODO",
+      "description": "Wire OG-594 into CityRender: CityPlayerCarHost answers the nine moveTo callees; feedCityPlayerDoorAnimation calls updateMoveTo before the feed frame; RetailPlayerDoorFeed::frame skips its own enter press when +372 is already 1 (same change).",
+      "notes": "From OG-594 notes.md."
+    },
+    {
+      "id": "OG-603",
+      "status": "TODO",
+      "description": "World session: replace RetailPlayerObject::update own move-to block and RetailWorldPlayerFrame::moveTo strict stop (world_host_player_frame.cpp:216) with the shared RetailPlayer::moveTo / updateMoveTo body; answer the door callees.",
+      "notes": "From OG-594 notes.md and review/review.md."
+    },
+    {
+      "id": "OG-604",
+      "status": "TODO",
+      "description": "Wire OG-527 into CityRender: cityDrivingButtonRaise raises button 2 into RetailDrivingControlHandler; bind vehicleExitBlocked / vehicleCanExit to retailDrivingExitBlocked / retailDrivingDoorCanExit, cameraUpdateUpVector, stopDriving, exitVehicleToSidewalk; delete CityPlayback::drive stand-in exit behind OPENGANGSTAR_OG527_LEGACY_EXIT; re-pin leave/drive and matrix 19/20/33+leave.",
+      "notes": "From OG-527 notes.md. OG-527 review adds: the stand-in exit also sets car.speed=0, gear=1, updateLights(false) (take from the native path or drop deliberately); keep the !car.airborne && scriptedVehicleExit gate; a drivable car with a NULL door would throw, so check doors at load; add a door-selection test (swapping left/right in retailDrivingDoorCanExit survives today because the rig has NULL doors; needs the scene-pool rig plus PhysicAttributes)."
     }
   ],
   "orchestrator_resources": [

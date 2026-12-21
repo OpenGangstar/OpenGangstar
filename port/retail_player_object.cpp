@@ -150,6 +150,17 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
                               const std::array<float, 3> &position) override {
         h.initPhysicAttributes(material, triangle, position);
     }
+    // ---- OG-594: onTargetCancelled / the Update move-to block / moveTo. The door dummies' reads
+    // (doorPosition, isDoorClear, doorFront) stay unanswered here: this Player's block runs the world
+    // session's own RetailPlayerObjectHost::moveTo, not RetailPlayer::moveTo.
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord v) override { h.raiseNpcVehicleEvent(id, v); }
+    bool vehicleIsDead(RetailPlayerObjectWord v) override { return h.vehicleIsDead(v); }
+    void stop() override { p.stop(); } // vt+0xc PlayerTest::Stop on this Player
+    void setDestination(const std::array<float, 3> &destination) override {
+        p.movementState().destinationCm = destination; // Character destination (PlayerTest +0x60)
+    }
+    std::array<float, 3> adjustedDestination() override { return p.movementState().adjustedDestinationCm; }
+    bool orientTowards(const std::array<float, 3> &direction) override { return h.orientTowards(direction); }
 };
 
 // ---- the OG-018 direct controller's live reads, answered by this Character -------------------
@@ -396,10 +407,9 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
 }
 
 void RetailPlayerObject::onTargetCancelled() {
-    stop();
-    host.setTouchScreenInputs(true);
-    script.moveToTarget.reset();
-    movementState().movementFlags &= ~0x1000u;
+    // PlayerTest::onTargetCancelled 0x301569: RetailPlayer::onTargetCancelled over this Player's words (one body);
+    // its Stop is this Player's stop() and +368 the Player's script word (car.script == &script).
+    car.onTargetCancelled(*carHost);
 }
 void RetailPlayerObject::setClosestShop(RetailPlayerShop *shop) {
     if (closestShop && closestShop != shop)

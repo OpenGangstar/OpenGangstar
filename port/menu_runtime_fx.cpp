@@ -3292,14 +3292,43 @@ void retailMenuAchievementSetAchievement(RetailMenuFX& menu, const RetailMenuAch
                                                                  : helpIcons[achievement.category - categories].icon);
 }
 
-RetailMenuFX& retailMenuAchievementWidgetOwner(const RetailMenuManager& manager, const char* site)
+RetailMenuFX& retailMenuManagerFX(const RetailMenuManager& manager, const char* site, const char* what)
 {
     try {
         return manager.renderFx().menuFXStack();
     } catch (const RetailMenuError& error) {
-        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a4 widgets[10] (Widgets::Achievement) live in the "
-                                                  "MenuManager +0xbc MenuFX: " + error.what());
+        throw RetailMenuError(std::string(site) + ": " + what + " live in the MenuManager +0xbc MenuFX: " + error.what());
     }
+}
+
+RetailMenuFX& retailMenuAchievementWidgetOwner(const RetailMenuManager& manager, const char* site)
+{
+    return retailMenuManagerFX(manager, site, "MenuManager +0x1a4 widgets[10] (Widgets::Achievement)");
+}
+
+namespace {
+const char* const tutorialStateOwner = "MenuManager::getState(\"Tutorial\") 0x2e4229 and its MenuState::GetDepth 0x2e7351";
+}
+
+int32_t retailMenuScriptTutorialDepth(const RetailMenuManager& manager)
+{
+    return retailMenuStateDepth(retailMenuManagerFX(manager, "MenuState::GetDepth 0x2e7351 of \"Tutorial\"",
+                                                    tutorialStateOwner),
+                                "Tutorial");
+}
+
+void retailMenuScriptShowTutorial(RetailMenuManager& manager, int32_t first, int32_t second)
+{
+    const char* site = "Script::executeCommand case 47 ShowTutorial 0x33abc8";
+    RetailMenuFX& menu = retailMenuManagerFX(manager, site, tutorialStateOwner); // before setTutorialIds' store
+    manager.setTutorialIds(first, second);                                       // 0x33abd2
+    if (retailMenuStateDepth(menu, "Tutorial") != 0) manager.popAll(true);        // 0x33abe0..0x33abec, 0x33c1c2
+    manager.push("Tutorial", true);                                               // 0x33abf8
+}
+
+void retailMenuScriptHideTutorial(RetailMenuManager& manager)
+{
+    if (manager.getDepth() > 0) manager.popTo("Tutorial", true, true); // 0x33ab7c..0x33ab94
 }
 
 void retailMenuScriptShowAchievement(const RetailMenuManager& manager, const RetailMenuAchievement& achievement)
