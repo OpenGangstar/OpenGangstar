@@ -4346,6 +4346,22 @@ adjustedDestination, PlayerTest::orientTowards over the player pose, `CityPlayba
 `city.scriptPlayerCar.updateMoveTo(*city.scriptPlayerCarHost)` before the door feed's frame, with the player's walk to
 the door started by the anim 188 run. Exact steps: `build/reviews/OG-594/notes.md`.
 
+### OG-602: CityRender runs the one body
+
+`CityPlayerCarHost` (vulkan.cpp) answers the nine callees and `feedCityPlayerDoorAnimation` runs, in PlayerTest::Update's
+order: +336 = delta / 1000 (0x304fa8), adjustedDestination = destination (CheckDestination's player ray is not ported),
+`RetailPlayer::updateMoveTo`, the door feed's frame (whose `RetailPlayerDoorFeed::frame` runs CControlManager::update's
+enter press, handleEnterCarPressed 0x32e5d9 -> initDriving(true) 0x32e5e2, after its step loop), then
+`CityPlayback::runPlayerMoveTo`. `CityPlayback::drive` no longer seats the player at the press: it reports the press
+(`carEnterPressed`) and steps the parked car, whose Vehicle the press loads (`playerCarVehicle`; the original's exists
+from Vehicle::Load). The door clips start from updateCarInteraction case 1's Vehicle::openDoor
+(`CityPlayback::beginPlayerCarEntry`, also the legacy press's body). The door dummies are the +316 / +320 words
+CityRender's loadScene stores (OG-610). Stand-ins: `runPlayerMoveTo` moves the player at `cityPlayerRunSpeed` along
+GetFront while anim 188 plays with +368 set, in place of Character::updateAnimation 0x2f3489's sampled root motion
+(as walk() does for PlayerTest::move); the player's b2Body for isDoorClear is found by its Box2DUserInfo owner.
+`OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1` (implied by `OPENGANGSTAR_OG527_LEGACY_EXIT=1`) restores the entry at the press.
+The paragraph "Reachability of CityRender's NULL" above predates this: the door feed now runs the move-to block.
+
 ### OG-603: the world session runs the one body
 
 `RetailPlayerObject::update` runs `RetailPlayer::updateMoveTo` (through `RetailPlayerObject::updateMoveTo`) in place of

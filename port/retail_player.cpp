@@ -70,6 +70,25 @@ bool RetailPlayerHost::runMoveTo(RetailPlayer& player, RetailPlayerObjectWord ve
     return player.moveTo(*this, vehicle);
 }
 
+RetailPlayerOrientTurn retailPlayerOrientTurn(const std::array<float, 3>& right, const std::array<float, 3>& direction,
+                                              float unknown336)
+{
+    // PlayerTest::orientTowards 0x302241: GetRight . direction.normalize(), one float operation per statement (the
+    // softfloat sequence: fmul, fmul, fadd, fmul, fadd).
+    RetailPlayerOrientTurn turn;
+    const float xx = right[0] * direction[0];
+    const float yy = right[1] * direction[1];
+    float dot = xx + yy;
+    const float zz = right[2] * direction[2];
+    dot = dot + zz;
+    const float rate = 700.0f * unknown336; // 0x3022a6
+    const float degrees = dot * rate;       // 0x3022b0
+    turn.dot = dot;
+    turn.angle = degrees * -0.0174532924f;      // -DEGTORAD (0xbc8efa35)
+    turn.aligned = dot < 0.01f && dot > -0.01f; // 0x302312..0x302338: 0x3c23d70a / 0xbc23d70a
+    return turn;
+}
+
 RetailPlayerScriptState& RetailPlayer::scriptState()
 {
     if (!script) throw std::logic_error("RetailPlayer needs the PlayerTest +312/+368 script state.");
@@ -691,9 +710,16 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
         if (!first) player.update(host); // the next original frame
         step(player, host, observed);
     }
+    const bool inVehicle = (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle;
+    // OG-602: PlayerTest::Update 0x304fc2 CControlManager::update, after updateAnim: the on-foot handler's car button
+    // Released -> handleEnterCarPressed 0x32e5d9 -> initDriving(true) 0x301911 (no test of its own). The button is shown
+    // while the last checkVehicleProximity left CHudManager::nearCar: a car in +312 (0x2dc914), or +368 alive outside a
+    // cinematic (0x2dc8f8; the press of a walk under way cancels it, initDriving's +368 branch). Seated, the button is
+    // the CDrivingControlHandler's (the caller's car button), not this press.
+    if (observed.walkToDoor && observed.enterPressed && !inVehicle && (player.nearVehicle() || player.moveToTarget()))
+        player.initDriving(host, true);
     // GS3DStuff::update (GS3DStuff.cpp:2641): checkVehicleProximity only while +372 == 0 and the
     // player is not in a vehicle; it stores the nearest car into +312, or 0.
-    const bool inVehicle = (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle;
     if (!inVehicle && player.carState == RetailPlayerCarState::none)
         player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
@@ -704,9 +730,17 @@ void RetailPlayerDoorFeed::step(RetailPlayer& player, RetailPlayerHost& host, co
     using namespace RetailPlayerCarState;
     switch (fed) {
     case Phase::onFoot:
+        // OG-602: with the walk on PlayerTest the door animation starts from case 1 after the walk's onTargetReached
+        // (updateMoveTo), so +372 is already set here (2 or 3 by now): the press and the walk ran in their own frames.
+        if (observed.walkToDoor && player.carState != none) {
+            fed = Phase::opening;
+            break;
+        }
         // The enter press: COnFootControlHandler::handleEnterCarPressed -> initDriving(true) with
         // the car GS3DStuff stored into +312; the walk is not run, so onTargetReached and the
         // +372 = 1 dispatch (case 1: the open-door animation) follow.
+        // OG-602 review: with walkToDoor this is reached only by a seat CityPlayback made without the walk (+372 still
+        // 0 when the phase left onFoot, e.g. a script's seat); it stays the pre-OG-602 stand-in for that seat.
         player.nearVehicle() = observed.vehicle;
         player.door = observed.door;
         player.initDriving(host, true);

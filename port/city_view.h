@@ -440,6 +440,16 @@ bool cityOg564NoReleaseNotify();
 // side ground test (CityRender::exitButtonReleases), and the CDrivingControlHandler's button-2 rows stay unbound. Also
 // under OPENGANGSTAR_OG508_LEGACY_480=1, whose driving IHud routes and draws no element (no exit button to press).
 bool cityOg527LegacyExit();
+// OG-602 review diagnostic only: OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1 keeps CityRender's door feed as before OG-602: the
+// enter press enters the CityPlayback car at once (CityPlayback::drive's 350 cm / 180 cm test and its side test), the feed's
+// onFoot step stands for PlayerTest::initDriving, moveTo and onTargetReached, and PlayerTest::Update's move-to block
+// (RetailPlayer::updateMoveTo) does not run. Also under OPENGANGSTAR_OG527_LEGACY_EXIT=1 and so OPENGANGSTAR_OG508_LEGACY_480=1
+// (their matrices stay the pre-OG-602 ones).
+bool cityOg602LegacyDoorFeed();
+// OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
+// runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
+// along the way (10 cm samples).
+bool cityPlayerRunBlocked(const CityTerrain& terrain, const std::array<float, 3>& from, const std::array<float, 3>& to);
 // OG-596 review diagnostic only: OPENGANGSTAR_OG562_RASTER_BRIBE=1 keeps GSBustedMenu's "CopBribe" on the OG-532 raster
 // stand-in (CityRasterBribeHost in vulkan.cpp: its own depth / message / price / confirmed state, the 0x305f raster panel
 // and its descriptor set, Enter / Esc read as the panel's answer, the push sound through cityMissionAudio) instead of
@@ -1060,6 +1070,22 @@ struct CityPlayback {
     // `interact` no longer exits a seat. False (a playback no CityRender drives, or OPENGANGSTAR_OG527_LEGACY_EXIT=1):
     // the pre-OG-604 stand-in exit (`interact` below 90 cm/s, the 210 cm side ground test).
     bool carButtonOnHandler = false;
+    // OG-602: the walk to the car door is PlayerTest's (CityRender's door feed runs RetailPlayer::updateMoveTo, the one
+    // PlayerTest::moveTo body): drive() no longer enters at the press; it reports the press (carEnterPressed) for
+    // PlayerTest::initDriving, and the door animation starts from updateCarInteraction case 1's Vehicle::openDoor
+    // (beginPlayerCarEntry). False (a playback no CityRender drives, no player car clips, or
+    // OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1): drive()'s immediate entry at the press.
+    bool doorWalkOnPlayerTest = false;
+    // OG-602: this frame's car button reached the on-foot handler (drive() past its gates, carButtonAccepted) with the
+    // car not occupied; the door feed's enter press. Reset by the caller before drive().
+    bool carEnterPressed = false;
+    // OG-602: Character destination (+0x60, setDestination by PlayerTest::moveTo 0x3024b4) and adjustedDestination
+    // (+0x6c, PlayerTest::Update's CheckDestination 0x304f46, read by moveTo 0x3024cc) of the player.
+    std::array<float, 3> playerDestination{0, 0, 0};
+    std::array<float, 3> playerAdjustedDestination{0, 0, 0};
+    // OG-602: moveTo's run (anim 188, setAnim's force = Character +149) moves the player this frame (runPlayerMoveTo):
+    // walk() leaves the pose's run clip to it.
+    bool playerMoveToRun = false;
     std::optional<CityActorAttack> payphoneAttack;
     std::optional<CityPlayerPose> payphonePursuer;
     CityMeleeState payphoneMelee; // OG-415: the payphone attacker's melee AI words
@@ -1727,6 +1753,35 @@ struct CityPlayback {
     // 0x32e5d9 -> PlayerTest::initDriving(true); CDrivingControlHandler::onEvent's exit): no CControlManager lock. No
     // punch gate: initDriving 0x301911 tests only isInCinematic.
     bool carButtonAccepted() const;
+    // OG-602: the CityPlayback part of the player's car entry at the door: onTargetReached's +356 clear (0x3017b8) as the
+    // playback's attackControl holds it, the occupancy, the entry side and the car_open_door clip with its sound (true
+    // when the clip exists and started). drive()'s immediate entry (legacy) and Vehicle::openDoor 0x313a7d of
+    // updateCarInteraction case 1 (doorWalkOnPlayerTest) share it.
+    bool beginPlayerCarEntry(const CityOpening& opening, size_t side);
+    // OG-602: PlayerTest::setAnim(188)'s Character::setAnimation 0x2f1d91 over the playback's clock (cityPlayerRunReplacesClip).
+    void playerRunReplacesClip();
+    // OG-602: PlayerTest::orientTowards 0x302241 on the player pose: retailPlayerOrientTurn over LevelObject::GetRight and
+    // direction.normalize(), the node rotation * quaternion(0, 0, angle), then facing = GetFront. Returns aligned.
+    bool orientPlayerTowards(const std::array<float, 3>& direction, float unknown336);
+    // OG-602 STAND-IN (partial; OG-602 review follow-up): replaces Character::updateAnimation 0x2f3489's root motion
+    // of moveTo's run (+149 set, +150 clear: the sampled root delta in the node's frame, ROOT_MOTION.md), not ported
+    // for the player. It moves the pose at the run clip's root speed (cityPlayerRunSpeed, a constant, not the sampled
+    // per-frame delta) along the pose's front, through the body as walk()'s run (the same stand-in), with walk()'s
+    // CityRender ground and wall guards; the velocity is set after this frame's world step (a one-frame lag). The
+    // caller gates it on anim 188 with +368 set (the original applies the root motion of any clip with +149). `run`:
+    // the run is on this frame (playerMoveToRun); its first frame off ends the pose's run clip.
+    void runPlayerMoveTo(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, bool run);
+    // OG-602: Vehicle::isDoorClear 0x30a731(left, PlayerTest +184) of `vehicle` with the player's collision body (the
+    // Box2D body whose Box2DUserInfo owner is the player's) as the ignored body; none (no body made, or its collisions
+    // removed): NULL.
+    bool playerDoorClear(const CityTerrain& terrain, const RetailVehicle& vehicle, bool left);
+    // OG-602: the CityPlayback car's Vehicle for PlayerTest::moveTo's door dummies and Vehicle::isDoorClear. The original's
+    // car has its Vehicle from Vehicle::Load; CityRender creates it at the car's first step, so a car never stepped
+    // (a parked car not yet entered) gets it here (loadVehiclePhysics), and steps from then on as every GS3DStuff::update
+    // Vehicle does (drive()'s parked-car step).
+    const RetailVehicle& playerCarVehicle(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-602: EventManager::raise(EvNPCVehicle {19, +8 id, +12 vehicle}) 0x35494d through the session's AIManager.
+    void raiseNpcVehicleEvent(const CityOpening& opening, const CityTerrain& terrain, int32_t id, RetailLevelObject* vehicle);
     // OG-465: the car door action and its CControlManager lock, the word (Character::openVehicleDoor 0x2f508c /
     // 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 and PlayerTest::stopDriving 0x3047c6 lock at its start;
     // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
@@ -1736,6 +1791,9 @@ struct CityPlayback {
     // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
     void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
                             std::array<float, 2> input, double deltaMs);
+    // OG-602: stepVehiclePhysics's creation of the car's Vehicle (Vehicle::Load), also run by playerCarVehicle.
+    void loadVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
+                            std::optional<CityNavigation::TriangleRef> ground);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
     // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its

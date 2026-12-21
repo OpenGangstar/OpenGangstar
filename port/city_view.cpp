@@ -2545,6 +2545,17 @@ bool cityOg527LegacyExit()
     return on || retailOg508Legacy480();
 }
 
+bool cityOg602LegacyDoorFeed()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG602_LEGACY_DOOR_FEED");
+        return value && std::string_view(value) == "1";
+    }();
+    // OPENGANGSTAR_OG527_LEGACY_EXIT (which OPENGANGSTAR_OG508_LEGACY_480 implies) brings back the car button's pre-OG-604
+    // stand-ins; the instant entry is the same era's stand-in for the press, so it keeps the pre-OG-602 door feed too.
+    return on || cityOg527LegacyExit();
+}
+
 bool cityOg562RasterBribe()
 {
     static const bool on = [] {
@@ -2742,12 +2753,60 @@ static void cityPlayerRunReplacesClip(CityPlayback& playback)
     guardRetailAnimationSelection(combat.clock, {-1, 1.f, false, false, false}, combat.movementFlags, false);
 }
 
+bool cityPlayerRunBlocked(const CityTerrain& terrain, const std::array<float, 3>& from, const std::array<float, 3>& to)
+{
+    auto at = from;
+    auto ground = terrain.groundContact(at);
+    if (!ground) return true;
+    at[2] = ground->height;
+    std::optional<size_t> triangle = ground->triangle;
+    const float length = std::hypot(to[0] - from[0], to[1] - from[1]);
+    const int steps = std::max(1, int(std::ceil(length / 10.f)));
+    for (int i = 1; i <= steps; ++i) {
+        const float t = float(i) / float(steps);
+        Vec3 next{from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, at[2]};
+        const auto hit = terrain.groundContact(next, triangle);
+        if (!hit) return true;
+        next[2] = hit->height;
+        if (crossesWall(terrain, at, next, 28)) return true;
+        at = next;
+        triangle = hit->triangle;
+    }
+    return false;
+}
+
 // OG-485: PlayerTest's body as its run feeds it (NULL: none, or its collisions removed for the car); defined with
 // CityCharacterBodies.
 static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback);
 // OG-498: the run's root travel speed: the unarmed run's (CityOpening::runSpeed), or with a carried two-handed gun its
 // run 189's (getSpecificAnimation(188)); defined with cityPlayerOwnClip.
 static float cityPlayerRunSpeed(const CityPlayback& playback, const CityOpening& opening);
+
+// One step of the player's run of `distance` cm along the unit direction (dx, dy), walk()'s and runPlayerMoveTo's: the
+// ground under the next point (CityTerrain::groundContact) and no wall crossed (28 cm), then with a body its root
+// velocity (OG-485: PlayerTest::move's run, Character::updateAnimation 0x2f3489's root displacement per second, m/s;
+// the world frame integrates it), without one the pose moved. False: the step is refused.
+static bool cityPlayerRunStep(const CityTerrain& terrain, CityPlayerPose& pose, CityCharacterBody* body, float dx,
+                              float dy, float distance, double elapsed)
+{
+    if ((!dx && !dy) || distance <= 0) return false;
+    auto next = add(pose.position, {dx*distance, dy*distance, 0});
+    const auto hit = terrain.groundContact(next, pose.groundTriangle);
+    if (!hit) return false;
+    next[2] = hit->height;
+    if (crossesWall(terrain, pose.position, next, 28)) return false;
+    if (body) {
+        // OG-485: PlayerTest::move's run sets the body's velocity (Character::updateAnimation 0x2f3489: the
+        // root displacement per second, m/s); the world frame integrates it and PlayerTest::UpdateSceneNode
+        // reads the position after the physics loop. CityRender's ground and wall guards decide the step.
+        const auto seconds = float(elapsed * 0.001);
+        body->setRootVelocity(dx * distance / seconds / 100.f, dy * distance / seconds / 100.f);
+    } else {
+        pose.position = next;
+        pose.groundTriangle = hit->triangle;
+    }
+    return true;
+}
 
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
                         std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
@@ -2777,29 +2836,18 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
         const auto y = (-fx * input[0] + fy * input[1]) / length;
         const auto distance = float(elapsed * 0.001) * cityPlayerRunSpeed(*this, opening) * std::min(length, 1.f);
         const auto step = [&](float dx, float dy) {
-            if ((!dx && !dy) || distance <= 0) return false;
-            auto next = add(pose.position, {dx*distance, dy*distance, 0});
-            const auto hit = terrain.groundContact(next, pose.groundTriangle);
-            if (!hit) return false;
-            next[2] = hit->height;
-            if (crossesWall(terrain, pose.position, next, 28)) return false;
-            if (body) {
-                // OG-485: PlayerTest::move's run sets the body's velocity (Character::updateAnimation 0x2f3489: the
-                // root displacement per second, m/s); the world frame integrates it and PlayerTest::UpdateSceneNode
-                // reads the position after the physics loop. CityRender's ground and wall guards decide the step.
-                const auto seconds = float(elapsed * 0.001);
-                body->setRootVelocity(dx * distance / seconds / 100.f, dy * distance / seconds / 100.f);
-            } else {
-                pose.position = next;
-                pose.groundTriangle = hit->triangle;
-            }
+            if (!cityPlayerRunStep(terrain, pose, body, dx, dy, distance, elapsed)) return false;
             pose.yaw = std::atan2(dx, -dy) / radians;
             return true;
         };
         moving = step(x, y) || step(x, 0) || step(0, y);
     }
-    pose.clipTimeMs = (pose.walking == moving ? pose.clipTimeMs : 0) + elapsed;
-    pose.walking = moving;
+    // OG-602: while PlayerTest::moveTo's run moves the player (runPlayerMoveTo, the door feed's), a frame without a stick
+    // step leaves the run clip to it.
+    if (moving || !playerMoveToRun) {
+        pose.clipTimeMs = (pose.walking == moving ? pose.clipTimeMs : 0) + elapsed;
+        pose.walking = moving;
+    }
     // OG-453: PlayerTest::move's run animation replaces the combat idle 89 (Character::setAnimation 0x2f1d91 accepts
     // over a looped clip); the player's clock goes back to PlayerTest's own animations (-1). OG-457: PlayerTest::move
     // 0x3026b9 returns only over an animation canAnimationBeInterrupted refuses (86, 164: no walk then), so the run
@@ -2916,30 +2964,30 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
     // OG-148: the camera changes belong to PlayerTest's car interaction (CControlManager::enterCar
     // enterMode(2, car, 0.1) after the close-door clip; goToSide at the exit and exitCar's
     // enterMode(0, player, 0.3)), which the host's RetailPlayer feed calls (CAMERA.md).
-    if (interact && !car.occupied) {
+    // OG-602: with the walk on PlayerTest (doorWalkOnPlayerTest) the press is reported to the door feed, whose
+    // initDriving(true) stores +368 and whose PlayerTest::Update move-to block (RetailPlayer::updateMoveTo) walks the
+    // player to the door; the door clips start from case 1's Vehicle::openDoor (beginPlayerCarEntry). The press changes
+    // no Vehicle: the parked car steps below as on any other frame.
+    if (interact && !car.occupied && doorWalkOnPlayerTest) carEnterPressed = true;
+    if (interact && !car.occupied && !doorWalkOnPlayerTest) {
         const auto distance = add(player->position, scale(car.position, -1));
         if (std::hypot(distance[0], distance[1]) <= 350 && std::abs(distance[2]) <= 180) {
             // OG-465: the press is PlayerTest::initDriving(true); the approach's run (PlayerTest::moveTo 0x3024a2)
             // replaces a punch or the combat idle before the door clips, which this immediate entry compresses.
             cityPlayerRunReplacesClip(*this);
-            // OG-465 review: the walk's end, PlayerTest::onTargetReached 0x3017b0, clears combatMode (+0x164 = 0 at
-            // 0x3017b8) before the door clips, as RetailPlayer::onTargetReached does: the 5000 ms combat exit's
-            // goFromCombatToIdle does not wait for the exit.
-            attackControl.combatMode = false;
-            car.occupied = true;
-            enteredVehicle = true;
             const auto yaw = car.yaw * radians;
             const auto side = distance[0] * std::cos(yaw) + distance[1] * std::sin(yaw) >= 0 ? 0u : 1u;
-            car.entrySide = side;
-            car.seatedMs = 0;
-            startDoorAction(side, false);
+            sounds.opening = beginPlayerCarEntry(opening, side);
         }
         return sounds;
     }
     if (!car.occupied) {
         // OG-425: GS3DStuff::update steps every eligible Vehicle, driven or not: a parked car the player left
         // keeps its Vehicle (coasting, Vehicle::Update's stop below 0.1 m/s).
-        if (car.physics) stepVehiclePhysics(actor, terrain, car, {0, 0}, deltaMs);
+        // OG-602: the walk's press loads the Vehicle of a car never stepped (the original's exists from Vehicle::Load):
+        // PlayerTest::moveTo reads its door dummies from the next frame on, after this frame's world step posed them
+        // (CityVehicleWorld's animateRoot).
+        if (car.physics || carEnterPressed) stepVehiclePhysics(actor, terrain, car, {0, 0}, deltaMs);
         return sounds;
     }
     car.seatedMs += deltaMs;
@@ -3545,24 +3593,7 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
         return std::nullopt;
     };
     if (!car.physics || car.physicsContext != terrain.heightmap) {
-        car.physics.reset();
-        auto& world = context.physicAttributesWorld();
-        context.vehicleWorld().createStaticBodies(world, terrain.staticBodies);
-        car.physicsContext = terrain.heightmap;
-        car.physics = std::make_shared<CityVehiclePhysics>(actor, *actor.vehicleRecord, context.heightTerrain(),
-                                                           context.navigation, world,
-                                                           context.vehicleWorld(), car.position, car.yaw, ground(),
-                                                           car.health);
-        car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
-        // OG-604: the car button reads both door dummies (CDrivingControlHandler::onEvent 0x32dcf6 / 0x32e15e, no NULL
-        // test). A model without one is reported here, at Vehicle::Load, before a press reaches the NULL door.
-        if (!cityOg527LegacyExit() &&
-            (!retailDrivingDoorNode(car.physics->vehicle(), true) || !retailDrivingDoorNode(car.physics->vehicle(), false))) {
-            ++doorlessVehicleLoads;
-            std::cerr << "OG-604: the player car " << actor.name << " has no dummy_door_front_"
-                      << (retailDrivingDoorNode(car.physics->vehicle(), true) ? "right" : "left")
-                      << "-node: its car button's Vehicle::canGoToPoint reads a NULL door (the original crashes).\n";
-        }
+        loadVehiclePhysics(actor, terrain, car, ground());
     } else if (car.physicsSync) {
         const auto& sync = *car.physicsSync;
         if (car.position != sync.position || car.yaw != sync.yaw)
@@ -3626,6 +3657,33 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     car.rearDeformation = deformation[1];
     car.physicsSync = CityVehiclePose::PhysicsSync{car.position, car.yaw, car.speed, car.health,
                                                    car.frontDeformation, car.rearDeformation};
+}
+
+// OG-602: the creation of the CityPlayback car's Vehicle (CityVehiclePhysics, Vehicle::Load 0x30ff41), which
+// stepVehiclePhysics ran inline before. CityRender creates it at the car's first step, or when PlayerTest::moveTo first
+// reads the car's door dummies (playerCarVehicle): the original's Vehicle exists from its Load.
+void CityPlayback::loadVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
+                                      std::optional<CityNavigation::TriangleRef> ground)
+{
+    auto& context = *terrain.heightmap;
+    car.physics.reset();
+    auto& world = context.physicAttributesWorld();
+    context.vehicleWorld().createStaticBodies(world, terrain.staticBodies);
+    car.physicsContext = terrain.heightmap;
+    car.physics = std::make_shared<CityVehiclePhysics>(actor, *actor.vehicleRecord, context.heightTerrain(),
+                                                       context.navigation, world,
+                                                       context.vehicleWorld(), car.position, car.yaw, ground,
+                                                       car.health);
+    car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
+    // OG-604: the car button reads both door dummies (CDrivingControlHandler::onEvent 0x32dcf6 / 0x32e15e, no NULL
+    // test). A model without one is reported here, at Vehicle::Load, before a press reaches the NULL door.
+    if (!cityOg527LegacyExit() &&
+        (!retailDrivingDoorNode(car.physics->vehicle(), true) || !retailDrivingDoorNode(car.physics->vehicle(), false))) {
+        ++doorlessVehicleLoads;
+        std::cerr << "OG-604: the player car " << actor.name << " has no dummy_door_front_"
+                  << (retailDrivingDoorNode(car.physics->vehicle(), true) ? "right" : "left")
+                  << "-node: its car button's Vehicle::canGoToPoint reads a NULL door (the original crashes).\n";
+    }
 }
 
 namespace {
@@ -6629,6 +6687,50 @@ static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback)
     return body && body->alive() && !body->collisionsRemoved() ? body : nullptr;
 }
 
+const RetailVehicle& CityPlayback::playerCarVehicle(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (!vehicle || !opening.vehicleActor)
+        throw RetailScriptError("unbound host: PlayerTest::moveTo 0x00302361 without the CityPlayback car");
+    auto& car = *vehicle;
+    const auto& actor = opening.actors.at(*opening.vehicleActor);
+    if (!car.physics || car.physicsContext != terrain.heightmap) {
+        if (!terrain.heightmap)
+            throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the terrain has no retail heightmap)");
+        if (!actor.vehicleRecord)
+            throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the vehicle actor " + actor.name +
+                                     " has no Structs::Car record)");
+        std::optional<CityNavigation::TriangleRef> ground;
+        if (car.groundTriangle && *car.groundTriangle < terrain.groundNavigation.size())
+            ground = terrain.groundNavigation[*car.groundTriangle];
+        loadVehiclePhysics(actor, terrain, car, ground);
+    }
+    return car.physics->vehicle();
+}
+
+bool CityPlayback::playerDoorClear(const CityTerrain& terrain, const RetailVehicle& car, bool left)
+{
+    // PlayerTest +184 (collisionBody): the player's Box2D body, with or without its collisions (Character::
+    // removeCollisions keeps the body). CityCharacterBody keeps its b2Body inside its Impl, so it is found in the
+    // PhysicAttributes world by its Box2DUserInfo owner, the player's identity (one body carries it).
+    b2Body* ignore = nullptr;
+    auto* bodies = characterBodies.get();
+    auto* body = bodies && bodies->player ? bodies->player->body.get() : nullptr;
+    if (body && body->alive()) {
+        if (!terrain.heightmap) throw std::logic_error("OG-602: the player's body without the PhysicAttributes world.");
+        const auto* owner = &body->owner();
+        for (auto* b = terrain.heightmap->physicAttributesWorld().GetBodyList(); b; b = b->GetNext()) {
+            const auto* data = static_cast<const RetailPhysicsBodyData*>(b->GetUserData());
+            if (!data || data->owner != owner) continue;
+            if (ignore) throw std::logic_error("OG-602: two Box2D bodies carry the player's Box2DUserInfo owner.");
+            ignore = b;
+        }
+        if (!ignore) throw std::logic_error("OG-602: the player's CityCharacterBody has no body in the PhysicAttributes world.");
+    }
+    // Vehicle::isDoorClear 0x30a731 reads the door dummy word +316 / +320, which CityRender's loadScene stores as
+    // Vehicle::Load 0x3101e8 / 0x3101f8 does (OG-610).
+    return car.isDoorClear(left, ignore);
+}
+
 void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const CityTerrain& terrain, bool create)
 {
     if (!create && !characterBodies) return;
@@ -8364,6 +8466,65 @@ bool CityPlayback::carButtonAccepted() const
 {
     // OG-504: SniperControlHandler::onEvent 0x32f391 takes only the attack and exit sight buttons.
     return !controlsLocked() && !sniperHandlerActive();
+}
+
+bool CityPlayback::beginPlayerCarEntry(const CityOpening& opening, size_t side)
+{
+    if (!vehicle || !opening.vehicleActor) throw std::logic_error("OG-602: the player's car entry without the CityPlayback car.");
+    auto& car = *vehicle;
+    // OG-465 review: the walk's end, PlayerTest::onTargetReached 0x3017b0, clears combatMode (+0x164 = 0 at
+    // 0x3017b8) before the door clips, as RetailPlayer::onTargetReached does: the 5000 ms combat exit's
+    // goFromCombatToIdle does not wait for the exit.
+    attackControl.combatMode = false;
+    car.occupied = true;
+    enteredVehicle = true;
+    car.entrySide = side;
+    car.seatedMs = 0;
+    if (!doorClip(opening.actors[*opening.vehicleActor], side, "car_open_door")) return false;
+    beginDoorAction(side, false);
+    return true;
+}
+
+void CityPlayback::playerRunReplacesClip() { cityPlayerRunReplacesClip(*this); }
+
+bool CityPlayback::orientPlayerTowards(const std::array<float, 3>& direction, float unknown336)
+{
+    if (!player) throw std::logic_error("OG-602: PlayerTest::orientTowards 0x302241 without the player pose.");
+    // GetRight (vt+0x38) and GetFront (vt+0x3c) of the root scene node whose rotation is the pose yaw (meleeRotation).
+    const auto rotation = meleeRotation(player->yaw);
+    const auto turn = retailPlayerOrientTurn(meleeRight(rotation), retailSceneNormalizeVector(direction), unknown336);
+    // sceneNode vt+0xa8 getRotation, quaternion().set(0, 0, angle) 0x2185c9, operator* 0x24eb35, vt+0xac setRotation.
+    const auto turned = retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion(turn.angle));
+    player->yaw = meleeYaw(turned);
+    // 0x3022f8..0x302310: facing (Character +0x38) = GetFront().
+    const auto front = meleeFront(meleeRotation(player->yaw));
+    playerFacing = {front[0], front[1], front[2]};
+    return turn.aligned;
+}
+
+void CityPlayback::runPlayerMoveTo(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, bool run)
+{
+    const bool wasRunning = std::exchange(playerMoveToRun, run);
+    if (!run && !wasRunning) return;
+    if (!player) throw std::logic_error("OG-602: PlayerTest::moveTo's run without the player pose.");
+    auto& pose = *player;
+    const auto elapsed = std::clamp(deltaMs, 0., 50.);
+    const auto front = meleeFront(meleeRotation(pose.yaw));
+    const auto planar = std::hypot(front[0], front[1]);
+    const auto distance = float(elapsed * 0.001) * cityPlayerRunSpeed(*this, opening);
+    // The run's last frame (another animation replaced 188) only ends the pose's run clip, as walk() does at a stop.
+    const bool moving = run && planar > 0.001f &&
+        cityPlayerRunStep(terrain, pose, cityPlayerWalkBody(*this), float(front[0] / planar), float(front[1] / planar),
+                          distance, elapsed);
+    pose.clipTimeMs = (pose.walking == moving ? pose.clipTimeMs : 0) + elapsed;
+    pose.walking = moving;
+}
+
+void CityPlayback::raiseNpcVehicleEvent(const CityOpening& opening, const CityTerrain& terrain, int32_t id,
+                                        RetailLevelObject* car)
+{
+    AiScope scope(*this, opening, terrain);
+    scope.manager().raise(RetailAiEvent(19, id, car)); // EvNPCVehicle {19, +8 = id, +12 = car}
 }
 
 void CityPlayback::beginDoorAction(size_t side, bool exiting)

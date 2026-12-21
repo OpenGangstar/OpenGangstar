@@ -1669,6 +1669,11 @@ struct CityRender : CityMaterialPipelines {
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
+    // OG-602: PlayerTest +336 (unknown336, PlayerTest::Update 0x304fa8: the seconds since the last Update) as this
+    // frame's door feed reads it (PlayerTest::orientTowards' turn rate), and whether this feed's Vehicle::openDoor started
+    // the car_open_door clip (its sound, CityDoorSounds::opening).
+    float scriptPlayerUnknown336 = 0;
+    bool scriptPlayerDoorOpened = false;
     // OG-175: RetailTravelHooks::driveWellVehicle's adapters (one RetailDriveWellVehicleOf per RetailVehicle,
     // world_host_wanted.h) over cityScriptRetailVehicle. Declared before `playback`: the DriveWell slots of
     // playback.missionConditions read them until they are destroyed. OG-472: shared with the vehicle world's
@@ -4786,6 +4791,27 @@ std::vector<std::array<float, 3>> cityNativeCopUnits(CityRender& city)
 
 const std::string& cityPlayerObjectName(const CityRender& city, RetailPlayerObjectWord word, const char* callee);
 
+// OG-531: the LevelObject a native PlayerTest word names as the AIManager reads it. The words name opening actors
+// (cityPlayerObjectWord): the CityPlayback car's actor is its Vehicle; an actor without a Car record (no Vehicle) is an
+// object no AI side holds (CityAiManager::foreignObject, unequal to every AI car); another car actor's Vehicle is not the
+// AIManager's: stops. NULL for the empty word. OG-602: also EvNPCVehicle's +12 (PlayerTest::Update 0x30531c, +312).
+RetailLevelObject* cityPlayerLevelObject(CityRender& c, RetailPlayerObjectWord word, const char* callee)
+{
+    if (!word) return nullptr;
+    const auto& name = cityPlayerObjectName(c, word, callee);
+    if (c.opening.vehicleActor && c.opening.actors.at(*c.opening.vehicleActor).name == name) {
+        if (!c.playback.vehicle || !c.playback.vehicle->physics)
+            throw RetailScriptError(std::string("unbound host: ") + callee + " names the CityPlayback car " + name +
+                                    " without its Vehicle");
+        return &c.playback.vehicle->physics->vehicle();
+    }
+    for (const auto& actor : c.opening.actors)
+        if (actor.name == name && actor.vehicleRecord)
+            throw RetailScriptError(std::string("unbound host: ") + callee + " names the car " + name +
+                                    " whose Vehicle the AIManager does not hold");
+    return c.playback.aiManager()->foreignObject();
+}
+
 void bindCityAiManager(CityRender& city)
 {
     auto manager = city.playback.aiManager();
@@ -4827,21 +4853,8 @@ void bindCityAiManager(CityRender& city)
     // (CityAiManager::foreignObject, unequal to every AI car); another car actor's Vehicle is not the AIManager's: stops.
     city.playback.playerObjectWord = [render = &city](bool moveToTarget) -> RetailLevelObject* {
         auto& c = *render;
-        const auto word = moveToTarget ? c.scriptPlayer.moveToTarget : c.scriptPlayer.nearVehicle;
-        if (!word) return nullptr;
-        const char* callee = moveToTarget ? "PlayerTest +368" : "PlayerTest +312";
-        const auto& name = cityPlayerObjectName(c, word, callee);
-        if (c.opening.vehicleActor && c.opening.actors.at(*c.opening.vehicleActor).name == name) {
-            if (!c.playback.vehicle || !c.playback.vehicle->physics)
-                throw RetailScriptError(std::string("unbound host: ") + callee + " names the CityPlayback car " + name +
-                                        " without its Vehicle");
-            return &c.playback.vehicle->physics->vehicle();
-        }
-        for (const auto& actor : c.opening.actors)
-            if (actor.name == name && actor.vehicleRecord)
-                throw RetailScriptError(std::string("unbound host: ") + callee + " names the car " + name +
-                                        " whose Vehicle the AIManager does not hold");
-        return c.playback.aiManager()->foreignObject();
+        return cityPlayerLevelObject(c, moveToTarget ? c.scriptPlayer.moveToTarget : c.scriptPlayer.nearVehicle,
+                                     moveToTarget ? "PlayerTest +368" : "PlayerTest +312");
     };
     bindCityPedestrians(city);
 }
@@ -6992,7 +7005,14 @@ public:
                                     " (no production driver Character)");
         characterSetAnimation(id); // the clip the door animation plays
     }
-    void setAnim(int32_t id, bool, bool, bool, float) override { characterSetAnimation(id); }
+    void setAnim(int32_t id, bool, bool, bool, float) override
+    {
+        characterSetAnimation(id);
+        // OG-602: PlayerTest::moveTo's run (setAnim(getSpecificAnimation(188)) 0x3024a2, RetailPlayer's one setAnim of
+        // 188) is Character::setAnimation 0x2f1d91 on the Character clock too, which CityPlayback keeps for the
+        // punch and combat clips (playerCombat): the run replaces an interruptible one (cityPlayerRunReplacesClip).
+        if (id == 188 && city.playback.doorWalkOnPlayerTest) city.playback.playerRunReplacesClip();
+    }
     // Character::removeCollisions / resetCollisions: the production player has no collision body; the
     // pose follows the door animation and the seat (vehicleCharacterTransform).
     void removeCollisions() override { playbackPlayer("Character::removeCollisions"); }
@@ -7106,9 +7126,17 @@ public:
         immobilizedCar.reset();
         car.speed = 0;
     }
-    // Vehicle::openDoor 0x313a7d: CityPlayback::drive starts the car_open_door door clip and its sound
-    // (CityDoorSounds::opening, playEx 122) at the enter press, before this callee.
-    void openDoor(RetailPlayerObjectWord vehicle, bool) override { playbackCar(vehicle, "Vehicle::openDoor 0x00313a7d"); }
+    // Vehicle::openDoor 0x313a7d: the car_open_door door clip and its sound (CityDoorSounds::opening, playEx 122).
+    // OG-602: with the walk on PlayerTest (doorWalkOnPlayerTest) updateCarInteraction case 1 calls it at the door the walk
+    // reached (+324) and the clip starts here (CityPlayback::beginPlayerCarEntry); a clip already playing (a seat the
+    // door feed's onFoot step reaches without the walk: a script's seat) is left to play. Without it CityPlayback::drive
+    // started the clip at the enter press, before this callee.
+    void openDoor(RetailPlayerObjectWord vehicle, bool left) override
+    {
+        auto& car = playbackCar(vehicle, "Vehicle::openDoor 0x00313a7d");
+        if (!city.playback.doorWalkOnPlayerTest || car.occupied || car.doorAction) return;
+        if (city.playback.beginPlayerCarEntry(city.opening, left ? 0 : 1)) city.scriptPlayerDoorOpened = true;
+    }
     void openDoorFromInside(RetailPlayerObjectWord vehicle, bool) override
     {
         // Vehicle::openDoorFromInside 0x3139f9: the car_exit_car door clip. An exit PlayerTest started
@@ -7186,6 +7214,61 @@ public:
         city.playback.initTeleportedPlayerPhysics(city.terrain, material, triangle, position);
     }
 
+    // ---- OG-602: the callees of PlayerTest::moveTo 0x302361, onTargetCancelled 0x301569 and the Update move-to block
+    // (RetailPlayer::updateMoveTo, run by feedCityPlayerDoorAnimation).
+    // EventManager::raise(EvNPCVehicle {19, +8 id, +12 vehicle}) 0x35494d through the session's AIManager EventManager
+    // (the WantedLevelManager first, then the controllers), the vehicle as the AIManager reads the word.
+    void raiseNpcVehicleEvent(int32_t id, RetailPlayerObjectWord vehicle) override
+    {
+        bindCityAiManager(city);
+        city.playback.raiseNpcVehicleEvent(city.opening, city.terrain, id,
+                                           cityPlayerLevelObject(city, vehicle, "EventManager::raise(EvNPCVehicle) 0x35494d"));
+    }
+    // Vehicle vt+0x54 isDead 0x307b71: health (+0x398) <= 0 of the CityPlayback car.
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override
+    {
+        return cityVehicleIsDead(playbackCar(vehicle, "Vehicle::isDead 0x00307b71"));
+    }
+    // PlayerTest vt+0xc Stop 0x301a3d: Character::Stop 0x2f1d3d (0x301a42) on this PlayerTest's words (movementFlags
+    // mode 1, `(flags asr 8) lsl 8 | 1`, then setAnimation(getSpecificAnimation(212))), then the playback part (the walk
+    // ends, Vehicle::Stop behind +0xc0, _SetTarget(NULL, false) 0x301a68 with its CityRender part).
+    void stop() override
+    {
+        auto& player = city.scriptPlayerCar;
+        player.flags240 = (static_cast<uint32_t>(static_cast<int32_t>(player.flags240) >> 8) << 8) | 1u;
+        characterSetAnimation(specificAnimation(212));
+        city.playback.playerTestStop(city.opening, city.terrain, cityPlayerHoldsVehicleWord(city),
+                                     city.payphoneTargetLocked);
+        cityPlayerClearTargetScene(city);
+    }
+    // ISceneNode vt+0xb8 getAbsolutePosition 0x273b3d of the Vehicle's +316 / +320 door dummy: its absolute
+    // transformation's elements 12..14 (the scene's last animateRoot).
+    std::array<float, 3> doorPosition(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override
+    {
+        const auto& m = doorDummy(vehicle, door, "ISceneNode::getAbsolutePosition 0x00273b3d").absolute();
+        return {m[12], m[13], m[14]};
+    }
+    // Vehicle::isDoorClear 0x30a731(left, PlayerTest +184) on the CityPlayback car's Vehicle.
+    bool isDoorClear(RetailPlayerObjectWord vehicle, bool left) override
+    {
+        playbackCar(vehicle, "Vehicle::isDoorClear 0x0030a731");
+        return city.playback.playerDoorClear(city.terrain, city.playback.playerCarVehicle(city.opening, city.terrain), left);
+    }
+    // ISceneNode vt+0x38 getAbsoluteTransformation 0x272875 of the door dummy (`adds r0, #0x24`), copied: elements 4..6.
+    std::array<float, 3> doorFront(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override
+    {
+        const auto& m = doorDummy(vehicle, door, "ISceneNode::getAbsoluteTransformation 0x00272875").absolute();
+        return {m[4], m[5], m[6]};
+    }
+    // Character destination (+0x60) / adjustedDestination (+0x6c) of the player (CityPlayback).
+    void setDestination(const std::array<float, 3>& destination) override { city.playback.playerDestination = destination; }
+    std::array<float, 3> adjustedDestination() override { return city.playback.playerAdjustedDestination; }
+    // PlayerTest::orientTowards 0x302241 on the player pose, with this frame's +336.
+    bool orientTowards(const std::array<float, 3>& direction) override
+    {
+        return city.playback.orientPlayerTowards(direction, city.scriptPlayerUnknown336);
+    }
+
     // Set by teleportCityPlayer for the duration of PlayerTest::teleportTo.
     bool teleporting = false;
     RetailPlayerObjectWord doorVehicle; // GS3DStuff::s_vehicle
@@ -7225,6 +7308,22 @@ private:
         if (id != -1 && id == player.currentAnimation) return;
         if (id != -1) player.nextAnimation = -1;
         player.currentAnimation = id;
+    }
+
+    // OG-602: Vehicle +316 (left) / +320 (right), the door dummy PlayerTest::moveTo reads (retailDrivingDoorNode: the
+    // word Vehicle::Load stores, and CityRender's loadScene since OG-610). NULL is the original's NULL call
+    // (0x3023a6 / 0x3023b6).
+    const RetailActorSceneNode& doorDummy(RetailPlayerObjectWord vehicle, RetailPlayerDoor door, const char* callee)
+    {
+        playbackCar(vehicle, callee);
+        if (door == RetailPlayerDoor::none) throw std::logic_error(std::string(callee) + ": PlayerTest +324 is no door.");
+        const bool left = door == RetailPlayerDoor::left;
+        const auto* node = retailDrivingDoorNode(city.playback.playerCarVehicle(city.opening, city.terrain), left);
+        if (!node)
+            throw RetailPlayerNullDereference(std::string("PlayerTest::moveTo ") + (left ? "0x3023a6" : "0x3023b6") +
+                                              ": the Vehicle's " + (left ? "left door dummy (+316)" : "right door dummy (+320)") +
+                                              " is NULL (" + callee + ")");
+        return *node;
     }
 
     const std::array<CityVehicleCharacterClips, 2>& characterClips() const
@@ -7282,13 +7381,42 @@ RetailPlayerDoorObservation observeCityDoorAnimation(CityRender& city)
 
 // OG-140: one PlayerTest frame of the car interaction, after CityPlayback::drive advanced the
 // door animation (the original's PlayerTest::Update precedes ScriptManager::update).
-void feedCityPlayerDoorAnimation(CityRender& city, bool cinematic)
+// OG-602: with the walk on PlayerTest (CityPlayback::doorWalkOnPlayerTest) the frame is PlayerTest::Update's order:
+// CheckDestination (0x304f46), the move-to block (RetailPlayer::updateMoveTo 0x3052cc..0x305354: PlayerTest::moveTo
+// 0x302361 walks to the door, onTargetReached at the arrival), then the door feed (the +372 dispatch, the door phases,
+// CControlManager::update's enter press `enterPressed` and checkVehicleProximity), then updateAnim's root motion of
+// moveTo's run. Returns the door sounds the feed's Vehicle::openDoor started.
+CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, bool enterPressed, double deltaMs)
 {
-    if (!city.opening.vehicleCharacterClips) return; // the state machine is not bound (bindRetailScriptWorld)
+    if (!city.opening.vehicleCharacterClips) return {}; // the state machine is not bound (bindRetailScriptWorld)
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
-    city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+    city.scriptPlayerDoorOpened = false;
+    if (!city.playback.doorWalkOnPlayerTest) {
+        city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+        return {};
+    }
+    auto& player = city.scriptPlayerCar;
+    auto& host = *city.scriptPlayerCarHost;
+    // PlayerTest::Update 0x304fa8: +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame).
+    city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
+    // 0x304f46: CheckDestination outside a cinematic (or with flags240 0x1000), else adjustedDestination = destination.
+    // Deviation (as cityNpcMovementBranch's): LevelObject::canGoToPoint's Box2D ray for the player is not ported, so
+    // both branches store the destination.
+    city.playback.playerAdjustedDestination = city.playback.playerDestination;
+    player.updateMoveTo(host);
+    // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
+    // target set (CityRender's other run, walk(), is not on this Character word).
+    const bool run = player.currentAnimation == host.specificAnimation(188) && player.moveToTarget();
+    auto observed = observeCityDoorAnimation(city);
+    observed.walkToDoor = true;
+    observed.enterPressed = enterPressed;
+    city.scriptPlayerDoorFeed.frame(player, host, observed);
+    city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
+    CityDoorSounds sounds;
+    sounds.opening = city.scriptPlayerDoorOpened;
+    return sounds;
 }
 
 // OG-332: the SpawnPoint car bound as the CityPlayback car (CityRender::spawnPlaybackCar), once per frame before
@@ -7929,6 +8057,12 @@ void cityPlaybackCarEntry(CityRender& city)
         throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car during the "
                                 "opening car tutorial (CityPlayback::drive gates the opening car on its checkpoint)");
     bindCitySpawnPlaybackCar(city, *spawn);
+    // OG-602: with the walk on PlayerTest the press's initDriving reads +312 as the last checkVehicleProximity stored it.
+    // The original's covers every GameObjectManager car, so it held this nearest parked car; CityRender's (the door
+    // feed's observeCityDoorAnimation) covers only the CityPlayback car, which this press made the parked car just now.
+    if (!cityOg602LegacyDoorFeed() && city.opening.vehicleCharacterClips)
+        city.scriptPlayer.nearVehicle =
+            cityPlayerObjectWord(city, city.opening.actors.at(*city.opening.vehicleActor).name);
 }
 
 // OG-179: a MoveTo(Player) to a target that is not a vehicle (CityCinematicPlacement::playerTeleport):
@@ -8026,6 +8160,68 @@ std::array<float, 3> placeSmokePlayer(CityRender& city, std::array<float, 3> pos
     return position;
 }
 
+// OG-602: the smoke harness's stand for an enter press with the walk on PlayerTest (not an original path): 80 cm out
+// from the car's left door dummy, or the right one when CityPlayback's run could not walk from there (outside the car
+// body, as a player stands to press), facing the door, as a player turns to the car to press. PlayerTest::orientTowards
+// (0x302241) turns by the dot of GetRight and the direction: a player facing straight away from the door holds that
+// heading for many frames and runs off before turning (CityPlayback::walk's yaw: atan2(dx, -dy)). The door dummies are
+// the Vehicle's as the world's last frame posed them.
+void citySmokeStandAtDoor(CityRender& render, const RetailVehicle& vehicle, const std::array<float, 3>& carPosition)
+{
+    for (const bool left : {true, false}) {
+        const auto* door = retailDrivingDoorNode(vehicle, left);
+        if (!door) throw std::runtime_error("Smoke enter press: the car has a NULL door dummy.");
+        auto m = door->absolute();
+        if (std::hypot(m[12] - carPosition[0], m[13] - carPosition[1]) > 500.f) {
+            // A SpawnPoint car's scene the world has not posed (its door's cached absolute is still the model's): the
+            // stand is taken from the Vehicle's own GetPosition and GetRight instead, 170 cm to each side.
+            auto& car = const_cast<RetailVehicle&>(vehicle);
+            const auto position = car.getPosition();
+            const auto right = car.getRight();
+            const float side = left ? -170.f : 170.f;
+            m[12] = position[0] + right[0] * side;
+            m[13] = position[1] + right[1] * side;
+            m[14] = position[2];
+        }
+        const float ox = m[12] - carPosition[0], oy = m[13] - carPosition[1];
+        const float length = std::hypot(ox, oy);
+        if (!(length > 1.f)) throw std::runtime_error("Smoke enter press: a door dummy is at the car's centre.");
+        const std::array<float, 3> spot{m[12] + ox / length * 80.f, m[13] + oy / length * 80.f, m[14]};
+        if (cityPlayerRunBlocked(render.terrain, spot, {m[12], m[13], m[14]})) continue;
+        placeSmokePlayer(render, spot);
+        render.playback.player->yaw = std::atan2(m[12] - spot[0], -(m[13] - spot[1])) / 0.01745329252f;
+        return;
+    }
+    throw std::runtime_error("Smoke enter press: no door of the car can be walked to (walls or no ground).");
+}
+
+// OG-602: the smoke harness's enter press at a car (not an original path). The legacy door feed entered at the press
+// frame (CityPlayback::drive's 350 cm / 180 cm test), so the harness placed the player on the car (`place`) and pressed:
+// a frame of `pressMs` with the E key down. With the walk on PlayerTest the press is CControlManager::update's
+// handleEnterCarPressed -> initDriving(true), which reads +312 as the previous frame's checkVehicleProximity stored it,
+// and PlayerTest::moveTo then walks to the door. With `place` the player stands beside a door (citySmokeStandAtDoor)
+// after a frame that poses a Vehicle CityPlayback::playerCarVehicle loaded, and one frame runs the proximity;
+// without it the player presses where they stand. Then the press, and frames until the walk's arrival starts the door
+// animation (Vehicle::openDoor in updateCarInteraction case 1) or the walk ends otherwise.
+void cityPressEnterAtSmokeCar(CityRender& render, CityVehiclePose& car, const std::function<void(double)>& update,
+                              const std::function<void(WPARAM, bool)>& key, bool place, double pressMs)
+{
+    const bool walk = !cityOg602LegacyDoorFeed() && render.opening.vehicleCharacterClips;
+    if (place && !walk) placeSmokePlayer(render, car.position);
+    if (place && walk) {
+        render.playback.playerCarVehicle(render.opening, render.terrain);
+        update(16);
+        citySmokeStandAtDoor(render, render.playback.playerCarVehicle(render.opening, render.terrain), car.position);
+        update(16);
+    }
+    key('E', true);
+    update(pressMs);
+    key('E', false);
+    if (!walk) return;
+    for (int step = 0; step < 400 && render.scriptPlayer.moveToTarget && !car.doorAction && !car.occupied; ++step)
+        update(16);
+}
+
 // OG-489 (--pedestrian-hit-smoke-test): the player's car driven into SpawnPoint pedestrians on the real assets after the
 // Continue smoke's restore. A labelled harness shortcut places a live spawned pedestrian (its pose; Entry::sync moves its
 // body) in the car's path; everything after it is the game's own path: ContactListener::Add's characterVehicle, the NPC
@@ -8039,16 +8235,17 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     if (!playback.vehicle || !playback.vehicle->physics)
         throw std::runtime_error("Pedestrian-hit smoke: no player car with a Vehicle.");
     auto& car = *playback.vehicle;
-    if (!car.occupied) {
-        placeSmokePlayer(render, car.position);
-        key('E', true);
-        update(16);
-        key('E', false);
-    }
+    if (!car.occupied) cityPressEnterAtSmokeCar(render, car, update, key, true, 16);
     for (int frame = 0; frame < 800 && (!car.occupied || car.doorAction); ++frame) update(16);
     if (!car.occupied || car.doorAction) throw std::runtime_error("Pedestrian-hit smoke: the player did not take the car.");
     const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
     bool controlledOnly = false; // OG-501's run: only a pedestrian with a CivPassiveController in state 1
+    // OG-602: with the walk to the car door the runs start later in the world's time and can meet a pedestrian with
+    // another controller first; the OG-501 checks below follow a CivPassiveController one, so the first run takes one,
+    // and a run that finds none held backs the car off (the SpawnPoints around the camera change) and tries again. The
+    // legacy door feed keeps the first live pedestrian and its one wait.
+    const bool og602Walk = !cityOg602LegacyDoorFeed();
+    bool civPassiveOnly = og602Walk;
     const auto livePedestrian = [&]() -> std::optional<size_t> {
         for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
             const auto& pose = render.spawnPoses[slot];
@@ -8056,6 +8253,7 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
             if (controlledOnly && (playback.pedestrianAiState(slot) != 1u || !pose || !pose->npc ||
                                    !cityPedestrianCivPassive(*pose->npc)))
                 continue;
+            if (civPassiveOnly && pose && pose->npc && !cityPedestrianCivPassive(*pose->npc)) continue;
             if (pose && pose->npc && pose->npc->physic && pose->npc->health > 0 && !pose->npc->melee.flags356 &&
                 pose->npc->melee.clock.animation == -1 && pose->npc->melee.lastAnimation == -1)
                 return slot;
@@ -8073,6 +8271,13 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
         for (int attempt = 0; attempt < 8; ++attempt) {
             std::optional<size_t> slot;
             for (int frame = 0; frame < 600 && !(slot = livePedestrian()); ++frame) update(16);
+            if (!slot && og602Walk && attempt + 1 < 8) {
+                key('S', true);
+                for (int frame = 0; frame < 94; ++frame) update(16);
+                key('S', false);
+                brake();
+                continue;
+            }
             if (!slot) {
                 std::string held;
                 for (size_t i = 0; i < render.spawnPoses.size(); ++i)
@@ -8139,6 +8344,7 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     const auto deaths = playback.pedestrianDeaths;
     // A hit under 50 km/h: the clip, down, the 164 get-up (or the SpawnPoint's own despawn first).
     const auto first = runInto(25, 500);
+    civPassiveOnly = false;
     if (playback.pedestrianDeaths != deaths)
         throw std::runtime_error("Pedestrian-hit smoke: the car hit under 50 km/h killed the pedestrian.");
     const auto& firstNpc = *render.spawnPoses[first]->npc;
@@ -8221,14 +8427,17 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
                 if (auto* item = dynamic_cast<RetailItem*>(object); item && item->itemType() == 0) return item;
         return nullptr;
     };
-    const char* approach = items.pickups() != pickupsBefore ? "ran over it as the pedestrian died" : nullptr;
+    // OG-602: the cash Item's own pickup (the Item gone with a pickup counted), not any pickup: with the walk to the car
+    // door the runs start later, and the car can take another Item on the way.
+    const auto cashPicked = [&] { return items.pickups() != pickupsBefore && !cashItem(); };
+    const char* approach = cashPicked() ? "ran over it as the pedestrian died" : nullptr;
     for (const WPARAM direction : {WPARAM('S'), WPARAM('W')}) {
         if (approach || !cashItem()) break;
         key(direction, true);
-        for (int frame = 0; frame < 240 && items.pickups() == pickupsBefore && cashItem(); ++frame) update(16);
+        for (int frame = 0; frame < 240 && cashItem(); ++frame) update(16);
         key(direction, false);
         brake();
-        if (items.pickups() != pickupsBefore) approach = direction == 'S' ? "backed over it" : "drove over it";
+        if (cashPicked()) approach = direction == 'S' ? "backed over it" : "drove over it";
     }
     std::cout << "OG-490: the dead pedestrian dropped a cash Item of " << drop->amount << " at (" << drop->position[0]
               << ", " << drop->position[1] << ", " << drop->position[2] << "); "
@@ -8360,9 +8569,7 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
         throw std::runtime_error(std::string("Leave-car smoke: ") + label + "'s checkpoint (metatype " +
                                  std::to_string(record->metatype) + ") is " +
                                  (render.missionCarDriveMarker ? "enabled" : "disabled") + " with the player out.");
-    key('E', true);
-    update(16);
-    key('E', false);
+    cityPressEnterAtSmokeCar(render, car, update, key, false, 16);
     if (!car.occupied)
         throw std::runtime_error(std::string("Leave-car smoke: the first press after the exit's unlock did not enter ") +
                                  label + "'s car.");
@@ -8532,10 +8739,7 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
     if (render.hud->drivingActive() || cityDrivingElementRegion(render, hudButton60))
         throw std::runtime_error("Driving-controls smoke: the driving IHud stayed after the exit.");
     // Back in (the leave-car smoke's E press), seated again for the script's drive.
-    placeSmokePlayer(render, car.position);
-    key('E', true);
-    update(16);
-    key('E', false);
+    cityPressEnterAtSmokeCar(render, car, update, key, true, 16);
     for (int frame = 0; frame < 400 && !seated(); ++frame) update(16);
     if (!car.occupied || !seated())
         throw std::runtime_error("Driving-controls smoke: the player did not get back into the car.");
@@ -8654,9 +8858,7 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
     for (int frame = 0; frame < 60; ++frame) update(16);
     if (playback.controlsLocked() || car.doorAction)
         throw std::runtime_error("Explosion-victims smoke: the exit animation's CControlManager lock did not end.");
-    key('E', true);
-    update(16);
-    key('E', false);
+    cityPressEnterAtSmokeCar(render, car, update, key, false, 16);
     if (!car.occupied)
         throw std::runtime_error("Explosion-victims smoke: the first press after the exit's unlock did not enter the Hummer.");
     for (int frame = 0; frame < 800 && !(car.occupied && !car.doorAction && render.hummerRouteMarker); ++frame) update(16);
@@ -8840,6 +9042,18 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         if (!midReported || !finishedReported || !burningReported)
             throw std::runtime_error("OG-511 smoke: a wreck state was not reached while its slot held it.");
         victim = livePedestrian(); // one held now (an earlier one may have despawned by distance)
+        // OG-602: with the walk to the car door the smoke runs later in the world's time: when no idle one is held, any
+        // live pedestrian with its body (the harness holds it at the place each frame below). Without the walk an idle
+        // one is held at once.
+        const bool holdVictim = !cityOg602LegacyDoorFeed();
+        const auto anyLivePedestrian = [&]() -> std::optional<size_t> {
+            for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+                if (const auto& pose = render.spawnPoses[slot];
+                    pose && pose->npc && pose->npc->physic && pose->npc->health > 0)
+                    return slot;
+            return std::nullopt;
+        };
+        if (!victim && holdVictim) victim = anyLivePedestrian();
         if (!victim) throw std::runtime_error("Chain-explosion smoke: no live pedestrian for the second blast.");
         auto& walker = *render.spawnPoses[*victim];
         // Between the two cars, 300 cm from the second (the first wreck is 250 cm away). OG-508 review: measured from the
@@ -8851,10 +9065,26 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         if (!victimAt) throw std::runtime_error("Chain-explosion smoke: no ground beside the second car.");
         walker.motion.position = victimAt->first; // the harness shortcut (labelled above)
         walker.motion.groundTriangle = victimAt->second;
-        const auto walkerHealth = walker.npc->health;
+        auto walkerHealth = walker.npc->health;
+        // OG-602: with the walk to the car door the smoke runs later in the world's time, and the pedestrian placed here
+        // can walk off or be despawned by its SpawnPoint before the second blast. The harness then holds one at the
+        // place each frame (another live one when the SpawnPoint released it). The legacy door feed keeps the one
+        // placement.
         for (; chainFrames < 420 && !secondVehicle.state().explosionFlag; ++chainFrames) {
+            if (holdVictim) {
+                if (!(render.spawnPoses[*victim] && render.spawnPoses[*victim]->npc))
+                    if (const auto other = anyLivePedestrian()) {
+                        victim = other;
+                        walkerHealth = render.spawnPoses[*victim]->npc->health;
+                    }
+                if (auto& held = render.spawnPoses[*victim]; held && held->npc) {
+                    held->motion.position = victimAt->first;
+                    held->motion.groundTriangle = victimAt->second;
+                }
+            }
             update(16);
-            if (!secondVehicle.state().explosionFlag && !(render.spawnPoses[*victim] && render.spawnPoses[*victim]->npc))
+            if (!secondVehicle.state().explosionFlag && !(render.spawnPoses[*victim] && render.spawnPoses[*victim]->npc) &&
+                !holdVictim)
                 throw std::runtime_error("Chain-explosion smoke: the placed pedestrian despawned before the second blast.");
         }
         if (!secondVehicle.state().explosionFlag)
@@ -9029,30 +9259,50 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
         throw std::runtime_error("Fight-NPC-hit smoke: the player is not in the car.");
     auto& car = *playback.vehicle;
     const auto speedKmh = [&] { return car.physics->vehicle().getSpeedKmh(); };
+    const auto opponent = [&]() -> CityFightOpponent* {
+        const auto found = playback.locoOpponents.find(name);
+        return found == playback.locoOpponents.end() ? nullptr : &found->second;
+    };
+    // OG-602: with the walk to the car door the world's time moved, and the got-up fight NPC (AI state 8) walked into the
+    // road's SpawnPoint cars during the second run's run-up; ContactListener::Add's NPC::SetTarget of such a car then
+    // reads it after it despawned (the OG-487 unported LevelObject::GetPosition). With the walk, the run-up holds the NPC
+    // 1500 cm ahead of the car's front (the same labelled harness shortcut as the placement below) until the run places
+    // it. The legacy door feed keeps the free run-up.
+    bool holdRunUp = false, holdAhead = false;
+    const auto step = [&](double ms) {
+        update(ms);
+        auto* o = holdAhead ? opponent() : nullptr;
+        if (!o) return;
+        const float yaw = car.yaw * 0.01745329252f;
+        std::array<float, 3> ahead{car.position[0] + std::sin(yaw) * 1500.f, car.position[1] - std::cos(yaw) * 1500.f,
+                                   car.position[2]};
+        const auto ground = render.terrain.groundContact(ahead, std::nullopt, 300, 300);
+        if (!ground) return;
+        ahead[2] = ground->height;
+        o->pose.position = ahead; // the harness shortcut (labelled above)
+        o->pose.groundTriangle = ground->triangle;
+    };
     const auto brake = [&] {
         key('W', false);
         key('S', true);
-        for (int frame = 0; frame < 300 && speedKmh() > 2; ++frame) update(16);
+        for (int frame = 0; frame < 300 && speedKmh() > 2; ++frame) step(16);
         key('S', false);
     };
     const auto reverse = [&](int frames) {
         brake();
         key('S', true);
-        for (int frame = 0; frame < frames; ++frame) update(16);
+        for (int frame = 0; frame < frames; ++frame) step(16);
         key('S', false);
         brake();
-    };
-    const auto opponent = [&]() -> CityFightOpponent* {
-        const auto found = playback.locoOpponents.find(name);
-        return found == playback.locoOpponents.end() ? nullptr : &found->second;
     };
     // One run into the fight NPC at `targetKmh` or more (spawned there the first time); returns once a hit landed.
     const auto runInto = [&](float targetKmh, float aheadCm, bool spawn) {
         for (int attempt = 0; attempt < 8; ++attempt) {
+            holdAhead = holdRunUp;
             key('W', true);
             float best = 0;
             for (int frame = 0; frame < 900 && speedKmh() < targetKmh; ++frame) {
-                update(16);
+                step(16);
                 best = std::max(best, speedKmh());
             }
             if (speedKmh() < targetKmh) {
@@ -9061,7 +9311,7 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
                 continue;
             }
             const auto from = car.position;
-            update(16);
+            step(16);
             const auto to = car.position;
             const float travel = std::hypot(to[0] - from[0], to[1] - from[1]);
             if (travel <= 0) {
@@ -9083,6 +9333,7 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
                 o->pose.position = ahead;
                 o->pose.groundTriangle = ground->triangle;
             }
+            holdAhead = false;
             if (targetKmh < 50) key('W', false); // coast into a hit under 50 km/h
             const auto hits = playback.fightNpcCarHits;
             for (int frame = 0; frame < 120 && playback.fightNpcCarHits == hits; ++frame) update(16);
@@ -9123,6 +9374,7 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
     const bool berettaLocked = weapons.getWeaponInList(1)->isLocked();
     // OG-539: 500 cm ahead (was 900): the scripts' bars spans moved the Continue world's timing, and from the run's
     // start a wall 20 m down the road left a 900 cm placement behind it once the car reached 50 km/h.
+    holdRunUp = !cityOg602LegacyDoorFeed();
     runInto(50, 500, false);
     o = opponent();
     if (!o || playback.fightNpcDeaths == deaths || o->health != 0 || !(o->melee.movementFlags & 0x4000u))
@@ -11633,7 +11885,18 @@ void syncCityMissionCinematicState(CityRender& city)
     std::optional<uint32_t> startMs, endMs;
     const CityPayphonePlayback* playing = nullptr; // OG-539: the timeline whose blocks say whether the 15 / 16 ran
     bool preScene = false;                         // OG-540: a pending scene's pre-scene 15
-    if (!cityFailureStateOnTop(city)) {
+    // OG-602: a death the frame's own test (ScriptManager::update 0x33f5c6's, run outside the retail update here) set
+    // after this frame's retail updates leaves s_failure set with no GSFailure pushed yet (CityMissionHost::enterFailure
+    // runs in the next ScriptManager::update; the "failure frame" of OG-458). The original's test and its GSFailure push
+    // are one ScriptManager::update, so in that window the scene's +16 stays the scene's: enterFailure's setState(0) is
+    // the next store and the failure keeps the scene for Script::rewind's cinematic action (OG-572). The walk to the car
+    // door moved the death smokes' frames onto such a window (death18: a frame of 16 ms with no retail update). OG-602
+    // review: unconditional (no run with OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1 meets the window with a scene playing; its
+    // smokes and matrices stay byte-identical).
+    const bool gsFailurePending = city.playback.missionFailure && !city.playback.failureAcknowledged &&
+                                  !city.failureStateEntered;
+    const bool failureOnTop = cityFailureStateOnTop(city) && !gsFailurePending;
+    if (!failureOnTop) {
         if (city.payphoneCinematic) {
             playing = &*city.payphoneCinematic;
             scene = &*city.payphoneCinematic;
@@ -18623,6 +18886,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool driveRuns = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender);
                 // OG-604: the car button is the CDrivingControlHandler's (cityDrivingButtonRaise), not drive()'s interact.
                 playback.carButtonOnHandler = !cityOg527LegacyExit();
+                // OG-602: the walk to the car door is PlayerTest's (the door feed's moveTo), unless the legacy door feed.
+                playback.doorWalkOnPlayerTest = !cityOg602LegacyDoorFeed() && cityRender->opening.vehicleCharacterClips;
+                playback.carEnterPressed = false;
                 if (driveRuns && pedalThrottle) ++cityRender->drivingThrottlesTaken;
                 const auto doorSounds = driveRuns
                     ? playback.drive(cityRender->opening, cityRender->terrain, frameInput, delta, driveInteract)
@@ -18639,8 +18905,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
                 // first step (a scene's Disable of the player's car leaves the player on foot).
-                feedCityPlayerDoorAnimation(*cityRender, inCinematic);
-                return doorSounds;
+                auto frameDoorSounds = doorSounds;
+                // OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.
+                if (feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta).opening)
+                    frameDoorSounds.opening = true;
+                return frameDoorSounds;
             };
             // OG-480: PlayerTest::Update's melee part (CControlManager::update's attack input, which drops the presses
             // under a lock, and the punched reaction), shared by both object passes. OG-482: `eventsReach` false: no
@@ -22274,6 +22543,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         touch->takePress();
         return false;
     };
+    // OG-602: the smoke harness's enter press at a car (cityPressEnterAtSmokeCar), the E key through the window.
+    const auto pressEnterAtSmokeCar = [&](CityRender& render, CityVehiclePose& car) {
+        cityPressEnterAtSmokeCar(render, car, [&](double ms) { update(ms); },
+                                 [&](WPARAM key, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0); },
+                                 true, 0);
+    };
     if (smokeTest) {
         if (logo) {
             update(logoDuration);
@@ -23535,10 +23810,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (hummer.position != handoffPose.position || hummer.yaw != handoffPose.yaw ||
                             hummer.groundTriangle != handoffPose.groundTriangle)
                             throw std::runtime_error("Script 18 Hummer moved on the first frame after the handoff.");
-                        placeSmokePlayer(render, hummer.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, hummer);
                         // OG-174: WaitStolen sees the player in the car once PlayerTest::startDriving seats them.
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step)
                             update(16);
@@ -24079,10 +24351,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(16);
                         if (!playback.vehicle || playback.vehicle->occupied || render.hummerRouteMarker)
                             throw std::runtime_error("Script 18 did not wait for the player to return to the Hummer.");
-                        placeSmokePlayer(render, playback.vehicle->position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, *playback.vehicle);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step)
                             update(16);
                         for (int step = 0; step < 400 && !render.hummerRouteMarker; ++step) update(16);
@@ -24959,8 +25228,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 27 WaitStolen passed with the player on foot.");
                         // The player enters the Hummer (E), beside it; PlayerTest::startDriving seats them at the
                         // end of the native entry animation (OG-174), and WaitCheckpointCar (21) shows the checkpoint.
-                        placeSmokePlayer(render, playback.vehicle->position);
-                        pressKey('E');
+                        // OG-602: the press beside the Hummer's door with the walk on PlayerTest (cityPressEnterAtSmokeCar).
+                        cityPressEnterAtSmokeCar(render, *playback.vehicle, [&](double ms) { update(ms); },
+                                                 [&](WPARAM key, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0); }, true, 16);
                         int entryFrames = 0;
                         for (; entryFrames < 400 && !render.hummerRouteMarker; ++entryFrames) update(16);
                         auto& hummer = *playback.vehicle;
@@ -25314,14 +25584,31 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     (seen.empty() ? std::string(" none") : seen) + (render.payphoneGameplayMs ? " (gameplay)" : " (no gameplay)"));
                             }
                             // OG-357: on foot at the parked car's pose for the enter press, as the other car
-                            // entries (script 27 Hummer, etc.) place the player.
-                            placeSmokePlayer(render, render.spawnPoses[*parked]->motion.position);
+                            // entries (script 27 Hummer, etc.) place the player. OG-602: with the walk on PlayerTest,
+                            // beside its door (citySmokeStandAtDoor), then a frame for checkVehicleProximity.
+                            const auto& parkedPose = *render.spawnPoses[*parked];
+                            if (cityOg602LegacyDoorFeed() || !render.opening.vehicleCharacterClips) {
+                                placeSmokePlayer(render, parkedPose.motion.position);
+                            } else {
+                                if (!parkedPose.body.physics)
+                                    throw std::runtime_error("Script 28 drive checkpoint: the parked car has no Vehicle.");
+                                citySmokeStandAtDoor(render, parkedPose.body.physics->vehicle(), parkedPose.motion.position);
+                                update(16);
+                            }
                         } else {
                             // OG-357: the kept Hummer (OG-320). The on-foot 0x3023 check above has the player out of
                             // it; placeSmokePlayer's SetPosition resets the walking pose, so it must not run seated.
                             if (playback.vehicle->occupied)
                                 throw std::runtime_error("Script 28 drive checkpoint: the player is still seated in the kept car.");
-                            placeSmokePlayer(render, playback.vehicle->position);
+                            if (cityOg602LegacyDoorFeed() || !render.opening.vehicleCharacterClips) {
+                                placeSmokePlayer(render, playback.vehicle->position);
+                            } else {
+                                playback.playerCarVehicle(render.opening, render.terrain);
+                                update(16);
+                                citySmokeStandAtDoor(render, playback.playerCarVehicle(render.opening, render.terrain),
+                                                     playback.vehicle->position);
+                                update(16);
+                            }
                         }
                         pressKey('E');
                         if (!playback.vehicle || (spawnCarEntry && !render.spawnPlaybackCar))
@@ -25609,10 +25896,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 29 did not stage its car and guards.");
                         // OG-261: WaitStolen (89) sees the player in the car once PlayerTest::startDriving
                         // seats them, at the end of the native entry animation (OG-174), as at script 31.
-                        placeSmokePlayer(render, playback.vehicle->position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, *playback.vehicle);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (render.postBasketballVehicleScript || !playback.nextMissionVehicleAcquired ||
                             render.activeMissionCinematic != &route.postBasketballAmbush || !render.postFightCinematic ||
@@ -25692,10 +25976,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.repairDriveScript || render.repairDriveMarker)
                             throw std::runtime_error("Script 29 admitted the player to the repair checkpoint on foot.");
-                        placeSmokePlayer(render, car.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, car);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.repairDriveMarker || !playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("Could not reenter the car for the repair checkpoint.");
@@ -25925,10 +26206,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.elToroDriveScript)
                             throw std::runtime_error("Script 30 accepted the Cooper destination on foot.");
-                        placeSmokePlayer(render, car.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, car);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.elToroDriveMarker || !playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("Could not reenter the Cooper for its destination.");
@@ -25977,10 +26255,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->vanMissionObjective.empty() ||
                             render.opening.actors.at(*render.opening.vehicleActor).name != "aVan_00")
                             throw std::runtime_error("Script 31 did not stage and track the required van.");
-                        placeSmokePlayer(render, playback.vehicle->position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, *playback.vehicle);
                         // OG-174: WaitStolen completes once PlayerTest::startDriving seats the player,
                         // at the end of the native entry animation.
                         if (!playback.vehicle->occupied || playback.nextMissionVehicleAcquired || !render.vanAcquisitionScript)
@@ -26041,10 +26316,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !render.vanReentryScript || van.occupied ||
                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
                             throw std::runtime_error("Script 31 did not teleport the player out and wait for reentry to the van.");
-                        placeSmokePlayer(render, van.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, van);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         update(100);
                         if (!render.vanReentryScript || render.postFightCinematic || !van.occupied)
@@ -26167,10 +26439,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.vanPoliceEscapeScript || render.vanEnteredForEscape || render.wanted.level() != 2 ||
                             render.achievements->stat(26) != 2 || !render.wantedStars[1].descriptor)
                             throw std::runtime_error("Script 31 did not apply its wanted level and van objective.");
-                        placeSmokePlayer(render, van.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, van);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!van.occupied || !render.vanEnteredForEscape || !render.vanPoliceEscapeScript)
                             throw std::runtime_error("Script 31 did not wait for zero stars after van entry.");
@@ -26243,10 +26512,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         placeSmokePlayer(render, fourth.position);
                         update(0);
                         if (!render.vanDriveScript) throw std::runtime_error("The fourth checkpoint accepted the player on foot.");
-                        placeSmokePlayer(render, van.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, van);
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!van.occupied || !render.vanDriveMarker || !playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("Could not reenter the van for the fourth checkpoint.");
@@ -26270,10 +26536,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->vanFinalEntryObjective.empty() ||
                             !staged || van.position != staged->position || playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("The fourth arrival did not stage the final van reentry.");
-                        placeSmokePlayer(render, van.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, van);
                         const auto beforeCash = playback.playerCash;
                         const auto beforeMissions = render.achievements->stat(49);
                         for (int step = 0; step < 360 && van.doorAction; ++step) update(16);
@@ -26385,12 +26648,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // left door (the stand-in tried the right side first), two frames later (Released, then PlayerTest
                         // case 6), so the SpawnPoint rolls around the player happen at other frames. HUD.md "OG-604".
                         // Deterministic across runs.
-                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu : 0x3c9da71au)
+                        // OG-602 re-pin (was Randomizer 0x3c9da71a, lrand48 0xa4637cce1d6e, which
+                        // OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1 brings back): the enter presses before checkpoint 31 walk
+                        // the player to the car door (PlayerTest::moveTo) before the door animation, so the scenes,
+                        // spawns and AI traffic after each entry run at later frames. Deterministic across runs.
+                        const bool og602Walk = !cityOg602LegacyDoorFeed();
+                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu
+                                                                       : og602Walk         ? 0x35e92530u
+                                                                                           : 0x3c9da71au)
                                                           : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? 0xa4637cce1d6eull
+                        const uint64_t pinnedLrand48 = og539Span ? (og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
                                                        : og508Legacy        ? 0x0da4bcdd6003ull
                                                                             : 0xc9195f0d1548ull;
@@ -26426,10 +26696,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.actors.at(*render.opening.vehicleActor).name != route.postBasketballVehicle)
                             throw std::runtime_error("Script 19 did not activate the vehicle acquisition objective.");
                         auto& car = *playback.vehicle;
-                        placeSmokePlayer(render, car.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, car);
                         // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
                         // PlayerTest::startDriving seats them, at the end of the native entry animation.
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
@@ -26641,10 +26908,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->script20DriveObjective.empty())
                             throw std::runtime_error("Script 20 did not activate its vehicle objective.");
                         auto& car = *playback.vehicle;
-                        placeSmokePlayer(render, car.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, car);
                         // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
                         // PlayerTest::startDriving seats them, at the end of the native entry animation.
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
@@ -26900,10 +27164,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             startScript33();
                         }
                         auto& car = *playback.vehicle;
-                        placeSmokePlayer(render, car.position);
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
+                        pressEnterAtSmokeCar(render, car);
                         // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
                         // PlayerTest::startDriving seats them, at the end of the native entry animation.
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
@@ -27412,8 +27673,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 return pickup.occupied && (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) &&
                                        render.scriptPlayerCar.vehicle;
                             };
-                            placeSmokePlayer(render, pickup.position);
-                            pressKey('E');
+                            // OG-602: the press beside the pickup's door with the walk on PlayerTest (cityPressEnterAtSmokeCar).
+                            cityPressEnterAtSmokeCar(render, pickup, [&](double ms) { update(ms); },
+                                                     [&](WPARAM key, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0); }, true, 16);
                             for (int step = 0; step < 400 && !seated(); ++step) update(16);
                             if (!seated()) throw std::runtime_error("Script 36's pickup could not be entered.");
                             // The pickup drives (W) from its staged spot into the wall 22 m ahead, stops, and the player

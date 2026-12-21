@@ -11303,9 +11303,9 @@
     },
     {
       "id": "OG-602",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Wire OG-594 into CityRender: CityPlayerCarHost answers the nine moveTo callees; feedCityPlayerDoorAnimation calls updateMoveTo before the feed frame; RetailPlayerDoorFeed::frame skips its own enter press when +372 is already 1 (same change).",
-      "notes": "From OG-594 notes.md."
+      "notes": "From OG-594 notes.md. Landed in BATCH218 (15 matrix out logs move vs b217, equal to reviewer r602m; legacy toggle = b217)."
     },
     {
       "id": "OG-603",
@@ -11360,6 +11360,24 @@
       "status": "TODO",
       "description": "Wire OG-591 RetailShopLock into CityRender (vulkan.cpp): weaponShopLock member; resetGame at New Game and restoreOpeningCheckpoint; scriptCommand(18,76) at weaponShopCinematic end (CityRender program starts at 142); scriptCommand(18,77) in setShopUnlocked(true), unlock=false throws; rewind(18,false) in rewindCityTitleMission title==1, rewind(18,true) at script 18 completion; gate the shop entrance (~vulkan.cpp:18826) on the lock, marker/stage stay on weaponShopUnlocked; smoke reaching a title-1 failure after 141; toggle. Settle Continue after script 18: by ARM the shop is locked (resetGame, LoadAndApply restores no object flags), vs requireCheckpointResetState (retail_mission.cpp ~1533).",
       "notes": "From OG-591 notes.md follow-up and finding. OG-591 review: RetailShopLock mirrors statements that already exist on the VM path (retail_script_vm.cpp cases 76/77 ~1427, WaitCheckpoint shop ~657, rewind 418-419, resetGame ~1735; RetailShopObject::lock retail_level_object_kinds.cpp:182; RetailWorldScriptObjects::shopUnlock world_host_script_objects.cpp:359). It is a bool-level mirror for CityRender only; if CityRender moves onto the VM, drop the class with OG-611."
+    },
+    {
+      "id": "OG-612",
+      "status": "TODO",
+      "description": "CityCharacterBody gets a b2Body accessor so CityRender finds the player physics body directly instead of the OG-602 owner search; port the player canGoToPoint used by moveTo CheckDestination (OG-602 follow-ups).",
+      "notes": "From OG-602 notes.md."
+    },
+    {
+      "id": "OG-613",
+      "status": "TODO",
+      "description": "OG-487: port GetPosition of a car target that left the vehicle world (a despawned SpawnPoint car), then drop the OG-602 ped-smoke hold that keeps the fight NPC 1500 cm ahead of the run-up car and the expl victim hold.",
+      "notes": "From OG-602 notes.md; the smoke holds exist only to avoid this unported throw. OG-602 review F2: OG-487 is DONE in the queue, so this ticket tracks the remaining despawned-car-target GetPosition gap."
+    },
+    {
+      "id": "OG-614",
+      "status": "TODO",
+      "description": "Port the player's sampled root motion (Character::updateAnimation 0x2f3489) for CityRender, replacing the partial stand-in CityPlayback::runPlayerMoveTo (cityPlayerRunSpeed, anim 188 with +368 gate, one-frame lag); then consider retiring OPENGANGSTAR_OG602_LEGACY_DOOR_FEED. Also let tests/world_host_player_frame.cpp use retailPlayerOrientTurn.",
+      "notes": "OG-602 review F1, F5, F6."
     }
   ],
   "orchestrator_resources": [

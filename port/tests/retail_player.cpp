@@ -2095,6 +2095,143 @@ void testPlaybackCar()
     require(!refusal(playback, opening, "car_01").empty(), "no playback car: refused");
 }
 
+// OG-602: the walk to the door on PlayerTest (RetailPlayerDoorObservation::walkToDoor, CityRender's door feed): the press
+// is initDriving(true) alone, the move-to block (updateMoveTo, run before each feed frame) walks to the door, its
+// onTargetReached is dispatched in the same frame (case 1: Vehicle::openDoor), and the onFoot -> opening change the next
+// frame observes issues no press of its own. A second press during the walk cancels it (initDriving's +368 branch).
+void testDoorFeedWalkToDoor()
+{
+    RetailPlayerScriptState script;
+    RetailPlayer player;
+    player.script = &script;
+    RecordingHost host({{"enterAnim", "low"}, {"exitAnim", "low"}, {"closeAnim", "low"}, {"selfPos", "260,40,0"},
+                        {"orient", "1"}});
+    host.tracked = &player;
+    RetailPlayerDoorFeed feed;
+    const auto frame = [&](Phase phase, bool pressed) {
+        host.log.clear();
+        player.updateMoveTo(host);
+        RetailPlayerDoorObservation seen{phase, testWord("car"), RetailPlayerDoor::left, true};
+        seen.walkToDoor = true;
+        seen.enterPressed = pressed;
+        feed.frame(player, host, seen);
+    };
+    const auto logged = [&](const std::string& prefix) {
+        return std::count_if(host.log.begin(), host.log.end(),
+                             [&](const std::string& line) { return line.rfind(prefix, 0) == 0; });
+    };
+    frame(Phase::onFoot, false);
+    require(script.nearVehicle == testWord("car") && !script.moveToTarget && host.log.empty(),
+            "walk to the door: checkVehicleProximity stores +312, no move-to block without +368");
+    frame(Phase::onFoot, true);
+    require(script.moveToTarget == testWord("car") && player.carState == RetailPlayerCarState::none &&
+                logged("CameraManager::goBehind(car)") == 1 && logged("CameraManager::setTouchScreenInputs(0)") == 1 &&
+                logged("PlayerTest::setAnim(") == 0,
+            "walk to the door: the press is initDriving(true) alone (+368 = +312, goBehind, touch inputs off)");
+    for (int i = 0; i < 3; ++i) {
+        frame(Phase::onFoot, false);
+        require(script.moveToTarget == testWord("car") && player.carState == RetailPlayerCarState::none &&
+                    player.door == RetailPlayerDoor::left && host.destination == host.leftDoorPosition &&
+                    player.currentAnimation == 188 && logged("Vehicle::openDoor(") == 0 &&
+                    logged("EventManager::raise(event(type=19,id=10,") == (i == 0 ? 1 : 0),
+                "walk to the door: the far frames run to the nearer clear door (EvNPCVehicle once)");
+    }
+    host.selfPosition = {85.f, 10.f, 0.f}; // within 30 cm of the left door at (100, 0, 0)
+    frame(Phase::onFoot, false);
+    require(!script.moveToTarget && player.carState == RetailPlayerCarState::openingDoor &&
+                logged("Vehicle::openDoor(car,1)") == 1 && logged("PlayerTest::setAnim(22,") == 1,
+            "walk to the door: the arrival's onTargetReached (+372 1) is dispatched in its frame (case 1: openDoor)");
+    frame(Phase::opening, false);
+    require(player.carState == RetailPlayerCarState::openingDoor && !script.moveToTarget &&
+                logged("PlayerTest::_SetTarget(") == 0 && logged("CameraManager::goBehind(") == 0 &&
+                logged("PlayerTest::justStoleCar(") == 0 && logged("Vehicle::openDoor(") == 0 &&
+                feed.phase() == Phase::opening,
+            "walk to the door: the door animation's start issues no second enter press (+372 already set)");
+    std::vector<int32_t> states;
+    for (const auto phase : {Phase::entering, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
+        frame(phase, false);
+        states.push_back(player.carState);
+    }
+    require(states == std::vector<int32_t>{3, 4, 4, 5, 0} && (player.flags240 & RetailPlayer::inVehicleFlag) &&
+                player.vehicle == testWord("car"),
+            "walk to the door: the door sequence seats the player");
+
+    // A second press during the walk: initDriving(true) with +368 set (0x301936..: touch inputs on, setAnim(165), +368
+    // and +312 cleared, flags240 0x1000 cleared).
+    RetailPlayerScriptState script2;
+    RetailPlayer walker;
+    walker.script = &script2;
+    RecordingHost host2({{"selfPos", "260,40,0"}});
+    host2.tracked = &walker;
+    RetailPlayerDoorFeed feed2;
+    const auto frame2 = [&](bool pressed) {
+        host2.log.clear();
+        walker.updateMoveTo(host2);
+        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true};
+        seen.walkToDoor = true;
+        seen.enterPressed = pressed;
+        feed2.frame(walker, host2, seen);
+    };
+    frame2(false);
+    frame2(true);
+    frame2(false);
+    require(script2.moveToTarget == testWord("car") && (walker.flags240 & RetailPlayer::moveToTargetFlag),
+            "walk to the door: the walk is under way");
+    frame2(true);
+    require(!script2.moveToTarget && !(walker.flags240 & RetailPlayer::moveToTargetFlag) && walker.currentAnimation == 165 &&
+                script2.nearVehicle == testWord("car"),
+            "walk to the door: a second press cancels the walk (initDriving's +368 branch; proximity restores +312)");
+    // Without walkToDoor the press is not the feed's (the legacy door feed: drive() enters, the onFoot step stands for it).
+    RetailPlayerScriptState script3;
+    RetailPlayer legacy;
+    legacy.script = &script3;
+    RecordingHost host3(std::map<std::string, std::string>{});
+    RetailPlayerDoorFeed feed3;
+    feed3.frame(legacy, host3, {Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true});
+    RetailPlayerDoorObservation pressed{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true};
+    pressed.enterPressed = true;
+    feed3.frame(legacy, host3, pressed);
+    require(!script3.moveToTarget, "legacy door feed: enterPressed without walkToDoor is not initDriving");
+    std::cout << "door feed with the walk on PlayerTest: press, walk, arrival, one door sequence\n";
+}
+
+// OG-602: PlayerTest::orientTowards 0x302241 on CityRender's pose (CityPlayback::orientPlayerTowards over
+// retailPlayerOrientTurn): moveTo's far branch, orientTowards(GetPosition - adjustedDestination) with the run along
+// GetFront, reaches the door from any heading; the near branch, orientTowards(-door front), aligns.
+void testCityMoveToSteering()
+{
+    const auto turn = retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.6f, 0.8f, 0.f}, 0.032f);
+    require(turn.dot == 0.6f && !turn.aligned, "orientTowards: dot of GetRight and the direction");
+    const float rate = 700.0f * 0.032f;
+    const float degrees = 0.6f * rate;
+    require(turn.angle == degrees * -0.0174532924f, "orientTowards: dot * (700 * +336) * -DEGTORAD");
+    require(retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.0099f, 1.f, 0.f}, 1.f).aligned &&
+                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.01f, 1.f, 0.f}, 1.f).aligned &&
+                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {-0.01f, 1.f, 0.f}, 1.f).aligned,
+            "orientTowards: aligned is -0.01 < dot < 0.01");
+    const std::array<float, 3> door{300.f, 400.f, 0.f};
+    for (const float yaw : {0.f, 90.f, 180.f, -135.f, 45.f}) {
+        CityPlayback playback;
+        playback.player = CityPlayerPose{{0.f, 0.f, 0.f}, yaw};
+        auto& pose = *playback.player;
+        int frames = 0;
+        for (; frames < 600; ++frames) {
+            const float dx = pose.position[0] - door[0], dy = pose.position[1] - door[1];
+            if (std::hypot(dx, dy) <= 30.f) break;
+            playback.orientPlayerTowards({dx, dy, 0.f}, 0.032f);
+            // updateAnim's root motion: the run along GetFront (facing), 450 cm/s.
+            pose.position[0] += playback.playerFacing[0] * 450.f * 0.032f;
+            pose.position[1] += playback.playerFacing[1] * 450.f * 0.032f;
+        }
+        require(frames < 600, "moveTo's far branch steers the run to the door (start yaw " + num(yaw) + ")");
+        // The near branch: orientTowards(-front) of a door whose front row is (0, -1, 0).
+        int turns = 0;
+        while (turns < 200 && !playback.orientPlayerTowards({-0.f, 1.f, -0.f}, 0.032f)) ++turns;
+        require(turns < 200, "moveTo's near branch aligns with the door (start yaw " + num(yaw) + ")");
+    }
+    std::cout << "PlayerTest::orientTowards on the CityPlayback pose: the run reaches the door and aligns\n";
+}
+
 int main()
 {
     try {
@@ -2105,6 +2242,8 @@ int main()
         testTeleportCases();
         testMoveToCases();
         testScriptActorGetInWalk();
+        testDoorFeedWalkToDoor();
+        testCityMoveToSteering();
         testDoorFeedTransitions();
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();

@@ -176,8 +176,8 @@ public:
     virtual void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) = 0;
 
     // ---- OG-594: the callees PlayerTest::moveTo 0x302361, onTargetCancelled 0x301569 and PlayerTest::Update's
-    // move-to block (0x3052cc..0x305354) add. Not every host answers them yet (CityRender's CityPlayerCarHost does
-    // not; port/build/reviews/OG-594/notes.md has its wiring): an unanswered one throws `unbound host: <callee>`.
+    // move-to block (0x3052cc..0x305354) add. A host that does not answer one throws `unbound host: <callee>` (OG-602:
+    // CityRender's CityPlayerCarHost answers all nine).
     // EventManager::raise 0x35494d(EvNPCVehicle(id, vehicle)): the stack event {vtable, type 19, +8 id, +12 vehicle}
     // Update builds at 0x3052f4..0x30531c, then its destructor.
     virtual void raiseNpcVehicleEvent(int32_t id, RetailPlayerObjectWord vehicle);
@@ -325,18 +325,41 @@ struct RetailPlayerDoorObservation {
     // GS3DStuff::checkVehicleProximity 0x2dc715: `vehicle` is the nearest car in range with a
     // clear door (and the player is not near a shop).
     bool vehicleInProximity = false;
+    // OG-602: the walk to the door is PlayerTest's (the caller runs RetailPlayer::updateMoveTo, PlayerTest::Update's
+    // move-to block, before this frame): the enter press is initDriving(true) alone, and the door animation starts from
+    // updateCarInteraction case 1 after the walk's onTargetReached. False: the native door animation starts at the press
+    // and the feed's onFoot step stands for the press and the walk (initDriving, onTargetReached, case 1 at once).
+    bool walkToDoor = false;
+    // OG-602 (walkToDoor only): COnFootControlHandler's car button reached handleEnterCarPressed 0x32e5d9 this frame.
+    bool enterPressed = false;
 };
+
+// OG-602: PlayerTest::orientTowards 0x302241's arithmetic, shared by the hosts that own the player's scene node (each
+// applies the turn to its own node). `right` is GetRight (vt+0x38), `direction` the argument after
+// vector3d::normalize 0x20a2d1, `unknown336` PlayerTest +336 (the seconds since the last Update, 0x304fa8). dot =
+// (r.x * n.x + r.y * n.y) + r.z * n.z; angle = dot * (700.0f * +336) (0x3022a6..0x3022b0) * -DEGTORAD (0xbc8efa35),
+// the Z angle of the quaternion setRotation multiplies the node's rotation by; aligned = dot < 0.01f && dot > -0.01f
+// (0x302312..0x302338), the return value.
+struct RetailPlayerOrientTurn {
+    float dot = 0.f;
+    float angle = 0.f; // radians
+    bool aligned = false;
+};
+RetailPlayerOrientTurn retailPlayerOrientTurn(const std::array<float, 3>& right, const std::array<float, 3>& direction,
+                                              float unknown336);
 
 // One GS3DStuff::update 0x2e078d frame, in its order (GS3DStuff.cpp:2614-2644):
 //   PlayerTest::Update: the +372 dispatch (update), then updateAnim -> switchAnim when an
 //   animation ends (a phase change), then CControlManager::update input (initDriving on the
 //   enter press, CDrivingControlHandler's stopDriving(6) on the exit press);
 //   then checkVehicleProximity (+312) when +372 == 0 and the player is not in a vehicle.
-// The native animation starts at the door, so PlayerTest::moveTo 0x302361 (the walk to the
-// door; RetailPlayer::moveTo since OG-594) is not run: the enter press is followed by
-// onTargetReached at once, and the feed does not run RetailPlayer::updateMoveTo (a script
-// ActorGetIn's +368 waits for the CityRender wiring in port/build/reviews/OG-594/notes.md). When one frame
-// spans several phases, each phase change is one further frame with its own update.
+// OG-602: with walkToDoor the caller runs RetailPlayer::updateMoveTo (the move-to block, which precedes the dispatch)
+// before each frame, so PlayerTest::moveTo 0x302361 walks the player to the door (a script ActorGetIn's +368 too);
+// the enter press is CControlManager::update's initDriving(true) after updateAnim, and the onFoot -> opening change
+// follows the arrival's onTargetReached and case 1 (+372 already set), so the feed issues no press of its own there.
+// Without walkToDoor the native animation starts at the door, so moveTo is not run: the enter press is followed by
+// onTargetReached at once (the legacy door feed). When one frame spans several phases, each phase change is one
+// further frame with its own update.
 class RetailPlayerDoorFeed {
 public:
     void frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed);
