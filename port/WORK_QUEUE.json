@@ -11327,15 +11327,15 @@
     },
     {
       "id": "OG-606",
-      "status": "TODO",
+      "status": "DONE",
       "description": "RetailVehicle loadUnpooledScene stores the +316 / +320 door words at load as Vehicle::Load does (UID lookups 0x3101de / 0x3101ee); then retailDrivingDoorNode drops its lookup fallback (OG-604 follow-up 3).",
-      "notes": "From OG-604 notes.md."
+      "notes": "From OG-604 notes.md. Landed in BATCH215 (shared part; CityRender side: OG-610 / OG-607 follow-up in notes.md)."
     },
     {
       "id": "OG-607",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Factor the K25 no-door exit (stopDriving(7,true), sidewalk GetRandomDestination placement, initPhysicAttributes, clearTarget, goToIdle) into one shared function in world_host_controls_foot so CityRender cityCarButtonExitToSidewalk calls it instead of mirroring statements; add a both-doors-blocked smoke (OG-604 follow-ups 2, 7).",
-      "notes": "From OG-604 notes.md."
+      "notes": "From OG-604 notes.md. Landed in BATCH215 (shared part; CityRender side: OG-610 / OG-607 follow-up in notes.md)."
     },
     {
       "id": "OG-608",
@@ -11354,6 +11354,12 @@
       "status": "TODO",
       "description": "CityVehiclePhysics::loadScene (city_vehicle_physics.cpp ~248) calls v.loadDoorNodes(scene) before bindSceneNodes so the CityRender car has its +316/+320 door words (comment ~2172 kept them NULL for OG-425 door behaviour: check what moves, matrix og610m/L vs latest b, toggle OPENGANGSTAR_OG606_NULL_DOOR_WORDS); then drop the UID-lookup fallbacks in retailDrivingDoorNode (world_host_controls_drive.h) and CityVehiclePhysics::seatFrame (~2176), and use retailVehicleDoorNodeUid in city_view.cpp ~1128. Also list the other skipped Load statements (+908 rootRecord, +760/+764 door animators, +328 interior, +408/+412 textures, +416 repairMaterial, +672 shadow block, finishLoadScene tail) as tracked gaps.",
       "notes": "From OG-606 notes.md follow-ups 1-4."
+    },
+    {
+      "id": "OG-611",
+      "status": "TODO",
+      "description": "Wire OG-591 RetailShopLock into CityRender (vulkan.cpp): weaponShopLock member; resetGame at New Game and restoreOpeningCheckpoint; scriptCommand(18,76) at weaponShopCinematic end (CityRender program starts at 142); scriptCommand(18,77) in setShopUnlocked(true), unlock=false throws; rewind(18,false) in rewindCityTitleMission title==1, rewind(18,true) at script 18 completion; gate the shop entrance (~vulkan.cpp:18826) on the lock, marker/stage stay on weaponShopUnlocked; smoke reaching a title-1 failure after 141; toggle. Settle Continue after script 18: by ARM the shop is locked (resetGame, LoadAndApply restores no object flags), vs requireCheckpointResetState (retail_mission.cpp ~1533).",
+      "notes": "From OG-591 notes.md follow-up and finding."
     }
   ],
   "orchestrator_resources": [

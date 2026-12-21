@@ -380,6 +380,13 @@ class RetailVehicleDisableHost {
     virtual RetailVehicle *characterVehicle(RetailCharacter &) = 0;
 };
 
+// OG-606: the door dummies' UIDs. Vehicle::Load's GOT-relative literals 0x310344 / 0x31034c and
+// Vehicle::setupSceneNode's 0x309cec / 0x309cf4 hold the same words (0xfff6f578 / 0xfff6f594), so both
+// read the one pair of strings at 0x41f5c0 / 0x41f5dc. The +316 / +320 words are these nodes.
+constexpr const char *retailVehicleDoorNodeUid(bool left) {
+    return left ? "dummy_door_front_left-node" : "dummy_door_front_right-node";
+}
+
 // Vehicle::grabSceneNode0x310499 copies of the 19 pool parameter words that
 // Vehicle::setupSceneNode0x309a4d stored, and the light / smoke / siren nodes
 // it grabs from their own pools. Every identity is the actual pool-owned
@@ -838,6 +845,17 @@ class RetailVehicle : public RetailLevelObject,
     // A NULL door animator (the original drops it) or a NULL / childless shadow-node (getChildren is
     // dereferenced) throws. The scene must be this vehicle's +16.
     void loadUnpooledScene(RetailActorScene &);
+    // OG-606: Vehicle::Load 0x3101d6..0x3101f8, the door statements of that block (loadUnpooledScene runs
+    // them in place): `ldr r0, [this, #0x10]; bl getSceneNodeFromUID(retailVehicleDoorNodeUid(true))`
+    // (0x3101de), `str r0, [this, #0x13c]` (+316, 0x3101e8); then the same for the right door (0x3101ee)
+    // into +320 (0x3101f8). A missing dummy stores NULL, as getSceneNodeFromUID returns it. The words are
+    // pooledScene().leftDoor / rightDoor, the ones grabSceneNode 0x3104dc..0x3104ea copies from pool words
+    // 3 / 4 for a pooled vehicle (which never reaches this block: a pooled vehicle throws). A
+    // RetailVehicleHost::loadScene that stands in for loadUnpooledScene stores the doors through this.
+    // The scene must be this vehicle's +16. Both throws (a foreign scene, a pooled vehicle) are port-side
+    // guards with no retail counterpart: the original reads +16 itself and only reaches the block when
+    // s_nodePoolID == 0xff, so neither case exists there; the port stops instead of writing other words.
+    void loadDoorNodes(RetailActorScene &);
     // Vehicle::Load 0x310396..0x3103c6 (after the flags4 bit 0 CreateBody): enableSkinning(false),
     // enableBackfaceCulling(true), toggleInterior(false) (host), then device->getSceneManager()->
     // getRootSceneNode()->addChild(+672): the shadow subtree moves under the global root

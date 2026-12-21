@@ -13,8 +13,11 @@
 // GetHeight 0x31ff49 run through the production K09 RetailWorldVehiclePhysics (the Character branch of
 // its LevelObject +24 owner), and PhysicInfo[0] after the exit is compared word for word with the
 // original Init run under unicorn on the same fixture (world_host_controls_foot_init_original.inc,
-// port/build/reviews/OG-283b/og283b_oracle.py).
+// port/build/reviews/OG-283b/og283b_oracle.py). OG-607: the exit's body is retailCarButtonExitToSidewalk
+// (world_host_controls_foot.h), shared with CityRender; sharedExitRows drives it through a recording host
+// and the base host's "unbound host" refusals.
 #include "world_host_controls.h"
+#include "world_host_controls_foot.h"
 
 #include "city_assets.h"
 #include "retail_actor_animation.h"
@@ -47,6 +50,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -823,6 +827,95 @@ void exitRows() {
             "exitVehicleToSidewalk without a Player");
 }
 
+// ------------------------------------------------------------------ the shared no-door exit body (OG-607)
+// retailCarButtonExitToSidewalk (world_host_controls_foot.h) over a recording host: the statements of
+// CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee in the disassembly's order, with each value flowing
+// where the original passes it (GetRandomDestination's triangle into Init, GetHeight into destination.Z).
+struct RecordingSidewalkExitHost final : RetailCarButtonSidewalkExitHost {
+    std::vector<std::string> log;
+    static std::string point(const RetailSidewalkExitPoint &p) {
+        return fmt("%.3f %.3f %.3f", double(p[0]), double(p[1]), double(p[2]));
+    }
+    void stopDriving(std::int32_t state, bool left) override { log.push_back(fmt("stopDriving %d %d", state, left)); }
+    std::uint16_t sidewalkMaterial() override {
+        log.push_back("sidewalkMaterial");
+        return 6;
+    }
+    RetailSidewalkExitPoint vehiclePosition() override {
+        log.push_back("vehiclePosition");
+        return {10.f, 20.f, 30.f};
+    }
+    RetailSidewalkExitPoint randomDestination(std::uint16_t material, std::uint16_t &triangle,
+                                              const RetailSidewalkExitPoint &position, float minimum,
+                                              float maximum) override {
+        log.push_back(fmt("randomDestination %u %s %.3f %.3f", unsigned(material), point(position).c_str(),
+                          double(minimum), double(maximum)));
+        triangle = 45;
+        return {100.f, 200.f, 300.f};
+    }
+    void setPosition(const RetailSidewalkExitPoint &position) override { log.push_back("setPosition " + point(position)); }
+    void alignRotationToSceneUp() override { log.push_back("alignRotationToSceneUp"); }
+    RetailSidewalkExitPoint playerPosition() override {
+        log.push_back("playerPosition");
+        return {101.f, 201.f, 301.f};
+    }
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                              const RetailSidewalkExitPoint &position) override {
+        log.push_back(fmt("initPhysicAttributes %u %u %s", unsigned(material), unsigned(triangle), point(position).c_str()));
+    }
+    float physicHeight(const RetailSidewalkExitPoint &position) override {
+        log.push_back("physicHeight " + point(position));
+        return 12.5f;
+    }
+    void clearTarget() override { log.push_back("clearTarget"); }
+    void goToIdle() override { log.push_back("goToIdle"); }
+};
+
+void sharedExitRows() {
+    RecordingSidewalkExitHost host;
+    retailCarButtonExitToSidewalk(host);
+    const std::vector<std::string> expected{
+        "stopDriving 7 1",                                                   // 0x32e216 bl stopDriving(r1 7, r2 1)
+        "sidewalkMaterial",                                                  // 0x32e226 ldrh GOT 0x970
+        "vehiclePosition",                                                   // 0x32e22e [handler +8] vt+0x30
+        "randomDestination 6 10.000 20.000 30.000 0.000 0.000",              // 0x32e248 (r10, sp+0xae, pos, 0, 0)
+        "setPosition 100.000 200.000 300.000",                               // 0x32e256 (p +4) vt+0x40
+        "alignRotationToSceneUp",                                            // 0x32e258..0x32e2aa
+        "playerPosition",                                                    // 0x32e2bc (p +4) vt+0x30
+        "initPhysicAttributes 6 45 101.000 201.000 301.000",                 // 0x32e2c6 Init(r10, [sp+0xae], pos)
+        "physicHeight 100.000 200.000 300.000",                              // 0x32e2d2 GetHeight(dest, 0, false)
+        "setPosition 100.000 200.000 12.500",                                // 0x32e2d6 str Z, 0x32e2e0 vt+0x40
+        "clearTarget",                                                       // 0x32e2e8 _SetTarget(0, 1)
+        "goToIdle"};                                                         // 0x32e2ee Character::goToIdle
+    compare("retailCarButtonExitToSidewalk", expected, host.log);
+
+    // The base host answers nothing: each statement is refused naming its callee, and the body stops at its
+    // first statement.
+    RetailCarButtonSidewalkExitHost bare;
+    const auto first = rejection([&] { retailCarButtonExitToSidewalk(bare); });
+    require(contains(first, "unbound host") && contains(first, "PlayerTest::stopDriving"),
+            "an unbound host refuses the first statement: " + first);
+    RetailSidewalkExitPoint at{};
+    std::uint16_t triangle = 0;
+    const std::vector<std::pair<const char *, std::function<void()>>> methods{
+        {"PlayerTest::stopDriving", [&] { bare.stopDriving(7, true); }},
+        {"MATERIAL_TYPE_SIDEWALK", [&] { bare.sidewalkMaterial(); }},
+        {"CDrivingControlHandler +8", [&] { bare.vehiclePosition(); }},
+        {"GetRandomDestination", [&] { bare.randomDestination(0, triangle, at, 0.f, 0.f); }},
+        {"SetPosition", [&] { bare.setPosition(at); }},
+        {"SetRotation", [&] { bare.alignRotationToSceneUp(); }},
+        {"vt+0x30 GetPosition (0x32e2bc)", [&] { bare.playerPosition(); }},
+        {"PhysicAttributes::Init", [&] { bare.initPhysicAttributes(0, 0, at); }},
+        {"PhysicAttributes::GetHeight", [&] { bare.physicHeight(at); }},
+        {"_SetTarget", [&] { bare.clearTarget(); }},
+        {"Character::goToIdle", [&] { bare.goToIdle(); }}};
+    for (const auto &[callee, call] : methods) {
+        const auto refused = rejection(call);
+        require(contains(refused, "unbound host") && contains(refused, callee),
+                std::string("the base host refuses ") + callee + ": " + refused);
+    }
+}
+
 // ------------------------------------------------------------------ PlayerTest::initDriving 0x301911
 // The disassembly: strb value, +377; ScriptManager::isInCinematic && value return; _SetTarget(NULL, true);
 // +368 NULL: +368 = +312, then (not in a cinematic) CameraManager::goBehind(+368), setTouchScreenInputs(false);
@@ -1049,6 +1142,7 @@ int main() {
         playerRows();
         vehicleRows();
         exitRows();
+        sharedExitRows();
         initDrivingRows();
         boundaryRows();
         facadeRows();

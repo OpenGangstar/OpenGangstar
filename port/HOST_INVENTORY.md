@@ -5545,7 +5545,7 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailLoadingScreen::paintFrame` | partial | RetailApplicationLoadingScreen:mixed | 0x34a0f1 at retail_loading_screen.cpp:43 |
 | `RetailLoadingScreen::endDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:72 |
 | `Host::immobilize` | partial | CityMissionCarExplosion:real; RetailVehicle:mixed | 0x30a231 at retail_vehicle.cpp:1708 |
-| `RetailStageExplodeHost::call` | partial | CityMissionCarExplosion:mixed; RetailVehicle:mixed | 0x3130c6 at retail_vehicle.cpp:2305 |
+| `RetailStageExplodeHost::call` | partial | CityMissionCarExplosion:mixed; RetailVehicle:mixed | 0x3130c6 at retail_vehicle.cpp:2315 |
 | `RetailWeaponObjects::createWeapon` | partial | Armed:throw; Impl:mixed; MeleeGun:throw; RetailWeaponGameObjects:mixed | 0x315969 at city_combat_draw.cpp:232 |
 | `RetailWeaponObjects::addGameObjectOfType` | partial | Armed:throw; Impl:throw; MeleeGun:throw; RetailWeaponGameObjects:mixed | 0x314eed at city_combat_draw.cpp:234 |
 | `RetailNpcDespawnCallees::removeAndDestroyWeapon` | partial | NpcDespawnCallees:real | no address at world_host_npc.cpp:386 |

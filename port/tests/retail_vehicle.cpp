@@ -2476,6 +2476,23 @@ std::size_t pooled() {
             "OG-339 result: onspawn pooled noscene: " + spawnResult(v, true));
     require(v.body() && v.sceneNode()->root().locallyVisible(),
             "OG-339: OnSpawn's grab, Vehicle::init CreateBody and sceneNode setVisible(true)");
+    {
+        // OG-606: a pooled vehicle's +316 / +320 are grabSceneNode's pool words 3 / 4 (setupSceneNode's lookups of the
+        // same UIDs); Vehicle::Load's non-pooled door statements never run on it.
+        auto &root = v.sceneNode()->root();
+        const auto *left = v.pooledScene().leftDoor, *right = v.pooledScene().rightDoor;
+        require(left && right && left == root.findUid(retailVehicleDoorNodeUid(true)) &&
+                    right == root.findUid(retailVehicleDoorNodeUid(false)),
+                "OG-606: the grabbed +316 / +320 are the pool scene's door dummies");
+        bool rejected = false;
+        try {
+            v.loadDoorNodes(*v.sceneNode());
+        } catch (const std::logic_error &error) {
+            rejected = std::string(error.what()).find("non-pooled block") != std::string::npos;
+        }
+        require(rejected && v.pooledScene().leftDoor == left && v.pooledScene().rightDoor == right,
+                "OG-606: loadDoorNodes rejects a pooled vehicle and keeps its grabbed words");
+    }
     spawnOrder(rig.log, "onspawn pooled noscene");
     compared += rows("onspawn pooled noscene").size();
     // OnSpawn again with the scene present ("onspawn pooled scene"): no second grab.
@@ -2590,6 +2607,97 @@ std::size_t run() {
     return rows;
 }
 } // namespace og360
+
+// ---- OG-606: Vehicle::Load 0x3101d6..0x3101f8, the +316 / +320 door words (RetailVehicle::loadDoorNodes, which
+// loadUnpooledScene runs in place). getSceneNodeFromUID(this +16, 0x41f5c0 "dummy_door_front_left-node") is stored at
+// +316 (0x3101e8), then (0x41f5dc "dummy_door_front_right-node") at +320 (0x3101f8); a missing dummy stores NULL. The
+// strings are the ones Vehicle::setupSceneNode 0x309b28 / 0x309b36 reads (the same GOT-relative words), whose pool
+// words 3 / 4 grabSceneNode copies into the same +316 / +320 (the grab oracle's vehicleState).
+namespace og606 {
+template <class F> void rejectsWith(F action, const char *text, const std::string &message) {
+    try {
+        action();
+    } catch (const std::logic_error &error) {
+        require(std::string(error.what()).find(text) != std::string::npos, message + ": " + error.what());
+        return;
+    }
+    throw std::runtime_error("OG-606: did not reject: " + message);
+}
+
+// carSource with the door dummies the retail car models carry (left at -95 cm, right at +95 cm on x).
+std::shared_ptr<const RetailActorSceneSource> doorSource(const OriginalScenario &s, bool left, bool right) {
+    auto result = std::make_shared<RetailActorSceneSource>(
+        *carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}}, {s.front[0], s.front[1], s.front[2]},
+                   {s.rear[0], s.rear[1], s.rear[2]}));
+    auto &m = result->model;
+    const auto door = [&](bool side) {
+        CityNode n{};
+        n.name = retailVehicleDoorNodeUid(side);
+        n.parent = 0;
+        n.translation = {side ? -95.f : 95.f, 40.f, 60.f};
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        m.nodes.push_back(n);
+    };
+    if (left)
+        door(true);
+    if (right)
+        door(false);
+    m.visualScenes = {{"visual", "visual", 0, m.nodes.size()}};
+    return result;
+}
+
+std::size_t run() {
+    const OriginalScenario &s = originalScenarios[0];
+    std::size_t rows = 0;
+    require(std::string(retailVehicleDoorNodeUid(true)) == "dummy_door_front_left-node" &&
+                std::string(retailVehicleDoorNodeUid(false)) == "dummy_door_front_right-node",
+            "OG-606: the +316 / +320 UIDs are 0x41f5c0 / 0x41f5dc");
+    ++rows;
+    for (const auto doors : {std::pair{true, true}, std::pair{true, false}, std::pair{false, true}}) {
+        Rig rig;
+        rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+        auto &record = rig.metatypes.records[s.metatype];
+        record.type = 3;
+        record.name = s.name;
+        record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+        rig.factory.source = doorSource(s, doors.first, doors.second);
+        rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        RetailVehicle &v = *rig.vehicle;
+        rig.host.nodes = 1u << nodeId(Node::shadow);
+        rig.physics.contacts.vehicleOwner = &v;
+        v.load(definitionOf(s), 3, rig.factory);
+        // The test host's loadScene stands in for loadUnpooledScene with bindSceneNodes only: no door word yet.
+        require(!v.pooledScene().leftDoor && !v.pooledScene().rightDoor,
+                "OG-606: the bindSceneNodes stand-in stores no +316 / +320");
+        auto &scene = *v.sceneNode();
+        auto &root = scene.root();
+        v.loadDoorNodes(scene);
+        const auto *left = v.pooledScene().leftDoor, *right = v.pooledScene().rightDoor;
+        require(left == root.findUid("dummy_door_front_left-node") && right == root.findUid("dummy_door_front_right-node"),
+                "OG-606: +316 / +320 are the left / right door dummies of the vehicle's scene");
+        require((left != nullptr) == doors.first && (right != nullptr) == doors.second,
+                "OG-606: a missing door dummy stores NULL (getSceneNodeFromUID's result)");
+        if (left)
+            require(left->position()[0] == -95.f, "OG-606: +316 is the left (-95 cm) dummy");
+        if (right)
+            require(right->position()[0] == 95.f, "OG-606: +320 is the right (+95 cm) dummy");
+        // isDoorClear reads the same words (0x30a768 +316 / 0x30a896 +320).
+        for (const bool side : {true, false})
+            if (!(side ? left : right))
+                rejectsWith([&] { (void)v.isDoorClear(side, nullptr); }, side ? "+316" : "+320",
+                            "OG-606: isDoorClear on a NULL door word");
+        rows += 4;
+        // r0 = [this, #0x10]: only the vehicle's own scene.
+        RetailActorScene foreign(doorSource(s, true, true));
+        rejectsWith([&] { v.loadDoorNodes(foreign); }, "own scene (+16)", "OG-606: loadDoorNodes on a foreign scene");
+        require(v.pooledScene().leftDoor == left && v.pooledScene().rightDoor == right,
+                "OG-606: a rejected foreign scene stores nothing");
+        rows += 2;
+    }
+    return rows;
+}
+} // namespace og606
 
 void og252() {
     const OriginalScenario &s = originalScenarios[0];
@@ -2853,6 +2961,7 @@ int main(int argc, char **argv) {
         const std::size_t enableRows = og329::run();
         const std::size_t spawnRows = og339::run();
         const std::size_t bodyNodeRows = og360::run();
+        const std::size_t doorWordRows = og606::run();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
         if (argc == 3 && std::string(argv[1]) == "--assets")
@@ -2921,6 +3030,8 @@ int main(int argc, char **argv) {
                   << og175Counts.collisions << " scripted collisions, " << og175Counts.set << " set bit 2, "
                   << og175Counts.cleared << " cleared through the adapter.\n";
         std::cout << "OG-360 / OG-370 Vehicle body node read (Box2DUserInfo +4, CastRay detailed): " << bodyNodeRows
+                  << " checks.\n";
+        std::cout << "OG-606 Vehicle::Load +316 / +320 door words (0x3101d6..0x3101f8): " << doorWordRows
                   << " checks.\n";
         return 0;
     } catch (const std::exception &error) {

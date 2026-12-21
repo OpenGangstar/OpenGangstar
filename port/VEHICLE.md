@@ -4387,3 +4387,36 @@ in the press's frame), which is kept only under OPENGANGSTAR_OG527_LEGACY_EXIT=1
   openDoorFromInside, without them in the press's frame.
 * Above 18 km/h the original jumps out (PlayerTest::stopDriving 0x3047f6, +372 9). That path has no CityRender
   presentation, so the press is refused and counted (`carButtonJumpOutsUnported`).
+
+# OG-606: Vehicle::Load's +316 / +320 door words (OG-604 follow-up 3)
+
+## Original (`build/reviews/OG-606/arm`)
+
+Vehicle::Load 0x30ff41, non-pooled block (s_nodePoolID == 0xff), 0x3101d6..0x3101f8:
+- `ldr r0, [r7, #0x10]` (the vehicle's +16 scene), `bl getSceneNodeFromUID` (0x3101de) with the GOT-relative literal
+  0x310344 (0xfff6f578 -> 0x41f5c0 "dummy_door_front_left-node"); `str r0, [r7, #0x13c]` (+316) at 0x3101e8.
+- The same with 0x31034c (0xfff6f594 -> 0x41f5dc "dummy_door_front_right-node") at 0x3101ee; `str r0, [r7, #0x140]`
+  (+320) at 0x3101f8.
+- No NULL test: a missing dummy stores NULL.
+
+Vehicle::setupSceneNode 0x309b28 / 0x309b36 reads the same two literal words (0x309cec / 0x309cf4), so pool words
+3 / 4 are the same lookups. grabSceneNode copies them into +316 / +320 at 0x3104dc..0x3104ea.
+
+## Port
+
+- `retailVehicleDoorNodeUid(left)` (retail_vehicle.h) is the one pair of UID strings. setupSceneNode's parameters 3 / 4
+  and Load's door statements both use it.
+- `RetailVehicle::loadDoorNodes(scene)` is the two statements. It writes pooledScene().leftDoor / rightDoor, the words
+  grabSceneNode writes for a pooled vehicle, so every reader (isDoorClear, the moveTo doors, OG-604's car button) has
+  one source. loadUnpooledScene runs it in place. It throws on a scene other than the vehicle's +16 and on a pooled
+  vehicle (that vehicle never reaches the block). Both throws are port-side guards with no retail counterpart (the
+  original reads +16 itself and branches past the block when s_nodePoolID != 0xff); they stop on misuse rather than
+  overwrite the grabbed or another scene's words.
+- No runtime caller changes. CityRender's stand-in (`CityVehiclePhysics::loadScene`, city_vehicle_physics.cpp) still
+  binds only +324 / +676..+688 / +692 through bindSceneNodes. Its car's +316 / +320 stay NULL until it calls
+  loadDoorNodes (follow-up in `build/reviews/OG-606/notes.md`).
+
+Tests: tests/retail_vehicle.cpp `og606` (both doors, left only, right only; the left / right identities by their
+x; NULL for a missing dummy; isDoorClear on the NULL word; the foreign scene) and the pooled row in `og339::pooled`
+(grabbed words are the pool scene's dummies; loadDoorNodes rejects a pooled vehicle). The grab oracle's vehicleState
+still matches the pooled words.

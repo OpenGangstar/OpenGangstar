@@ -1,4 +1,5 @@
 #include "world_host_controls.h"
+#include "world_host_controls_foot.h"
 
 #include "retail_character.h"
 #include "retail_character_target.h"
@@ -194,39 +195,118 @@ void RetailWorldControlsFoot::stopDriving(std::int32_t state, bool left) {
     player("PlayerTest::stopDriving 0x304701").stopDriving(state, left);
 }
 
-// CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (OG-253), in order:
-//   p = GetPlayer(); p->stopDriving(MovingOut (7), true)                         0x32e216
-//   material = MATERIAL_TYPE_SIDEWALK (GOT 0x970); (handler +8) vt+0x30 GetPosition
-//   dest = PhysicAttributes::GetRandomDestination(material, triangle, vehiclePosition, 0, 0) 0x32e248
-//   (p +4) vt+0x40 SetPosition(dest)
-//   q = quaternion(0, 0, 0, 1).rotationFromTo((0, 0, 1), (p +0x14) vt+0x38 getAbsoluteTransformation
-//       words +0x20..+0x28, its Z axis) 0x2f03a1; (p +4) vt+0x48 SetRotation(q * vt+0x34 GetRotation())
-//       (quaternion::operator* 0x24eb35)
-//   (p +0x1c)->Init(material, triangle, (p +4) vt+0x30 GetPosition())         0x32e2c6
-//   dest.Z = (p +0x1c)->GetHeight(dest, 0, false)                             0x32e2d2
-//   (p +4) vt+0x40 SetPosition(dest); p->_SetTarget(0, true); (p +4)->goToIdle()
-// The handler's +8 is the Vehicle `vehicle` names; GetPosition reads it after stopDriving, which leaves
-// the Character vehicle (+188) in place.
+// ---------------------------------------------------------------- the car button's no-door exit (OG-607)
+// The base host: every statement unanswered is refused naming its callee (never a silent no-op).
+namespace {
+[[noreturn]] void unboundSidewalkExitHost(const char *callee) {
+    throw std::logic_error(std::string("CDrivingControlHandler::onEvent no-door exit: unbound host for ") + callee +
+                           ".");
+}
+} // namespace
+
+void RetailCarButtonSidewalkExitHost::stopDriving(std::int32_t, bool) {
+    unboundSidewalkExitHost("PlayerTest::stopDriving 0x304701 (0x32e216)");
+}
+std::uint16_t RetailCarButtonSidewalkExitHost::sidewalkMaterial() {
+    unboundSidewalkExitHost("PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970, 0x32e226)");
+}
+RetailSidewalkExitPoint RetailCarButtonSidewalkExitHost::vehiclePosition() {
+    unboundSidewalkExitHost("CDrivingControlHandler +8 vt+0x30 GetPosition (0x32e22e)");
+}
+RetailSidewalkExitPoint RetailCarButtonSidewalkExitHost::randomDestination(std::uint16_t, std::uint16_t &,
+                                                                           const RetailSidewalkExitPoint &, float,
+                                                                           float) {
+    unboundSidewalkExitHost("PhysicAttributes::GetRandomDestination 0x31aa5d (0x32e248)");
+}
+void RetailCarButtonSidewalkExitHost::setPosition(const RetailSidewalkExitPoint &) {
+    unboundSidewalkExitHost("(PlayerTest +4) vt+0x40 SetPosition (0x32e256 / 0x32e2e0)");
+}
+void RetailCarButtonSidewalkExitHost::alignRotationToSceneUp() {
+    unboundSidewalkExitHost("the rotationFromTo up-alignment and vt+0x48 SetRotation (0x32e258..0x32e2aa)");
+}
+RetailSidewalkExitPoint RetailCarButtonSidewalkExitHost::playerPosition() {
+    unboundSidewalkExitHost("(PlayerTest +4) vt+0x30 GetPosition (0x32e2bc)");
+}
+void RetailCarButtonSidewalkExitHost::initPhysicAttributes(std::uint16_t, std::uint16_t,
+                                                           const RetailSidewalkExitPoint &) {
+    unboundSidewalkExitHost("PhysicAttributes::Init 0x3200f9 (0x32e2c6)");
+}
+float RetailCarButtonSidewalkExitHost::physicHeight(const RetailSidewalkExitPoint &) {
+    unboundSidewalkExitHost("PhysicAttributes::GetHeight 0x31ff49 (0x32e2d2)");
+}
+void RetailCarButtonSidewalkExitHost::clearTarget() {
+    unboundSidewalkExitHost("PlayerTest::_SetTarget(NULL, true) 0x301261 (0x32e2e8)");
+}
+void RetailCarButtonSidewalkExitHost::goToIdle() { unboundSidewalkExitHost("Character::goToIdle 0x2f1cfd (0x32e2ee)"); }
+
+// CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (OG-253; the statement list is in
+// world_host_controls_foot.h). GetRandomDestination's triangle is output only (the original never reads its
+// input); it is read back at 0x32e2ae, after SetRotation and before the GetPosition Init takes.
+void retailCarButtonExitToSidewalk(RetailCarButtonSidewalkExitHost &host) {
+    host.stopDriving(RetailPlayerCarState::movingOut, true);
+    const auto material = host.sidewalkMaterial();
+    const auto vehiclePosition = host.vehiclePosition();
+    std::uint16_t triangle = 0;
+    auto destination = host.randomDestination(material, triangle, vehiclePosition, 0.f, 0.f);
+    host.setPosition(destination);
+    host.alignRotationToSceneUp();
+    const auto playerPosition = host.playerPosition();
+    host.initPhysicAttributes(material, triangle, playerPosition);
+    destination[2] = host.physicHeight(destination);
+    host.setPosition(destination);
+    host.clearTarget();
+    host.goToIdle();
+}
+
+namespace {
+// The world session's answers: the native Player (GetPlayer()), the handler's +8 Vehicle object, the K09
+// PhysicAttributes owner, the runtime material table and the shared lrand48 destinations.
+class WorldSidewalkExitHost final : public RetailCarButtonSidewalkExitHost {
+  public:
+    WorldSidewalkExitHost(RetailPlayerObject &player, RetailCharacterVehicle &vehicle,
+                          const RetailWorldControlsFootOwners &owners)
+        : p(player), car(vehicle), o(owners) {}
+    void stopDriving(std::int32_t state, bool left) override { p.stopDriving(state, left); }
+    std::uint16_t sidewalkMaterial() override { return static_cast<std::uint16_t>(o.materialTypes->sidewalk()); }
+    RetailSidewalkExitPoint vehiclePosition() override { return car.getPosition(); }
+    RetailSidewalkExitPoint randomDestination(std::uint16_t material, std::uint16_t &triangle,
+                                              const RetailSidewalkExitPoint &position, float minimum,
+                                              float maximum) override {
+        return o.randomDestinations().randomDestination(material, triangle, position, minimum, maximum);
+    }
+    void setPosition(const RetailSidewalkExitPoint &position) override { p.setPosition(position); }
+    void alignRotationToSceneUp() override {
+        if (!p.sceneNode())
+            throw std::logic_error("CDrivingControlHandler::onEvent 0x32e270: getAbsoluteTransformation of a NULL "
+                                   "Player scene node (original NULL dereference).");
+        p.alignRotationToSceneUp();
+    }
+    RetailSidewalkExitPoint playerPosition() override { return p.getPosition(); }
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                              const RetailSidewalkExitPoint &position) override {
+        o.physics.init(p, material, triangle, position);
+    }
+    float physicHeight(const RetailSidewalkExitPoint &position) override { return o.physics.height(p, position); }
+    void clearTarget() override { p.setPlayerTarget(nullptr, true); }
+    void goToIdle() override { p.goToIdle(); }
+
+  private:
+    RetailPlayerObject &p;
+    RetailCharacterVehicle &car;
+    const RetailWorldControlsFootOwners &o;
+};
+} // namespace
+
+// The handler's +8 is the Vehicle `vehicle` names; GetPosition reads it after stopDriving, which leaves the
+// Character vehicle (+188) in place. A name without a Vehicle object throws before the first statement.
 void RetailWorldControlsFoot::exitVehicleToSidewalk(RetailControlObject vehicle) {
     auto &p = player("CDrivingControlHandler::onEvent 0x32e20c");
     const auto car = o.vehicleObject(vehicleWord(vehicle));
     if (!car)
         throw std::logic_error("CDrivingControlHandler +8 Vehicle (object word " +
                                std::to_string(vehicleWord(vehicle).id()) + ") has no Vehicle object (original NULL dereference of vt+0x30 GetPosition).");
-    p.stopDriving(RetailPlayerCarState::movingOut, true);
-    const auto material = static_cast<std::uint16_t>(o.materialTypes->sidewalk());
-    std::uint16_t triangle = 0; // output only (GetRandomDestination never reads it)
-    auto destination = o.randomDestinations().randomDestination(material, triangle, car->getPosition(), 0.f, 0.f);
-    p.setPosition(destination);
-    if (!p.sceneNode())
-        throw std::logic_error("CDrivingControlHandler::onEvent 0x32e270: getAbsoluteTransformation of a NULL "
-                               "Player scene node (original NULL dereference).");
-    p.alignRotationToSceneUp();
-    o.physics.init(p, material, triangle, p.getPosition());
-    destination[2] = o.physics.height(p, destination);
-    p.setPosition(destination);
-    p.setPlayerTarget(nullptr, true);
-    p.goToIdle();
+    WorldSidewalkExitHost host(p, *car, o);
+    retailCarButtonExitToSidewalk(host);
 }
 
 // SniperControlHandler::onKeyboardEvent 0x32f2f4..0x32f328 ('A' / 'D'): (GetPlayer() +4) vt+0x48

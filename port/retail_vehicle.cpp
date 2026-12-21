@@ -447,8 +447,8 @@ void RetailVehicle::setupSceneNode(int poolID, RetailActorScene &scene, int coun
     parameters[1] = door(tune.leftDoorAnimation);
     parameters[2] = door(tune.rightDoorAnimation);
     const auto uid = [&](const char *name) { return const_cast<void *>(ops->findNodeByUID(name)); };
-    parameters[3] = uid("dummy_door_front_left-node");
-    parameters[4] = uid("dummy_door_front_right-node");
+    parameters[3] = uid(retailVehicleDoorNodeUid(true));  // 0x309b28 (OG-606: Load's 0x3101de string)
+    parameters[4] = uid(retailVehicleDoorNodeUid(false)); // 0x309b36 (Load's 0x3101ee string)
     parameters[5] = uid("car_body-mesh-morpher-skin");
     parameters[6] = uid("interior-node");
     parameters[7] = const_cast<void *>(host.texture("./car_texture.tga"));
@@ -1876,9 +1876,8 @@ void RetailVehicle::loadUnpooledScene(RetailActorScene &scene) {
         root.addAnimator(*animator); // the root's animator list retains it
         animator->reset();            // drop: the construction reference
     }
-    // 0x3101d6..0x310216: the door dummies, the skin and the interior.
-    pooled.leftDoor = root.findUid("dummy_door_front_left-node");   // +316
-    pooled.rightDoor = root.findUid("dummy_door_front_right-node"); // +320
+    // 0x3101d6..0x310216: the door dummies (OG-606: loadDoorNodes, +316 / +320), the skin and the interior.
+    loadDoorNodes(scene);
     pooled.skin = root.findUid("car_body-mesh-morpher-skin");       // +324
     pooled.interior = root.findUid("interior-node");                // +328
     // 0x310218..0x31023e: getVideoDriver() vt+0x54 getTexture.
@@ -1903,6 +1902,17 @@ void RetailVehicle::loadUnpooledScene(RetailActorScene &scene) {
     pooled.wheels = {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
                      root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")};
     pooled.exterior = root.findUid("car_body-node");
+}
+
+void RetailVehicle::loadDoorNodes(RetailActorScene &scene) {
+    if (sceneNode() != &scene)
+        throw std::logic_error("Vehicle::Load 0x3101d8: the door lookups run on the vehicle's own scene (+16).");
+    if (hasSceneNodePool())
+        throw std::logic_error("Vehicle::Load 0x3101d6: the door lookups belong to the non-pooled block "
+                               "(s_nodePoolID == 0xff); a pooled vehicle's +316 / +320 are grabSceneNode's pool words 3 / 4.");
+    auto &root = scene.root();
+    pooled.leftDoor = root.findUid(retailVehicleDoorNodeUid(true));   // 0x3101de, str +316 at 0x3101e8
+    pooled.rightDoor = root.findUid(retailVehicleDoorNodeUid(false)); // 0x3101ee, str +320 at 0x3101f8
 }
 
 void RetailVehicle::finishUnpooledScene(RetailActorScene &scene) {
