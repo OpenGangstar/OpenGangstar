@@ -11383,7 +11383,7 @@
       "id": "OG-615",
       "status": "TODO",
       "description": "Wire OG-612 into CityRender: playerDoorClear becomes car.isDoorClear(left, body ? body->collisionBody() : nullptr) (drop the owner search and the unused terrain parameter; city_view.h ~1777, vulkan.cpp ~7255); add CityPlayback::checkPlayerDestination + playerDestinationReachable and call it in feedCityPlayerDoorAnimation when !cinematic || flags240 & moveToTargetFlag (else adjusted = destination); re-pin moved walk outputs with a toggle. Also switch RetailCharacter::checkDestination (retail_character.cpp) to retailCheckDestination so 0x2f2135 has one body, and check whether RetailCharacter should store GetPosition Z in its owner before steering.",
-      "notes": "From OG-612 notes.md follow-ups F3/F4. OG-612 review: RetailCharacter::checkDestination and RetailDirectPlayerController::checkDestination (retail_actor_controller.cpp) have the same body as retailCheckDestination; both should call it, and neither stores GetPosition Z into the owner before the query."
+      "notes": "From OG-612 notes.md follow-ups F3/F4. OG-612 review: RetailCharacter::checkDestination and RetailDirectPlayerController::checkDestination (retail_actor_controller.cpp) have the same body as retailCheckDestination; both should call it, and neither stores GetPosition Z into the owner before the query. Shared part landed in BATCH221 (RetailCharacter and RetailDirectPlayerController call retailCheckDestination; GetPosition Z stored first). CityRender part under review."
     },
     {
       "id": "OG-616",

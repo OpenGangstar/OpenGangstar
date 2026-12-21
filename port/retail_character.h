@@ -217,7 +217,7 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     void characterRunToLocation(const RetailActorHeadingPoint &);             // 0x2f3fa5
     void characterStop();                             // 0x2f1d3d (LevelObject::Stop is empty)
     void startTurn(float speed);                      // 0x2f1781
-    // 0x2f2135 over the existing three-output retailCanGoToPoint (STEERING.md).
+    // 0x2f2135: the shared retailCheckDestination (retail_steering.h); GetPosition's Z goes to the owner first.
     void checkDestination();
     bool hasAnimationBinding() const { return animation != nullptr; } // AnimationInfo +164 bound
     const RetailActorAnimationBinding *animationBinding() const { return animation; } // +164 (root +168)

@@ -481,22 +481,21 @@ void RetailCharacter::startTurn(float speed) {
 }
 
 void RetailCharacter::checkDestination() {
-    // LevelObject::canGoToPoint0x317fb5 reads the actor position through
-    // vt+0x30 and the PhysicAttributes index; the native steering actor takes
-    // that position, the body's owner identity and the height pool index.
+    // Character::CheckDestination 0x2f2135 is the one shared retailCheckDestination body (OG-612/OG-615).
+    // LevelObject::canGoToPoint0x317fb5 reads the actor position through vt+0x30 (GetPosition) and the
+    // PhysicAttributes index; the native steering actor takes that position, the body's owner identity and
+    // the height pool index. GetPosition's Z is canGoToPoint's start height (0x3180c8..0x3180d0 direction,
+    // 0x318406..0x31846e hit); the native query reads it from the owner's positionZCm, so it is stored there
+    // first, as RetailVehicle's steering actor and CityCharacterBody do.
     auto &actor = requirePhysics().actor();
     const auto position = getPosition();
-    RetailSteeringActor steering{actor.ownerState(), b2Vec2(position[0], position[1]),
-                                 actor.heightController().groupIndex() - 1};
-    RetailSteeringPoint hit{}, adjusted{};
+    actor.ownerState().positionZCm = position[2];
+    const RetailSteeringActor steering{actor.ownerState(), b2Vec2(position[0], position[1]),
+                                       actor.heightController().groupIndex() - 1};
     const auto d = movement.destinationCm;
-    if (retailCanGoToPoint(actor.physicsWorld(), steering, {d[0], d[1], d[2]}, hit, adjusted)) {
-        movement.destinationReachable = true;
-        movement.adjustedDestinationCm = movement.destinationCm;
-    } else {
-        movement.destinationReachable = false;
-        movement.adjustedDestinationCm = {adjusted.x, adjusted.y, adjusted.z};
-    }
+    const auto result = retailCheckDestination(actor.physicsWorld(), steering, {d[0], d[1], d[2]});
+    movement.destinationReachable = result.reachable;
+    movement.adjustedDestinationCm = {result.adjustedCm.x, result.adjustedCm.y, result.adjustedCm.z};
 }
 
 std::shared_ptr<RetailCharacterVehicle> RetailCharacter::vehicleFieldValue() const {

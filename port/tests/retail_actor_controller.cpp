@@ -201,6 +201,42 @@ void destination() {
     f.controller->startTurn(99);
     require(!f.state.turning, "NaN turn length fails original strict positive branch");
 }
+// OG-615: Character::CheckDestination 0x2f2135 is retailCheckDestination; canGoToPoint's start height is
+// GetPosition's Z (0x3180c8..0x3180d0, 0x318406..0x31846e), stored into the owner before the query.
+void destinationHeight() {
+    Fixture f;
+    // A category-0 wall of the player's own PhysicAttributes group between 3 and 4 m, 500..600 cm high.
+    RetailPhysicsOwnerState wallOwner{7, 0, 0, 0};
+    RetailPhysicsBodyData wallData{&wallOwner, RetailPhysicsZBounds{500, 600}, {0, 0, 0, 0}, false};
+    b2BodyDef definition;
+    definition.position.Set(3.5f, 0);
+    definition.userData = &wallData;
+    auto* wall = f.world.CreateBody(&definition);
+    b2PolygonDef shape;
+    shape.SetAsBox(.5f, 2.f);
+    shape.filter.categoryBits = 0;
+    shape.filter.maskBits = 0xffff;
+    shape.filter.groupIndex = static_cast<int16>(f.body->heightController().groupIndex());
+    wall->CreateShape(&shape);
+    f.state.destinationCm = {1000, 0, 550};
+    f.host.position = {0, 0, 550};
+    f.state.destinationReachable = true;
+    f.controller->checkDestination(false);
+    RetailSteeringPoint hit{0, 0, 0}, adjusted{0, 0, 0};
+    const RetailSteeringActor actor{f.owner, b2Vec2(0, 0), f.body->heightController().groupIndex() - 1};
+    require(f.owner.positionZCm == 550 && !retailCanGoToPoint(f.world, actor, {1000, 0, 550}, hit, adjusted),
+            "CheckDestination stores GetPosition's Z (550) into the owner before canGoToPoint");
+    require(!f.state.destinationReachable && f.state.adjustedDestinationCm[0] == adjusted.x &&
+                f.state.adjustedDestinationCm[1] == adjusted.y && f.state.adjustedDestinationCm[2] == adjusted.z,
+            "A wall at GetPosition's height blocks: reachable 0, adjusted = canGoToPoint's adjusted output");
+    // From 0 cm the segment meets the wall at 165 cm (fraction 0.3), under its 500..600.
+    f.host.position = {0, 0, 0};
+    f.controller->checkDestination(false);
+    require(f.owner.positionZCm == 0 && f.state.destinationReachable &&
+                f.state.adjustedDestinationCm == RetailHeightPoint{1000, 0, 550},
+            "CheckDestination ignored GetPosition's Z (the wall is above the segment from 0 cm)");
+    f.world.DestroyBody(wall);
+}
 void specificSelections(bool dump) {
     Fixture fixture;
     auto& host = fixture.host;
@@ -285,7 +321,7 @@ void animationBodyComposition() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--specific-dump") { specificSelections(true); return 0; }
-        commands(); mappingsAndGuards(); destination(); specificSelections(false); animationBodyComposition();
+        commands(); mappingsAndGuards(); destination(); destinationHeight(); specificSelections(false); animationBodyComposition();
         std::cout << "Direct player command/completion/native-body/steering checks passed\n"; return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

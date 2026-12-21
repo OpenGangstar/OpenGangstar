@@ -1977,6 +1977,49 @@ void levelObjectPositionIsCachedAbsolute() {
                 r.c.RetailLevelObject::getFront() == RetailActorHeadingPoint{-m[4], -m[5], -m[6]},
             "GetRight/GetFront negate the cached absolute columns");
 }
+
+// OG-615: RetailCharacter::checkDestination is Character::CheckDestination 0x2f2135 over the shared
+// retailCheckDestination; canGoToPoint's start height is GetPosition's Z (0x3180c8..0x3180d0,
+// 0x318406..0x31846e), stored into the owner before the query.
+void checkDestinationUsesGetPositionZ() {
+    World w;
+    Rig r(w, "pos=0,0,550;body=1");
+    auto *physics = r.c.characterPhysics();
+    require(physics != nullptr, "Rig body=1 gives the Character its PhysicAttributes");
+    auto &actor = physics->actor();
+    const auto group = actor.heightController().groupIndex();
+    // A category-0 wall of the Character's own PhysicAttributes group between 3 and 4 m, 500..600 cm high.
+    RetailPhysicsOwnerState wallOwner{7, 0, 0, 0};
+    RetailPhysicsBodyData wallData{&wallOwner, RetailPhysicsZBounds{500, 600}, {0, 0, 0, 0}, false};
+    b2BodyDef definition;
+    definition.position.Set(3.5f, 0);
+    definition.userData = &wallData;
+    auto *wall = w.physicsWorld.CreateBody(&definition);
+    b2PolygonDef shape;
+    shape.SetAsBox(.5f, 2.f);
+    shape.filter.categoryBits = 0;
+    shape.filter.maskBits = 0xffff;
+    shape.filter.groupIndex = static_cast<int16>(group);
+    wall->CreateShape(&shape);
+    auto &m = r.c.movementState();
+    r.c.setDestination({1000, 0, 550}, 100);
+    m.destinationReachable = true;
+    r.c.checkDestination();
+    RetailSteeringPoint hit{0, 0, 0}, adjusted{0, 0, 0};
+    const RetailSteeringActor steering{actor.ownerState(), b2Vec2(0, 0), group - 1};
+    require(actor.ownerState().positionZCm == 550 &&
+                !retailCanGoToPoint(w.physicsWorld, steering, {1000, 0, 550}, hit, adjusted),
+            "Character::CheckDestination stores GetPosition's Z (550) into the owner before canGoToPoint");
+    require(!m.destinationReachable && m.adjustedDestinationCm == RetailActorHeadingPoint{adjusted.x, adjusted.y, adjusted.z},
+            "A wall at GetPosition's height blocks: +0x74 = 0, +0x68 = canGoToPoint's adjusted output");
+    // From 0 cm the segment meets the wall at 165 cm (fraction 0.3), under its 500..600.
+    r.c.cfg = Config("pos=0,0,0;body=1"); // TestCharacter::getPosition reads its own cfg
+    r.c.checkDestination();
+    require(actor.ownerState().positionZCm == 0 && m.destinationReachable &&
+                m.adjustedDestinationCm == RetailActorHeadingPoint{1000, 0, 550},
+            "Character::CheckDestination ignored GetPosition's Z (the wall is above the segment from 0 cm)");
+    w.physicsWorld.DestroyBody(wall);
+}
 } // namespace
 
 int main() {
@@ -1987,6 +2030,7 @@ int main() {
         nextAnimationSingleOwner();
         checkedDomains();
         levelObjectPositionIsCachedAbsolute();
+        checkDestinationUsesGetPositionZ();
     } catch (const std::exception &e) {
         std::cerr << "FAILED: " << e.what() << "\n";
         return 1;

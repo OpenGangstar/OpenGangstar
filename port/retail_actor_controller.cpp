@@ -105,16 +105,18 @@ void RetailDirectPlayerController::checkDestination(bool inCinematic) {
         state.adjustedDestinationCm = state.destinationCm;
         return; // Original bypass does not write destinationReachable.
     }
+    // PlayerTest::Update 0x304f58: Character::CheckDestination 0x2f2135 on PlayerTest+4, the one shared
+    // retailCheckDestination body. canGoToPoint's GetPosition (vt+0x30) Z is its start height; the native
+    // query reads it from the owner's positionZCm, so it is stored there first (as RetailVehicle's
+    // steering actor and CityCharacterBody do).
     const auto position = host.positionCm();
-    RetailSteeringActor actor{owner, b2Vec2(position[0], position[1]),
-                             physics.heightController().groupIndex() - 1};
-    RetailSteeringPoint hit{}, adjusted{};
+    owner.positionZCm = position[2];
+    const RetailSteeringActor actor{owner, b2Vec2(position[0], position[1]),
+                                   physics.heightController().groupIndex() - 1};
     const auto& d = state.destinationCm;
-    state.destinationReachable = retailCanGoToPoint(world, actor, {d[0], d[1], d[2]}, hit, adjusted);
-    if (state.destinationReachable)
-        state.adjustedDestinationCm = state.destinationCm;
-    else
-        state.adjustedDestinationCm = {adjusted.x, adjusted.y, adjusted.z};
+    const auto result = retailCheckDestination(world, actor, {d[0], d[1], d[2]});
+    state.destinationReachable = result.reachable;
+    state.adjustedDestinationCm = {result.adjustedCm.x, result.adjustedCm.y, result.adjustedCm.z};
 }
 
 bool RetailDirectPlayerController::updateScriptedDestination() {

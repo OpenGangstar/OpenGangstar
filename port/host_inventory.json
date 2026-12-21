@@ -24162,7 +24162,7 @@
      "native_citations": [
       "city_view.cpp:4791 combatIsPlayer",
       "retail_character.cpp:363 setPosition",
-      "retail_character.cpp:1270 driver",
+      "retail_character.cpp:1269 driver",
       "retail_character.h:199 RetailCharacter::isPlayer",
       "world_host_achievements.cpp:11 CharacterDeathSubject",
       "world_host_achievements.h:49 ~RetailAchievementDeathSubject",
@@ -24846,7 +24846,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -25831,7 +25831,7 @@
      "native_citations": [
       "city_view.cpp:3958 ?",
       "city_view.cpp:5212 meleePunched",
-      "retail_character.cpp:729 Victim",
+      "retail_character.cpp:728 Victim",
       "retail_character.h:197 RetailCharacter::punched",
       "retail_character.h:571 RetailCharacterCombatContext::~RetailCharacterPunchedVictim",
       "world_host_npc_combat.cpp:133 requireCharacter",
@@ -27607,7 +27607,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:733",
+     "at": "retail_character.cpp:732",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27647,7 +27647,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:734",
+     "at": "retail_character.cpp:733",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27706,7 +27706,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:737",
+     "at": "retail_character.cpp:736",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27746,7 +27746,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:738",
+     "at": "retail_character.cpp:737",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -27789,7 +27789,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:739",
+     "at": "retail_character.cpp:738",
      "cls": "Victim",
      "kind": "mixed"
     }
@@ -27830,7 +27830,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:744",
+     "at": "retail_character.cpp:743",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27870,7 +27870,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:745",
+     "at": "retail_character.cpp:744",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27929,7 +27929,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:746",
+     "at": "retail_character.cpp:745",
      "cls": "Victim",
      "kind": "real"
     }
@@ -27969,7 +27969,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:747",
+     "at": "retail_character.cpp:746",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -28012,7 +28012,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:748",
+     "at": "retail_character.cpp:747",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28052,7 +28052,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_character.cpp:749",
+     "at": "retail_character.cpp:748",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28092,7 +28092,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:750",
+     "at": "retail_character.cpp:749",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -28135,7 +28135,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_character.cpp:751",
+     "at": "retail_character.cpp:750",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28174,7 +28174,7 @@
      "native_citations": [
       "city_view.cpp:5592 ?",
       "city_view.cpp:6439 cityPedestrianNeed",
-      "retail_character.cpp:854 objectIsDying",
+      "retail_character.cpp:853 objectIsDying",
       "retail_character.h:201 RetailCharacter::isDying",
       "retail_character.h:595 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
       "world_host_contacts.h:146 RetailWorldContactHost::dying",
@@ -28193,7 +28193,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:650",
+     "at": "retail_character.cpp:649",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28233,7 +28233,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:651",
+     "at": "retail_character.cpp:650",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28273,7 +28273,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:652",
+     "at": "retail_character.cpp:651",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28313,7 +28313,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:653",
+     "at": "retail_character.cpp:652",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28353,7 +28353,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:654",
+     "at": "retail_character.cpp:653",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28412,7 +28412,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:657",
+     "at": "retail_character.cpp:656",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28453,7 +28453,7 @@
       "city_view.cpp:6990 ?",
       "city_view.cpp:9127 isDown",
       "city_view.cpp:9787 playerIsDown",
-      "retail_character.cpp:850 objectIsDown",
+      "retail_character.cpp:849 objectIsDown",
       "retail_character.h:200 RetailCharacter::isDown",
       "world_host_controls.h:146 RetailWorldControlsFoot::playerIsDown",
       "world_host_player_attack.h:30 ?"
@@ -28471,7 +28471,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:658",
+     "at": "retail_character.cpp:657",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28511,7 +28511,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:659",
+     "at": "retail_character.cpp:658",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -28554,7 +28554,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:660",
+     "at": "retail_character.cpp:659",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28594,7 +28594,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:661",
+     "at": "retail_character.cpp:660",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28655,7 +28655,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:662",
+     "at": "retail_character.cpp:661",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -28698,7 +28698,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_character.cpp:663",
+     "at": "retail_character.cpp:662",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28743,7 +28743,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:800",
+     "at": "retail_character.cpp:799",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28811,7 +28811,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:801",
+     "at": "retail_character.cpp:800",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28860,7 +28860,7 @@
      "kind": "recorded"
     },
     {
-     "at": "retail_character.cpp:802",
+     "at": "retail_character.cpp:801",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28909,7 +28909,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:803",
+     "at": "retail_character.cpp:802",
      "cls": "Victim",
      "kind": "real"
     }
@@ -28958,7 +28958,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:804",
+     "at": "retail_character.cpp:803",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29007,7 +29007,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:805",
+     "at": "retail_character.cpp:804",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29056,7 +29056,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:806",
+     "at": "retail_character.cpp:805",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29122,7 +29122,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:807",
+     "at": "retail_character.cpp:806",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29171,7 +29171,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:808",
+     "at": "retail_character.cpp:807",
      "cls": "Victim",
      "kind": "mixed"
     }
@@ -29242,7 +29242,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:814",
+     "at": "retail_character.cpp:813",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29291,7 +29291,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:815",
+     "at": "retail_character.cpp:814",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29335,7 +29335,7 @@
      "kind": "empty"
     },
     {
-     "at": "retail_character.cpp:604",
+     "at": "retail_character.cpp:603",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29394,7 +29394,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:608",
+     "at": "retail_character.cpp:607",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29455,7 +29455,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:609",
+     "at": "retail_character.cpp:608",
      "cls": "Victim",
      "kind": "real",
      "forwards_to": [
@@ -29515,7 +29515,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:610",
+     "at": "retail_character.cpp:609",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29555,7 +29555,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:611",
+     "at": "retail_character.cpp:610",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29595,7 +29595,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:612",
+     "at": "retail_character.cpp:611",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29635,7 +29635,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:613",
+     "at": "retail_character.cpp:612",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29675,7 +29675,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.cpp:614",
+     "at": "retail_character.cpp:613",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29731,7 +29731,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:619",
+     "at": "retail_character.cpp:618",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29787,7 +29787,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:620",
+     "at": "retail_character.cpp:619",
      "cls": "Victim",
      "kind": "real"
     }
@@ -29846,7 +29846,7 @@
      "kind": "mixed"
     },
     {
-     "at": "retail_character.cpp:621",
+     "at": "retail_character.cpp:620",
      "cls": "Victim",
      "kind": "real"
     }
@@ -32265,7 +32265,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -35738,7 +35738,7 @@
       "city_view.cpp:6990 ?",
       "city_view.cpp:9127 isDown",
       "city_view.cpp:9787 playerIsDown",
-      "retail_character.cpp:850 objectIsDown",
+      "retail_character.cpp:849 objectIsDown",
       "retail_character.h:200 RetailCharacter::isDown",
       "world_host_controls.h:146 RetailWorldControlsFoot::playerIsDown",
       "world_host_controls_foot.cpp:58 RetailWorldControlsFoot::playerIsDown"
@@ -75523,7 +75523,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -77945,7 +77945,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_character.cpp:858 isCurrent",
+      "retail_character.cpp:857 isCurrent",
       "world_host_side_mission.h:60 ?",
       "world_host_side_mission_world.cpp:250 RetailWorldSideMissionWorld::isCurrentAnimation"
      ]
@@ -78427,7 +78427,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -95930,7 +95930,7 @@
       "city_vehicle_physics.h:621 SceneNodeWords::?",
       "city_view.h:830 RandomEdge::?",
       "city_view.h:1208 PedestrianSlot::pedestrianInitInVehicle",
-      "retail_character.cpp:540 RetailCharacter::vehicleField",
+      "retail_character.cpp:539 RetailCharacter::vehicleField",
       "retail_character.h:660 RetailCharacterDieVictim::retailCharacterSeatRotation",
       "vulkan.cpp:4742 cityCrewSpawn",
       "vulkan.cpp:11076 ?"
@@ -110862,7 +110862,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_character.cpp:858 isCurrent",
+      "retail_character.cpp:857 isCurrent",
       "world_host_side_mission.h:60 ?",
       "world_host_side_mission_world.cpp:250 RetailWorldSideMissionWorld::isCurrentAnimation"
      ]
@@ -127045,7 +127045,7 @@
      "native_citations": [
       "city_view.cpp:4791 combatIsPlayer",
       "retail_character.cpp:363 setPosition",
-      "retail_character.cpp:1270 driver",
+      "retail_character.cpp:1269 driver",
       "retail_character.h:199 RetailCharacter::isPlayer",
       "world_host_achievements.cpp:11 CharacterDeathSubject",
       "world_host_achievements.h:49 ~RetailAchievementDeathSubject",
@@ -127061,7 +127061,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_character.cpp:1270 driver"
+      "retail_character.cpp:1269 driver"
      ]
     }
    ],
@@ -142895,7 +142895,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -152642,7 +152642,7 @@
       "city_view.cpp:4832 combatPositionInVehicle",
       "city_view.cpp:7899 cityCrewPlace",
       "city_view.cpp:8070 positionInVehicle",
-      "retail_character.cpp:516 retailCharacterSeatRotation",
+      "retail_character.cpp:515 retailCharacterSeatRotation",
       "retail_character.h:656 RetailCharacterDieVictim::?",
       "vulkan.cpp:18277 part",
       "world_host_controls_ui.cpp:67 target"
@@ -153581,7 +153581,7 @@
      "native_citations": [
       "city_view.cpp:5592 ?",
       "city_view.cpp:6439 cityPedestrianNeed",
-      "retail_character.cpp:854 objectIsDying",
+      "retail_character.cpp:853 objectIsDying",
       "retail_character.h:201 RetailCharacter::isDying",
       "retail_character.h:595 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
       "world_host_contacts.h:146 RetailWorldContactHost::dying",
@@ -153771,7 +153771,7 @@
       "city_view.cpp:6990 ?",
       "city_view.cpp:9127 isDown",
       "city_view.cpp:9787 playerIsDown",
-      "retail_character.cpp:850 objectIsDown",
+      "retail_character.cpp:849 objectIsDown",
       "retail_character.h:200 RetailCharacter::isDown",
       "world_host_controls.h:146 RetailWorldControlsFoot::playerIsDown",
       "world_host_player_attack.h:30 ?"
@@ -155517,7 +155517,7 @@
      "native_citations": [
       "city_view.cpp:9093 kick",
       "city_view.h:1580 AiScope::playerPunching",
-      "retail_character.cpp:860 victimHittable",
+      "retail_character.cpp:859 victimHittable",
       "retail_character.h:322 RetailCharacter::?",
       "retail_character.h:550 RetailCharacterCombatContext::retailCharacterKick",
       "world_host_player_attack.h:156 retailPlayerAttackMelee"
@@ -155579,8 +155579,8 @@
       "city_view.cpp:9094 punch",
       "city_view.cpp:9620 ?",
       "city_view.h:1580 AiScope::playerPunching",
-      "retail_character.cpp:860 victimHittable",
-      "retail_character.cpp:1165 retailCharacterPunchTarget",
+      "retail_character.cpp:859 victimHittable",
+      "retail_character.cpp:1164 retailCharacterPunchTarget",
       "retail_character.h:322 RetailCharacter::?",
       "retail_character.h:551 RetailCharacterCombatContext::retailCharacterPunch",
       "retail_character.h:552 RetailCharacterCombatContext::retailCharacterPunchTarget"
@@ -164740,7 +164740,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_character.cpp:858 isCurrent",
+      "retail_character.cpp:857 isCurrent",
       "world_host_side_mission.h:60 ?",
       "world_host_side_mission_world.cpp:250 RetailWorldSideMissionWorld::isCurrentAnimation",
       "world_host_side_mission_world.cpp:252 character"

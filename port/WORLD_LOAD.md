@@ -2365,3 +2365,25 @@ OG-612 adds:
 CityRender does not call `checkDestination` yet: `feedCityPlayerDoorAnimation` (vulkan.cpp) still stores
 adjustedDestination = destination in both branches (OG-602 deviation 1). The call-site wiring is a follow-up for the
 vulkan.cpp / city_view.cpp owner (`port/build/reviews/OG-612/notes.md`). No output moved.
+
+## OG-615 shared: one body for Character::CheckDestination
+
+`RetailCharacter::checkDestination` (retail_character.cpp) and `RetailDirectPlayerController::checkDestination`
+(retail_actor_controller.cpp) now call `retailCheckDestination` (retail_steering, OG-612) instead of each carrying a
+copy of Character::CheckDestination 0x2f2135. With `CityCharacterBody::checkDestination` that is one body for 0x2f2135.
+`RetailVehicle::checkDestination` keeps its own: Vehicle::CheckDestination 0x309429 is a separate ARM function.
+
+GetPosition's Z: CheckDestination itself stores nothing before the call (0x2f2136..0x2f2150: zeroed temporaries,
+r1 = this+0x5c, `bl 0x317fb4`). canGoToPoint 0x317fb5 calls GetPosition (vt+0x30) itself and uses its Z as the start
+height: `destination.z - GetPosition.z` for the direction it normalizes (0x3180c8..0x3180d0, normalize 0x3180f0) and
+`(destination.z - GetPosition.z) * fraction + GetPosition.z` for the hit output (0x318406..0x31846e). The native query
+reads that Z from the owner's `positionZCm`, so both callers now store GetPosition's Z there first, as RetailVehicle's
+steering actor and CityCharacterBody already do. Before, they left `positionZCm` stale, and the query started at the
+wrong height. The live contact filter does not read `positionZCm` (it calls the owner's live GetPosition), so the store
+has no other effect.
+
+Tests: `destinationHeight` (tests/retail_actor_controller.cpp) and `checkDestinationUsesGetPositionZ`
+(tests/retail_character.cpp) put a wall 500..600 cm high in the Character's own PhysicAttributes group. From
+GetPosition Z 550 the wall blocks, and adjusted is canGoToPoint's adjusted output. From Z 0 the segment passes under
+the wall, so the destination is reachable. Dropping either Z store fails its test. No runtime output moved: all
+run220.sh smokes match the a7cf11f references apart from frame timing lines.
