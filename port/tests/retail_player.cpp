@@ -13,6 +13,7 @@
 // and irr::core::CMatrix4 copy they reach (port/build/reviews/OG-594/arm/tools/og594_oracle.py and og594_cases.py).
 #include "city_view.h"
 #include "retail_player.h"
+#include "retail_height.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
 #include "retail_player_test_words.h"
@@ -27,6 +28,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -2232,6 +2234,91 @@ void testCityMoveToSteering()
     std::cout << "PlayerTest::orientTowards on the CityPlayback pose: the run reaches the door and aligns\n";
 }
 
+// OG-615: PlayerTest::Update's CheckDestination 0x304f5a on CityRender's player (CityPlayback::checkPlayerDestination over
+// CityCharacterBody::checkDestination, Character::CheckDestination 0x2f2135 / LevelObject::canGoToPoint 0x317fb5): it
+// needs the player's body and its PhysicAttributes group (PlayerTest(b2World*) 0x303960..0x303966: index + 1); a clear
+// run copies the destination itself (+0x5c, 0x2f215e..0x2f2168) and sets +0x74; a run through a fight NPC's circle
+// stores canGoToPoint's adjusted point and clears +0x74.
+void testCityCheckPlayerDestination()
+{
+    // A +-2000 cm flat heightmap (buffer 2, ground 0 and 1), as city_collision's armedTestTerrain.
+    auto terrain = std::make_unique<CityTerrain>();
+    const float e = 2000;
+    terrain->ground = {{{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}}}, {{{-e, -e, 0}, {e, e, 0}, {-e, e, 0}}}};
+    terrain->groundNavigation = {{2, 0}, {2, 3}};
+    CityMesh heightmap;
+    for (const auto& corner : std::vector<std::array<float, 3>>{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}, {-e, e, 0}})
+        heightmap.positions.push_back(corner);
+    heightmap.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
+    CityNavigation arrays;
+    arrays.buffers.resize(3);
+    for (auto& buffer : arrays.buffers) {
+        const auto count = &buffer == &arrays.buffers[2] ? 2u : 0u;
+        buffer.roadFlags.assign(count, 0);
+        for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
+            buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
+        buffer.overlaps.resize(count);
+    }
+    arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
+    terrain->bindHeightmap(heightmap, arrays, {0, 0, 0});
+    // The fight NPC a payphone attack enables (Character::initPhysic's body, owner category 5).
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    auto& attacker = opening->actors.emplace_back();
+    attacker.name = "Loco_00";
+    attacker.payphoneOnly = true;
+    auto& self = opening->actors.emplace_back();
+    self.name = "Player";
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    const auto throws = [&](const char* text) {
+        try {
+            playback->checkPlayerDestination();
+        } catch (const std::logic_error& error) {
+            return std::string(error.what()).find(text) != std::string::npos;
+        }
+        return false;
+    };
+    require(throws("without the player's body"), "CheckDestination without PlayerTest's body must refuse");
+    // PlayerTest(b2World*): PhysicAttributes(1, NULL) at +0x1c before the body, the circle's group its index + 1; the
+    // query runs before any PhysicAttributes::Init (the original's Update runs it every frame from the first).
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->playerPhysicAttributesController() && !playback->player->physicInfoInit &&
+                playback->playerPhysicAttributesController()->groupIndex() >= 1,
+            "PlayerTest's body was made without its PhysicAttributes");
+    playback->playerDestination = {0, 600, 0};
+    playback->checkPlayerDestination();
+    require(playback->playerDestinationReachable && playback->playerAdjustedDestination == playback->playerDestination,
+            "CheckDestination before PhysicAttributes::Init must run on the constructor's PhysicAttributes");
+    playback->initTeleportedPlayerPhysics(*terrain, 2, 3, {0, 0, 0});
+    // Clear: from Z 100 to Z 0.1 (interpolate(start, destination, 1) is not the destination) the destination itself.
+    playback->player->position = {0, 0, 100};
+    playback->playerDestination = {0, 600, 0.1f};
+    playback->playerAdjustedDestination = {1, 2, 3};
+    playback->playerDestinationReachable = false;
+    playback->checkPlayerDestination();
+    require(playback->playerDestinationReachable &&
+                playback->playerAdjustedDestination == std::array<float, 3>{0, 600, 0.1f},
+            "A clear CheckDestination must set +0x74 and copy the destination to adjustedDestination");
+    // Blocked: the fight NPC's circle (radius 50 cm) at 300 cm on the run.
+    playback->player->position = {0, 0, 0};
+    playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+    playback->payphonePursuer = CityPlayerPose{{0, 300, 0}, 0};
+    playback->payphoneOpponentHealth = 100;
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->characterBodyCount() == 2, "The payphone attacker's initPhysic made no body");
+    playback->playerDestination = {0, 600, 0};
+    playback->playerDestinationReachable = true;
+    playback->checkPlayerDestination();
+    const auto& adjusted = playback->playerAdjustedDestination;
+    require(!playback->playerDestinationReachable && adjusted != playback->playerDestination &&
+                std::isfinite(adjusted[0]) && std::isfinite(adjusted[1]) && adjusted[1] < 600,
+            "CheckDestination through the NPC must clear +0x74 and store canGoToPoint's adjusted point (got " +
+                num(adjusted[0]) + ", " + num(adjusted[1]) + ", " + num(adjusted[2]) + ")");
+    std::cout << "CityPlayback::checkPlayerDestination: Character::CheckDestination on PlayerTest's body (clear, "
+                 "blocked by an NPC at "
+              << num(adjusted[0]) << ", " << num(adjusted[1]) << ", " << num(adjusted[2]) << ", refusals)\n";
+}
+
 int main()
 {
     try {
@@ -2244,6 +2331,7 @@ int main()
         testScriptActorGetInWalk();
         testDoorFeedWalkToDoor();
         testCityMoveToSteering();
+        testCityCheckPlayerDestination();
         testDoorFeedTransitions();
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();

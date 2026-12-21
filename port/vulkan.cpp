@@ -7286,7 +7286,7 @@ public:
     bool isDoorClear(RetailPlayerObjectWord vehicle, bool left) override
     {
         playbackCar(vehicle, "Vehicle::isDoorClear 0x0030a731");
-        return city.playback.playerDoorClear(city.terrain, city.playback.playerCarVehicle(city.opening, city.terrain), left);
+        return city.playback.playerDoorClear(city.playback.playerCarVehicle(city.opening, city.terrain), left);
     }
     // ISceneNode vt+0x38 getAbsoluteTransformation 0x272875 of the door dummy (`adds r0, #0x24`), copied: elements 4..6.
     std::array<float, 3> doorFront(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override
@@ -7435,10 +7435,13 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     auto& host = *city.scriptPlayerCarHost;
     // PlayerTest::Update 0x304fa8: +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame).
     city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
-    // 0x304f46: CheckDestination outside a cinematic (or with flags240 0x1000), else adjustedDestination = destination.
-    // Deviation (as cityNpcMovementBranch's): LevelObject::canGoToPoint's Box2D ray for the player is not ported, so
-    // both branches store the destination.
-    city.playback.playerAdjustedDestination = city.playback.playerDestination;
+    // 0x304f46..0x304f5a: CheckDestination (Character::CheckDestination 0x2f2135 over LevelObject::canGoToPoint
+    // 0x317fb5) outside a cinematic or with flags240 0x1000; else 0x305050 copies the destination to adjustedDestination
+    // (+0x78 untouched).
+    if (!cinematic || (player.flags240 & RetailPlayer::moveToTargetFlag))
+        city.playback.checkPlayerDestination();
+    else
+        city.playback.playerAdjustedDestination = city.playback.playerDestination;
     player.updateMoveTo(host);
     // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
     // target set (CityRender's other run, walk(), is not on this Character word).

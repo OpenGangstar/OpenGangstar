@@ -1083,6 +1083,9 @@ struct CityPlayback {
     // (+0x6c, PlayerTest::Update's CheckDestination 0x304f46, read by moveTo 0x3024cc) of the player.
     std::array<float, 3> playerDestination{0, 0, 0};
     std::array<float, 3> playerAdjustedDestination{0, 0, 0};
+    // OG-615: Character +0x74 (PlayerTest +0x78), Character::CheckDestination's reachable byte (no production reader
+    // yet: PlayerTest::moveTo reads adjustedDestination only).
+    bool playerDestinationReachable = false;
     // OG-602: moveTo's run (anim 188, setAnim's force = Character +149) moves the player this frame (runPlayerMoveTo):
     // walk() leaves the pose's run clip to it.
     bool playerMoveToRun = false;
@@ -1775,10 +1778,15 @@ struct CityPlayback {
     // caller gates it on anim 188 with +368 set (the original applies the root motion of any clip with +149). `run`:
     // the run is on this frame (playerMoveToRun); its first frame off ends the pose's run clip.
     void runPlayerMoveTo(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, bool run);
-    // OG-602: Vehicle::isDoorClear 0x30a731(left, PlayerTest +184) of `vehicle` with the player's collision body (the
-    // Box2D body whose Box2DUserInfo owner is the player's) as the ignored body; none (no body made, or its collisions
-    // removed): NULL.
-    bool playerDoorClear(const CityTerrain& terrain, const RetailVehicle& vehicle, bool left);
+    // OG-602: Vehicle::isDoorClear 0x30a731(left, PlayerTest +184) of `vehicle` with the player's collision body as the
+    // ignored body. OG-615: PlayerTest +184 is CityCharacterBody::collisionBody (kept with or without its collisions);
+    // none (no player body made, or its world gone): NULL.
+    bool playerDoorClear(const RetailVehicle& vehicle, bool left);
+    // OG-615: PlayerTest::Update's CheckDestination 0x304f5a (Character::CheckDestination 0x2f2135, the Character at
+    // PlayerTest +4) over the player's body (CityCharacterBody::checkDestination): destination +0x60 from the pose's
+    // GetPosition, writes adjustedDestination (+0x6c) and playerDestinationReachable (+0x78). Throws without the player's
+    // body or its PhysicAttributes (PlayerTest's +0x1c, allocated by PlayerTest(b2World*) 0x3038ba..0x3038c8).
+    void checkPlayerDestination();
     // OG-602: the CityPlayback car's Vehicle for PlayerTest::moveTo's door dummies and Vehicle::isDoorClear. The original's
     // car has its Vehicle from Vehicle::Load; CityRender creates it at the car's first step, so a car never stepped
     // (a parked car not yet entered) gets it here (loadVehiclePhysics), and steps from then on as every GS3DStuff::update

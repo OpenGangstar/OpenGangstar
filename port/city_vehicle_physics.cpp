@@ -1674,7 +1674,8 @@ CityCharacterBody::CityCharacterBody(CityVehicleWorld &world, b2World &b2, Retai
         s.ownAttributes = std::make_unique<RetailHeightController>(terrain, b2, 1);
         group = static_cast<std::int16_t>(s.ownAttributes->groupIndex());
     }
-    // (the player without a PhysicAttributes yet: CityRender's playerPhysicAttributes arrive later, setGroupIndex)
+    // (the player without a PhysicAttributes: group 0 until setGroupIndex. CityRender passes its playerPhysicAttributes
+    // here, made before the body as PlayerTest(b2World*) 0x3038ba..0x3038c8 does (OG-615); only unit tests pass NULL.)
     b2BodyDef definition;
     if (player) {
         // PlayerTest(b2World*) 0x303701: the def at (0, 0) (CityRender places the body at the pose at once) and

@@ -4349,7 +4349,7 @@ the door started by the anim 188 run. Exact steps: `build/reviews/OG-594/notes.m
 ### OG-602: CityRender runs the one body
 
 `CityPlayerCarHost` (vulkan.cpp) answers the nine callees and `feedCityPlayerDoorAnimation` runs, in PlayerTest::Update's
-order: +336 = delta / 1000 (0x304fa8), adjustedDestination = destination (CheckDestination's player ray is not ported),
+order: +336 = delta / 1000 (0x304fa8), CheckDestination or adjustedDestination = destination (OG-615, below),
 `RetailPlayer::updateMoveTo`, the door feed's frame (whose `RetailPlayerDoorFeed::frame` runs CControlManager::update's
 enter press, handleEnterCarPressed 0x32e5d9 -> initDriving(true) 0x32e5e2, after its step loop), then
 `CityPlayback::runPlayerMoveTo`. `CityPlayback::drive` no longer seats the player at the press: it reports the press
@@ -4358,7 +4358,8 @@ from Vehicle::Load). The door clips start from updateCarInteraction case 1's Veh
 (`CityPlayback::beginPlayerCarEntry`, also the legacy press's body). The door dummies are the +316 / +320 words
 CityRender's loadScene stores (OG-610). Stand-ins: `runPlayerMoveTo` moves the player at `cityPlayerRunSpeed` along
 GetFront while anim 188 plays with +368 set, in place of Character::updateAnimation 0x2f3489's sampled root motion
-(as walk() does for PlayerTest::move); the player's b2Body for isDoorClear is found by its Box2DUserInfo owner.
+(as walk() does for PlayerTest::move). The player's b2Body for isDoorClear is `CityCharacterBody::collisionBody()`
+(OG-615, below).
 `OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1` (implied by `OPENGANGSTAR_OG527_LEGACY_EXIT=1`) restores the entry at the press.
 The paragraph "Reachability of CityRender's NULL" above predates this: the door feed now runs the move-to block.
 
@@ -4438,3 +4439,43 @@ Tests: tests/retail_vehicle.cpp `og606` (both doors, left only, right only; the 
 x; NULL for a missing dummy; isDoorClear on the NULL word; the foreign scene) and the pooled row in `og339::pooled`
 (grabbed words are the pool scene's dummies; loadDoorNodes rejects a pooled vehicle). The grab oracle's vehicleState
 still matches the pooled words.
+
+# OG-615: CityRender's player runs Character::CheckDestination
+
+## Original (`build/reviews/OG-615/arm`)
+
+- PlayerTest::Update 0x304f42..0x304f5a: `isInCinematic`; 0 goes to 0x304f58, else `flags240 & 0x1000` (`lsls r1, r3,
+  #0x13; bmi`) goes to 0x304f58 and the rest to 0x305050. 0x304f58: `adds r0, r7, #0x4; bl 0x2f2134`
+  (Character::CheckDestination on the Character at PlayerTest +4). 0x305050..0x30505a copies +0x60..+0x68 to
+  +0x6c..+0x74 (adjustedDestination = destination; +0x78 untouched).
+- Character::CheckDestination 0x2f2134 calls the three-output LevelObject::canGoToPoint 0x317fb4 with Character +0x5c.
+  True: +0x74 = 1, adjusted = the destination. False: +0x74 = 0, adjusted = canGoToPoint's output (WORLD_LOAD.md OG-612).
+- canGoToPoint 0x31821a..0x318220 reads the PhysicAttributes index at query time: `ldr r3, [r4, #0x18]; ldr r3, [r3];
+  adds r3, #1` (r4 = the Character, so PlayerTest +0x1c) against a category-0 shape's group.
+- PlayerTest(b2World*) 0x3038ba..0x3038c8: `new PhysicAttributes(1, NULL)` stored at +0x1c, before `b2World::CreateBody`
+  (0x303900); 0x303960..0x303966 gives the circle the group `[+0x1c]->[0] + 1` (categoryBits 2 at 0x303956). The player
+  has its PhysicAttributes from construction, so CheckDestination never runs without them. Character::initPhysic does
+  the same for the NPCs (0x2f4580..0x2f458a; allocation at 0x2f45ea when +0x18 is NULL).
+
+## Port
+
+- `CityPlayback::playerDoorClear(vehicle, left)`: Vehicle::isDoorClear with `CityCharacterBody::collisionBody()`
+  (PlayerTest +184). OG-602's search of the PhysicAttributes world for the body with the player's Box2DUserInfo owner,
+  and its `terrain` parameter, are gone; the result is the same body (or NULL without a player body).
+- `CityPlayback::checkPlayerDestination()` runs `CityCharacterBody::checkDestination` (the shared Character::
+  CheckDestination body, `retailCheckDestination`) from the pose's GetPosition to `playerDestination`, writing
+  `playerAdjustedDestination` (+0x6c) and `playerDestinationReachable` (+0x78). It throws without the player's body or
+  its PhysicAttributes, or when the body's group is not their index + 1 (no retail counterpart).
+- `feedCityPlayerDoorAnimation` runs it when `!cinematic || (flags240 & moveToTargetFlag)`, otherwise copies the
+  destination (0x305050). This replaces two OG-602 deviations: "CheckDestination's player ray is not ported" and the
+  body "found by its Box2DUserInfo owner". The "OG-602: CityRender runs the one body" section above now points here.
+- `prepareCharacterBodies` now makes the player's PhysicAttributes (`CityPlayerPhysicAttributes`) just before PlayerTest's
+  body, as the constructor does, so the body's circle takes `groupIndex()` at creation and every frame's CheckDestination
+  has the index, including the frames before the first PhysicAttributes::Init (CityPlayback::initTeleportedPlayerPhysics
+  then initialises the same PhysicAttributes). Before, they appeared only at Init and the body got its group later
+  (setGroupIndex), so the first frames would have had group 0.
+
+Tests: tests/retail_player.cpp `testCityCheckPlayerDestination` (flat heightmap): refusal without the body; the body's
+PhysicAttributes exist from prepareCharacterBodies with group = index + 1 and CheckDestination runs before Init; a clear
+run from Z 100 to Z 0.1 copies the destination itself and sets +0x78; a run through a payphone fight NPC's circle clears it
+and stores canGoToPoint's adjusted point.

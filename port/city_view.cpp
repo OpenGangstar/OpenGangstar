@@ -6716,28 +6716,36 @@ const RetailVehicle& CityPlayback::playerCarVehicle(const CityOpening& opening, 
     return car.physics->vehicle();
 }
 
-bool CityPlayback::playerDoorClear(const CityTerrain& terrain, const RetailVehicle& car, bool left)
+bool CityPlayback::playerDoorClear(const RetailVehicle& car, bool left)
 {
     // PlayerTest +184 (collisionBody): the player's Box2D body, with or without its collisions (Character::
-    // removeCollisions keeps the body). CityCharacterBody keeps its b2Body inside its Impl, so it is found in the
-    // PhysicAttributes world by its Box2DUserInfo owner, the player's identity (one body carries it).
-    b2Body* ignore = nullptr;
+    // removeCollisions keeps the body); NULL without a player body or once its world went (OG-612, OG-615).
     auto* bodies = characterBodies.get();
     auto* body = bodies && bodies->player ? bodies->player->body.get() : nullptr;
-    if (body && body->alive()) {
-        if (!terrain.heightmap) throw std::logic_error("OG-602: the player's body without the PhysicAttributes world.");
-        const auto* owner = &body->owner();
-        for (auto* b = terrain.heightmap->physicAttributesWorld().GetBodyList(); b; b = b->GetNext()) {
-            const auto* data = static_cast<const RetailPhysicsBodyData*>(b->GetUserData());
-            if (!data || data->owner != owner) continue;
-            if (ignore) throw std::logic_error("OG-602: two Box2D bodies carry the player's Box2DUserInfo owner.");
-            ignore = b;
-        }
-        if (!ignore) throw std::logic_error("OG-602: the player's CityCharacterBody has no body in the PhysicAttributes world.");
-    }
     // Vehicle::isDoorClear 0x30a731 reads the door dummy word +316 / +320, which CityRender's loadScene stores as
     // Vehicle::Load 0x3101e8 / 0x3101f8 does (OG-610).
-    return car.isDoorClear(left, ignore);
+    return car.isDoorClear(left, body ? body->collisionBody() : nullptr);
+}
+
+void CityPlayback::checkPlayerDestination()
+{
+    auto* bodies = characterBodies.get();
+    auto* body = bodies && bodies->player ? bodies->player->body.get() : nullptr;
+    if (!body || !player)
+        throw std::logic_error("OG-615: Character::CheckDestination 0x2f2135 without the player's body (PlayerTest +184).");
+    // PlayerTest(b2World*) 0x3038ba..0x3038c8 allocates the player's PhysicAttributes (+0x1c) before its body, and
+    // 0x303960..0x303966 gives the circle the group [+0x1c]->[0] + 1 (Character::initPhysic's 0x2f4580..0x2f458a for
+    // the NPCs); canGoToPoint reads that index (+0x1c ->[0], 0x31821a..0x31821e). prepareCharacterBodies makes them in
+    // that order; a query without them, or with the body's group not their index + 1, has no retail counterpart.
+    const auto* attributes = playerPhysicAttributesController();
+    if (!attributes)
+        throw std::logic_error("OG-615: Character::CheckDestination 0x2f2135 before the player's PhysicAttributes "
+                               "(PlayerTest +0x1c).");
+    if (body->groupIndex() != attributes->groupIndex())
+        throw std::logic_error("OG-615: Character::CheckDestination 0x2f2135 with the player's body group not bound to "
+                               "its PhysicAttributes index + 1.");
+    // Character +0x5c destination (PlayerTest +0x60), GetPosition = the pose (Z included).
+    playerDestinationReachable = body->checkDestination(player->position, playerDestination, playerAdjustedDestination);
 }
 
 void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const CityTerrain& terrain, bool create)
@@ -6773,8 +6781,16 @@ void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const City
         e->body->bind(e.get());
         return e;
     };
-    // PlayerTest's body: PlayerTest(b2World*) 0x303701 (the player's whole session).
-    if (!bodies.player) bodies.player = make("Player", true, false, *player);
+    // PlayerTest's body: PlayerTest(b2World*) 0x303701 (the player's whole session). OG-615: the constructor allocates
+    // the player's PhysicAttributes first (0x3038ba..0x3038c8: `new PhysicAttributes(1, NULL)`, stored at +0x1c), then
+    // creates the body (0x303900) whose circle takes the group [+0x1c]->[0] + 1 (0x303960..0x303966), so PlayerTest::
+    // Update's CheckDestination (canGoToPoint's +0x1c ->[0] read, 0x31821a) always has the index. PhysicAttributes::Init
+    // (initTeleportedPlayerPhysics) later initialises the same PhysicAttributes.
+    if (!bodies.player) {
+        if (!playerPhysicAttributes || playerPhysicAttributes->context != terrain.heightmap)
+            playerPhysicAttributes = std::make_shared<CityPlayerPhysicAttributes>(terrain.heightmap);
+        bodies.player = make("Player", true, false, *player);
+    }
     auto& self = *bodies.player->body;
     if (const auto* attributes = playerPhysicAttributesController())
         self.setGroupIndex(static_cast<std::int16_t>(attributes->groupIndex()));
