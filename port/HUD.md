@@ -1196,9 +1196,9 @@ vertex count.
 - `RetailSceneDrawAllHost::actorMaterialWords` (retail_scene_manager.h): drawAll's sorts ask it once per sort for every
   actor entry, then run the unchanged heapsorts (the default host throws: no texture identity owner).
 - `RetailWorldSessionBoundary::actorMaterialWords`: the session's texture identities are retailBatchCityTextureIdentity's
-  numbering (0x0A000000 + 0x40 * k: the compile stream's table, then `cityTextureExtension`). One identity per name (an
-  actor image named as a city image is the city's identity, as findTexture). The first time a resource reaches a sort its
-  whole image table is numbered in record order (updateExternalResources). A setTexture store that CMaterial::get does
+  numbering (0x0A000000 + 0x40 * k: the compile stream's table, then the names past it). One identity per name (an
+  actor image named as a city image is the city's identity, as findTexture). OG-535 moved the numbering into one owner,
+  `RetailTextureIdentities` (below): image tables are numbered at their loads, not at a resource's first sort. A setTexture store that CMaterial::get does
   not overwrite is its RetailVideoDriverTextures record's name's identity (Vehicle::repair's car_texture /
   car_texture_damage stores land on layer 0 of the repairMaterial node's material 0: with an effect image its sorted
   layer 0 stays the effect image's, OG-515 review).
@@ -1206,9 +1206,8 @@ vertex count.
   the buffers throws).
 
 **Stand-ins (documented, not claimed as the device's order).** The identity values stand for heap addresses the port
-cannot reproduce; the city's compile-table order is OG-144's stand-in already (BATCH_GRID.md). Actor resources are
-numbered in the order they first reach a sort, not the order they loaded, and an image whose file is missing still gets
-an identity (the original's getTexture returns NULL there), as for the city stream's textures.
+cannot reproduce; the city's compile-table order is OG-144's stand-in already (BATCH_GRID.md). (Until OG-535 actor
+resources were numbered in the order they first reach a sort and a missing image still got an identity; see "OG-535".)
 
 **Evidence.**
 
@@ -1233,4 +1232,62 @@ an identity (the original's getTexture returns NULL there), as for the city stre
   | Player 686 | 0xdc47a110dffa6178 | 0xa52166cc06d12c9e |
 
   The updates, the frame count (369), the draw counts and the HUD MiniMap pin do not move: only the order of the draws
-  inside a frame does.
+  inside a frame does. (OG-535 moved the Player 685 / 686 sorted pins: see "OG-535".)
+
+## OG-535: one owner of the session's texture identities (CTextureManager model)
+
+**The original** (listings in port/build/reviews/OG-535/arm). An SMaterial texture word is an ITexture pointer.
+CTextureManager::getTexture 0x2b8665 asks findTexture 0x2b852d for the name (one ITexture per name: a loaded name returns
+the same pointer); for a new name it opens the file through the file system (vt+0; none: "Could not open file of
+texture" at ELL_WARNING, NULL returned, nothing added, 0x2b8766), decodes it with loadTextureFromFile 0x2b7d31 (no
+image: "Could not load texture" at ELL_ERROR, NULL returned, nothing added, 0x2b8758) and keeps it with addTexture
+0x2b8279. CResFileManager::updateExternalResources 0x2adb90 runs, when a BRES loads, over its whole image table in
+record order: driver vt+0x58 getTexture(getFileDir(bres) + "/" + name) (0x2adce0), then, when that is NULL, vt+0x54
+getTexture(name) (0x2add2c), storing the result (NULL included) in the record (0x2adc6e). So ITextures are allocated in load order and a
+texture that does not open or decode stays NULL: CMaterial::get 0x2a2625 then leaves layer 0 NULL and sets no dirty bit.
+
+**The port.** `RetailTextureIdentities` (world_host_boundary.h) is the one owner of every SMaterial texture word the
+session builds: city mesh registrations (`retailCityMeshMaterialWords`), actor CMaterials (`actorMaterialWords`), the
+sun glow's billboard SMaterial (`retailBillboardMaterialWords`, which held the raw RetailVideoDriverTextures index + 1
+until OG-535) and setTexture stores (Vehicle::repair's car_texture / car_texture_damage: `storedTexture`, the driver
+record's name's identity). The numbering stays retailBatchCityTextureIdentity's (0x0A000000 + 0x40 * k):
+
+- the compile stream's table first (bound at load step 4; OG-144's stand-in, unchanged);
+- then every other name in the process's texture load order (`cityTextureLoads`, city_assets.h): each decoded BRES
+  (`loadCityScene`, CResFileManager::load) appends its image table's names in record order, and a video driver
+  getTexture that loads (`RetailVideoDriverTextures`: sky, sun glow, trail, map, Vehicle::repair's textures) appends its
+  name; the owner numbers the names it has not seen each time it is asked for an identity;
+- a name whose file does not open or decode is NULL (a driver record of that name opens; otherwise
+  `loadCityBresTexture` over the image's first owning BRES, the renderer's own rule);
+- a name no load reported (a resource built in memory) is numbered when first asked for, its resource's whole image
+  table first (`numberImageTable`).
+
+`RetailVideoDriverTextures::getTexture` now returns NULL for a stream the decoder rejects ("Could not load texture
+<name>: <message>" on stderr) instead of throwing.
+
+**Stand-ins and gaps (documented).** The values still stand for heap addresses. The names are image names, not the
+absolute paths findTexture compares (the renderer's texture map uses the same names). The compile stream's own table
+(retail_batch_grid.cpp; the renderer checks each compiled batch's texture name against it) still numbers its names whether
+or not they open; the NULL rule covers only the names past it (the 12 NULL names of the retail session are all past it). The load order is process-wide, so a second session in one process numbers names in the order the
+process loaded them (CTextureManager lives as long as the video driver: a texture a first session loaded is the same ITexture in the next unless a driver removeTexture / removeAllTextures, virtual calls not traced here, dropped it).
+updateExternalResources has a third attempt, not ported: when both getTexture calls are NULL and its IReadFile argument is non-NULL, it asks that file for the name's embedded data (vt+0x18) and decodes it from a CMemoryReadFile through driver vt+0x5c (0x2add3a..0x2addc2). CResFileManager::load(const char*) 0x2aec78 (the load loadCityScene stands for) goes through get(const char*) 0x2aea69, which passes NULL there (0x2aec3c), so those loads never make it; get(IReadFile*, bool, bool) 0x2aea25 passes a stack IReadFile word there (0x2aea22) instead.
+
+**What moved, against the original.** In `--opening-smoke-test --retail-session` the compile table holds 33 names and
+the load order adds low_city_01, low_city_02, gloweffects, char_all, car_texture, car_interior, smoke, fire, backgroundTex,
+add-sun, add-glow, lock, ... (17 numbered, 12 NULL). OG-515's first-sort numbering had car_interior (k 33), car_texture
+(34), char_all (35), gloweffects (36): the order the resources first reached a sort. The original allocates them when
+their BRES load, so the city parts' low_city textures, the effects' gloweffects and the characters' char_all come before
+the cars' textures, which is what the load order gives. Only two sorts change their order: the solid lists of the Player
+frames (updates 685 and 686), where actor entries textured with char_all and with car_texture swap places (their
+layer-0 words, which updateHashValue also hashes into word0, swapped order). The glow's word
+(raw 5 -> add-glow's identity) changes no order: the transparent sorts decide it by layer and distance.
+
+| Frame | OG-515 (`OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1`) | OG-535 |
+| --- | --- | --- |
+| Player 685 | 0xa4895ce8b656b45f | 0x515b8c30ebf62fdf |
+| Player 686 | 0xa52166cc06d12c9e | 0x52a7854478d62da8 |
+
+Every other pin (update 37, update 400, natural actor 485, skin 597, the HUD MiniMap, the OG-508 unsorted and the
+legacy-480 columns) and every other smoke and matrix log is unchanged. `OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1`
+(DIAGNOSTIC ONLY, `retailOg535FirstSortIdentities`) restores OG-515's numbering byte-identically: no load order, an
+identity for every name, the glow's raw driver words. Tests: tests/world_host_boundary.cpp `textureIdentities`.

@@ -1,5 +1,6 @@
 // city_collision_test (OG-448 split): the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 #include "city_collision_fixture.h"
+#include "retail_vehicle.h" // OG-419: the parked car's chassis
 
 #include <tuple> // OG-496
 
@@ -2172,6 +2173,134 @@ void retailDoorVehicle(RetailDoorContext& context)
     const auto gestureMiddle = sampleGesture(gestures.front().startMs + gestures.front().first.durationMs / 2.);
     require(gestureStart != gestureMiddle, "Payphone gesture did not change the player skin pose.");
 }
+
+// OG-419: the retail level's overlapping parked spawns (OG-417 review: 7 of 182 parked SpawnPoints start inside the
+// collision at their record heading; six are in the opening district, scheduler points 175 and 182..185 and 189). Each
+// parked point spawns PorscheBlack (metatype 116, the car the cp28 Continue enters at SpawnParkedCar_30) as
+// vulkan.cpp's spawn callback does: the ground under the point, the record yaw (SpawnPoint::SetRotation 0x306475 /
+// spawn 0x3067d5), CityVehicleBody::attach (OnSpawn's CreateBody, SetRotation, SetPosition, PhysicAttributes::Init).
+// The pairs Box2D creates at the spawn ask ContactFilter::ShouldCollide 0x31dc7d with the hull's skin box at the load
+// pose (z 13..143 cm: the absolute the scene root walk has not moved yet), and Box2D 2.0.1 keeps a refused pair as
+// m_nullContact (b2ContactManager::PairAdded 0x3f46d9) while the proxies overlap:
+//  - 182..185 (SpawnParkedCar_28..31, the basketball court lot, z -57) overlap their own PhysicAttributes local cliffs
+//    (RetailHeightController::updateEdges: category 0, the car's group, Z -57..-4 cm): refused, the cars stay inside;
+//  - 175 (SpawnParkedCar_21, z 768) overlaps a Jump surface (Box2DUserInfo +24; its Z interval 761..899 cm, the lowest
+//    and highest of its four words): refused (a Jump is never solid while it is entered either), the car stays inside;
+//  - 189 (SpawnParkedCar_35, z 771) overlaps a Plane outside it (lower bound -999999): accepted, and
+//    b2ContactSolver::SolvePositionConstraints 0x3f5519 pushes the car out to b2_linearSlop.
+void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
+{
+    constexpr float slopCm = b2_linearSlop * 100.f;
+    const auto& opening = *context.opening;
+    const auto& terrain = context.markerDraw->terrain;
+    // The SpawnPoint car as vulkan.cpp binds it (CityRender::spawnCars, OG-332): the spawn model of metatype 116 with
+    // Vehicle::Load's Structs::Car record (loadCitySpawnCars).
+    std::map<uint8_t, const CityActor*> spawnActors;
+    for (size_t slot = 0; slot < context.ambientMeshes.size(); ++slot)
+        if (context.retailPool.metatype(slot) == 116) spawnActors.emplace(116, context.ambientMeshes[slot].actor.get());
+    require(spawnActors.size() == 1, "OG-419: the spawn pool has no metatype 116.");
+    const auto cars = loadCitySpawnCars(context.assets, context.city, spawnActors,
+                                        loadCityScene(context.assets, "./char_pthug.bdae"), context.libraries);
+    require(cars.size() == 1 && cars.begin()->first == 116, "OG-419: metatype 116 has no SpawnPoint car binding.");
+    const auto& actor = cars.begin()->second.actor;
+    require(actor.name == "PorscheBlack" && actor.vehicleRecord.has_value(),
+            ("OG-419: metatype 116 is " + actor.name + ", not PorscheBlack with its Structs::Car record.").c_str());
+    auto random48 = std::make_unique<RetailRandom48>();
+    RetailIrrlichtRandomizer randomizer;
+    CityVehicleCallees callees;
+    callees.random48 = random48.get();
+    callees.randomizer = &randomizer;
+    CityVehicleStatistics statistics;
+    struct Expected {
+        const char* name;
+        uint16_t category;
+        bool jump, pushed;
+    };
+    const std::map<size_t, Expected> expected{{175, {"SpawnParkedCar_21", 1, true, false}},
+                                              {182, {"SpawnParkedCar_28", 0, false, false}},
+                                              {183, {"SpawnParkedCar_29", 0, false, false}},
+                                              {184, {"SpawnParkedCar_30", 0, false, false}},
+                                              {185, {"SpawnParkedCar_31", 0, false, false}},
+                                              {189, {"SpawnParkedCar_35", 1, false, true}}};
+    std::set<size_t> inside;
+    size_t index = 0, parkedPoints = 0, grounded = 0;
+    for (const auto& district : context.city.districts) {
+        for (const auto& point : district.spawnPoints) {
+            const auto here = index++; // CitySpawnScheduler's point index (every district's points, in district order)
+            if (&district != &context.city.districts.at(opening.district) || point.objectType != 11) continue;
+            ++parkedPoints;
+            auto origin = point.position;
+            const auto ground = terrain.groundContact(origin, std::nullopt, 300, 300);
+            if (!ground) continue; // vulkan.cpp's spawn callback refuses a point without ground
+            ++grounded;
+            origin[2] = ground->height;
+            {
+                // The CollisionBodyDef bodies around the point exist before the spawn, as around the player (a first
+                // car's frame there: updateVisibility's half, no Box2D step; its Vehicle then goes).
+                CityVehicleBody before;
+                before.attach(actor, terrain, origin, point.rotation[2], ground->triangle, false);
+                before.physics->advance(0, 0, 0, callees, statistics);
+            }
+            CityVehicleBody parked;
+            parked.attach(actor, terrain, origin, point.rotation[2], ground->triangle, false);
+            auto& physics = *parked.physics;
+            auto& chassis = *physics.vehicle().body();
+            const auto spawnBox = cityHullFilterBox(chassis);
+            auto f = physics.advance(0, 0, 0, callees, statistics); // no Box2D step
+            const auto initial = cityStaticOverlap(chassis);
+            const auto known = expected.find(here);
+            if (initial.separationCm == std::numeric_limits<float>::infinity()) {
+                require(known == expected.end(), ("OG-419: " + point.name + " starts clear.").c_str());
+                continue;
+            }
+            inside.insert(here);
+            require(known != expected.end() && point.name == known->second.name,
+                    ("OG-419: " + point.name + " (point " + std::to_string(here) + ") starts inside a static body.")
+                        .c_str());
+            const auto start = f.position;
+            const float startYaw = f.yawDegrees;
+            // 300 frames of 16 ms (4.8 s).
+            for (int frame = 0; frame < 300; ++frame) f = physics.advance(16, 0, 0, callees, statistics);
+            const auto final = cityStaticOverlap(chassis);
+            const float radians = startYaw * 0.017453292f;
+            const std::array<float, 2> front{std::sin(radians), -std::cos(radians)};
+            const float dx = f.position[0] - start[0], dy = f.position[1] - start[1];
+            const float along = dx * front[0] + dy * front[1], across = dy * front[0] - dx * front[1];
+            std::cout << "OG-419: point " << here << " " << point.name << " (yaw " << point.rotation[2] << ", z "
+                      << origin[2] << "): inside a "
+                      << (initial.jump ? "Jump" : initial.category ? "Plane" : "local cliff")
+                      << " at (" << initial.staticPositionM[0] << ", " << initial.staticPositionM[1] << ") m (filter Z "
+                      << initial.filterCm.lowerCm << ".." << initial.filterCm.upperCm << " cm, hull filter box at the "
+                      << "spawn " << spawnBox.lowerCm << ".." << spawnBox.upperCm << " cm) by " << -initial.separationCm
+                      << " cm; after 300 frames " << final.separationCm << " cm, moved " << along
+                      << " cm along its front, " << across << " across, yaw " << f.yawDegrees - startYaw << "\n";
+            const auto& e = known->second;
+            require(initial.category == e.category && initial.jump == e.jump &&
+                        (e.category == 1 || initial.group == initial.chassisGroup) && initial.separationCm < -slopCm,
+                    ("OG-419: " + point.name + " is not inside its expected static body.").c_str());
+            // The vertical test the pair met at the spawn (the load pose's hull box against the body's Z words).
+            const bool met = spawnBox.lowerCm < initial.filterCm.upperCm && spawnBox.upperCm > initial.filterCm.lowerCm;
+            require(met == e.pushed, ("OG-419: " + point.name + "'s spawn filter boxes " +
+                                      (met ? "meet" : "miss") + " the static body's.").c_str());
+            // The solver aims each manifold point at -b2_linearSlop; this contact turns the car (two points, the wheel
+            // joints) and creeps there: within 2 slop after the 300 frames.
+            if (e.pushed)
+                require(final.separationCm >= -2.f * slopCm,
+                        ("OG-419: Box2D did not push " + point.name + " out of its Plane (" +
+                         std::to_string(final.separationCm) + " cm).").c_str());
+            else
+                require(std::abs(final.separationCm - initial.separationCm) < 0.05f && std::hypot(dx, dy) < 0.1f,
+                        ("OG-419: " + point.name + " moved out of a pair ShouldCollide refused.").c_str());
+            parked = {};
+        }
+    }
+    require(inside.size() == expected.size(),
+            ("OG-419: " + std::to_string(inside.size()) + " of the opening district's " + std::to_string(parkedPoints) +
+             " parked points start inside a static body, expected " + std::to_string(expected.size()) + ".").c_str());
+    std::cout << "OG-419: " << inside.size() << " of the opening district's " << parkedPoints << " parked points ("
+              << grounded << " with ground) start inside the collision; "
+              << "Box2D pushes out only the one whose spawn pair the ContactFilter accepted.\n";
+}
 } // namespace
 
 void poseRetailDoor(const std::filesystem::path& root)
@@ -2196,6 +2325,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     retailDoorRetry(context);
     retailDoorPayphone(context);
     retailDoorVehicle(context);
+    retailDoorParkedSpawnDepenetration(context); // OG-419
 }
 
 } // namespace city_collision

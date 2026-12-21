@@ -2,9 +2,12 @@
 #include "city_collision_fixture.h"
 #include "retail_ai.h" // OG-442: RetailAiEvent
 #include "retail_vehicle.h"
+#include "Box2D.h" // OG-419: the static overlap
+#include "retail_physics.h" // OG-419: Box2DUserInfo
 #include "world_host_wanted.h" // OG-175: RetailWorldDriveWellVehicles
 #include "retail_wanted_test_host.h" // OG-524
 
+#include <limits>
 #include <set>
 
 namespace city_collision {
@@ -2196,6 +2199,201 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
     playback.reset();
     std::cout << "OG-487: car hits on a fight NPC, a cop-named one and the payphone attacker (SetTarget of the car, "
                  "Character::hitByCar, NPC::die, the down part and 164 get-up, the dead clip), and the player's clip 19.\n";
+}
+
+// OG-419: the deepest Box2D 2.0.1 narrow-phase separation between the chassis' solid shapes and the static bodies of its
+// world, by the b2Collide* functions b2Contact::Evaluate runs, at the bodies' current transforms.
+CityStaticOverlap cityStaticOverlap(b2Body& chassis)
+{
+    CityStaticOverlap deepest;
+    auto* world = chassis.GetWorld();
+    for (auto* shape = chassis.GetShapeList(); shape; shape = shape->GetNext()) {
+        if (shape->IsSensor()) continue;
+        b2AABB box;
+        shape->ComputeAABB(&box, chassis.GetXForm());
+        std::array<b2Shape*, 256> found{};
+        const auto count = world->Query(box, found.data(), static_cast<int32>(found.size()));
+        require(count < static_cast<int32>(found.size()), "OG-419: the static overlap query overflowed.");
+        for (int32 i = 0; i < count; ++i) {
+            auto* other = found[static_cast<size_t>(i)];
+            if (other->IsSensor() || !other->GetBody()->IsStatic()) continue;
+            // A CreateStaticBodies Plane or Jump (category 1) or a PhysicAttributes local cliff (category 0): polygons.
+            require(other->GetType() == e_polygonShape, "OG-419: a static shape that is no polygon.");
+            const auto* polygon = static_cast<const b2PolygonShape*>(other);
+            b2Manifold manifold{};
+            if (shape->GetType() == e_polygonShape)
+                b2CollidePolygons(&manifold, static_cast<const b2PolygonShape*>(shape), chassis.GetXForm(), polygon,
+                                  other->GetBody()->GetXForm());
+            else
+                b2CollidePolygonAndCircle(&manifold, polygon, other->GetBody()->GetXForm(),
+                                          static_cast<const b2CircleShape*>(shape), chassis.GetXForm());
+            for (int32 p = 0; p < manifold.pointCount; ++p) {
+                const float cm = manifold.points[p].separation * 100.f;
+                if (cm >= deepest.separationCm) continue;
+                const auto* data = static_cast<const RetailPhysicsBodyData*>(other->GetBody()->GetUserData());
+                require(data != nullptr, "OG-419: a static body without its Box2DUserInfo.");
+                const auto& at = other->GetBody()->GetPosition();
+                const bool rectangle = at.x > -450.f && at.x < -405.f && at.y > -560.f && at.y < -420.f;
+                const auto category = other->GetFilterData().categoryBits;
+                const auto& h = data->heightsCm;
+                const RetailPhysicsZBounds filter =
+                    data->jumpSurface
+                        ? RetailPhysicsZBounds{std::min({h[0], h[1], h[2], h[3]}), std::max({h[0], h[1], h[2], h[3]})}
+                        : RetailPhysicsZBounds{category == 0 || rectangle ? h[0] : -999999.f, h[1]};
+                deepest = {cm, category, data->jumpSurface, other->GetFilterData().groupIndex,
+                           shape->GetFilterData().groupIndex, {h[0], h[1]}, {at.x, at.y}, filter};
+            }
+        }
+    }
+    return deepest;
+}
+
+RetailPhysicsZBounds cityHullFilterBox(b2Body& chassis)
+{
+    const auto* data = static_cast<const RetailPhysicsBodyData*>(chassis.GetUserData());
+    require(data && data->liveNode, "OG-419: the chassis has no live ContactFilter node (Box2DUserInfo +4).");
+    return data->liveNode->transformedBoundingBoxCm();
+}
+
+// OG-419: a SpawnPoint car whose body starts inside a static Plane (GS3DStuff::CreateStaticBodies 0x2ddf79's
+// polygon). Nothing in CityRender moves it: the original's Box2D 2.0.1 does, when it has a contact.
+//  - SpawnPoint::spawn 0x3067d5 places the car with SetRotation (vt+0x48) and SetPosition (vt+0x40).
+//    Vehicle::SetPosition 0x30bc4d is LevelObject::SetPosition (the root's setPosition and its own
+//    updateAbsolutePosition), b2Body::SetXForm 0x3f0cd9 (which ends in b2BroadPhase::Commit 0x3f131c: the new pairs
+//    reach b2ContactManager::PairAdded 0x3f46d9 at once), ResetBodyPosition and b2World::Refilter of each shape.
+//    Vehicle::CreateBody 0x30fac9's b2BodyDef is the default one (allowSleep 1, isSleeping 0 at +0x28 / +0x29): the
+//    body is awake.
+//  - PairAdded asks ContactFilter::ShouldCollide 0x31dc7d once. Its vertical test reads the hull's skin node box
+//    (getTransformedBoundingBox 0x307fc5: the cached absolute, which only the scene root walk of Application::_Draw
+//    moves). At the spawn that absolute is still the load pose's. A refused pair is m_nullContact: Box2D 2.0.1 does not
+//    ask again while the proxies overlap (only Refilter or a new proxy does), so the car stays inside.
+//  - An accepted pair is solved: b2Island::Solve 0x3f82a9 runs b2ContactSolver::SolvePositionConstraints 0x3f5519 with
+//    b2_contactBaumgarte 0.2 (0x3f85ec) in each of b2World::Step's 10 iterations, C = 0.2 * clamp(separation +
+//    b2_linearSlop 0.005 (0x3f5860), -b2_maxLinearCorrection 0.2 (0x3f5864), 0): the car is pushed out to the slop.
+void verifyOverlappingSpawnDepenetration(const CityActor& retailCar)
+{
+    constexpr float slopCm = b2_linearSlop * 100.f;
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    struct Result {
+        CityStaticOverlap initial, final;
+        RetailPhysicsZBounds spawnBox, frameBox;
+        std::array<float, 3> start, end;
+        float startYaw = 0, endYaw = 0;
+        int32_t healthBefore = 0, healthAfter = 0;
+        uint32_t steps = 0;
+    };
+    // The world of a flat heightmap at `ground` with one 20 m long, 1 m thick Plane across x whose +y face is at
+    // y = `face` (its CollisionBodyDef's Z box: ground - 100 .. ground + 500). A first car 40 m away (CityVehicleBody:
+    // its frames are the world's, CityVehiclePhysics::advance without input) has the static bodies around it, as the
+    // player has around a SpawnPoint; then the SpawnPoint car (heading 0, its front -y) is placed at (3000, 0) and the
+    // world runs 90 frames of 16 ms.
+    const auto run = [&](float ground, float face) {
+        auto terrain = std::make_unique<CityTerrain>(
+            cityVehicleFlatTerrain(150000, {0, 2, 3, 4, 5, 1, 6, 7}, ground));
+        const float px = 3000;
+        CityStaticBodySource wall;
+        wall.identity = wall.ownerIdentity = wall.uid = "wall";
+        wall.verticesCm = {{{px - 1000, face - 100, ground}, {px + 1000, face - 100, ground}, {px + 1000, face, ground},
+                            {px - 1000, face, ground}}};
+        wall.indices345 = {0, 2, 3};
+        wall.placementBox = {{{px - 1000, face - 100, ground - 100}, {px + 1000, face, ground + 500}}};
+        terrain->staticBodies = {wall};
+        auto random48 = std::make_unique<RetailRandom48>();
+        RetailIrrlichtRandomizer randomizer;
+        CityVehicleCallees callees;
+        callees.random48 = random48.get();
+        callees.randomizer = &randomizer;
+        CityVehicleStatistics statistics;
+        const std::array<float, 3> away{px, 4000, ground};
+        CityVehicleBody player;
+        player.attach(retailCar, *terrain, away, 0, terrain->groundContact(away)->triangle, false);
+        player.physics->advance(0, 0, 0, callees, statistics); // updateVisibility's half: the Plane's body exists
+        const std::array<float, 3> spot{px, 0, ground};
+        CityVehicleBody parked;
+        parked.attach(retailCar, *terrain, spot, 0, terrain->groundContact(spot)->triangle, false);
+        auto& physics = *parked.physics;
+        auto& chassis = *physics.vehicle().body();
+        require(physics.worldVehicles() == 2, "OG-419: the two cars do not share a world.");
+        Result r;
+        r.spawnBox = cityHullFilterBox(chassis);
+        r.initial = cityStaticOverlap(chassis);
+        auto f = physics.frame();
+        r.start = f.position;
+        r.startYaw = f.yawDegrees;
+        r.healthBefore = physics.vehicle().state().health;
+        for (int frame = 0; frame < 90; ++frame) {
+            r.steps += player.physics->advance(16, 0, 0, callees, statistics).physicsSteps;
+            if (frame == 0) r.frameBox = cityHullFilterBox(chassis);
+        }
+        f = physics.frame();
+        r.final = cityStaticOverlap(chassis);
+        r.end = f.position;
+        r.endYaw = f.yawDegrees;
+        r.healthAfter = physics.vehicle().state().health;
+        // The pose words a parked car takes (vulkan.cpp's SpawnPoint walk: moverFrame) are the Vehicle's.
+        std::array<float, 3> words = r.start;
+        float yaw = r.startYaw;
+        std::optional<size_t> groundTriangle;
+        require(!parked.moverFrame(*terrain, words, yaw, groundTriangle) && words == r.end && yaw == r.endYaw,
+                "OG-419: a parked car's pose words are not its Vehicle's pose.");
+        parked = {};
+        player = {};
+        return r;
+    };
+    const auto clear = run(0, -400);
+    require(clear.initial.separationCm == inf && clear.final.separationCm == inf && clear.steps > 0,
+            "OG-419: the clear spawn touches the Plane.");
+    const float drift = std::hypot(clear.end[0] - clear.start[0], clear.end[1] - clear.start[1]);
+    require(drift < 0.1f, "OG-419: the clear parked car moved.");
+    const auto describe = [](const char* what, float face, const Result& r) {
+        std::cout << "OG-419: " << what << " (face y " << face << "): separation " << r.initial.separationCm << " -> "
+                  << r.final.separationCm << " cm, moved " << r.end[1] - r.start[1] << " cm along y, "
+                  << r.end[0] - r.start[0] << " across, yaw " << r.endYaw - r.startYaw << "; hull filter box at the "
+                  << "spawn " << r.spawnBox.lowerCm << ".." << r.spawnBox.upperCm << " cm, after the first frame "
+                  << r.frameBox.lowerCm << ".." << r.frameBox.upperCm << " cm, Plane " << r.initial.filterCm.lowerCm
+                  << ".." << r.initial.filterCm.upperCm << " cm; " << r.steps << " steps, health " << r.healthBefore
+                  << " -> " << r.healthAfter << "\n";
+    };
+    // Accepted: the load pose's hull box (z 0) meets the Plane's Z box (its lower bound is -999999 outside
+    // insideRetailHeightRectangle). The push is straight back along the Plane's normal (+y, the car's rear) by the
+    // overlap less the slop it leaves, and costs no health (Vehicle::collision 0x313385 at a projected speed of 0).
+    for (const float face : {-250.f, -220.f, -150.f}) {
+        const auto r = run(0, face);
+        describe("spawn into a Plane, pair accepted", face, r);
+        require(r.initial.category == 1 && !r.initial.jump && r.initial.separationCm < -slopCm,
+                "OG-419: the spawn does not start inside the Plane.");
+        require(r.spawnBox.lowerCm < r.initial.filterCm.upperCm && r.spawnBox.upperCm > r.initial.filterCm.lowerCm,
+                "OG-419: the accepted case's filter boxes do not meet.");
+        require(r.final.separationCm >= -1.5f * slopCm && r.final.separationCm < 0,
+                ("OG-419: the position solver did not push the car out to its slop (" +
+                 std::to_string(r.final.separationCm) + " cm).").c_str());
+        const float moved = r.end[1] - r.start[1];
+        require(std::abs(moved - (r.final.separationCm - r.initial.separationCm)) <= drift + 0.05f,
+                ("OG-419: the push (" + std::to_string(moved) + " cm) is not the overlap the solver removed (" +
+                 std::to_string(r.final.separationCm - r.initial.separationCm) + " cm).").c_str());
+        require(std::abs(r.end[0] - r.start[0]) <= drift + 0.05f && std::abs(r.endYaw - r.startYaw) < 0.01f,
+                "OG-419: the push moved the car across the Plane's normal or turned it.");
+        require(r.healthAfter == r.healthBefore, "OG-419: the depenetration damaged the car.");
+    }
+    // Refused: 10 m down, the Plane's Z box (-1100 .. -500) misses the hull box ShouldCollide reads when SetPosition
+    // commits the pair (the skin's absolute still at the load pose); the box reaches the car at the first frame's root
+    // walk, but the null pair is not asked again, so Box2D never solves it.
+    {
+        constexpr float face = -220.f;
+        const auto r = run(-1000, face);
+        describe("spawn into a Plane, pair refused", face, r);
+        require(r.initial.category == 1 && !r.initial.jump && r.initial.separationCm < -slopCm,
+                "OG-419: the refused case does not start inside the Plane.");
+        require(r.spawnBox.lowerCm >= r.initial.filterCm.upperCm && r.frameBox.lowerCm < r.initial.filterCm.upperCm &&
+                    r.frameBox.upperCm > r.initial.filterCm.lowerCm,
+                "OG-419: the hull filter box is not the load pose's at the spawn and the car's after the first frame.");
+        require(std::abs(r.final.separationCm - r.initial.separationCm) < 0.05f &&
+                    std::hypot(r.end[0] - r.start[0], r.end[1] - r.start[1]) <= drift + 0.05f &&
+                    r.healthAfter == r.healthBefore,
+                "OG-419: a pair ContactFilter::ShouldCollide refused at the spawn was solved.");
+    }
+    std::cout << "OG-419: a SpawnPoint car inside a static Plane: Box2D's position solver pushes it out when the "
+                 "ContactFilter accepted the pair at the spawn, and leaves it inside when it refused it.\n";
 }
 
 } // namespace city_collision

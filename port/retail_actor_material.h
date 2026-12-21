@@ -122,11 +122,13 @@ struct RetailBatchMaterial;
 RetailBatchMaterial retailActorMaterialWords(const RetailActorMaterial &material,
                                              const std::function<std::uint32_t(const std::string &)> &texture,
                                              const std::function<std::uint32_t(const void *)> &stored);
-// OG-515: retailActorMaterialWords with the session's texture identity rule (RetailWorldSessionBoundary::
-// actorMaterialWords): the first time `numbered` sees the material's resource (sourceResource, one CResFileManager
-// load), every non-empty name of its image table (model.images, record order: CResFileManager::updateExternalResources
-// 0x2adb90's loads) goes through `identity` in order, so a name not yet numbered takes the next identity there; the
-// resource is then held in `numbered`. A material without a resource throws.
+// OG-515: retailActorMaterialWords with OG-515's first-sort identity rule: the first time `numbered` sees the material's
+// resource (sourceResource, one CResFileManager load), every non-empty name of its image table (model.images, record
+// order: CResFileManager::updateExternalResources 0x2adb90's loads) goes through `identity` in order, so a name not yet
+// numbered takes the next identity there; the resource is then held in `numbered`. A material without a resource throws.
+// OG-535: the session no longer uses it; its texture identities have one owner, RetailTextureIdentities
+// (world_host_boundary.h: load-order numbering, numberImageTable for a resource built in memory). Only
+// tests/retail_actor_material.cpp calls this overload.
 RetailBatchMaterial retailActorMaterialWords(
     const RetailActorMaterial &material,
     std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> &numbered,

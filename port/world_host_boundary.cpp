@@ -10,10 +10,12 @@
 #include "retail_billboard.h"
 #include "world_host_visibility.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <set>
 #include <stdexcept>
@@ -41,15 +43,19 @@ std::uint64_t RetailVideoDriverTextures::getTexture(const char *path) {
     Image image;
     try {
         image = readTexture(*file); // loadTextureFromFile 0x2b7d31
-    } catch (...) {
+    } catch (const std::exception &error) {
+        // 0x2b873c..0x2b8764: the file's drop, then a NULL texture logs "Could not load texture" (ELL_ERROR) and
+        // getTexture returns NULL with nothing added.
         files.closeFile(file);
-        throw;
+        std::cerr << "Could not load texture " << name << ": " << error.what() << '\n';
+        return 0;
     }
     files.closeFile(file); // file->drop()
     // addTexture 0x2b8279 (the manager keeps the reference; the caller's drop leaves it).
     loaded.push_back(std::make_unique<Texture>(Texture{name, std::move(image)}));
     const auto identity = static_cast<std::uint64_t>(loaded.size());
     byName.emplace(name, identity);
+    recordCityTextureLoad(name); // OG-535: the process's texture load order (RetailTextureIdentities)
     return identity;
 }
 
@@ -65,6 +71,110 @@ const RetailVideoDriverTextures::Texture *RetailVideoDriverTextures::texture(std
     if (identity == 0 || identity > loaded.size())
         return nullptr;
     return loaded[static_cast<std::size_t>(identity - 1)].get();
+}
+
+// ---------------------------------------------------------------- the session's texture identities (OG-535)
+RetailTextureIdentities::RetailTextureIdentities(FileSystemBase &resources, const RetailVideoDriverTextures &textures)
+    : files(resources), driver(textures) {}
+
+void RetailTextureIdentities::bindCompileStream(const RetailBatchCityStream &compile) {
+    if (stream && stream != &compile)
+        throw std::logic_error("The session's texture identities already number a compile stream's table first.");
+    stream = &compile;
+}
+
+const RetailBatchCityStream &RetailTextureIdentities::compileStream() const {
+    if (!stream)
+        throw std::logic_error("A session texture identity before load step 4's compile stream (the identities' first "
+                               "block) exists.");
+    return *stream;
+}
+
+bool RetailTextureIdentities::known(const std::string &name) const {
+    const auto &table = compileStream().textures;
+    return std::find(table.begin(), table.end(), name) != table.end() ||
+           std::find(extension.begin(), extension.end(), name) != extension.end() || nullNames.count(name);
+}
+
+bool RetailTextureIdentities::opens(const std::string &name) const {
+    // A video driver record of that name is a loaded ITexture (RetailVideoDriverTextures::getTexture by path).
+    for (std::uint64_t id = 1; id <= driver.size(); ++id)
+        if (const auto *record = driver.texture(id); record && record->name == name)
+            return true;
+    // A BRES image: getTexture(getFileDir(bres) + "/" + name), then getTexture(name) (updateExternalResources 0x2adce0 /
+    // 0x2add2c), from its first owning BRES, as the renderer loads it; an open that does not decode is NULL too.
+    const auto owners = cityImageOwners(name);
+    return loadCityBresTexture(files, owners.empty() ? std::string_view{} : std::string_view(owners.front()), name, true)
+        .stageEnabled();
+}
+
+std::uint32_t RetailTextureIdentities::number(const std::string &name) {
+    if (!firstSortNumbering && !opens(name)) {
+        nullNames.insert(name); // getTexture returned NULL: no ITexture, nothing added
+        return 0;
+    }
+    return retailBatchCityTextureIdentity(compileStream(), extension, name); // addTexture: the next identity
+}
+
+void RetailTextureIdentities::readLoads() {
+    // Every getTexture since the last read, in load order (the BRES image tables at their loads, driver loads).
+    if (firstSortNumbering)
+        return;
+    auto loads = cityTextureLoads(loadsRead);
+    loadsRead += loads.size();
+    for (const auto &name : loads)
+        if (!known(name))
+            number(name);
+}
+
+std::uint32_t RetailTextureIdentities::texture(const std::string &name) {
+    if (name.empty())
+        return 0;
+    readLoads();
+    if (nullNames.count(name))
+        return 0;
+    const auto &table = compileStream().textures;
+    if (std::find(table.begin(), table.end(), name) != table.end() ||
+        std::find(extension.begin(), extension.end(), name) != extension.end())
+        return retailBatchCityTextureIdentity(*stream, extension, name);
+    return number(name); // a name no load reported (a resource built in memory): getTexture now
+}
+
+std::uint32_t RetailTextureIdentities::driverTexture(std::uint64_t identity) {
+    if (!identity)
+        return 0;
+    const auto *record = driver.texture(identity);
+    if (!record)
+        throw std::logic_error("SMaterial texture word " + std::to_string(identity) +
+                               ": not a texture of the video driver's CTextureManager.");
+    if (firstSortNumbering) {
+        // OG-515's sun glow words: the raw driver identity.
+        if (identity > 0xffffffffull)
+            throw std::logic_error("SMaterial texture word: a driver texture identity wider than the original's 32-bit "
+                                   "ITexture pointer.");
+        return static_cast<std::uint32_t>(identity);
+    }
+    return texture(record->name);
+}
+
+std::uint32_t RetailTextureIdentities::storedTexture(const void *word) {
+    if (!word)
+        return 0;
+    for (std::uint64_t id = 1; id <= driver.size(); ++id)
+        if (const auto *record = driver.texture(id); record == word)
+            return texture(record->name);
+    throw std::logic_error("SMaterial::setTexture stored a texture that is not one of the video driver's "
+                           "(CTextureManager) records.");
+}
+
+void RetailTextureIdentities::numberImageTable(const std::shared_ptr<const RetailActorSceneSource> &source) {
+    if (!source)
+        throw std::logic_error("CResFileManager::updateExternalResources 0x2adb90 without a decoded resource.");
+    if (!numberedSources.emplace(source.get(), source).second)
+        return;
+    for (const auto &image : source->model.images)
+        if (!image.empty())
+            texture(image);
 }
 
 // ---------------------------------------------------------------- fog
@@ -558,18 +668,16 @@ namespace {
 // OG-391: the SMaterial words (RetailBatchMaterial, SMaterial::operator<'s image) of a node's SMaterial held as a
 // RetailBillboardMaterial: word0, the type, the four texture-layer words, flags +0x28, the colours and the hash dirty
 // mask; the other words keep the SMaterial ctor's values (RetailBatchMaterial's defaults: no texture matrices, +0x2c 3,
-// +0x40 1.0). The texture words are the driver's texture identities (RetailVideoDriverTextures), standing for the
-// original's ITexture pointers (allocation addresses), as OG-144's cityTransparentSortMaterial does.
-RetailBatchMaterial retailBillboardMaterialWords(const RetailBillboardMaterial &material) {
+// +0x40 1.0). The layers hold video driver textures (RetailVideoDriverTextures identities); OG-535: their words are
+// those textures' session identities (RetailTextureIdentities::driverTexture), standing for the original's ITexture
+// pointers as every other SMaterial's in the session.
+RetailBatchMaterial retailBillboardMaterialWords(const RetailBillboardMaterial &material,
+                                                RetailTextureIdentities &textures) {
     RetailBatchMaterial m;
     m.word0 = material.state.vertexColorControl;
     m.type = material.type;
-    for (std::size_t i = 0; i < 4; ++i) {
-        if (material.textures[i] > 0xffffffffull)
-            throw std::logic_error("SMaterial texture layer " + std::to_string(i) +
-                                   ": a driver texture identity wider than the original's 32-bit ITexture pointer.");
-        m.texture[i] = static_cast<std::uint32_t>(material.textures[i]);
-    }
+    for (std::size_t i = 0; i < 4; ++i) // OG-535: the driver texture's session identity
+        m.texture[i] = textures.driverTexture(material.textures[i]);
     m.flags = material.state.flags;
     m.ambient = material.state.ambient;
     m.emissive = material.state.emissive;
@@ -920,7 +1028,8 @@ RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionB
       bulletNode(std::make_unique<BulletSceneNode>(*this)), camera(std::make_unique<ActiveCamera>(*this)),
       drawAllHost(std::make_unique<SceneDrawAllHost>(*this)), cameraRender(std::make_unique<CameraRenderNode>(*this)),
       gridRender(std::make_unique<BatchGridSceneNode>(*this)), skyRender(std::make_unique<SkyBoxRenderNode>(*this)),
-      glowRender(std::make_unique<SunGlowRenderNode>(*this)), actorDriver(std::make_unique<ActorMeshDriver>(*this)) {
+      glowRender(std::make_unique<SunGlowRenderNode>(*this)), actorDriver(std::make_unique<ActorMeshDriver>(*this)),
+      textures(owners.files, owners.driver.textures) {
     // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
     // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
     // OG-400: +0x22c (the active camera) is NULL until load step 5's first CameraManager::getInstance 0x2dfee6
@@ -1288,7 +1397,8 @@ void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identi
     // this + 0x16c (the ISceneNode-relative +0x168 SMaterial), 1, ESNRP_AUTOMATIC); then ISceneNode::OnRegisterSceneNode
     // (0x252202). Pass 3 (0x2197d0): isCulled (EAC_BOX: the transformed box against the camera's ViewArea box), then
     // getMaterialRenderer(type 13, EMT_TRANSPARENT_ADD_COLOR: transparent) gives an STransparentNodeEntry.
-    glowMaterial = retailBillboardMaterialWords(glowOwner->billboard.material());
+    glowMaterial = retailBillboardMaterialWords(glowOwner->billboard.material(),
+                                                textureIdentities("the sun glow billboard's SMaterial"));
     try {
         registerNode(RenderNode::sunGlow, identity, *glowRender, &*glowMaterial,
                      reinterpret_cast<void *>(static_cast<std::uintptr_t>(1)), 3);
@@ -1588,10 +1698,8 @@ void RetailWorldSessionBoundary::cityMeshOnRegisterSceneNode(std::uint32_t node,
         auto made = std::make_unique<CityMeshNode>();
         made->node = node;
         made->mesh = binding.mesh;
-        const auto &stream = nodes->cityStream();
-        const auto texture = [&](const std::string &name) {
-            return retailBatchCityTextureIdentity(stream, cityTextureExtension, name);
-        };
+        auto &identities = textureIdentities(where);
+        const auto texture = [&](const std::string &name) { return identities.texture(name); };
         for (std::size_t b = 0; b < binding.mesh->buffers.size(); ++b)
             made->materials.push_back(retailCityMeshMaterialWords(
                 resolveCityMaterial(*o.city, *binding.scene, *binding.scene, *binding.geometry, *binding.mesh, b),
@@ -1610,26 +1718,29 @@ void RetailWorldSessionBoundary::cityMeshOnRegisterSceneNode(std::uint32_t node,
     }
 }
 
+RetailTextureIdentities &RetailWorldSessionBoundary::textureIdentities(const std::string &what) {
+    if (!textures.bound()) {
+        const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
+        if (!nodes)
+            throw std::logic_error("A texture identity (SMaterial texture word) for " + what +
+                                   " before load step 4's compile stream (the identities' first block) exists.");
+        textures.bindCompileStream(nodes->cityStream());
+    }
+    return textures;
+}
+
 RetailBatchMaterial RetailWorldSessionBoundary::actorMaterialWords(const RetailActorMaterial &material) {
-    const auto *nodes = o.visibilityNodes ? o.visibilityNodes() : nullptr;
-    if (!nodes)
-        throw std::logic_error("SMaterial::operator< 0x29ef81 (CCustomSceneManager::drawAll 0x2d87a9 sorts) on the actor "
-                               "CMaterial '" + material.uid() + "' before load step 4's compile stream (the texture "
-                               "identities' table) exists.");
-    const auto &stream = nodes->cityStream();
-    const auto identity = [&](const std::string &name) {
-        return retailBatchCityTextureIdentity(stream, cityTextureExtension, name);
-    };
-    const auto stored = [&](const void *word) -> std::uint32_t {
-        // A setTexture store is a video driver texture record (RetailVideoDriverTextures::texture).
-        auto &textures = o.driver.textures;
-        for (std::uint64_t id = 1; id <= textures.size(); ++id)
-            if (const auto *record = textures.texture(id); record == word)
-                return identity(record->name);
-        throw std::logic_error("SMaterial::setTexture on the actor CMaterial '" + material.uid() +
-                               "' stored a texture that is not one of the video driver's (CTextureManager) records.");
-    };
-    return retailActorMaterialWords(material, textureSources, identity, stored);
+    auto &identities = textureIdentities("the actor CMaterial '" + material.uid() +
+                                         "' (SMaterial::operator< 0x29ef81, CCustomSceneManager::drawAll 0x2d87a9)");
+    // A resource built in memory (no load reported its image table) is numbered here, its whole table in record order.
+    identities.numberImageTable(material.sourceResource());
+    try {
+        return retailActorMaterialWords(
+            material, [&](const std::string &name) { return identities.texture(name); },
+            [&](const void *word) { return identities.storedTexture(word); });
+    } catch (const std::exception &error) {
+        throw std::logic_error(std::string(error.what()) + " [the actor CMaterial '" + material.uid() + "']");
+    }
 }
 
 const RetailWorldSessionBoundary::CityMeshNode *RetailWorldSessionBoundary::cityMeshNode(std::uint32_t node) const {

@@ -29,6 +29,7 @@ int wmain(int argc, wchar_t** argv)
             verifyPedestrianCop(retailCar);
             verifyPedestrianCrew(retailCar);
             verifyVehicleCameraAfterOpening(retailCar);
+            verifyOverlappingSpawnDepenetration(retailCar); // OG-419
             std::cout << "city_collision vehicle fixtures passed\n";
             return 0;
         } catch (const std::exception& error) {

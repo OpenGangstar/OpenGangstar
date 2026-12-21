@@ -1781,7 +1781,7 @@ session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `Ci
 
 | Method | Native owner (original) |
 | --- | --- |
-| `texture` | `RetailVideoDriverTextures::getTexture`: CNullDriver::getTexture 0x2bf629, then CTextureManager::getTexture 0x2b8665. The name is getAbsolutePath, as retailOpenPath natively. findTexture of that name. If no file opens, NULL, nothing added and nothing cached. Otherwise loadTextureFromFile (native readTexture) and addTexture. The identity is the index + 1. A stream the native decoder rejects throws. |
+| `texture` | `RetailVideoDriverTextures::getTexture`: CNullDriver::getTexture 0x2bf629, then CTextureManager::getTexture 0x2b8665. The name is getAbsolutePath, as retailOpenPath natively. findTexture of that name. If no file opens, NULL, nothing added and nothing cached. Otherwise loadTextureFromFile (native readTexture) and addTexture. The identity is the index + 1. OG-535: a stream the native decoder rejects is NULL ("Could not load texture", 0x2b8758), nothing added; a loaded name joins the process's texture load order (`recordCityTextureLoad`). |
 | `sunPosition` | step 4's `city->getSceneNodeFromUID("sun_dummy-node")->getPosition()`: a depth-first search of the decoded city parts in loadCityPart order, then the SNode translation. NULL throws: the sky ctor dereferences it. |
 | `attachSkyBox` | a root child with `retailSkyBoxRelative()` (setRotation(quaternion::set(-pi/2, 0, 0))). |
 | `addSunGlowBillboard`, `attachSunGlow` | addBillboardSceneNode(NULL, ...) makes a root child. The active camera's addChild then moves it under the camera. The values are the session's `RetailSunGlow`. |
@@ -1846,9 +1846,10 @@ The renderer should read the following and delete its own copies:
 
 `RetailVideoDriverTextures` is the session's model of the one CTextureManager. vulkan.cpp
 `CityRender::textures` (filled through city_assets `loadCityBresTexture`, the
-updateExternalResources path) is a second, uncached texture path over the same files, and it maps a
-decode failure to getTexture's NULL where `RetailVideoDriverTextures` throws. OG-151 merges the two
-into the driver's texture manager.
+updateExternalResources path) is a second, uncached texture path over the same files; both map a
+decode failure to getTexture's NULL (OG-535). OG-151 merges the two into the driver's texture manager.
+The session's SMaterial texture words (the ITexture pointers drawAll's sorts compare) have one owner,
+`RetailTextureIdentities` (OG-535, HUD.md "OG-535").
 
 ## Production Player host (OG-190, cluster K04)
 

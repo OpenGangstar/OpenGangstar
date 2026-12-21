@@ -78,10 +78,12 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -96,7 +98,9 @@ class RetailWorldVisibilityHost;
 // (vt+0, 0x2b7d31), the file's drop, and addTexture 0x2b8279 + drop of a loaded texture. Natively the
 // name is the one the resource file system opens (retailOpenPath: one leading "./" removed), the
 // texture is the decoded readTexture Image, and its identity (the ITexture pointer) is its index + 1.
-// A stream readTexture rejects throws (the native decoder names what it does not port), never NULL.
+// OG-535: a stream readTexture rejects is NULL ("Could not load texture <name>: <decoder message>" on stderr), as
+// getTexture 0x2b8758; a loaded name joins the process's texture load order (recordCityTextureLoad), so the session's
+// SMaterial words for it come from RetailTextureIdentities like every other texture's.
 // Application lifetime (the video driver); the session borrows it.
 class RetailVideoDriverTextures {
   public:
@@ -123,6 +127,85 @@ class RetailVideoDriverTextures {
     FileSystemBase &files;
     std::vector<std::unique_ptr<Texture>> loaded;
     std::map<std::string, std::uint64_t> byName;
+};
+
+// ---------------------------------------------------------------- the session's texture identities
+// OG-535: the one owner of the session's texture identities, the words every SMaterial texture layer holds in the
+// session (city mesh registrations, actor CMaterials, the sun glow's billboard, setTexture stores). The original's
+// words are ITexture pointers: CTextureManager::getTexture 0x2b8665 runs findTexture 0x2b852d (one ITexture per name);
+// for a new name it opens the file (no file: "Could not open file of texture", NULL, nothing added),
+// loadTextureFromFile 0x2b7d31 decodes it (no image: "Could not load texture", NULL, nothing added) and addTexture
+// 0x2b8279 keeps it. CResFileManager::updateExternalResources 0x2adb90 runs it for a BRES's whole image table, in record
+// order, when the BRES loads (getFileDir(bres) + "/" + name through driver vt+0x58, then name through vt+0x54).
+// SMaterial::operator< 0x29ef81 / updateHashValue compare and hash those pointers.
+//
+// The pointer values are heap addresses the port cannot reproduce; the stand-in is retailBatchCityTextureIdentity's
+// numbering (0x0A000000 + 0x40 * k): the compile stream's table first (OG-144's stand-in, BATCH_GRID.md: the load step 4
+// compile's own first-use order), then every other name in the order the process loaded it (cityTextureLoads: the BRES
+// image tables at their loads, the video driver's getTexture loads), numbered when this owner first reads the load
+// order after a load. A name whose file does not open or decode (loadCityBresTexture's rule over the image's owning BRES,
+// as the renderer loads it) is NULL. A name nothing loaded through cityTextureLoads (a resource built in memory) is
+// numbered when it is first asked for, its resource's whole image table first (numberImageTable).
+//
+// Port gaps (documented): the compile stream's table numbers its names whether or not they open (the batch grid
+// compile, retail_batch_grid.cpp, owns it and the renderer checks the compiled batches' names against it); the names are
+// the image names, not the absolute paths findTexture compares (as the renderer's texture map).
+//
+// OG-535: OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1 (DIAGNOSTIC ONLY, unset in every normal run) restores OG-515's
+// numbering (firstSort()): the load order is not read (a resource's image table is numbered when its first material
+// reaches a sort, a name when it is first asked for), every name has an identity whether or not it opens, and the sun
+// glow's billboard words are the raw video driver identities. It exists to show what OG-535 moves (HUD.md "OG-535").
+inline bool retailOg535FirstSortIdentities() {
+    static const bool on = [] {
+        char *value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES") != 0 || !value)
+            return false;
+        const bool set = std::string(value) == "1";
+        std::free(value);
+        return set;
+    }();
+    return on;
+}
+
+class RetailTextureIdentities {
+  public:
+    RetailTextureIdentities(FileSystemBase &files, const RetailVideoDriverTextures &driver);
+    RetailTextureIdentities(const RetailTextureIdentities &) = delete;
+    RetailTextureIdentities &operator=(const RetailTextureIdentities &) = delete;
+
+    // Load step 4: the compile stream whose table comes first. The stream outlives this owner (the session's).
+    void bindCompileStream(const RetailBatchCityStream &stream);
+    bool bound() const { return stream != nullptr; }
+    // The identity of `name` (0 for the empty name or a texture that does not open or decode).
+    std::uint32_t texture(const std::string &name);
+    // The identity of a video driver texture (RetailVideoDriverTextures identity; 0 is NULL): its record's name's.
+    std::uint32_t driverTexture(std::uint64_t identity);
+    // The identity of a setTexture store (a RetailVideoDriverTextures::Texture record, as RetailVehicleHost::texture
+    // returns it; NULL is 0). A word that is not a driver record throws.
+    std::uint32_t storedTexture(const void *word);
+    // updateExternalResources 0x2adb90 over a resource the load order has not numbered: its image table in record order
+    // (once per resource; the resource is held so an address is never reused).
+    void numberImageTable(const std::shared_ptr<const RetailActorSceneSource> &source);
+    // The names past the compile stream's table, by identity (0x0A000000 + 0x40 * (stream size + i) is name i).
+    const std::vector<std::string> &extensionNames() const { return extension; }
+    // OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES (retailOg535FirstSortIdentities), read when the owner is made.
+    bool firstSort() const { return firstSortNumbering; }
+
+  private:
+    FileSystemBase &files;
+    const RetailVideoDriverTextures &driver;
+    const bool firstSortNumbering = retailOg535FirstSortIdentities();
+    const RetailBatchCityStream *stream = nullptr;
+    std::vector<std::string> extension; // retailBatchCityTextureIdentity's extension
+    std::set<std::string> nullNames;    // names whose file did not open or decode
+    std::size_t loadsRead = 0;          // cityTextureLoads read so far
+    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> numberedSources;
+    void readLoads();
+    bool known(const std::string &name) const;
+    std::uint32_t number(const std::string &name);
+    bool opens(const std::string &name) const;
+    const RetailBatchCityStream &compileStream() const;
 };
 
 // ---------------------------------------------------------------- the video driver's fog
@@ -606,23 +689,18 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // OG-286b: the driver call order since the last take (driver().callOrder). A consumer takes it in the same frame
     // as every record list it indexes.
     std::vector<RetailVideoDriverCall> takeDriverCalls();
-    // OG-286b: the names of the texture identities past the compile stream's table (retailBatchCityTextureIdentity's
-    // extension: identity 0x0A000000 + 0x40 * (stream size + i) is name i).
-    const std::vector<std::string> &cityTextureExtensionNames() const { return cityTextureExtension; }
+    // OG-286b: the names of the texture identities past the compile stream's table (identity 0x0A000000 + 0x40 *
+    // (stream size + i) is name i; OG-535: RetailTextureIdentities::extensionNames, empty before the first identity).
+    const std::vector<std::string> &cityTextureExtensionNames() const { return textures.extensionNames(); }
     // OG-515: the SMaterial word image of an actor CMaterial's SMaterial (retailActorMaterialWords) for the session's
-    // drawAll sorts (RetailSceneDrawAllHost::actorMaterialWords). Its texture words are the session's texture identities,
-    // retailBatchCityTextureIdentity's numbering: the compile stream's table, then cityTextureExtension. They stand for
-    // the original's ITexture pointers (CTextureManager::getTexture 0x2b8665 / addTexture 0x2b8279 allocations):
-    //   - one identity per texture name: findTexture 0x2b852d answers an already loaded name with the same ITexture, so
-    //     an actor image named as a city image is the city's identity;
-    //   - the first time a resource (RetailActorMaterial::sourceResource, one CResFileManager load) reaches a sort, every
-    //     name of its image table is numbered in record order (CResFileManager::updateExternalResources 0x2adb90 loads
-    //     the whole table, in order, when the BRES loads), each name not yet numbered taking the next identity;
-    //   - a layer SMaterial::setTexture wrote (Vehicle::repair's driver textures, RetailVideoDriverTextures records) is
-    //     the identity of that record's name, unless CMaterial::get re-stores the effect image there (layer 0 of a
-    //     material with an effect image: retailActorMaterialWords).
-    // The order of resources is the order they first reach a sort, a port stand-in for the order of their loads; the
-    // original's sort order follows heap addresses the port cannot reproduce (HUD.md "OG-515").
+    // drawAll sorts (RetailSceneDrawAllHost::actorMaterialWords). OG-535: its texture words are the session's texture
+    // identities (RetailTextureIdentities, the one owner): one identity per texture name (an actor image named as a city
+    // image is the city's identity, as findTexture 0x2b852d), the resource's image table numbered at its load (or, for a
+    // resource built in memory, at its first sort: numberImageTable), NULL for an image that does not open or decode; a
+    // layer SMaterial::setTexture wrote (Vehicle::repair's driver textures, RetailVideoDriverTextures records) is that
+    // record's identity (storedTexture), unless CMaterial::get re-stores the effect image there (layer 0 of a material
+    // with an effect image: retailActorMaterialWords). The original's sort order follows heap addresses the port cannot
+    // reproduce (HUD.md "OG-515", "OG-535").
     RetailBatchMaterial actorMaterialWords(const RetailActorMaterial &material);
     // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
     // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
@@ -785,8 +863,8 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::map<std::uint32_t, std::unique_ptr<CityMeshNode>> cityMeshes;
     std::map<std::uint32_t, std::unique_ptr<CityMeshRenderNode>> cityMeshRenders;
     std::map<const CityMesh *, std::vector<std::optional<std::uint8_t>>> cityByte9;
-    // Texture identities past the compile stream's table (retailBatchCityTextureIdentity).
-    std::vector<std::string> cityTextureExtension;
-    // OG-515: the resources whose image tables actorMaterialWords numbered (held, so an address is never reused).
-    std::map<const RetailActorSceneSource *, std::shared_ptr<const RetailActorSceneSource>> textureSources;
+    // OG-535: the session's texture identities (every SMaterial texture word the session builds).
+    RetailTextureIdentities textures;
+    // The identity owner once load step 4's compile stream (its table's first block) exists; `what` names the caller.
+    RetailTextureIdentities &textureIdentities(const std::string &what);
 };

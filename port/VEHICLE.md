@@ -1159,8 +1159,8 @@ Deviations (documented, not fabricated):
   latch.
 - The car collides with the Plane and Jump bodies around it. `CityTerrain::walls` no longer stop the car.
 
-OG-419 (Box2D depenetration of the player car) was not chased. The car is a Box2D body against Box2D static
-bodies with the original position correction now, and no CityRender code pushes it out of walls.
+OG-419 (Box2D depenetration of a car that spawns inside the collision) is covered under "OG-419" below. The car is a
+Box2D body against Box2D static bodies with the original position correction, and no CityRender code pushes it out of walls.
 
 ## OG-428: pickup rams
 
@@ -4130,3 +4130,95 @@ changed. Disassembly is in `build/reviews/OG-523/arm`.
 ## Evidence (`build/reviews/OG-504/logs`)
 
 See `build/reviews/OG-504/notes.md`.
+
+# OG-419: a SpawnPoint car that spawns inside the collision (depenetration)
+
+The OG-417 review found that 7 of the 182 parked SpawnPoints start inside the collision at their record heading. It
+expected the original's Box2D to push such a car out by about 42 cm. At that time CityPlayback::drive refused any step
+towards the face (`crossesWallInCar`). Since OG-425 every CityRender car is a Box2D 2.0.1 body in the original world, and
+CityRender code does not move it. OG-419 checked that the original's push reaches the port, and when it does. No runtime
+code changed: the port already runs the original solver and the original filter.
+
+## Original (`build/reviews/OG-419/arm`)
+
+- Box2D is the shipped 2.0.1 build. Its constants match the port's copy:
+  - `b2ContactSolver::SolvePositionConstraints` 0x3f5519: C = baumgarte x clamp(separation + b2_linearSlop 0.005
+    (0x3f5860), -b2_maxLinearCorrection 0.2 (0x3f5864), 0); done when the deepest point is above -1.5 slop (0xbbf5c28f).
+  - `b2Island::Solve` 0x3f82a9 passes b2_contactBaumgarte 0.2 (0x3f85ec) in each of the step's iterations (10, see
+    RetailWorldUpdate).
+  - The sleep tolerances are 2.0.1's: 0.5 s (0x3f000000), 0.01^2 (0x38d1b717) and (2/180)^2 (0x3901742e).
+- `Vehicle::CreateBody` 0x30fac9 uses the default b2BodyDef (+0x28 allowSleep 1, +0x29 isSleeping 0, +0x2a / +0x2b 0):
+  the body is awake. The port's car never sleeps, because UpdatePhysic applies its forces each step.
+- `SpawnPoint::spawn` 0x3067d5 places the car with SetRotation (vt+0x48), then SetPosition (vt+0x40), then
+  `PhysicAttributes::Init` 0x3068d2 and GetHeight 0x3068de.
+  - `Vehicle::SetPosition` 0x30bc4d runs `LevelObject::SetPosition` 0x316861 (the root's setPosition and its own
+    updateAbsolutePosition), then `b2Body::SetXForm` 0x3f0cd9, then ResetBodyPosition, then `b2World::Refilter` of each
+    shape.
+  - SetXForm ends in `b2BroadPhase::Commit` 0x3f131c, so new pairs reach `b2ContactManager::PairAdded` 0x3f46d9 at once.
+- PairAdded asks `ContactFilter::ShouldCollide` 0x31dc7d once. A refused pair becomes `m_nullContact` and is not asked
+  again while the proxies overlap; only Refilter or a new proxy asks again.
+  - The car's interval in the vertical test is its skin node's `getTransformedBoundingBox` 0x307fc5: the cached
+    absolute. Only the scene root walk in Application::_Draw moves that absolute.
+  - At the spawn the absolute is still the load pose's: the local box (PorscheBlack z 13.3..142.9 cm, the opening
+    Lincoln 21.7..148.2 cm).
+  - The other body's interval:
+    - a Plane: -999999..placement top outside `insideRetailHeightRectangle`, the placement box inside it;
+    - a Jump: the lowest..highest of its four words (a Jump that is being entered is never solid);
+    - a PhysicAttributes local cliff (category 0, the car's own group): its strip's Z.
+
+So the original pushes a spawned car out only when the pair was accepted at the spawn, that is when the load-pose box
+meets the body's interval. In that case the position solver moves the car straight back along the face's normal and
+leaves b2_linearSlop of overlap. The car takes no damage, because the contact's projected speed is 0.
+
+## The retail level (opening district)
+
+| Point | SpawnPoint | Inside | Interval (cm) | Spawn pair | Result |
+| --- | --- | --- | --- | --- | --- |
+| 175 | SpawnParkedCar_21 | Jump, 163.4 cm | 761.3..899.5 | refused | stays |
+| 182 | SpawnParkedCar_28 | own local cliff, 6.1 cm | -57.5..-4.1 | refused | stays |
+| 183 | SpawnParkedCar_29 | own local cliff, 44.2 cm | -58.4..-5.4 | refused | stays |
+| 184 | SpawnParkedCar_30 | own local cliff, 30.4 cm | -57.0..-4.2 | refused | stays |
+| 185 | SpawnParkedCar_31 | own local cliff, 51.2 cm | -57.3..-4.6 | refused | stays |
+| 189 | SpawnParkedCar_35 | Plane, 43.0 cm | -999999..2234.8 | accepted | pushed to -0.79 cm, turned 6.5 deg |
+
+- The table uses PorscheBlack (metatype 116) at every point, as the OG-417 count did. Point 2746 is in another district
+  and is not covered.
+- The basketball-court lot (182..185, the cp28 Continue's car at 184) overlaps no Plane at all. Its "Plane collision
+  outline" in the OG-417 review was the heightmap cliff (CityTerrain::walls). In Box2D that cliff is the car's own local
+  cliff strips (`RetailHeightController::updateEdges`).
+- So the original keeps those cars nose-in, and the port does the same. The OG-417 expectation of a 42 cm push does not
+  hold for them.
+
+## Port
+
+No runtime change. CityVehicleBody::attach / CityVehiclePhysics run the original order: CreateBody, SetRotation,
+SetPosition (SetXForm, Commit, Refilter), Stop, PhysicAttributes::Init. The world frames run the original Box2D. The
+parked car's pose words read the Vehicle back (`moverFrame`).
+
+Deviations already listed elsewhere also apply here:
+- The car loads unpooled (OG-425). The original's pooled object can carry the absolute of its previous use into the
+  spawn's filter test. The port always uses the load pose, as a pooled object's first use does.
+- The CollisionBodyDef bodies exist inside a 9000 cm square around the car, not by camera visibility.
+  - This matters for point 175 (OG-419 review). Each frame, `GS3DStuff::updateVisibility` 0x2dd7e1 destroys the bodies
+    the camera does not see and creates the ones it sees again (DestroyBody 0x2ddada). A Jump body created again
+    asks ShouldCollide again (b2BroadPhase::CreateProxy commits at once), this time with the car's moved box
+    (781..911 cm against 761..899 cm). A parked car's velocity is 0, so the Jump is not being entered and the pair
+    is accepted. So in the original the 175 car stays inside only until the Jump next leaves and re-enters the view,
+    and is pushed out after that. The port asks again only when the car's 9000 cm square leaves and re-enters the
+    Jump.
+  - Points 182..185 do not depend on this: their local cliff strips belong to the car's PhysicAttributes and are not
+    culled by visibility. Point 189 is accepted either way, because the Plane's lower bound is -999999.
+- `CityVehiclePhysics::teleport` wakes the bodies. SetPosition does not, but the cars never sleep, so this has no effect.
+
+## Evidence (`build/reviews/OG-419/logs`)
+
+- `city_collision_test --vehicles` (ctest `city_collision_vehicles`), `verifyOverlappingSpawnDepenetration`. A flat world
+  with one 20 m Plane and a first car 40 m away that keeps the Plane's body.
+  - Accepted case: a parked car spawned 7.3 / 37.3 / 107.3 cm inside the Plane ends at -0.498 cm. It moves exactly the
+    overlap removed, along the normal, with no turn and no health lost.
+  - Clear case: a spawn clear of the Plane does not move.
+  - Refused case: 10 m down, the Plane's interval (-999999..-500) misses the load-pose box. The box reaches the car after
+    the first frame, but the null pair stays and the car stays inside.
+- `city_collision_test <data>` (ctest `city_collision_assets`), `retailDoorParkedSpawnDepenetration`: every parked
+  point of the opening district with the real terrain, Planes, Jumps and local cliffs. It checks the table above, and
+  that no other point starts inside.

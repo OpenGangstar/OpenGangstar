@@ -22752,9 +22752,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     size_t actorMeshDraws, actorSkinDraws;
                     uint64_t digest;
                 };
+                // OG-535: the sorted Player frames order char_all / gloweffects / car_texture by their load-order texture
+                // identities (RetailTextureIdentities); OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1 restores OG-515's.
+                const auto og535 = [](uint64_t firstSort, uint64_t loadOrder) {
+                    return retailOg535FirstSortIdentities() ? firstSort : loadOrder;
+                };
                 const std::array<PlayerFrame, 2> expectedPlayerFrames{
-                    {{685, 4, 2, pin(0xec63681a3579b393ull, 0xc0f92009a9480b62ull, 0xa4895ce8b656b45full)},
-                     {686, 11, 2, pin(0x151ca60e0b765c32ull, 0xdc47a110dffa6178ull, 0xa52166cc06d12c9eull)}}};
+                    {{685, 4, 2, pin(0xec63681a3579b393ull, 0xc0f92009a9480b62ull,
+                                     og535(0xa4895ce8b656b45full, 0x515b8c30ebf62fdfull))},
+                     {686, 11, 2, pin(0x151ca60e0b765c32ull, 0xdc47a110dffa6178ull,
+                                      og535(0xa52166cc06d12c9eull, 0x52a7854478d62da8ull))}}};
                 for (const auto& expected : expectedPlayerFrames) {
                     const auto found = playerFrames.find(expected.update);
                     if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||

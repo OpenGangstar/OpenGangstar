@@ -10217,9 +10217,9 @@
     },
     {
       "id": "OG-419",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Vehicle depenetration on spawn: Box2D pushes a body that starts overlapping a static Plane out; the port only refuses steps into the face. 7 of 182 parked points overlap (182..185 by the basketball court, 175, 189, 2746). Part of the unported Vehicle::UpdatePhysic 0x30d6c9. Low priority.",
-      "notes": "From the OG-417 review."
+      "notes": "From the OG-417 review. Landed in BATCH203."
     },
     {
       "id": "OG-420",
@@ -10901,9 +10901,9 @@
     },
     {
       "id": "OG-535",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Texture identities: make the CTextureManager model the single owner (number a BRES image table at load, NULL identity for a texture that fails to open / decode, route the sun glow and Vehicle::repair textures through it), rerun og515 / OG-144 / OG-516 oracles and re-pin (OG-515 review FU-1).",
-      "notes": ""
+      "notes": "Landed in BATCH203."
     },
     {
       "id": "OG-536",
@@ -11180,6 +11180,42 @@
       "status": "TODO",
       "description": "Smoke that completes an achievement so the live Menus::Achievement popup (widget 10, sound 0xd9, 5000 ms) is exercised end to end; also check the swf frame-label path for help-icon categories 3..12.",
       "notes": "From the OG-401 review; only unit tests cover the popup today."
+    },
+    {
+      "id": "OG-582",
+      "status": "TODO",
+      "description": "Trace retail's BRES load order to confirm texture numbering after the compile table (the port's own BRES decode order stands in today).",
+      "notes": "OG-535 review FU-1."
+    },
+    {
+      "id": "OG-583",
+      "status": "TODO",
+      "description": "Apply the NULL-load rule (a texture that fails to load takes no slot) to the compile-stream table in retail_batch_grid.cpp.",
+      "notes": "OG-535 review FU-2."
+    },
+    {
+      "id": "OG-584",
+      "status": "TODO",
+      "description": "Remove the test-only retailActorMaterialWords overload.",
+      "notes": "OG-535 review FU-3."
+    },
+    {
+      "id": "OG-585",
+      "status": "TODO",
+      "description": "Trace whether retail frees textures between sessions (OG-535 keeps one process-wide load order); also the CMaterial::get dirty-bit edge for a NULL effect texture after an earlier setTexture store.",
+      "notes": "OG-535 review FU-5/6. FU-4 (embedded-data getTexture attempt) applies only if a get(IReadFile*) path is ever ported."
+    },
+    {
+      "id": "OG-586",
+      "status": "TODO",
+      "description": "Fix the stale OG-417 42 cm push expectation in MISSIONS.md ~1018-1024: retail refuses the cp28 car's spawn pair with its own cliff strips (the 'Plane outline' there is the heightmap cliff); point the passage at VEHICLE.md OG-419.",
+      "notes": "OG-419 review."
+    },
+    {
+      "id": "OG-587",
+      "status": "TODO",
+      "description": "Parked spawn point 2746 (another district): check depenetration against the OG-419 rules.",
+      "notes": "OG-419 review; point 175's later push needs the camera-visibility static bodies of OG-487."
     }
   ],
   "orchestrator_resources": [

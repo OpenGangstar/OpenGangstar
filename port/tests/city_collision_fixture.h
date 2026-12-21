@@ -20,6 +20,7 @@
 #include "retail_hud.h"
 #include "retail_material.h"
 #include "retail_mission.h"
+#include "retail_physics.h" // OG-419: cityStaticOverlap
 #include "retail_player.h"
 #include "retail_wanted_test_host.h"
 #include "retail_script_vm.h"
@@ -500,6 +501,25 @@ void verifyPedestrianFlee(const CityActor& retailCar);           // OG-501
 void verifyPedestrianCop(const CityActor& retailCar);             // OG-524
 void verifyPedestrianCrew(const CityActor& retailCar);            // OG-537
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar);
+void verifyOverlappingSpawnDepenetration(const CityActor& retailCar); // OG-419
+// OG-419: the deepest overlap of a Vehicle chassis with its world's static bodies (separation in cm, negative:
+// inside; +infinity: no contact): the static shape's filter category (1: a CreateStaticBodies Plane or Jump, 0: a
+// PhysicAttributes local cliff), whether it is a Jump surface (Box2DUserInfo +24), its group, the chassis shape's
+// group, the static body's Box2DUserInfo Z words and position (m), and the Z interval ContactFilter::ShouldCollide
+// 0x31dc7d gives that body against the car (verticalBounds: a Jump's lowest..highest of its four words; a cliff's, or
+// inside insideRetailHeightRectangle, first..second; else -999999..second); and the hull's ContactFilter box (its skin
+// node's getTransformedBoundingBox, Box2DUserInfo +4).
+struct CityStaticOverlap {
+    float separationCm = std::numeric_limits<float>::infinity();
+    uint16_t category = 0;
+    bool jump = false;
+    int16_t group = 0, chassisGroup = 0;
+    RetailPhysicsZBounds staticCm{};
+    std::array<float, 2> staticPositionM{};
+    RetailPhysicsZBounds filterCm{};
+};
+CityStaticOverlap cityStaticOverlap(b2Body& chassis);
+RetailPhysicsZBounds cityHullFilterBox(b2Body& chassis);
 
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 void poseRetailDoor(const std::filesystem::path& root);

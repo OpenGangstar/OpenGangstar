@@ -424,9 +424,11 @@ void synthetic() {
                 textures.size() == 1 && files.opened.size() == 3 && !textures.texture(0) && !textures.texture(2),
             "getTexture: no file is NULL and adds nothing (the next call opens again)");
     require(!rejection([&] { textures.getTexture(nullptr); }).empty(), "getTexture(NULL) is refused");
+    // OG-535: loadTextureFromFile 0x2b7d31 without an image: "Could not load texture" (0x2b8758), NULL, nothing added.
     files.memory["bad.tga"] = {1, 2, 3};
-    require(!rejection([&] { textures.getTexture("./bad.tga"); }).empty() && textures.size() == 1,
-            "A stream the native decoder rejects throws, never NULL");
+    require(textures.getTexture("./bad.tga") == 0 && textures.getTexture("./bad.tga") == 0 && textures.size() == 1 &&
+                files.opened.size() == 5,
+            "getTexture: a stream that does not decode is NULL and adds nothing (the next call opens again)");
 
     // The boundary without a world.
     MemoryFiles empty;
@@ -916,11 +918,67 @@ void retail(const std::filesystem::path &directory) {
 }
 } // namespace
 
+// OG-535: the session's texture identities (RetailTextureIdentities, the CTextureManager identity owner): the compile
+// stream's table first, then the process's texture load order (CResFileManager::updateExternalResources 0x2adb90 / the
+// driver's getTexture), NULL for a name that does not open (getTexture 0x2b8766) or decode (0x2b8758), one identity per
+// name (findTexture 0x2b852d), a resource built in memory numbered in record order. The names are unique to this check:
+// the load order is process-wide.
+void textureIdentities() {
+    MemoryFiles files;
+    for (const char *name : {"og535_c.tga", "og535_early.tga", "og535_late.tga", "og535_driver.tga", "og535_mem.tga",
+                             "og535_t0.tga", "og535_t1.tga"})
+        files.memory[name] = tga();
+    files.memory["og535_bad.tga"] = {1, 2, 3};
+    RetailVideoDriverTextures driver(files);
+    RetailTextureIdentities ids(files, driver);
+    require(!ids.bound() && rejection([&] { ids.texture("og535_c.tga"); }).find("step 4") != std::string::npos,
+            "OG-535: an identity before load step 4's compile stream is refused");
+    RetailBatchCityStream stream;
+    stream.textures = {"og535_c.tga", "og535_compiled_missing.tga"};
+    ids.bindCompileStream(stream);
+    RetailBatchCityStream other;
+    require(!rejection([&] { ids.bindCompileStream(other); }).empty(), "OG-535: one compile stream numbers first");
+    const auto k = [](std::uint32_t i) { return 0x0A000000u + 0x40u * i; };
+    // Loads: early, then a missing and an undecodable image, then late; asked for in the other order.
+    for (const char *name : {"og535_early.tga", "og535_missing.tga", "og535_bad.tga", "og535_late.tga"})
+        recordCityTextureLoad(name);
+    require(ids.texture("og535_late.tga") == k(3) && ids.texture("og535_early.tga") == k(2),
+            "OG-535: identities follow the load order, not the order they are asked for");
+    require(ids.texture("og535_missing.tga") == 0 && ids.texture("og535_bad.tga") == 0 && ids.texture("") == 0,
+            "OG-535: a texture that does not open or decode is NULL and takes no identity");
+    require(ids.texture("og535_c.tga") == k(0) && ids.texture("og535_compiled_missing.tga") == k(1),
+            "OG-535: the compile stream's table keeps its numbering (its missing names included: a documented gap)");
+    // A driver getTexture loads join the order; the glow's and setTexture stores' words are their names' identities.
+    const auto handle = driver.getTexture("./og535_driver.tga");
+    require(handle && ids.driverTexture(handle) == k(4) && ids.storedTexture(driver.texture(handle)) == k(4) &&
+                ids.driverTexture(0) == 0 && ids.storedTexture(nullptr) == 0,
+            "OG-535: a video driver texture's word is its name's session identity");
+    const int foreign = 0;
+    require(!rejection([&] { ids.driverTexture(handle + 7); }).empty() &&
+                !rejection([&] { ids.storedTexture(&foreign); }).empty(),
+            "OG-535: a word that is not a driver texture is refused");
+    // A name no load reported, and a resource built in memory: numbered when first asked, its table in record order.
+    require(ids.texture("og535_mem.tga") == k(5), "OG-535: an unreported name is numbered when first asked for");
+    auto source = std::make_shared<RetailActorSceneSource>();
+    source->model.images = {"og535_t1.tga", "", "og535_t0.tga", "og535_early.tga"};
+    ids.numberImageTable(source);
+    ids.numberImageTable(source);
+    require(ids.texture("og535_t0.tga") == k(7) && ids.texture("og535_t1.tga") == k(6) &&
+                ids.texture("og535_early.tga") == k(2),
+            "OG-535: updateExternalResources numbers a resource's image table once, in record order");
+    require(!rejection([&] { ids.numberImageTable(nullptr); }).empty(), "OG-535: a NULL resource is refused");
+    require(ids.extensionNames() == std::vector<std::string>{"og535_early.tga", "og535_late.tga", "og535_driver.tga",
+                                                             "og535_mem.tga", "og535_t1.tga", "og535_t0.tga"},
+            "OG-535: the names past the compile table, by identity");
+    std::cout << "OG-535 texture identity checks passed\n";
+}
+
 int main(int argc, char **argv) {
     try {
         cameraRegisterOracle();
         storedProjection();
         synthetic();
+        textureIdentities();
         if (argc >= 3 && std::string(argv[1]) == "--assets")
             retail(argv[2]);
         std::cout << "World host boundary checks passed\n";

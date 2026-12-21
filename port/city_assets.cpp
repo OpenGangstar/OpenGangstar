@@ -1127,6 +1127,14 @@ std::string readFragment(const BresReader& bres, uint32_t offset)
 
 std::mutex cityImageOwnerMutex;
 std::map<std::string, std::vector<std::string>> cityImageOwnerTable;
+// OG-535: every texture name in the order the process first asked CTextureManager::getTexture for it (cityTextureLoads).
+std::vector<std::string> cityTextureLoadOrder;
+std::set<std::string> cityTextureLoadNames;
+
+void appendCityTextureLoad(const std::string& name)
+{
+    if (cityTextureLoadNames.insert(name).second) cityTextureLoadOrder.push_back(name);
+}
 
 void registerCityImageOwners(const CityScene& scene)
 {
@@ -1135,6 +1143,9 @@ void registerCityImageOwners(const CityScene& scene)
         if (image.empty()) continue;
         auto& owners = cityImageOwnerTable[image];
         if (std::find(owners.begin(), owners.end(), scene.path) == owners.end()) owners.push_back(scene.path);
+        // OG-535: CResFileManager::updateExternalResources 0x2adb90 asks getTexture for each image record, in record
+        // order, when the BRES loads.
+        appendCityTextureLoad(image);
     }
 }
 
@@ -2263,6 +2274,20 @@ std::vector<std::string> cityImageOwners(const std::string& imageName)
     const std::lock_guard lock(cityImageOwnerMutex);
     const auto found = cityImageOwnerTable.find(imageName);
     return found == cityImageOwnerTable.end() ? std::vector<std::string>{} : found->second;
+}
+
+void recordCityTextureLoad(const std::string& name)
+{
+    if (name.empty()) throw std::invalid_argument("CTextureManager::getTexture of an empty name.");
+    const std::lock_guard lock(cityImageOwnerMutex);
+    appendCityTextureLoad(name);
+}
+
+std::vector<std::string> cityTextureLoads(std::size_t from)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    if (from >= cityTextureLoadOrder.size()) return {};
+    return {cityTextureLoadOrder.begin() + static_cast<std::ptrdiff_t>(from), cityTextureLoadOrder.end()};
 }
 
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,

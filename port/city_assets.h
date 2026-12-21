@@ -1580,6 +1580,15 @@ CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bre
 // BRES paths whose decoded image table named imageName, in first-load order.
 // Lets renderer texture loads use the owning BRES directory.
 std::vector<std::string> cityImageOwners(const std::string& imageName);
+// OG-535: the process's texture load order: the order CTextureManager::getTexture 0x2b8665 was first asked for each
+// name, i.e. the order its ITextures were allocated in. Every decoded BRES (loadCityScene: CResFileManager::load
+// 0x2aec78, whose updateExternalResources 0x2adb90 calls getTexture for the image table in record order) appends its
+// image names; a video driver getTexture by path that loads appends its name through recordCityTextureLoad
+// (RetailVideoDriverTextures). A name appears once (findTexture 0x2b852d answers a loaded name with the same
+// ITexture). cityTextureLoads(from) returns the names from index `from` on; RetailTextureIdentities numbers them
+// (world_host_boundary.h). Process-wide, as cityImageOwners.
+void recordCityTextureLoad(const std::string& name);
+std::vector<std::string> cityTextureLoads(std::size_t from);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 // OG-389: the ambient pedestrians' clips are cut from libraries.require(retailActorAnimationResource).
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,
