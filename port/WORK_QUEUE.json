@@ -10909,7 +10909,7 @@
       "id": "OG-536",
       "status": "TODO",
       "description": "Retail-session smoke with a damaged car so the OG-515 layer-0 re-sync after setTexture is exercised end to end (OG-515 review FU-2).",
-      "notes": ""
+      "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap."
     },
     {
       "id": "OG-537",
@@ -11075,9 +11075,9 @@
     },
     {
       "id": "OG-564",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Call the old target notifyTargeted(false) in _SetTarget(NULL, ...) for Stop, Respawn and the arrest, per retail.",
-      "notes": "From OG-532 reviewer follow-up 5; listed in WANTED.md OG-532 open items."
+      "notes": "From OG-532 reviewer follow-up 5; listed in WANTED.md OG-532 open items. Landed in BATCH210 (tests only; CityRender gap is OG-605)."
     },
     {
       "id": "OG-565",
@@ -11281,7 +11281,7 @@
       "id": "OG-598",
       "status": "TODO",
       "description": "Release BRES-loaded texture names at GS3DStuff::unload so a second in-process session numbers its textures in its own load order, as retail frees them (OG-585 FU-1). Release only names whose CResFile dies with no live SMaterial store holding the texture (car_texture_damage too); check session 2 reports its BRES loads again through registerCityImageOwners. Add a quit-to-menu smoke check.",
-      "notes": "From OG-585 notes.md FU-1 and review/review.md."
+      "notes": "From OG-585 notes.md FU-1 and review/review.md. OG-582 added cityBresTextureLoads / releaseCityBresTextureLoads(kept) / releaseCityTextureLoad in city_assets; remaining: wire into ApplicationWorld::quitToMainMenu after session.beginUnload(); quit(); plus minimap_map.bmp and prison_map.bmp releases; check whether a stored car_texture outlives its CResFile (pass in kept); world_host_boundary session-2 test; compare quit smoke (OG-582 notes.md FU-1)."
     },
     {
       "id": "OG-599",
@@ -11293,7 +11293,7 @@
       "id": "OG-600",
       "status": "TODO",
       "description": "Correct the docs that say CMaterial::get copies the effect texture into layer 0 (OG-585 FU-3): HUD.md OG-515 and OG-583 sections, retail_batch_grid.h comments, BATCH_GRID.md:52/:262, ACTOR_MATERIAL.md, MATERIAL_RENDERERS.md. With retail data +0x18 is always NULL; layer 0 comes from prepareMaterial setTexture. Also check VEHICLE.md OG-419 count (6) vs MISSIONS.md other 7.",
-      "notes": "From OG-585 review/review.md."
+      "notes": "From OG-585 review/review.md. Also HUD.md OG-535 list still includes low_city_01/02 (15 numbered names now, OG-582); WORLD_LOAD.md needs OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS; OG-599 FU-A HUD lines 1189-1193, 1201-1204, 1247, 1299-1301 and FU-B retail_batch_grid.h:358/:400/:429, retail_batch_grid.cpp:1134 comments."
     },
     {
       "id": "OG-601",

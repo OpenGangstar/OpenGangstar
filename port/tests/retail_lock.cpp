@@ -22,9 +22,11 @@
 #include "retail_actor_scene_draw.h"
 #include "retail_events.h"
 #include "retail_material_renderer.h"
+#include "retail_npc.h"
 #include "retail_random_position.h"
 #include "retail_timeline.h"
 #include "retail_weapon_manager.h"
+#include "world_session_strict_hosts.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -329,6 +331,252 @@ void constructed(const std::string &tag, RetailLock &lock, World &world, const N
     std::cout << tag << ": billboard length " << lock.billboard().length() << ", " << materials << " materials\n";
 }
 
+// ---- OG-564: PlayerTest::_SetTarget(NULL, changeCamera) 0x301261 of an old target, against the original
+// execution. Rows from scratch oracle og564_settarget.py (port/build/reviews/OG-564/arm/), which runs
+// the retail ARM PlayerTest::Stop 0x301a3d (_SetTarget(NULL, false) at 0x301a68) and NPC::_arrest 0x2fd6c1
+// (_SetTarget(NULL, true) at 0x2fd6de, +417 clear) with NPC::notifyTargeted 0x2fedad executed, and keeps
+// what a native host observes: the EvNPC raise, CameraManager::enterMode, the Lock's last target and the
+// PlayerTest words +0x108 / +353 / +354 / +355 with the old NPC's +312. PlayerTest::Respawn 0x3049e5 passes
+// Stop's arguments (0x304a34 / 0x304a3a / 0x304a3c). An old category-5 target gets NPC::notifyTargeted(false)
+// (0x30127a..0x30128c, 0x301302..0x30130c): EvNPC(16, 4, old) before the +0x108 store, the camera and the
+// Lock, with the current weapon read but never dereferenced and +312 left as it was.
+const char *const og564OriginalTrace[] = {
+    "Stop old=0 mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=0 mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=0 mode=0 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=0 mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=0 mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=0 mode=0 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=0 mode=0 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "Stop old=0 mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "Stop old=0 mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=0 mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=0 mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=0 mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=0 mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=0 mode=1 flags240=0x2 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=0 mode=1 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=0 mode=1 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "Stop old=npc mode=0 flags240=0x0 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "Stop old=npc mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=npc mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=npc mode=0 flags240=0x0 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "arrest old=npc mode=0 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=npc mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=npc mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=npc mode=0 flags240=0x2 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "arrest old=npc mode=0 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=npc mode=0 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "Stop old=npc mode=1 flags240=0x0 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "Stop old=npc mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "Stop old=npc mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=npc mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=npc mode=1 flags240=0x0 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "arrest old=npc mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=npc mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=npc mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=npc mode=1 flags240=0x2 +417=0: raise EventManager vt=EvNPC id=16 value=4 npc=npc",
+    "arrest old=npc mode=1 flags240=0x2 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=npc mode=1 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=npc mode=1 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "Stop old=vehicle mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=vehicle mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=vehicle mode=0 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=vehicle mode=0 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=vehicle mode=0 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=vehicle mode=0 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=vehicle mode=0 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "Stop old=vehicle mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "Stop old=vehicle mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "Stop old=vehicle mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=vehicle mode=1 flags240=0x0 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=vehicle mode=1 flags240=0x0 +417=0: Lock::setTarget 0",
+    "arrest old=vehicle mode=1 flags240=0x0 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+    "arrest old=vehicle mode=1 flags240=0x2 +417=0: enterMode 0 playerCharacter 0.3 0",
+    "arrest old=vehicle mode=1 flags240=0x2 +417=0: Lock::setTarget 0",
+    "arrest old=vehicle mode=1 flags240=0x2 +417=0 = +0x108 0 +353 0 +354 0 +355 1 npc+312 sentinel",
+};
+
+struct OldTargetRandom final : RetailRandomPositionSource {
+    std::int32_t lrand48() override { throw std::logic_error("_SetTarget draws no random number"); }
+};
+
+// The same calls over the production RetailWorldPlayerTargets (Stop / Respawn: _SetTarget(NULL, false);
+// _arrest: _SetTarget(NULL, true)) through setRetailPlayerTarget, the shared _SetTarget body that
+// RetailPlayerObject::stop / respawn and RetailWorldNpcCombat::playerClearTarget run. The old NPC is a
+// native RetailNpc (notifyNpcTargeted's dynamic_cast), its EvNPC raised on the real EventManager.
+void setTargetNullOldTarget(World &world, RetailLockInstance &locks, const Names &names, RetailEventManager &events, const std::shared_ptr<RetailLevelObject> &vehicle,
+                            RetailLevelObject &sentinel) {
+    RetailCharacterGlobals characterGlobals;
+    OldTargetRandom random;
+    std::int32_t context = 0; // PlayerTest context 0 (on foot): getCurrentWeapon's table index
+    RetailWeaponAmmo ammo(context);
+    StrictWeaponReloadSound reloadSound;
+    // Application +0x50 after WeaponManager::init: NPC::notifyTargeted(false) reads getCurrentWeapon and never
+    // dereferences it (the targeted branch's isGun / isProjectile are not reached).
+#define UNUSED_WEAPON_HOST(sig) sig override { throw std::logic_error("unused weapon host call"); }
+    // WeaponManager::init's Weapon::unlock of weapon 0 records it (AchievementManager); nothing else is reached.
+    struct InitWeaponHost final : RetailWeaponHost {
+        void recordWeapon(std::int32_t, bool) override {}
+        void toggleWeaponSelector(bool) override {}
+        UNUSED_WEAPON_HOST(std::uint32_t realTime())
+        UNUSED_WEAPON_HOST(void playSound(std::int32_t))
+        UNUSED_WEAPON_HOST(void launchRocket(RetailLevelObject *, const RetailWeaponPoint &))
+        UNUSED_WEAPON_HOST(void playBulletTrace(const RetailWeaponPoint &, const RetailWeaponPoint &, bool,
+                                                const RetailWeaponPoint &))
+        UNUSED_WEAPON_HOST(RetailWeaponPoint muzzleOrigin(RetailWeaponNode))
+        UNUSED_WEAPON_HOST(void setPhotoTaken())
+        UNUSED_WEAPON_HOST(void setVisible(RetailWeaponNode, bool))
+        UNUSED_WEAPON_HOST(void addChild(RetailWeaponNode, RetailWeaponNode))
+        UNUSED_WEAPON_HOST(void removeAll(RetailWeaponNode))
+        UNUSED_WEAPON_HOST(void remove(RetailWeaponNode))
+        UNUSED_WEAPON_HOST(void updateAbsolutePosition(RetailWeaponNode, bool))
+        UNUSED_WEAPON_HOST(void drop(RetailWeaponNode))
+        UNUSED_WEAPON_HOST(RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view))
+        UNUSED_WEAPON_HOST(std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode))
+        UNUSED_WEAPON_HOST(void setLoop(RetailWeaponTimeline, bool))
+        UNUSED_WEAPON_HOST(void jumpToStart(RetailWeaponTimeline))
+        UNUSED_WEAPON_HOST(void jumpToEnd(RetailWeaponTimeline))
+        UNUSED_WEAPON_HOST(void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode))
+        UNUSED_WEAPON_HOST(RetailWeaponNode constructFlash(const std::string &))
+        UNUSED_WEAPON_HOST(RetailWeaponNode constructSecondary(const std::string &))
+        UNUSED_WEAPON_HOST(void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool))
+        UNUSED_WEAPON_HOST(void addToRoot(RetailWeaponNode))
+    } weaponHost;
+#undef UNUSED_WEAPON_HOST
+    WeaponSelf weaponSelf;
+    // CreateGameObjectFromMetatype of a weapon metatype: a Weapon whose Load copied its type (the id).
+    struct Objects final : RetailWeaponObjects {
+        RetailWeaponSelf *self = nullptr;
+        RetailWeaponHost *host = nullptr;
+        std::vector<std::unique_ptr<RetailWeaponState>> owned;
+        RetailWeaponState *createWeapon(std::int32_t) override {
+            owned.push_back(std::make_unique<RetailWeaponState>(*self, *host, *this));
+            CityWeaponMetatype record{};
+            record.weaponType = static_cast<std::int32_t>(owned.size() - 1) % 10;
+            owned.back()->loadScalars(record);
+            return owned.back().get();
+        }
+        RetailLevelObject *createRocket() override { throw std::logic_error("unused"); }
+        void addGameObjectOfType(RetailLevelObject *) override { throw std::logic_error("unused"); }
+        void destroyWeapon(RetailWeaponState &) override {}
+    } weaponObjects;
+    weaponObjects.self = &weaponSelf;
+    weaponObjects.host = &weaponHost;
+    struct ManagerHost final : RetailWeaponManagerHost {
+        void toggleWeaponSelector(bool) override {}
+        std::uint32_t playerFlags240() override { throw std::logic_error("unused"); }
+        bool playerVehicle() override { throw std::logic_error("unused"); }
+        std::int32_t playerContextArmor(std::int32_t) override { throw std::logic_error("unused"); }
+        RetailWeaponNode playerSceneNode() override { throw std::logic_error("unused"); }
+        RetailWeaponNode characterSceneNode(const void *) override { throw std::logic_error("unused"); }
+    } managerHost;
+    RetailWeaponManager weapons(ammo, weaponObjects, weaponHost, managerHost);
+    weapons.init();
+    require(weapons.getCurrentWeapon() != nullptr, "WeaponManager::init leaves a current weapon");
+    RetailNpcGlobals npcGlobals;
+    StrictNpcHost npcHost;
+    RetailCharacterWorld characterWorld{*world.level, characterGlobals, world.characters, random, ammo, reloadSound};
+    RetailNpcWorld npcWorld{characterWorld, npcGlobals, npcHost};
+    // Never destroyed: NPC::clean reaches the strict K17 owners, which this case does not compose.
+    auto &npc = *new std::shared_ptr<RetailNpc>(std::make_shared<RetailNpc>(npcWorld));
+    const auto savedCategory = world.tables.category[npc->cachedMetatype()];
+    world.tables.category[npc->cachedMetatype()] = 5; // s_type[+0x24] of the old NPC
+
+    struct LogCamera final : RetailPlayerTargetCamera {
+        std::vector<std::string> *log = nullptr;
+        const Names *names = nullptr;
+        std::int32_t value = 0;
+        std::int32_t mode() override { return value; }
+        void enterMode(std::int32_t m, RetailTargetEntity &source, float transition, bool opaque) override {
+            log->push_back("enterMode " + std::to_string(m) + " " + (*names)(&source) + " " + fmt(transition) + " " +
+                           std::to_string(opaque ? 1 : 0));
+        }
+    } camera;
+    struct Combat final : RetailPlayerCombatSource {
+        RetailCharacterCombatContext playerCombat(RetailTargetEntity &) override {
+            throw std::logic_error("_SetTarget(NULL) never goes to combat idle");
+        }
+    } combat;
+    RetailWorldPlayerTargets playerTargets(events, weapons, camera, combat, locks);
+    // PlayerTest + 4, the Character argument NPC::notifyTargeted receives (a LevelObject).
+    const auto player = std::make_shared<TestObject>(*world.level, 254, nullptr);
+    RetailTargetEntity &playerEntity = *player;
+    Names local = names;
+    local.map[&playerEntity] = "playerCharacter";
+    // Each base subobject a reader names: the EvNPC / Lock LevelObject and the Character target entity.
+    local.map[static_cast<RetailLevelObject *>(npc.get())] = "npc";
+    local.map[static_cast<RetailTargetEntity *>(npc.get())] = "npc";
+    local.map[vehicle.get()] = "vehicle";
+    local.map[static_cast<RetailTargetEntity *>(vehicle.get())] = "vehicle";
+    local.map[&sentinel] = "sentinel";
+    RetailCharacterTarget common(playerEntity);
+
+    // EvNPC 16: the raise comes before PlayerTest +0x108 changes and before Lock::setTarget(NULL).
+    struct Receiver final : RetailEventReceiver {
+        std::vector<std::string> *log = nullptr;
+        const Names *names = nullptr;
+        RetailCharacterTarget *common = nullptr;
+        RetailLockInstance *locks = nullptr;
+        void onEvent(const RetailEvent &event, RetailEventManager &) override {
+            const auto *npc = dynamic_cast<const RetailAiEvent *>(&event);
+            require(npc != nullptr, "EvNPC is a RetailAiEvent");
+            require(common->entity().get() == npc->subject() && locks->targets(*npc->subject()),
+                    "NPC::notifyTargeted(false) runs before the +0x108 store and Lock::setTarget");
+            log->push_back("raise EventManager vt=EvNPC id=" + std::to_string(event.eventId()) +
+                           " value=" + std::to_string(npc->value()) + " npc=" + (*names)(npc->subject()));
+        }
+    } receiver;
+    std::vector<std::string> log;
+    camera.log = receiver.log = &log;
+    camera.names = receiver.names = &local;
+    receiver.common = &common;
+    receiver.locks = &locks;
+    events.attach(16, &receiver);
+    events.refresh();
+
+    std::vector<std::string> native;
+    for (const std::shared_ptr<RetailLevelObject> old : {std::shared_ptr<RetailLevelObject>(),
+                                                          std::shared_ptr<RetailLevelObject>(npc), vehicle})
+        for (const std::int32_t mode : {0, 1})
+            for (const auto &[caller, flags] : {std::pair<std::string, std::uint32_t>{"Stop", 0},
+                                                {"arrest", 0}, {"arrest", 2}}) {
+                common.setRaw(old);
+                locks.setTarget(old);
+                camera.value = mode;
+                npc->setTargetingCharacter(&sentinel);
+                RetailPlayerTargetBytes bytes{1, 1, 1};
+                std::uint32_t flags240 = flags;
+                char tag[96];
+                std::snprintf(tag, sizeof tag, "%s old=%s mode=%d flags240=0x%x +417=0", caller.c_str(),
+                              local(old.get()).c_str(), mode, flags);
+                setRetailPlayerTarget(common, nullptr, caller == "arrest", flags240, bytes, playerTargets);
+                log.push_back("Lock::setTarget " + local(locks.getInstance().target()));
+                for (const auto &line : log)
+                    native.push_back(std::string(tag) + ": " + line);
+                log.clear();
+                native.push_back(std::string(tag) + " = +0x108 " + local(common.entity().get()) +
+                                 " +353 " + std::to_string(int(bytes.byte353.value_or(0xff))) +
+                                 " +354 " + std::to_string(int(bytes.byte354.value_or(0xff))) +
+                                 " +355 " + std::to_string(int(bytes.byte355.value_or(0xff))) +
+                                 " npc+312 " + local(npc->targetingCharacterValue()));
+            }
+    events.detach(16, &receiver);
+    events.refresh();
+    world.tables.category[npc->cachedMetatype()] = savedCategory;
+
+    // The oracle runs Stop, arrest, arrest with flags240 2 per mode and old target, in this order.
+    std::vector<std::string> expected(std::begin(og564OriginalTrace), std::end(og564OriginalTrace));
+    if (native != expected) {
+        for (std::size_t i = 0; i < std::max(native.size(), expected.size()); ++i)
+            std::cerr << (i < native.size() ? native[i] : "-") << "\n  vs " << (i < expected.size() ? expected[i] : "-")
+                      << '\n';
+        throw std::runtime_error("OG-564: _SetTarget(NULL, ...) of an old target differs from the original execution");
+    }
+    std::cout << "OG-564 _SetTarget(NULL, changeCamera) of an old target (Stop / Respawn / _arrest): " << expected.size()
+              << " original rows equal" << std::endl;
+}
+
 void assets(const std::filesystem::path &directory) {
     ResourceFileSystem files(directory);
     RetailColladaAnimatorDatabase animators(files);
@@ -491,6 +739,8 @@ void assets(const std::filesystem::path &directory) {
     require(rejects([&] { world.targets->removeChild(*vehicle->sceneNode(), locks.current()->billboardScene()); }) == false,
             "removeChild of a non-child is the original no-op false");
     std::cout << "step-9 _SetTarget(0, false) over RetailWorldPlayerTargets: Lock constructed" << std::endl;
+
+    setTargetNullOldTarget(world, locks, names, events, vehicle, *item);
 }
 
 // ---- OG-347: Lock::render 0x2fd291 against the original execution (retail_lock_render_original.inc)

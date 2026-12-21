@@ -30098,6 +30098,7 @@
     "real": [
      "tests/retail_character_target.cpp:Fixture",
      "tests/retail_lock.cpp:Camera",
+     "tests/retail_lock.cpp:LogCamera",
      "tests/retail_player_fixture.h:TargetWorld",
      "tests/retail_world_load.cpp:TargetWorld",
      "tests/world_host_ai.cpp:PlayerHost",
@@ -30174,6 +30175,7 @@
      "tests/retail_character_target.cpp:Fixture"
     ],
     "recorded": [
+     "tests/retail_lock.cpp:LogCamera",
      "tests/retail_player_fixture.h:TargetWorld",
      "tests/world_host_controls_foot.cpp:PlayerHost",
      "tests/world_host_npc_combat_binding.cpp:PlayerHost",
@@ -40355,6 +40357,7 @@
     "recorded": [
      "tests/retail_controls.cpp:Recorder",
      "tests/retail_events.cpp:TraceReceiver",
+     "tests/retail_lock.cpp:Receiver",
      "tests/retail_wanted_events.cpp:RaiseListener",
      "tests/world_host_npc.cpp:EventLog",
      "tests/world_host_player_frame.cpp:Receiver",
@@ -85874,6 +85877,7 @@
     ],
     "throw": [
      "tests/retail_lock.cpp:NoRandom",
+     "tests/retail_lock.cpp:OldTargetRandom",
      "tests/retail_wanted_events.cpp:Random",
      "tests/world_host_save.cpp:Random",
      "tests/world_host_script_game.cpp:Random",
@@ -129380,6 +129384,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost"
     ]
    },
@@ -129477,6 +129482,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost"
     ]
    },
@@ -129553,6 +129559,7 @@
    ],
    "test_implementations": {
     "empty": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_player_fixture.h:WeaponHost"
     ],
     "notReached": [
@@ -129646,6 +129653,7 @@
    ],
    "test_implementations": {
     "empty": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_player_fixture.h:WeaponHost"
     ],
     "notReached": [
@@ -129753,6 +129761,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost"
     ]
    },
@@ -129854,6 +129863,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost"
     ]
    },
@@ -130030,6 +130040,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost"
     ]
    },
@@ -130104,6 +130115,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130179,6 +130191,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130260,6 +130273,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130338,6 +130352,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130411,6 +130426,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130499,6 +130515,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130589,6 +130606,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130681,6 +130699,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130754,6 +130773,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130827,6 +130847,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130900,6 +130921,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -130983,6 +131005,7 @@
      "tests/world_session_strict_hosts.h:StrictWeaponHost"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -131075,6 +131098,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -131212,6 +131236,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -131304,6 +131329,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -131377,6 +131403,7 @@
      "tests/world_host_weapon.cpp:Recorder"
     ],
     "throw": [
+     "tests/retail_lock.cpp:InitWeaponHost",
      "tests/retail_lock.cpp:WeaponHost",
      "tests/world_host_player_attack.cpp:WeaponHost"
     ]
@@ -131467,6 +131494,7 @@
      "tests/retail_world_load.cpp:StepNineWeapons"
     ],
     "real": [
+     "tests/retail_lock.cpp:Objects",
      "tests/retail_player_fixture.h:WeaponObjects",
      "tests/world_host_weapon.cpp:SceneWeapons"
     ],
@@ -131557,6 +131585,7 @@
      "tests/retail_weapon_manager.cpp:World"
     ],
     "throw": [
+     "tests/retail_lock.cpp:Objects",
      "tests/retail_lock.cpp:WeaponObjects",
      "tests/world_host_ai.cpp:NoWeapons",
      "tests/world_host_camera.cpp:NoWeapons",
@@ -131679,6 +131708,7 @@
      "tests/retail_world_load.cpp:StepNineWeapons"
     ],
     "throw": [
+     "tests/retail_lock.cpp:Objects",
      "tests/retail_lock.cpp:WeaponObjects",
      "tests/world_host_ai.cpp:NoWeapons",
      "tests/world_host_camera.cpp:NoWeapons",
@@ -131774,6 +131804,7 @@
    ],
    "test_implementations": {
     "empty": [
+     "tests/retail_lock.cpp:Objects",
      "tests/retail_player_fixture.h:WeaponObjects",
      "tests/retail_world_load.cpp:StepNineWeapons",
      "tests/world_host_weapon.cpp:SceneWeapons"
@@ -132076,6 +132107,7 @@
    ],
    "test_implementations": {
     "empty": [
+     "tests/retail_lock.cpp:ManagerHost",
      "tests/retail_player_fixture.h:ManagerHost",
      "tests/world_host_weapon.cpp:ScenePlayer"
     ],

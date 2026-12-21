@@ -1038,3 +1038,33 @@ Open items:
 * The car entry is immediate (no PlayerTest::moveTo approach), so the punch clip is replaced at the press, not when
   the approach starts. Whether Character::setAnimation keeps +240's 0x10000000 when the run interrupts a punch is
   not modelled (switchCombatAnimation clears it only at the clip's end); the run helper keeps walk()'s behaviour.
+
+## _SetTarget(NULL, ...) of an old NPC target (OG-564)
+
+PlayerTest::_SetTarget 0x301261 starts, whatever the new target, with the old one: `ldr r0, [this, #0x108]`
+(0x301270); non-NULL and `LevelObject::s_type[old +0x24] == 5` (0x30127e..0x30128c) call
+`NPC::notifyTargeted(old, false, this + 4)` (0x301302..0x301308) before the +0x108 store (0x301292). The untargeted
+branch of NPC::notifyTargeted 0x2fedad reads WeaponManager::getCurrentWeapon (0x2fedc8) without dereferencing it,
+raises EvNPC {16, 4, npc} on Application +0x38 (0x2fedd4..0x2fedec) and stores nothing (+312 stays). The NULL tail:
++354 = 0 (0x301312), +353 = 0 (0x301316), +355 untouched; CameraManager +0x10 == 1, or changeCamera with
+`+0xf0 & 0xfe` clear, enters mode 0 (player + 4, 0.3, 0); Lock::getInstance()->setTarget(+0x108).
+
+The three NULL callers, checked in the ARM text:
+* PlayerTest::Stop 0x301a3d: `_SetTarget(NULL, false)` at 0x301a68 (r1 = 0 at 0x301a62, r2 = 0 at 0x301a66).
+* PlayerTest::Respawn 0x3049e5: `_SetTarget(NULL, false)` at 0x304a3c (0x304a34 / 0x304a3a), after +0xf0 = 0
+  (0x304a2e) and +424 = 0 (0x304a36).
+* NPC::_arrest 0x2fd6c1: with GetPlayer() +417 clear, `_SetTarget(NULL, true)` at 0x2fd6de, then +424 = 1 (0x2fd6e8).
+
+The shared body, setRetailPlayerTarget (retail_character_target.cpp), already raises the old category-5 target's
+notifyNpcTargeted(false) first; RetailPlayerObject::stop / respawn and RetailWorldNpcCombat::playerClearTarget (the
+world layer's NPC::_arrest callee) reach it, and RetailWorldPlayerTargets (world_host_targets.cpp) forwards it to
+retailNpcNotifyTargeted on the native RetailNpc. retail_lock_test --assets now pins that path against an original
+execution of Stop and _arrest (54 rows: old NULL / NPC / vehicle, camera mode 0 / 1, flags240 0 / 2): the EvNPC comes
+before the +0x108 store and Lock::setTarget(NULL), a vehicle (category 3) or NULL old target raises nothing, +312 is
+left as it was. Dropping the notify from setRetailPlayerTarget fails it.
+
+Open items:
+* CityRender's playback does not run that body. CityPlayback::clearPlayerTarget (Stop's playerTestStop, Respawn's
+  cityPlayerClearTarget) and the arrest adapter's playerClearTarget (city_view.cpp) drop the fight lock
+  (locoLockTarget) and, in vulkan.cpp, the payphone lock without NPC::notifyTargeted(false) of the old fight
+  Character; port/build/reviews/OG-564/notes.md has the exact follow-up for those files.
