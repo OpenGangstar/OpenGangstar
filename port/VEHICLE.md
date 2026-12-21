@@ -4374,9 +4374,10 @@ in the press's frame), which is kept only under OPENGANGSTAR_OG527_LEGACY_EXIT=1
 
 * The door words: Vehicle +316 / +320 are the pooled door dummies (grabSceneNode) or, for an unpooled Vehicle,
   Vehicle::Load's `getSceneNodeFromUID("dummy_door_front_left-node")` (0x3101de, stored at 0x3101e8) and
-  `("dummy_door_front_right-node")` (0x3101ee, at 0x3101f8). RetailVehicle's loadUnpooledScene stand-in
-  (`bindSceneNodes`) does not store them, so `retailDrivingDoorNode` (world_host_controls_drive.h) reads the same
-  lookup. world_host_controls_drive_test's `doorSelection` pins left and right.
+  `("dummy_door_front_right-node")` (0x3101ee, at 0x3101f8). RetailVehicle::loadDoorNodes stores them (OG-606:
+  loadUnpooledScene; OG-610: CityRender's CityVehiclePhysics::loadScene), and `retailDrivingDoorNode`
+  (world_host_controls_drive.h) reads the word only, with no UID lookup of its own. world_host_controls_drive_test's
+  `doorSelection` pins left and right.
 * The door the player leaves by: the button's stopDriving(6, left) stores `CityVehiclePose::buttonExitSide`
   (Character::positionInVehicle). Vehicle::getNearestDoorDummy (CityPlayerCarHost::nearestDoor) and drive()'s
   scripted exit use it, falling back to the other side only when the ground test fails. Without it (ActorGetOut, the
@@ -4414,7 +4415,8 @@ Vehicle::setupSceneNode 0x309b28 / 0x309b36 reads the same two literal words (0x
   overwrite the grabbed or another scene's words.
 - No runtime caller changes. CityRender's stand-in (`CityVehiclePhysics::loadScene`, city_vehicle_physics.cpp) still
   binds only +324 / +676..+688 / +692 through bindSceneNodes. Its car's +316 / +320 stay NULL until it calls
-  loadDoorNodes (follow-up in `build/reviews/OG-606/notes.md`).
+  loadDoorNodes (follow-up in `build/reviews/OG-606/notes.md`). OG-610 adds that call (WORLD_LOAD.md "CityRender's
+  Vehicle::Load scene block (OG-610)").
 
 Tests: tests/retail_vehicle.cpp `og606` (both doors, left only, right only; the left / right identities by their
 x; NULL for a missing dummy; isDoorClear on the NULL word; the foreign scene) and the pooled row in `og339::pooled`

@@ -11351,9 +11351,9 @@
     },
     {
       "id": "OG-610",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityVehiclePhysics::loadScene (city_vehicle_physics.cpp ~248) calls v.loadDoorNodes(scene) before bindSceneNodes so the CityRender car has its +316/+320 door words (comment ~2172 kept them NULL for OG-425 door behaviour: check what moves, matrix og610m/L vs latest b, toggle OPENGANGSTAR_OG606_NULL_DOOR_WORDS); then drop the UID-lookup fallbacks in retailDrivingDoorNode (world_host_controls_drive.h) and CityVehiclePhysics::seatFrame (~2176), and use retailVehicleDoorNodeUid in city_view.cpp ~1128. Also list the other skipped Load statements (+908 rootRecord, +760/+764 door animators, +328 interior, +408/+412 textures, +416 repairMaterial, +672 shadow block, finishLoadScene tail) as tracked gaps.",
-      "notes": "From OG-606 notes.md follow-ups 1-4."
+      "notes": "From OG-606 notes.md follow-ups 1-4. Landed in BATCH217. Remaining follow-up: city_view.cpp ~1130 use retailVehicleDoorNodeUid(side == 0)."
     },
     {
       "id": "OG-611",

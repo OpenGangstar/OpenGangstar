@@ -245,7 +245,12 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     // The world session's host is RetailWorldVehiclePhysics::siren (world_host_vehicle_physics.cpp).
     void siren(RetailVehicle &, bool on) override;
     void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
-        // Vehicle::Load's loadUnpooledScene block (0x31016a..0x310394): +324 skin, +676..+688 wheels, +692 exterior.
+        // Vehicle::Load's loadUnpooledScene block (0x31016a..0x310394): +316 / +320 doors, +324 skin, +676..+688
+        // wheels, +692 exterior. OG-610: the door statements run at their Load position, after the door animators
+        // (0x31017e..0x3101d4, not built here) and before +324 (0x3101fe): getSceneNodeFromUID of the left / right
+        // door dummy (0x3101de / 0x3101ee) stored at +316 / +320 (0x3101e8 / 0x3101f8), NULL for a missing dummy.
+        // The other statements of the block this stand-in skips are WORLD_LOAD.md "OG-610" tracked gaps.
+        v.loadDoorNodes(scene);
         auto &root = scene.root();
         v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
                          {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
@@ -2169,13 +2174,10 @@ CityVehiclePhysics::SeatFrame CityVehiclePhysics::seatFrame(bool left) const {
     if (!scene)
         throw std::logic_error("OG-537: Character::initInVehicle / positionInVehicle read a Vehicle without its scene "
                                "node (+16; original NULL dereference).");
-    // Vehicle::Load 0x31016a's +316 / +320 = getSceneNodeFromUID("dummy_door_front_left-node" / "..._right-node") of
-    // the unpooled scene. CityRender's loadScene binds the skin, wheels and body only (the doors' +316 / +320 words stay
-    // NULL, so that the door paths which test them keep their OG-425 behaviour), so the seat reads the same node by its
-    // uid here.
-    const auto *pooledDoor = left ? v.pooledScene().leftDoor : v.pooledScene().rightDoor;
-    const auto *door = pooledDoor ? pooledDoor
-                                  : scene->root().findUid(left ? "dummy_door_front_left-node" : "dummy_door_front_right-node");
+    // Vehicle::Load 0x31016a's +316 / +320 = getSceneNodeFromUID(retailVehicleDoorNodeUid(left)) of the unpooled
+    // scene (0x3101de / 0x3101ee). OG-610: CityRender's loadScene stores them through RetailVehicle::loadDoorNodes, so
+    // the seat reads the word itself, as Character::positionInVehicle does.
+    const auto *door = left ? v.pooledScene().leftDoor : v.pooledScene().rightDoor;
     if (!door)
         throw std::logic_error(std::string("OG-537: the Vehicle's door dummy +") + (left ? "316" : "320") +
                                " is NULL (Character::positionInVehicle's getAbsolutePosition dereferences it).");

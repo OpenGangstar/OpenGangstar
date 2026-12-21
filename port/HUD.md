@@ -1134,8 +1134,8 @@ every other driving element, and its RetailControlHost rows (vulkan.cpp CityDriv
 - vehicleExitBlocked / vehicleCanExit: `retailDrivingExitBlocked` / `retailDrivingDoorCanExit` over the car's
   CityVehiclePhysics::vehicle(). The doors are Vehicle +316 / +320 (`retailDrivingDoorNode`): the pooled words, or for
   CityRender's unpooled car Vehicle::Load's `getSceneNodeFromUID("dummy_door_front_left-node" / "..._right-node")`
-  (0x3101de / 0x3101ee, stored at 0x3101e8 / 0x3101f8), which RetailVehicle's loadUnpooledScene stand-in does not
-  store. stepVehiclePhysics reports a car model without either dummy when its Vehicle is made (doorlessVehicleLoads).
+  (0x3101de / 0x3101ee, stored at 0x3101e8 / 0x3101f8), which RetailVehicle::loadDoorNodes stores (OG-610:
+  CityVehiclePhysics::loadScene runs it at Load's position). stepVehiclePhysics reports a car model without either dummy when its Vehicle is made (doorlessVehicleLoads).
 - cameraUpdateUpVector: the city CameraManager's updateUpVector.
 - stopDriving(6, left) (`cityCarButtonStopDriving`): above 18 km/h (PlayerTest::stopDriving 0x3047f6) the original
   jumps out (+372 9); CityRender has no presentation for it, so that press is refused and counted

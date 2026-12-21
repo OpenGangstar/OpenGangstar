@@ -13,15 +13,18 @@
 #include "world_host_controls_drive.h"
 
 #include "city_assets.h"
+#include "city_vehicle_physics.h"
 #include "retail_actor_graph.h"
 #include "retail_audio.h"
 #include "retail_controls.h"
+#include "retail_height.h"
 #include "retail_hud.h"
 #include "retail_player_object.h"
 #include "retail_player_test_words.h"
 #include "retail_radio.h"
 #include "retail_randomizer.h"
 #include "retail_vehicle.h"
+#include "retail_world_load.h"
 #include "world_host_spawn.h"
 #include "world_session_strict_hosts.h"
 
@@ -559,20 +562,33 @@ std::shared_ptr<RetailActorScene> doorScene(bool left, bool right) {
     return std::make_shared<RetailActorScene>(std::shared_ptr<const RetailActorSceneSource>(source));
 }
 // The scene store (LevelObject +16) is the derived classes' (PlayerTest::switchContext's storeSceneNode); this Vehicle
-// takes Vehicle::Load's place for the test. Leaked as the rig's car (its destructor reaches the strict K08 host).
+// takes Vehicle::Load's place for the test: the scene, then (OG-610) Load's door statements (RetailVehicle::
+// loadDoorNodes, 0x3101de..0x3101f8) unless `load` is false. Leaked as the rig's car (its destructor reaches the strict
+// K08 host).
 struct SceneVehicle final : RetailVehicle {
     using RetailVehicle::RetailVehicle;
     using RetailLevelObject::storeSceneNode;
 };
-RetailVehicle &sceneVehicle(Rig &r, bool left, bool right) {
+RetailVehicle &sceneVehicle(Rig &r, bool left, bool right, bool load = true) {
     auto *v = new SceneVehicle(r.level, *r.world, r.vehicleHost);
     v->storeSceneNode(doorScene(left, right));
+    if (load) v->loadDoorNodes(*v->sceneNode());
     r.car = v;
     r.seats.target = v;
     return *v;
 }
 void doorSelection() {
     const char *noPhysics = "Vehicle physics requires its PhysicAttributes";
+    // OG-610: the +316 / +320 words are the one source. A scene that holds both dummies but whose Load never stored
+    // them leaves both words NULL: the row does not look the dummy up by its uid.
+    {
+        auto r = rig();
+        sceneVehicle(*r, true, true, false);
+        require(!retailDrivingDoorNode(*r->car, true) && !retailDrivingDoorNode(*r->car, false),
+                "OG-610: the door words are Load's stores only (no uid lookup of the scene)");
+        rejects([&] { retailDrivingDoorCanExit(*r->car, true); }, "0x32dcf6: Vehicle +316 leftDoor",
+                "OG-610: an unstored left word throws");
+    }
     for (const bool left : {true, false}) {
         auto r = rig();
         sceneVehicle(*r, left, !left);
@@ -599,6 +615,104 @@ void doorSelection() {
     require(retailDrivingDoorNode(*r->car, true)->absolute()[12] == -95.0f &&
                 retailDrivingDoorNode(*r->car, false)->absolute()[12] == 95.0f,
             "both doors: left is -95 cm, right +95 cm");
+}
+
+// OG-610: CityRender's Vehicle::Load stand-in (CityVehiclePhysics::loadScene) stores +316 / +320 at Load's position
+// (RetailVehicle::loadDoorNodes, 0x3101de / 0x3101ee), so the CityRender car's door row and its seat frame
+// (Character::positionInVehicle's +316 / +320) read the scene's dummies through the words, and a missing dummy is a
+// NULL word. A car over a synthetic flat heightmap and a synthetic Structs::Car record (the OG-197 BMW words).
+void cityLoadDoorWords() {
+    static const std::int32_t bmwWords[39] = {0, 20000, 12343, 0, 5000, 4000, 4, 290, 6000, 0, 98304, 0, 98304,
+                                              0, 500, 0, 460, 0, 250, 1400, 820, 500, 150, 600, 4000, 0,
+                                              2, 524288, 327680, 1310720, 2621440, 32768, 81920, 65536, 26214, 45,
+                                              32, 24, 203};
+    for (const auto [left, right] : {std::array<bool, 2>{true, true}, std::array<bool, 2>{true, false},
+                                     std::array<bool, 2>{false, true}, std::array<bool, 2>{false, false}}) {
+        const float half = 150000;
+        CityMesh mesh;
+        mesh.name = "heightmap";
+        mesh.positions = {{-half, -half, 0}, {half, -half, 0}, {half, half, 0}, {-half, half, 0}};
+        mesh.buffers = {{"", {0, 1, 2, 0, 2, 3}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}, {"", {}}};
+        CityNavigation navigation;
+        navigation.buffers.resize(8);
+        auto &buffer = navigation.buffers[0];
+        buffer.roadFlags.assign(2, 0);
+        for (std::size_t i = 0; i < buffer.neighbors.size(); ++i) buffer.neighbors[i].assign(2, i < 6 ? UINT16_MAX : 0);
+        buffer.overlaps.resize(2);
+        navigation.materialBuffers = {0, 2, 3, 4, 5, 1, 6, 7};
+        navigation.cliffVertexKeys.resize(mesh.positions.size() * 2);
+        RetailPhysicAttributesWorld world;
+        CityVehicleWorld contacts;
+        world.initWorld(contacts.listener(), contacts.filter());
+        RetailHeightTerrain terrain(mesh, navigation);
+
+        CityActor actor{};
+        actor.name = "BMW";
+        // The OG-108 car fixture's shape (retail_vehicle test carSource): car_body-node, the skinned mesh CreateBody
+        // sizes the hull from, the four wheels; then the door dummies of this case under car_body-node.
+        auto &m = actor.model;
+        m.path = "./og610_car.bdae";
+        m.materialCatalog = {{"material", CityMaterial{}}};
+        CityMesh skinMesh;
+        skinMesh.name = "car_body-mesh-morpher-skin";
+        skinMesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        skinMesh.buffers.push_back({"symbol", {0, 1, 2}});
+        skinMesh.rawBoundsCm = std::array<std::array<float, 3>, 2>{{{-90, -220, 0}, {90, 220, 140}}};
+        m.meshes.push_back(skinMesh);
+        auto node = [](const std::string &name, const std::array<float, 3> &t) {
+            CityNode n{};
+            n.name = name;
+            n.parent = 0;
+            n.translation = t;
+            n.rotation = {0, 0, 0, 1};
+            n.scale = {1, 1, 1};
+            return n;
+        };
+        CityNode body = node("car_body-node", {0, 0, 0});
+        body.parent = -1;
+        m.nodes.push_back(body);
+        CityNode skin = node("car_body-mesh-morpher-skin-holder", {0, 0, 0});
+        skin.geometry.push_back({"", "car_body-mesh-morpher-skin", {{"", "", 0}}});
+        skin.instances.push_back({3, 0, "", "car_body-mesh-morpher-skin", false});
+        m.nodes.push_back(skin);
+        m.nodes.push_back(node("wheel_front_left-node", {-80, -150, 30}));
+        m.nodes.push_back(node("wheel_front_right-node", {80, -150, 30}));
+        m.nodes.push_back(node("wheel_back_left-node", {-80, 150, 30}));
+        m.nodes.push_back(node("wheel_back_right-node", {80, 150, 30}));
+        if (left) m.nodes.push_back(node("dummy_door_front_left-node", {-95, 40, 60}));
+        if (right) m.nodes.push_back(node("dummy_door_front_right-node", {95, 40, 60}));
+        m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+        actor.vehicleMetatype = 0;
+        CityVehicleDefinition d{};
+        d.name = "BMW";
+        d.model = actor.model.path;
+        d.objectFields = {3, 0, 400, 46};
+        d.poolSize = 1;
+        d.scale = {1, 1, 1};
+        std::copy(std::begin(bmwWords), std::end(bmwWords), d.vehicleWords.begin());
+        for (std::uint32_t offset : {84u, 108u, 116u, 132u, 172u})
+            d.textFields[offset] = "";
+        actor.vehicleRecord = d;
+        CityVehiclePhysics car(actor, d, terrain, navigation, world.world(), contacts, {0, 0, 0}, 0, std::nullopt,
+                               100);
+        auto &v = car.vehicle();
+        auto &root = v.sceneNode()->root();
+        const std::string label = fmt("OG-610 CityRender Load left=%d right=%d: ", left ? 1 : 0, right ? 1 : 0);
+        for (const bool side : {true, false}) {
+            const bool present = side ? left : right;
+            const auto *word = retailDrivingDoorNode(v, side);
+            require(word == root.findUid(retailVehicleDoorNodeUid(side)) && (word != nullptr) == present,
+                    label + (side ? "+316" : "+320") + " is the scene's " + (side ? "left" : "right") +
+                        " door dummy (NULL when missing)");
+            if (present) {
+                require(car.seatFrame(side).door == word->absolute(),
+                        label + "the seat frame reads the stored door word");
+            } else {
+                const auto needle = std::string("OG-537: the Vehicle's door dummy +") + (side ? "316" : "320") + " is NULL";
+                rejects([&] { car.seatFrame(side); }, needle.c_str(), label + "a missing door word throws in the seat frame");
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ CControlManager::enterCar radio statements
@@ -698,6 +812,7 @@ int main() {
         handlerRows();
         carButtonRows();
         doorSelection();
+        cityLoadDoorWords();
         enterCarRows();
         radioRows();
         boundaries();

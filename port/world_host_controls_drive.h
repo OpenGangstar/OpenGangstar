@@ -56,12 +56,11 @@ bool retailDrivingDoorCanExit(RetailVehicle &vehicle, bool left);
 // OG-604: the Vehicle +316 leftDoor / +320 rightDoor word the door row reads. A pooled Vehicle's comes from
 // grabSceneNode (setupSceneNode's parameter words 3 / 4); an unpooled one's from Vehicle::Load 0x3101de / 0x3101ee:
 // getSceneNodeFromUID("dummy_door_front_left-node") stored at +316 (0x3101e8), ("dummy_door_front_right-node") at
-// +320 (0x3101f8), on its LevelObject scene (+16). RetailVehicle's loadUnpooledScene stand-in (bindSceneNodes) does not
-// store those two words, so the unpooled case reads the same lookup here. NULL: the scene has no such node (or none).
+// +320 (0x3101f8), on its LevelObject scene (+16) (RetailVehicle::loadDoorNodes: loadUnpooledScene and, OG-610,
+// CityRender's CityVehiclePhysics::loadScene both run it). The word itself is the one source: NULL when the scene had no
+// such dummy at Load, or when no Load (nor grab) stored it.
 inline const RetailActorSceneNode *retailDrivingDoorNode(const RetailVehicle &vehicle, bool left) {
-    if (const auto *pooled = left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor) return pooled;
-    auto *scene = vehicle.sceneNode();
-    return scene ? scene->root().findUid(left ? "dummy_door_front_left-node" : "dummy_door_front_right-node") : nullptr;
+    return left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor;
 }
 
 // The owners the K26 part reads, all outliving it. The session parts that exist only from a world-load step

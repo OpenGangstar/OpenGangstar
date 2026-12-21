@@ -456,7 +456,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1219",
+     "at": "city_vehicle_physics.cpp:1224",
      "cls": "DrivingPlayer",
      "kind": "real"
     },
@@ -500,7 +500,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1220",
+     "at": "city_vehicle_physics.cpp:1225",
      "cls": "DrivingPlayer",
      "kind": "real"
     },
@@ -548,8 +548,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -563,7 +563,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1221",
+     "at": "city_vehicle_physics.cpp:1226",
      "cls": "DrivingPlayer",
      "kind": "real"
     },
@@ -1653,7 +1653,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -3871,7 +3871,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1976 animateRoot",
+      "city_vehicle_physics.cpp:1981 animateRoot",
       "city_view.cpp:11098 cityStaticBatchesRootParent",
       "city_view.cpp:11442 cityStaticBatchesRootParent",
       "city_view.cpp:11455 draw",
@@ -7466,7 +7466,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:964 ?",
+      "city_vehicle_physics.cpp:969 ?",
       "retail_events.h:57 RetailEventManager::attach",
       "retail_mission.h:951 RetailMissionConditions::bindSpyGauge"
      ]
@@ -7487,7 +7487,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:975",
+     "at": "city_vehicle_physics.cpp:980",
      "cls": "Binding",
      "kind": "mixed",
      "forwards_to": [
@@ -7537,7 +7537,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:964 ?",
+      "city_vehicle_physics.cpp:969 ?",
       "retail_events.h:57 RetailEventManager::attach",
       "retail_mission.cpp:2029 boundSpyGauge",
       "retail_mission.h:953 RetailMissionConditions::bindSpyGauge",
@@ -7560,7 +7560,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:976",
+     "at": "city_vehicle_physics.cpp:981",
      "cls": "Binding",
      "kind": "real"
     },
@@ -7607,7 +7607,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -7633,7 +7633,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:980",
+     "at": "city_vehicle_physics.cpp:985",
      "cls": "Binding",
      "kind": "real"
     },
@@ -7678,7 +7678,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:981",
+     "at": "city_vehicle_physics.cpp:986",
      "cls": "Binding",
      "kind": "real"
     },
@@ -7723,7 +7723,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1003",
+     "at": "city_vehicle_physics.cpp:1008",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -7783,7 +7783,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1004",
+     "at": "city_vehicle_physics.cpp:1009",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -7843,7 +7843,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1005",
+     "at": "city_vehicle_physics.cpp:1010",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -7903,7 +7903,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1006",
+     "at": "city_vehicle_physics.cpp:1011",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -7963,7 +7963,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1007",
+     "at": "city_vehicle_physics.cpp:1012",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8023,7 +8023,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1008",
+     "at": "city_vehicle_physics.cpp:1013",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8058,7 +8058,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "Character +260",
-   "strict_at": "city_vehicle_physics.cpp:1008",
+   "strict_at": "city_vehicle_physics.cpp:1013",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -8083,7 +8083,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1009",
+     "at": "city_vehicle_physics.cpp:1014",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8143,7 +8143,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1010",
+     "at": "city_vehicle_physics.cpp:1015",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8227,7 +8227,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1011",
+     "at": "city_vehicle_physics.cpp:1016",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8315,7 +8315,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1012",
+     "at": "city_vehicle_physics.cpp:1017",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8403,7 +8403,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1013",
+     "at": "city_vehicle_physics.cpp:1018",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8492,7 +8492,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1014",
+     "at": "city_vehicle_physics.cpp:1019",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8584,7 +8584,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1015",
+     "at": "city_vehicle_physics.cpp:1020",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8667,7 +8667,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1016",
+     "at": "city_vehicle_physics.cpp:1021",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8750,7 +8750,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1017",
+     "at": "city_vehicle_physics.cpp:1022",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8838,7 +8838,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1018",
+     "at": "city_vehicle_physics.cpp:1023",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -8925,7 +8925,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1019",
+     "at": "city_vehicle_physics.cpp:1024",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9016,7 +9016,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1020",
+     "at": "city_vehicle_physics.cpp:1025",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9108,7 +9108,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1021",
+     "at": "city_vehicle_physics.cpp:1026",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9174,8 +9174,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:519 canSeeLevelObject",
-      "city_vehicle_physics.cpp:1456 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:524 canSeeLevelObject",
+      "city_vehicle_physics.cpp:1461 Impl::canSeeLevelObject",
       "city_view.cpp:5272 meleeRayWorld",
       "city_view.cpp:5419 vehicleDriver",
       "city_view.cpp:5445 MeleeNpc::canSee",
@@ -9191,7 +9191,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1022",
+     "at": "city_vehicle_physics.cpp:1027",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9258,7 +9258,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1023 setRotation",
+      "city_vehicle_physics.cpp:1028 setRotation",
       "retail_character.cpp:39 getRotation",
       "world_host_camera.h:133 retailWorldRotatePlayer",
       "world_host_controls_foot.cpp:313 RetailWorldControlsFoot::rotatePlayer",
@@ -9272,7 +9272,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1023",
+     "at": "city_vehicle_physics.cpp:1028",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9355,7 +9355,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1024",
+     "at": "city_vehicle_physics.cpp:1029",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9392,7 +9392,7 @@
     "0x330355"
    ],
    "strict_message": "Weapon::getWeaponType",
-   "strict_at": "city_vehicle_physics.cpp:1024 (address from the declaration comment)",
+   "strict_at": "city_vehicle_physics.cpp:1029 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -9435,7 +9435,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1025",
+     "at": "city_vehicle_physics.cpp:1030",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9497,8 +9497,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1294 lrand48",
-      "city_vehicle_physics.cpp:1307 carOf",
+      "city_vehicle_physics.cpp:1299 lrand48",
+      "city_vehicle_physics.cpp:1312 carOf",
       "city_view.cpp:7350 meleeUnported",
       "city_view.cpp:7602 nextRandomPos",
       "city_view.h:811 CityPedestrianNpc::?",
@@ -9514,7 +9514,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1026",
+     "at": "city_vehicle_physics.cpp:1031",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9606,7 +9606,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1029",
+     "at": "city_vehicle_physics.cpp:1034",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9666,7 +9666,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1030",
+     "at": "city_vehicle_physics.cpp:1035",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9730,7 +9730,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1031",
+     "at": "city_vehicle_physics.cpp:1036",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9794,7 +9794,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1032",
+     "at": "city_vehicle_physics.cpp:1037",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9882,7 +9882,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1033",
+     "at": "city_vehicle_physics.cpp:1038",
      "cls": "HeldCrew",
      "kind": "throw"
     },
@@ -9949,7 +9949,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -9974,7 +9974,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1002",
+     "at": "city_vehicle_physics.cpp:1007",
      "cls": "HeldCrew",
      "kind": "real"
     },
@@ -10089,8 +10089,8 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:2492 emplace",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:118 Side::?",
       "city_vehicle_physics.h:147 Side::setPedestrianSide",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
@@ -10470,8 +10470,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -10588,8 +10588,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1294 lrand48",
-      "city_vehicle_physics.cpp:1307 carOf",
+      "city_vehicle_physics.cpp:1299 lrand48",
+      "city_vehicle_physics.cpp:1312 carOf",
       "city_view.cpp:7350 meleeUnported",
       "city_view.cpp:7602 nextRandomPos",
       "city_view.h:811 CityPedestrianNpc::?",
@@ -11200,7 +11200,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "retail_vehicle.cpp:1529 stopSiren",
       "retail_vehicle.cpp:1599 stopSiren",
       "retail_vehicle.h:634 RetailVehicle::stopSiren",
@@ -11275,7 +11275,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1303",
+     "at": "city_vehicle_physics.cpp:1308",
      "cls": "Ai",
      "kind": "real"
     },
@@ -11322,8 +11322,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -11348,7 +11348,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1304",
+     "at": "city_vehicle_physics.cpp:1309",
      "cls": "Ai",
      "kind": "throw"
     },
@@ -11370,7 +11370,7 @@
     "0x308e49"
    ],
    "strict_message": "Vehicle::setDriver 0x308e49 (vehicle AI)",
-   "strict_at": "city_vehicle_physics.cpp:1304",
+   "strict_at": "city_vehicle_physics.cpp:1309",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -11397,8 +11397,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1294 lrand48",
-      "city_vehicle_physics.cpp:1307 carOf",
+      "city_vehicle_physics.cpp:1299 lrand48",
+      "city_vehicle_physics.cpp:1312 carOf",
       "city_view.cpp:7350 meleeUnported",
       "city_view.cpp:7602 nextRandomPos",
       "city_view.h:811 CityPedestrianNpc::?",
@@ -11414,7 +11414,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1305",
+     "at": "city_vehicle_physics.cpp:1310",
      "cls": "Ai",
      "kind": "mixed"
     },
@@ -11436,7 +11436,7 @@
     "0x31cf75"
    ],
    "strict_message": "PhysicAttributes::GetNextRandomPos of a Vehicle outside the world",
-   "strict_at": "city_vehicle_physics.cpp:1305",
+   "strict_at": "city_vehicle_physics.cpp:1310",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -11489,7 +11489,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1066",
+     "at": "city_vehicle_physics.cpp:1071",
      "cls": "Impl",
      "kind": "real",
      "forwards_to": [
@@ -11541,7 +11541,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1068",
+     "at": "city_vehicle_physics.cpp:1073",
      "cls": "Impl",
      "kind": "real",
      "forwards_to": [
@@ -11595,7 +11595,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1069",
+     "at": "city_vehicle_physics.cpp:1074",
      "cls": "Impl",
      "kind": "real",
      "forwards_to": [
@@ -11649,7 +11649,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1070",
+     "at": "city_vehicle_physics.cpp:1075",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -11700,7 +11700,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1096",
+     "at": "city_vehicle_physics.cpp:1101",
      "cls": "Impl",
      "kind": "real"
     },
@@ -11749,7 +11749,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1097",
+     "at": "city_vehicle_physics.cpp:1102",
      "cls": "Impl",
      "kind": "real"
     },
@@ -11798,7 +11798,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1098",
+     "at": "city_vehicle_physics.cpp:1103",
      "cls": "Impl",
      "kind": "real"
     },
@@ -11868,7 +11868,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1100",
+     "at": "city_vehicle_physics.cpp:1105",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -11919,7 +11919,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1107 unreachable",
+      "city_vehicle_physics.cpp:1112 unreachable",
       "city_vehicle_physics.h:112 Side::void",
       "menu_runtime_fx.cpp:969 tutorialPart",
       "menu_runtime_fx.cpp:3534 RetailMenuState::serviceCorruptionNotify",
@@ -11945,7 +11945,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1105",
+     "at": "city_vehicle_physics.cpp:1110",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -11998,7 +11998,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1110",
+     "at": "city_vehicle_physics.cpp:1115",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -12055,9 +12055,9 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:736 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:999 getOutOfVehicle",
-      "city_vehicle_physics.cpp:1120 spawnNpcInVehicle",
-      "city_vehicle_physics.cpp:1126 unreachable",
+      "city_vehicle_physics.cpp:1004 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1125 spawnNpcInVehicle",
+      "city_vehicle_physics.cpp:1131 unreachable",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7727 CityPlayback::addPedestrianAi",
       "city_view.h:819 RandomEdge::?",
@@ -12071,7 +12071,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1124",
+     "at": "city_vehicle_physics.cpp:1129",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -12101,7 +12101,7 @@
     "0x316331"
    ],
    "strict_message": "GameObjectManager::spawnNPCInVehicle 0x316331 of a metatype other than the FatCop crew",
-   "strict_at": "city_vehicle_physics.cpp:1124",
+   "strict_at": "city_vehicle_physics.cpp:1129",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -12126,7 +12126,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1136",
+     "at": "city_vehicle_physics.cpp:1141",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -12157,7 +12157,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "GameObjectManager Remove (VehicleController state 11)",
-   "strict_at": "city_vehicle_physics.cpp:1136",
+   "strict_at": "city_vehicle_physics.cpp:1141",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -12184,7 +12184,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1137 gomAdd",
+      "city_vehicle_physics.cpp:1142 gomAdd",
       "city_view.h:536 DoorAction::?",
       "city_view.h:1079 CityPlayback::?",
       "retail_character.cpp:388 world",
@@ -12210,7 +12210,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1137",
+     "at": "city_vehicle_physics.cpp:1142",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -12269,8 +12269,8 @@
      "source": "above",
      "native_citations": [
       "city_assets.cpp:2492 emplace",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:118 Side::?",
       "city_vehicle_physics.h:147 Side::setPedestrianSide",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
@@ -12285,7 +12285,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1138",
+     "at": "city_vehicle_physics.cpp:1143",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -12338,7 +12338,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1141",
+     "at": "city_vehicle_physics.cpp:1146",
      "cls": "Impl",
      "kind": "real"
     },
@@ -12387,7 +12387,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1148",
+     "at": "city_vehicle_physics.cpp:1153",
      "cls": "Impl",
      "kind": "real"
     },
@@ -12777,11 +12777,11 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -13098,9 +13098,9 @@
      "source": "above",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -13520,8 +13520,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:519 canSeeLevelObject",
-      "city_vehicle_physics.cpp:1456 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:524 canSeeLevelObject",
+      "city_vehicle_physics.cpp:1461 Impl::canSeeLevelObject",
       "city_view.cpp:5272 meleeRayWorld",
       "city_view.cpp:5419 vehicleDriver",
       "city_view.cpp:5445 MeleeNpc::canSee",
@@ -13827,9 +13827,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -14220,8 +14220,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:519 canSeeLevelObject",
-      "city_vehicle_physics.cpp:1456 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:524 canSeeLevelObject",
+      "city_vehicle_physics.cpp:1461 Impl::canSeeLevelObject",
       "city_view.cpp:5272 meleeRayWorld",
       "city_view.cpp:5419 vehicleDriver",
       "city_view.cpp:5445 MeleeNpc::canSee",
@@ -14281,8 +14281,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1294 lrand48",
-      "city_vehicle_physics.cpp:1307 carOf",
+      "city_vehicle_physics.cpp:1299 lrand48",
+      "city_vehicle_physics.cpp:1312 carOf",
       "city_view.cpp:7350 meleeUnported",
       "city_view.cpp:7602 nextRandomPos",
       "city_view.h:811 CityPedestrianNpc::?",
@@ -14449,7 +14449,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -14727,8 +14727,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -18839,8 +18839,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -19717,7 +19717,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -19942,7 +19942,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -21401,7 +21401,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -21865,7 +21865,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -22000,7 +22000,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -22316,7 +22316,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -22550,9 +22550,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1458 Impl::canSeeLevelObject",
-      "city_vehicle_physics.cpp:1518 unboundRaycastCall",
-      "city_vehicle_physics.cpp:1520 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1463 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:1523 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1525 unboundRaycastCall",
       "city_view.cpp:5050 vehicleDriver",
       "city_view.cpp:5055 driverObject",
       "city_view.cpp:5056 driverObject",
@@ -23410,9 +23410,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -24410,7 +24410,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1790 GetFilterData",
+      "city_vehicle_physics.cpp:1795 GetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4740 cityCharacterBodyOf",
       "city_view.cpp:4742 removeCollisions",
@@ -24483,7 +24483,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1807 SetFilterData",
+      "city_vehicle_physics.cpp:1812 SetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4745 combatResetCollisions",
       "retail_character.h:209 RetailCharacter::resetCollisions",
@@ -26934,9 +26934,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2350 addAI",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2352 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:5016 addVehicleAi",
@@ -27215,7 +27215,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:328 effectNode",
+      "city_vehicle_physics.cpp:333 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
       "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
@@ -27908,9 +27908,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -29215,7 +29215,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -30852,7 +30852,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1790 GetFilterData",
+      "city_vehicle_physics.cpp:1795 GetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4740 cityCharacterBodyOf",
       "city_view.cpp:4742 removeCollisions",
@@ -30915,7 +30915,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1807 SetFilterData",
+      "city_vehicle_physics.cpp:1812 SetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4745 combatResetCollisions",
       "retail_character.h:209 RetailCharacter::resetCollisions",
@@ -31198,7 +31198,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1023 setRotation",
+      "city_vehicle_physics.cpp:1028 setRotation",
       "retail_character.cpp:39 getRotation",
       "world_host_camera.h:133 retailWorldRotatePlayer",
       "world_host_controls_foot.cpp:313 RetailWorldControlsFoot::rotatePlayer",
@@ -31515,9 +31515,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -31711,7 +31711,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
+      "city_vehicle_physics.cpp:972 ?",
       "city_view.cpp:7423 ~CityFightAi",
       "city_view.cpp:7440 remove",
       "city_view.cpp:7469 cityPedestrianGetOutOfVehicle",
@@ -31731,7 +31731,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.cpp:1083 RetailAiBoundNpcHost::removeAI",
@@ -31814,7 +31814,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.cpp:1083 RetailAiBoundNpcHost::removeAI",
@@ -31940,7 +31940,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -32573,7 +32573,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     },
     {
@@ -32584,7 +32584,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -32980,7 +32980,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:386 closeDoor",
+      "city_vehicle_physics.cpp:391 closeDoor",
       "city_view.cpp:7994 closeDoor",
       "retail_vehicle.h:806 Tuning::closeDoor",
       "vulkan.cpp:7120 closeDoor",
@@ -33257,9 +33257,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1458 Impl::canSeeLevelObject",
-      "city_vehicle_physics.cpp:1518 unboundRaycastCall",
-      "city_vehicle_physics.cpp:1520 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1463 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:1523 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1525 unboundRaycastCall",
       "city_view.cpp:5050 vehicleDriver",
       "city_view.cpp:5055 driverObject",
       "city_view.cpp:5056 driverObject",
@@ -33320,8 +33320,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -33903,7 +33903,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:791",
+     "at": "city_vehicle_physics.cpp:796",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -33929,7 +33929,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "ContactListener NPC record of an owner that is no CityRender NPC",
-   "strict_at": "city_vehicle_physics.cpp:791",
+   "strict_at": "city_vehicle_physics.cpp:796",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -33954,7 +33954,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:801",
+     "at": "city_vehicle_physics.cpp:806",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34003,7 +34003,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:804",
+     "at": "city_vehicle_physics.cpp:809",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -34029,7 +34029,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "ContactListener rocket record",
-   "strict_at": "city_vehicle_physics.cpp:804",
+   "strict_at": "city_vehicle_physics.cpp:809",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -34054,7 +34054,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:806",
+     "at": "city_vehicle_physics.cpp:811",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34105,7 +34105,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:814",
+     "at": "city_vehicle_physics.cpp:819",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34152,7 +34152,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:815",
+     "at": "city_vehicle_physics.cpp:820",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34199,7 +34199,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:825",
+     "at": "city_vehicle_physics.cpp:830",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34248,7 +34248,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:828",
+     "at": "city_vehicle_physics.cpp:833",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34297,7 +34297,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:831",
+     "at": "city_vehicle_physics.cpp:836",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34346,7 +34346,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:835",
+     "at": "city_vehicle_physics.cpp:840",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34395,7 +34395,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:836",
+     "at": "city_vehicle_physics.cpp:841",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34444,7 +34444,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:841",
+     "at": "city_vehicle_physics.cpp:846",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34493,7 +34493,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:844",
+     "at": "city_vehicle_physics.cpp:849",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34542,7 +34542,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:847",
+     "at": "city_vehicle_physics.cpp:852",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34591,7 +34591,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:848",
+     "at": "city_vehicle_physics.cpp:853",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34640,7 +34640,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:851",
+     "at": "city_vehicle_physics.cpp:856",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34691,7 +34691,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:855",
+     "at": "city_vehicle_physics.cpp:860",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34742,7 +34742,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:859",
+     "at": "city_vehicle_physics.cpp:864",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34793,7 +34793,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:863",
+     "at": "city_vehicle_physics.cpp:868",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34844,7 +34844,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:867",
+     "at": "city_vehicle_physics.cpp:872",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -34895,7 +34895,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:873",
+     "at": "city_vehicle_physics.cpp:878",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34946,7 +34946,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1379",
+     "at": "city_vehicle_physics.cpp:1384",
      "cls": "Impl",
      "kind": "real"
     },
@@ -34997,7 +34997,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:881",
+     "at": "city_vehicle_physics.cpp:886",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -35023,7 +35023,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "ContactListener explode",
-   "strict_at": "city_vehicle_physics.cpp:881",
+   "strict_at": "city_vehicle_physics.cpp:886",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -35048,7 +35048,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:882",
+     "at": "city_vehicle_physics.cpp:887",
      "cls": "Impl",
      "kind": "real"
     },
@@ -35099,7 +35099,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:888",
+     "at": "city_vehicle_physics.cpp:893",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -40283,12 +40283,12 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:930",
+     "at": "city_vehicle_physics.cpp:935",
      "cls": "WantedForwarder",
      "kind": "mixed"
     },
     {
-     "at": "city_vehicle_physics.cpp:946",
+     "at": "city_vehicle_physics.cpp:951",
      "cls": "NativeCops",
      "kind": "mixed"
     },
@@ -41886,7 +41886,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2322 loadLevelObject",
+      "city_vehicle_physics.cpp:2324 loadLevelObject",
       "retail_level_object_kinds.h:393 RetailPath::load",
       "retail_world_load.h:140 RetailCanonicalGameObjectFactory::createPath"
      ]
@@ -43997,7 +43997,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     },
     {
@@ -44008,7 +44008,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -45311,8 +45311,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -46155,7 +46155,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     },
     {
@@ -46283,7 +46283,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -46545,8 +46545,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -48665,7 +48665,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -48841,8 +48841,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -49811,7 +49811,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -50084,7 +50084,7 @@
       "vulkan.cpp:2458 screen",
       "vulkan.cpp:8505 getNumRadioStations",
       "world_host_controls_drive.h:24 ?",
-      "world_host_controls_drive.h:101 RetailWorldControlsDrive::nextRadioStation",
+      "world_host_controls_drive.h:100 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:117 RetailWorldHudControlBinding::?"
      ]
     }
@@ -52343,7 +52343,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1107 unreachable",
+      "city_vehicle_physics.cpp:1112 unreachable",
       "city_vehicle_physics.h:112 Side::void",
       "menu_runtime_fx.cpp:969 tutorialPart",
       "menu_runtime_fx.cpp:3534 RetailMenuState::serviceCorruptionNotify",
@@ -53228,7 +53228,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -53255,7 +53255,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     }
    ],
@@ -57752,7 +57752,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -59768,7 +59768,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -61507,8 +61507,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -63087,8 +63087,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -63172,8 +63172,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -63472,8 +63472,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -63492,8 +63492,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -64493,7 +64493,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -64659,7 +64659,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -66257,7 +66257,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -66737,7 +66737,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1137 gomAdd",
+      "city_vehicle_physics.cpp:1142 gomAdd",
       "city_view.h:536 DoorAction::?",
       "city_view.h:1079 CityPlayback::?",
       "retail_character.cpp:388 world",
@@ -66800,7 +66800,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2115 load",
+      "city_vehicle_physics.cpp:2120 load",
       "city_view.cpp:8263 CityPlayback::factionsAttack",
       "city_view.cpp:9269 Enable",
       "city_view.h:638 CityListZeroObject::cityListZeroObjectSpawned",
@@ -66911,7 +66911,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -71331,7 +71331,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
+      "city_vehicle_physics.cpp:972 ?",
       "city_view.cpp:7423 ~CityFightAi",
       "city_view.cpp:7440 remove",
       "city_view.cpp:7469 cityPedestrianGetOutOfVehicle",
@@ -71686,7 +71686,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1782 requireBody",
+      "city_vehicle_physics.cpp:1787 requireBody",
       "city_vehicle_physics.h:274 CityVehicleWorld::?",
       "city_view.cpp:3441 readBack",
       "city_view.h:1134 CityPlayback::?",
@@ -71840,7 +71840,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -72224,7 +72224,7 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:380 setRetailActorMaterialType",
-      "city_vehicle_physics.cpp:313 ?",
+      "city_vehicle_physics.cpp:318 ?",
       "city_vehicle_physics.h:567 EffectNode::?",
       "retail_actor_material.h:147 setRetailActorMaterialType",
       "retail_actor_scene_draw.h:57 ?",
@@ -72421,7 +72421,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -72487,7 +72487,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:440 taggedKilled",
+      "city_vehicle_physics.cpp:445 taggedKilled",
       "retail_mission.cpp:1636 unbound",
       "retail_mission.h:329 RetailScriptExecution::vm",
       "retail_script_vm.h:384 ManagerState::taggedKilled",
@@ -72785,8 +72785,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1294 lrand48",
-      "city_vehicle_physics.cpp:1307 carOf",
+      "city_vehicle_physics.cpp:1299 lrand48",
+      "city_vehicle_physics.cpp:1312 carOf",
       "city_view.cpp:7350 meleeUnported",
       "city_view.cpp:7602 nextRandomPos",
       "city_view.h:811 CityPedestrianNpc::?",
@@ -74889,9 +74889,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1458 Impl::canSeeLevelObject",
-      "city_vehicle_physics.cpp:1518 unboundRaycastCall",
-      "city_vehicle_physics.cpp:1520 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1463 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:1523 unboundRaycastCall",
+      "city_vehicle_physics.cpp:1525 unboundRaycastCall",
       "city_view.cpp:5050 vehicleDriver",
       "city_view.cpp:5055 driverObject",
       "city_view.cpp:5056 driverObject",
@@ -75822,7 +75822,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2322 loadLevelObject",
+      "city_vehicle_physics.cpp:2324 loadLevelObject",
       "retail_level_object_kinds.h:393 RetailPath::load",
       "retail_world_load.h:140 RetailCanonicalGameObjectFactory::createPath"
      ]
@@ -75874,7 +75874,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:2325",
+     "at": "city_vehicle_physics.cpp:2327",
      "cls": "CityPathRecordLoaded",
      "kind": "empty"
     },
@@ -76145,7 +76145,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:584",
+     "at": "city_vehicle_physics.cpp:589",
      "cls": "Reads",
      "kind": "real"
     },
@@ -76197,7 +76197,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:585",
+     "at": "city_vehicle_physics.cpp:590",
      "cls": "Reads",
      "kind": "real"
     },
@@ -76251,7 +76251,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:586",
+     "at": "city_vehicle_physics.cpp:591",
      "cls": "Reads",
      "kind": "real"
     },
@@ -76305,7 +76305,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:584",
+     "at": "city_vehicle_physics.cpp:589",
      "cls": "Reads",
      "kind": "real"
     },
@@ -76366,7 +76366,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:587",
+     "at": "city_vehicle_physics.cpp:592",
      "cls": "Reads",
      "kind": "real"
     },
@@ -77521,7 +77521,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -77542,11 +77542,11 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -77693,7 +77693,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -78258,7 +78258,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1790 GetFilterData",
+      "city_vehicle_physics.cpp:1795 GetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4740 cityCharacterBodyOf",
       "city_view.cpp:4742 removeCollisions",
@@ -78339,7 +78339,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1807 SetFilterData",
+      "city_vehicle_physics.cpp:1812 SetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4745 combatResetCollisions",
       "retail_character.h:209 RetailCharacter::resetCollisions",
@@ -78521,7 +78521,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1743 SetXForm",
+      "city_vehicle_physics.cpp:1748 SetXForm",
       "city_vehicle_physics.h:332 CharacterBodyHost::place",
       "city_view.cpp:3425 ?",
       "city_view.h:1164 PedestrianSlot::spawnPedestrianBody",
@@ -78602,7 +78602,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -78812,7 +78812,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1023 setRotation",
+      "city_vehicle_physics.cpp:1028 setRotation",
       "retail_character.cpp:39 getRotation",
       "world_host_camera.h:133 retailWorldRotatePlayer",
       "world_host_controls_foot.cpp:313 RetailWorldControlsFoot::rotatePlayer",
@@ -79844,7 +79844,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -80231,7 +80231,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:386 closeDoor",
+      "city_vehicle_physics.cpp:391 closeDoor",
       "city_view.cpp:7994 closeDoor",
       "retail_vehicle.h:806 Tuning::closeDoor",
       "vulkan.cpp:7120 closeDoor",
@@ -80330,7 +80330,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -80411,8 +80411,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -80655,8 +80655,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -81220,7 +81220,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1743 SetXForm",
+      "city_vehicle_physics.cpp:1748 SetXForm",
       "city_vehicle_physics.h:332 CharacterBodyHost::place",
       "city_view.cpp:3425 ?",
       "city_view.h:1164 PedestrianSlot::spawnPedestrianBody",
@@ -81304,7 +81304,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -81383,7 +81383,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -82913,7 +82913,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -82934,11 +82934,11 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -83480,7 +83480,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -83951,7 +83951,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:447 stats",
+      "city_vehicle_physics.cpp:452 stats",
       "retail_mission_car_explosion.h:27 ?",
       "retail_mission_car_explosion.h:142 RetailCityExplosionReceivers::void",
       "vulkan.cpp:12643 cityExplosionReceivers",
@@ -84160,7 +84160,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1674 Set",
+      "city_vehicle_physics.cpp:1679 Set",
       "city_vehicle_physics.h:269 CityVehicleWorld::?",
       "city_view.cpp:5072 playerUnknown417",
       "city_view.cpp:6665 setGroupIndex",
@@ -85929,7 +85929,7 @@
       "retail_radio.h:102 RetailVehicleRadioHost::~RetailVehicleRadioAudio",
       "vulkan.cpp:6122 playRadio",
       "world_host_controls_drive.h:24 ?",
-      "world_host_controls_drive.h:100 RetailWorldControlsDrive::stopRadio",
+      "world_host_controls_drive.h:99 RetailWorldControlsDrive::stopRadio",
       "world_host_sound.h:47 ?"
      ]
     }
@@ -85987,7 +85987,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1295",
+     "at": "city_vehicle_physics.cpp:1300",
      "cls": "Ai",
      "kind": "real"
     },
@@ -86065,8 +86065,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:631 void",
-      "city_vehicle_physics.cpp:1457 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:636 void",
+      "city_vehicle_physics.cpp:1462 Impl::canSeeLevelObject",
       "city_vehicle_physics.h:7 ?",
       "city_vehicle_physics.h:17 ?",
       "city_vehicle_physics.h:263 CityVehicleWorld::?",
@@ -86082,7 +86082,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1484",
+     "at": "city_vehicle_physics.cpp:1489",
      "cls": "Host",
      "kind": "real"
     },
@@ -86133,7 +86133,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1485",
+     "at": "city_vehicle_physics.cpp:1490",
      "cls": "Host",
      "kind": "mixed"
     },
@@ -86189,9 +86189,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -86205,7 +86205,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1492",
+     "at": "city_vehicle_physics.cpp:1497",
      "cls": "Host",
      "kind": "mixed"
     },
@@ -86258,7 +86258,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1499",
+     "at": "city_vehicle_physics.cpp:1504",
      "cls": "Host",
      "kind": "mixed"
     },
@@ -86286,7 +86286,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "PhysicAttributes (not the seeing car)",
-   "strict_at": "city_vehicle_physics.cpp:1499",
+   "strict_at": "city_vehicle_physics.cpp:1504",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -86325,7 +86325,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1507",
+     "at": "city_vehicle_physics.cpp:1512",
      "cls": "Host",
      "kind": "mixed"
     },
@@ -86392,7 +86392,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1516",
+     "at": "city_vehicle_physics.cpp:1521",
      "cls": "Host",
      "kind": "throw"
     },
@@ -86445,7 +86445,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1517",
+     "at": "city_vehicle_physics.cpp:1522",
      "cls": "Host",
      "kind": "mixed"
     },
@@ -86476,7 +86476,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "Vehicle::getDriver",
-   "strict_at": "city_vehicle_physics.cpp:1517",
+   "strict_at": "city_vehicle_physics.cpp:1522",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -86520,7 +86520,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1525",
+     "at": "city_vehicle_physics.cpp:1530",
      "cls": "Host",
      "kind": "real"
     },
@@ -86575,8 +86575,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -86590,7 +86590,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1526",
+     "at": "city_vehicle_physics.cpp:1531",
      "cls": "Host",
      "kind": "real"
     },
@@ -86662,7 +86662,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1527",
+     "at": "city_vehicle_physics.cpp:1532",
      "cls": "Host",
      "kind": "throw"
     },
@@ -92139,7 +92139,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1976 animateRoot",
+      "city_vehicle_physics.cpp:1981 animateRoot",
       "city_view.cpp:11098 cityStaticBatchesRootParent",
       "city_view.cpp:11442 cityStaticBatchesRootParent",
       "city_view.cpp:11455 draw",
@@ -93858,9 +93858,9 @@
      "source": "above",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -94052,7 +94052,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2115 load",
+      "city_vehicle_physics.cpp:2120 load",
       "city_view.cpp:8263 CityPlayback::factionsAttack",
       "city_view.cpp:9269 Enable",
       "city_view.h:638 CityListZeroObject::cityListZeroObjectSpawned",
@@ -94385,7 +94385,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -94531,7 +94531,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:524 objectSpeed",
+      "city_vehicle_physics.cpp:529 objectSpeed",
       "retail_level_object.cpp:165 RetailLevelObject::getSpeed",
       "retail_level_object.h:144 RetailLevelObject::getSpeed",
       "retail_mission.cpp:232 motion",
@@ -94599,7 +94599,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -95049,7 +95049,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -96055,7 +96055,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -97868,7 +97868,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2346 setPathToFollow",
+      "city_vehicle_physics.cpp:2348 setPathToFollow",
       "city_vehicle_physics.h:504 CityVehiclePhysics::raceOpponent",
       "retail_vehicle.h:635 RetailVehicle::setPathToFollow",
       "world_host_script_vehicles.cpp:115 RetailWorldScriptVehicles::vehicleSetPath",
@@ -98065,8 +98065,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2354 setSpeed",
-      "city_vehicle_physics.cpp:2416 setSpeed",
+      "city_vehicle_physics.cpp:2356 setSpeed",
+      "city_vehicle_physics.cpp:2418 setSpeed",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:523 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -99887,9 +99887,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2350 addAI",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2352 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:5016 addVehicleAi",
@@ -99955,7 +99955,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
+      "city_vehicle_physics.cpp:972 ?",
       "city_view.cpp:7423 ~CityFightAi",
       "city_view.cpp:7440 remove",
       "city_view.cpp:7469 cityPedestrianGetOutOfVehicle",
@@ -100023,11 +100023,11 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
-      "city_vehicle_physics.cpp:1240 ~Ai",
-      "city_vehicle_physics.cpp:2136 removeAi",
-      "city_vehicle_physics.cpp:2349 removeAI",
-      "city_vehicle_physics.cpp:2376 removeAI",
+      "city_vehicle_physics.cpp:972 ?",
+      "city_vehicle_physics.cpp:1245 ~Ai",
+      "city_vehicle_physics.cpp:2141 removeAi",
+      "city_vehicle_physics.cpp:2351 removeAI",
+      "city_vehicle_physics.cpp:2378 removeAI",
       "city_vehicle_physics.h:505 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:526 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI"
@@ -102376,7 +102376,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -102444,7 +102444,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:964 ?",
+      "city_vehicle_physics.cpp:969 ?",
       "retail_events.h:63 RetailEventManager::refresh",
       "world_host_script_flow.cpp:208 RetailWorldScriptFlow::refreshEvents",
       "world_host_script_flow.h:15 ?"
@@ -102508,7 +102508,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -102625,7 +102625,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -102859,7 +102859,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1107 unreachable",
+      "city_vehicle_physics.cpp:1112 unreachable",
       "city_vehicle_physics.h:112 Side::void",
       "menu_runtime_fx.cpp:969 tutorialPart",
       "menu_runtime_fx.cpp:3534 RetailMenuState::serviceCorruptionNotify",
@@ -103377,7 +103377,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2359 vehicle",
+      "city_vehicle_physics.cpp:2361 vehicle",
       "city_vehicle_physics.h:509 CityVehiclePhysics::racePathFinished",
       "city_view.cpp:10782 ?",
       "city_view.h:984 CityRace::update",
@@ -103692,7 +103692,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2344 setAiSpeed",
+      "city_vehicle_physics.cpp:2346 setAiSpeed",
       "city_vehicle_physics.h:504 CityVehiclePhysics::raceOpponent",
       "vulkan.cpp:21441 std::find_if",
       "world_host_script_flow.cpp:314 race",
@@ -104916,7 +104916,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -105200,7 +105200,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1107 unreachable",
+      "city_vehicle_physics.cpp:1112 unreachable",
       "city_vehicle_physics.h:112 Side::void",
       "menu_runtime_fx.cpp:969 tutorialPart",
       "menu_runtime_fx.cpp:3534 RetailMenuState::serviceCorruptionNotify",
@@ -105584,9 +105584,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -105654,7 +105654,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -107589,7 +107589,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -108272,7 +108272,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -109273,7 +109273,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -109337,7 +109337,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -109990,9 +109990,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -110572,7 +110572,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1137 gomAdd",
+      "city_vehicle_physics.cpp:1142 gomAdd",
       "city_view.h:536 DoorAction::?",
       "city_view.h:1079 CityPlayback::?",
       "retail_character.cpp:388 world",
@@ -111048,7 +111048,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
+      "city_vehicle_physics.cpp:972 ?",
       "city_view.cpp:7423 ~CityFightAi",
       "city_view.cpp:7440 remove",
       "city_view.cpp:7469 cityPedestrianGetOutOfVehicle",
@@ -111346,7 +111346,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1807 SetFilterData",
+      "city_vehicle_physics.cpp:1812 SetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4745 combatResetCollisions",
       "retail_character.h:209 RetailCharacter::resetCollisions",
@@ -111406,7 +111406,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1790 GetFilterData",
+      "city_vehicle_physics.cpp:1795 GetFilterData",
       "city_vehicle_physics.h:277 CityVehicleWorld::?",
       "city_view.cpp:4740 cityCharacterBodyOf",
       "city_view.cpp:4742 removeCollisions",
@@ -111547,7 +111547,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -112332,8 +112332,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -112352,8 +112352,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -113281,7 +113281,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -113412,8 +113412,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2354 setSpeed",
-      "city_vehicle_physics.cpp:2416 setSpeed",
+      "city_vehicle_physics.cpp:2356 setSpeed",
+      "city_vehicle_physics.cpp:2418 setSpeed",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:523 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -113430,9 +113430,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2350 addAI",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2352 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:5016 addVehicleAi",
@@ -113714,7 +113714,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2136 removeAi",
+      "city_vehicle_physics.cpp:2141 removeAi",
       "city_vehicle_physics.h:18 ?",
       "retail_vehicle.cpp:676 RetailVehicle::clean",
       "retail_vehicle.cpp:1534 removeAI",
@@ -114713,7 +114713,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     },
     {
@@ -114724,7 +114724,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -115434,7 +115434,7 @@
      "source": "above",
      "native_citations": [
       "city_items.h:108 Owners::updateObjects",
-      "city_vehicle_physics.cpp:1905 Impl::step",
+      "city_vehicle_physics.cpp:1910 Impl::step",
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:249 CityVehicleWorld::stepCharacters",
       "city_view.h:1645 AttackControl::rewindPending",
@@ -115736,9 +115736,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -116155,8 +116155,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:631 void",
-      "city_vehicle_physics.cpp:1457 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:636 void",
+      "city_vehicle_physics.cpp:1462 Impl::canSeeLevelObject",
       "city_vehicle_physics.h:7 ?",
       "city_vehicle_physics.h:17 ?",
       "city_vehicle_physics.h:263 CityVehicleWorld::?",
@@ -116296,8 +116296,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -117009,7 +117009,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:964 ?",
+      "city_vehicle_physics.cpp:969 ?",
       "retail_events.h:57 RetailEventManager::attach",
       "retail_mission.h:951 RetailMissionConditions::bindSpyGauge",
       "world_session.cpp:880 events"
@@ -117739,7 +117739,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1388",
+     "at": "city_vehicle_physics.cpp:1393",
      "cls": "Impl",
      "kind": "real"
     },
@@ -118585,7 +118585,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1413",
+     "at": "city_vehicle_physics.cpp:1418",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -118616,7 +118616,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "OG-531: UpdatePhysic's siren tail of a car without +884 (no smoke dummy: the ",
-   "strict_at": "city_vehicle_physics.cpp:1413",
+   "strict_at": "city_vehicle_physics.cpp:1418",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -118717,7 +118717,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:270",
+     "at": "city_vehicle_physics.cpp:275",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -118777,7 +118777,7 @@
      "source": "above",
      "native_citations": [
       "city_vehicle_physics.cpp:157 ?",
-      "city_vehicle_physics.cpp:1393 Impl::constructAnimator",
+      "city_vehicle_physics.cpp:1398 Impl::constructAnimator",
       "city_vehicle_physics.h:238 CityVehicleWorld::setExplosionAnimators",
       "city_view.h:2747 CityCameraTimeline::cityBindExplosionAnimators",
       "retail_collada_animator.h:18 ?",
@@ -118815,8 +118815,8 @@
       "city_assets.h:1678 ?",
       "city_assets.h:1683 ?",
       "city_assets.h:1704 CityAnimationLibraries::loadCityDoorClips",
-      "city_vehicle_physics.cpp:274 constructAnimator",
-      "city_vehicle_physics.cpp:1393 Impl::constructAnimator",
+      "city_vehicle_physics.cpp:279 constructAnimator",
+      "city_vehicle_physics.cpp:1398 Impl::constructAnimator",
       "city_vehicle_physics.h:238 CityVehicleWorld::setExplosionAnimators",
       "retail_collada_animator.h:18 ?"
      ]
@@ -118858,7 +118858,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1394",
+     "at": "city_vehicle_physics.cpp:1399",
      "cls": "Impl",
      "kind": "real"
     },
@@ -118912,7 +118912,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:278",
+     "at": "city_vehicle_physics.cpp:283",
      "cls": "Impl",
      "kind": "real"
     },
@@ -118965,7 +118965,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:281",
+     "at": "city_vehicle_physics.cpp:286",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119021,7 +119021,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:282",
+     "at": "city_vehicle_physics.cpp:287",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119105,7 +119105,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:328 effectNode",
+      "city_vehicle_physics.cpp:333 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
       "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
@@ -119122,7 +119122,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:283",
+     "at": "city_vehicle_physics.cpp:288",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119156,7 +119156,7 @@
     "0x2ded05"
    ],
    "strict_message": "Vehicle::setupSceneNode (pooled scene)",
-   "strict_at": "city_vehicle_physics.cpp:283 (address from the declaration comment)",
+   "strict_at": "city_vehicle_physics.cpp:288 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -119204,7 +119204,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:286",
+     "at": "city_vehicle_physics.cpp:291",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119295,7 +119295,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:287",
+     "at": "city_vehicle_physics.cpp:292",
      "cls": "Impl",
      "kind": "real"
     },
@@ -119346,7 +119346,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:293",
+     "at": "city_vehicle_physics.cpp:298",
      "cls": "Impl",
      "kind": "real"
     },
@@ -119418,7 +119418,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:306",
+     "at": "city_vehicle_physics.cpp:311",
      "cls": "Impl",
      "kind": "real"
     },
@@ -119476,7 +119476,7 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:380 setRetailActorMaterialType",
-      "city_vehicle_physics.cpp:313 ?",
+      "city_vehicle_physics.cpp:318 ?",
       "city_vehicle_physics.h:567 EffectNode::?",
       "retail_actor_material.h:147 setRetailActorMaterialType",
       "retail_actor_scene_draw.h:57 ?",
@@ -119501,7 +119501,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:310",
+     "at": "city_vehicle_physics.cpp:315",
      "cls": "Impl",
      "kind": "real"
     },
@@ -119556,7 +119556,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:328 effectNode",
+      "city_vehicle_physics.cpp:333 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
       "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
@@ -119573,7 +119573,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:324",
+     "at": "city_vehicle_physics.cpp:329",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -119643,7 +119643,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:335",
+     "at": "city_vehicle_physics.cpp:340",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -119710,7 +119710,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:339",
+     "at": "city_vehicle_physics.cpp:344",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -119781,7 +119781,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:345",
+     "at": "city_vehicle_physics.cpp:350",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119834,7 +119834,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:346",
+     "at": "city_vehicle_physics.cpp:351",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119863,7 +119863,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "Vehicle body texture",
-   "strict_at": "city_vehicle_physics.cpp:346",
+   "strict_at": "city_vehicle_physics.cpp:351",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -119906,7 +119906,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:347",
+     "at": "city_vehicle_physics.cpp:352",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -119937,7 +119937,7 @@
     "0x272ae1"
    ],
    "strict_message": "ISceneNode::resetTransform",
-   "strict_at": "city_vehicle_physics.cpp:347 (address from the declaration comment)",
+   "strict_at": "city_vehicle_physics.cpp:352 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -119964,7 +119964,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1402",
+     "at": "city_vehicle_physics.cpp:1407",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120031,7 +120031,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:352",
+     "at": "city_vehicle_physics.cpp:357",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120098,7 +120098,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:357",
+     "at": "city_vehicle_physics.cpp:362",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120172,7 +120172,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:362",
+     "at": "city_vehicle_physics.cpp:367",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120250,7 +120250,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:363",
+     "at": "city_vehicle_physics.cpp:368",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120325,7 +120325,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:364",
+     "at": "city_vehicle_physics.cpp:369",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120381,7 +120381,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1533",
+     "at": "city_vehicle_physics.cpp:1538",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -120436,7 +120436,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:369",
+     "at": "city_vehicle_physics.cpp:374",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120496,7 +120496,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:377 resetLights",
+      "city_vehicle_physics.cpp:382 resetLights",
       "city_view.h:278 CityLevelObjectSurface::cityVehicleGrabChildFlags",
       "retail_vehicle.h:925 Tuning::onSpawn",
       "world_host_vehicle_physics.h:131 RetailWorldVehiclePhysics::resetLights"
@@ -120518,7 +120518,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:377",
+     "at": "city_vehicle_physics.cpp:382",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -120586,7 +120586,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:379 setDoorSoundSuppression",
+      "city_vehicle_physics.cpp:384 setDoorSoundSuppression",
       "city_vehicle_physics.h:591 Effects::effects",
       "city_vehicle_physics.h:600 Effects::explosionSceneNode",
       "city_view.h:2279 CitySpawnMesh::?",
@@ -120603,7 +120603,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:378",
+     "at": "city_vehicle_physics.cpp:383",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120661,7 +120661,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:381",
+     "at": "city_vehicle_physics.cpp:386",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -120741,7 +120741,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:384",
+     "at": "city_vehicle_physics.cpp:389",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120794,7 +120794,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:385",
+     "at": "city_vehicle_physics.cpp:390",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120849,7 +120849,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:386 closeDoor",
+      "city_vehicle_physics.cpp:391 closeDoor",
       "city_view.cpp:7994 closeDoor",
       "retail_vehicle.h:806 Tuning::closeDoor",
       "vulkan.cpp:7120 closeDoor",
@@ -120875,7 +120875,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:386",
+     "at": "city_vehicle_physics.cpp:391",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -120928,7 +120928,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:388",
+     "at": "city_vehicle_physics.cpp:393",
      "cls": "Impl",
      "kind": "real"
     },
@@ -120981,7 +120981,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:392",
+     "at": "city_vehicle_physics.cpp:397",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121034,7 +121034,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:404",
+     "at": "city_vehicle_physics.cpp:409",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121089,7 +121089,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:408",
+     "at": "city_vehicle_physics.cpp:413",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -121142,7 +121142,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:415",
+     "at": "city_vehicle_physics.cpp:420",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -121199,7 +121199,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:418",
+     "at": "city_vehicle_physics.cpp:423",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121252,7 +121252,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:419",
+     "at": "city_vehicle_physics.cpp:424",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -121335,7 +121335,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:420",
+     "at": "city_vehicle_physics.cpp:425",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -121391,7 +121391,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1854",
+     "at": "city_vehicle_physics.cpp:1859",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121465,7 +121465,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:427",
+     "at": "city_vehicle_physics.cpp:432",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -121525,11 +121525,11 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -121542,7 +121542,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1552",
+     "at": "city_vehicle_physics.cpp:1557",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121604,11 +121604,11 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -121621,7 +121621,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1557",
+     "at": "city_vehicle_physics.cpp:1562",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121676,7 +121676,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -121702,7 +121702,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:439",
+     "at": "city_vehicle_physics.cpp:444",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -121757,7 +121757,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:440 taggedKilled",
+      "city_vehicle_physics.cpp:445 taggedKilled",
       "retail_mission.cpp:1636 unbound",
       "retail_mission.h:329 RetailScriptExecution::vm",
       "retail_script_vm.h:384 ManagerState::taggedKilled",
@@ -121783,7 +121783,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:440",
+     "at": "city_vehicle_physics.cpp:445",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -121816,7 +121816,7 @@
     "0x33cfed"
    ],
    "strict_message": "ScriptManager::taggedKilled 0x33cfed",
-   "strict_at": "city_vehicle_physics.cpp:440",
+   "strict_at": "city_vehicle_physics.cpp:445",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -121845,7 +121845,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:442 stats",
+      "city_vehicle_physics.cpp:447 stats",
       "world_host_achievements.h:18 ?",
       "world_host_achievements.h:82 RetailWorldAchievements::recordVehicleSpeed"
      ]
@@ -121857,7 +121857,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:441",
+     "at": "city_vehicle_physics.cpp:446",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121912,7 +121912,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:447 stats",
+      "city_vehicle_physics.cpp:452 stats",
       "retail_mission_car_explosion.h:27 ?",
       "retail_mission_car_explosion.h:142 RetailCityExplosionReceivers::void",
       "vulkan.cpp:12643 cityExplosionReceivers",
@@ -121929,7 +121929,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:446",
+     "at": "city_vehicle_physics.cpp:451",
      "cls": "Impl",
      "kind": "real"
     },
@@ -121984,8 +121984,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:450 recordDestroyedVehicle",
-      "city_vehicle_physics.cpp:452 stats",
+      "city_vehicle_physics.cpp:455 recordDestroyedVehicle",
+      "city_vehicle_physics.cpp:457 stats",
       "city_view.cpp:6744 CityPlayback::characterBodyCount",
       "retail_achievements.h:108 RetailAchievementState::recordDestroyedVehicle",
       "retail_vehicle_explosion.cpp:24 retailStageExplodeCalleeName",
@@ -122001,7 +122001,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:451",
+     "at": "city_vehicle_physics.cpp:456",
      "cls": "Impl",
      "kind": "real"
     },
@@ -122077,7 +122077,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:455",
+     "at": "city_vehicle_physics.cpp:460",
      "cls": "Impl",
      "kind": "real"
     },
@@ -122134,8 +122134,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:456 explosionCallees",
-      "city_vehicle_physics.cpp:466 explosionCallees",
+      "city_vehicle_physics.cpp:461 explosionCallees",
+      "city_vehicle_physics.cpp:471 explosionCallees",
       "city_vehicle_physics.h:423 CityVehicleCallees::void",
       "city_view.h:1277 ExplosionShape::void",
       "retail_vehicle_explosion.cpp:18 ?",
@@ -122151,7 +122151,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:465",
+     "at": "city_vehicle_physics.cpp:470",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -122206,9 +122206,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:456 explosionCallees",
-      "city_vehicle_physics.cpp:472 explosionCallees",
-      "city_vehicle_physics.cpp:480 explosionCallees",
+      "city_vehicle_physics.cpp:461 explosionCallees",
+      "city_vehicle_physics.cpp:477 explosionCallees",
+      "city_vehicle_physics.cpp:485 explosionCallees",
       "city_vehicle_physics.h:419 CityVehicleCallees::?",
       "city_view.h:1221 PedestrianUpdate::?",
       "city_view.h:1251 ExplosionShape::appendExplosionWorldVictims",
@@ -122223,7 +122223,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:478",
+     "at": "city_vehicle_physics.cpp:483",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -122315,7 +122315,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:485",
+     "at": "city_vehicle_physics.cpp:490",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -122368,7 +122368,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:486",
+     "at": "city_vehicle_physics.cpp:491",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -122423,7 +122423,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
       "retail_vehicle.cpp:165 ?",
       "retail_vehicle.cpp:224 retailTeardownAbort",
       "retail_vehicle.cpp:228 RetailVehicle::freeTireTrails",
@@ -122439,7 +122439,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:489",
+     "at": "city_vehicle_physics.cpp:494",
      "cls": "Impl",
      "kind": "real"
     },
@@ -122495,7 +122495,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:492",
+     "at": "city_vehicle_physics.cpp:497",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -122550,7 +122550,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:493",
+     "at": "city_vehicle_physics.cpp:498",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -122605,7 +122605,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:494",
+     "at": "city_vehicle_physics.cpp:499",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -122662,7 +122662,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:495",
+     "at": "city_vehicle_physics.cpp:500",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -122718,7 +122718,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:496",
+     "at": "city_vehicle_physics.cpp:501",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -122804,7 +122804,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:497",
+     "at": "city_vehicle_physics.cpp:502",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -122859,7 +122859,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:421",
+     "at": "city_vehicle_physics.cpp:426",
      "cls": "Impl",
      "kind": "empty"
     },
@@ -122917,7 +122917,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:500 unreachable",
+      "city_vehicle_physics.cpp:505 unreachable",
       "retail_mission_car_explosion.cpp:304 setNodePosition",
       "world_host_explosion.cpp:220 node",
       "world_host_npc_combat.cpp:265 splash",
@@ -122931,7 +122931,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:498",
+     "at": "city_vehicle_physics.cpp:503",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -122984,7 +122984,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:503",
+     "at": "city_vehicle_physics.cpp:508",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -123041,7 +123041,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -123058,7 +123058,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:511",
+     "at": "city_vehicle_physics.cpp:516",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123113,7 +123113,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:509 stopSoundChannel",
+      "city_vehicle_physics.cpp:514 stopSoundChannel",
       "retail_audio.cpp:1219 slot",
       "retail_audio.h:371 RetailAudio::setSourcePos",
       "world_host_sound.cpp:38 setSourcePos",
@@ -123127,7 +123127,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:515",
+     "at": "city_vehicle_physics.cpp:520",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123182,8 +123182,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:519 canSeeLevelObject",
-      "city_vehicle_physics.cpp:1456 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:524 canSeeLevelObject",
+      "city_vehicle_physics.cpp:1461 Impl::canSeeLevelObject",
       "city_view.cpp:5272 meleeRayWorld",
       "city_view.cpp:5419 vehicleDriver",
       "city_view.cpp:5445 MeleeNpc::canSee",
@@ -123199,7 +123199,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1461",
+     "at": "city_vehicle_physics.cpp:1466",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -123252,7 +123252,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:525",
+     "at": "city_vehicle_physics.cpp:530",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123333,7 +123333,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:526",
+     "at": "city_vehicle_physics.cpp:531",
      "cls": "Impl",
      "kind": "mixed"
     },
@@ -123386,7 +123386,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1448",
+     "at": "city_vehicle_physics.cpp:1453",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123439,7 +123439,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1452",
+     "at": "city_vehicle_physics.cpp:1457",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123495,8 +123495,8 @@
      "source": "above",
      "native_citations": [
       "city_vehicle_physics.cpp:237 ?",
-      "city_vehicle_physics.cpp:255 ?",
-      "city_vehicle_physics.cpp:1610 range",
+      "city_vehicle_physics.cpp:260 ?",
+      "city_vehicle_physics.cpp:1615 range",
       "city_vehicle_physics.h:556 CityVehiclePhysics::setOwnsExplosion",
       "city_vehicle_physics.h:578 Effects::?",
       "city_view.h:268 CityLevelObjectSurface::?",
@@ -123568,7 +123568,7 @@
      "source": "above",
      "native_citations": [
       "city_items.h:108 Owners::updateObjects",
-      "city_vehicle_physics.cpp:1905 Impl::step",
+      "city_vehicle_physics.cpp:1910 Impl::step",
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:249 CityVehicleWorld::stepCharacters",
       "city_view.h:1645 AttackControl::rewindPending",
@@ -123584,7 +123584,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:537",
+     "at": "city_vehicle_physics.cpp:542",
      "cls": "Impl",
      "kind": "real"
     },
@@ -123643,7 +123643,7 @@
      "source": "above",
      "native_citations": [
       "city_items.cpp:755 scene",
-      "city_vehicle_physics.cpp:538 setTimelineLoop",
+      "city_vehicle_physics.cpp:543 setTimelineLoop",
       "city_vehicle_physics.h:586 Effects::?",
       "world_host_vehicle_scene.cpp:213 firstTimeline",
       "world_host_weapon.cpp:272 timeline"
@@ -123656,7 +123656,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:538",
+     "at": "city_vehicle_physics.cpp:543",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -123728,7 +123728,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:539",
+     "at": "city_vehicle_physics.cpp:544",
      "cls": "Impl",
      "kind": "throw"
     },
@@ -123761,7 +123761,7 @@
     "0x273479"
    ],
    "strict_message": "ISceneNode::addChild of a pooled light",
-   "strict_at": "city_vehicle_physics.cpp:539 (address from the declaration comment)",
+   "strict_at": "city_vehicle_physics.cpp:544 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -123913,8 +123913,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -124497,7 +124497,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.h:240 RetailAiContext::?",
@@ -124515,9 +124515,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
-      "city_vehicle_physics.cpp:1240 ~Ai",
-      "city_vehicle_physics.cpp:2136 removeAi",
+      "city_vehicle_physics.cpp:972 ?",
+      "city_vehicle_physics.cpp:1245 ~Ai",
+      "city_vehicle_physics.cpp:2141 removeAi",
       "city_vehicle_physics.h:505 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:526 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI",
@@ -124611,8 +124611,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -124742,7 +124742,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:379 setDoorSoundSuppression",
+      "city_vehicle_physics.cpp:384 setDoorSoundSuppression",
       "city_vehicle_physics.h:591 Effects::effects",
       "city_vehicle_physics.h:600 Effects::explosionSceneNode",
       "city_view.h:2279 CitySpawnMesh::?",
@@ -125403,7 +125403,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -126353,8 +126353,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:631 void",
-      "city_vehicle_physics.cpp:1457 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:636 void",
+      "city_vehicle_physics.cpp:1462 Impl::canSeeLevelObject",
       "city_vehicle_physics.h:7 ?",
       "city_vehicle_physics.h:17 ?",
       "city_vehicle_physics.h:263 CityVehicleWorld::?",
@@ -126584,9 +126584,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -127557,7 +127557,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:328 effectNode",
+      "city_vehicle_physics.cpp:333 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
       "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
@@ -127739,7 +127739,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:902 adoptScene",
+      "city_vehicle_physics.cpp:907 adoptScene",
       "city_view.cpp:7154 getPosition",
       "menu_runtime_map.cpp:52 RetailMenuMapWorldHost::playerPosition",
       "menu_runtime_map.cpp:61 RetailMenuMapWorldHost::vehiclePosition",
@@ -128438,7 +128438,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1137 gomAdd",
+      "city_vehicle_physics.cpp:1142 gomAdd",
       "city_view.h:536 DoorAction::?",
       "city_view.h:1079 CityPlayback::?",
       "retail_character.cpp:388 world",
@@ -129584,7 +129584,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -131437,7 +131437,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:328 effectNode",
+      "city_vehicle_physics.cpp:333 effectNode",
       "city_vehicle_physics.h:566 EffectNode::?",
       "city_view.h:224 CitySurfaceNode::?",
       "retail_batch_grid.h:394 Assumptions::retailLoadCityPartMaterialFlags",
@@ -131819,9 +131819,9 @@
      "source": "above",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -133054,9 +133054,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -133200,7 +133200,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1939",
+     "at": "city_vehicle_physics.cpp:1944",
      "cls": "Vehicles",
      "kind": "real"
     },
@@ -133248,7 +133248,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1940",
+     "at": "city_vehicle_physics.cpp:1945",
      "cls": "Vehicles",
      "kind": "real"
     },
@@ -133302,7 +133302,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1941",
+     "at": "city_vehicle_physics.cpp:1946",
      "cls": "Vehicles",
      "kind": "real"
     },
@@ -133354,7 +133354,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "city_vehicle_physics.cpp:1942",
+     "at": "city_vehicle_physics.cpp:1947",
      "cls": "Vehicles",
      "kind": "real"
     },
@@ -134464,7 +134464,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1674 Set",
+      "city_vehicle_physics.cpp:1679 Set",
       "city_vehicle_physics.h:269 CityVehicleWorld::?",
       "city_view.cpp:5072 playerUnknown417",
       "city_view.cpp:6665 setGroupIndex",
@@ -137296,7 +137296,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -137863,7 +137863,7 @@
       "vulkan.cpp:6039 vehicleAccelerate",
       "world_host_controls_drive.cpp:66 vehicle",
       "world_host_controls_drive.h:15 ?",
-      "world_host_controls_drive.h:92 RetailWorldControlsDrive::vehicleAccelerate"
+      "world_host_controls_drive.h:91 RetailWorldControlsDrive::vehicleAccelerate"
      ]
     }
    ],
@@ -137919,7 +137919,7 @@
       "vulkan.cpp:6039 vehicleAccelerate",
       "world_host_controls_drive.cpp:70 vehicle",
       "world_host_controls_drive.h:15 ?",
-      "world_host_controls_drive.h:93 RetailWorldControlsDrive::vehicleBrake"
+      "world_host_controls_drive.h:92 RetailWorldControlsDrive::vehicleBrake"
      ]
     }
    ],
@@ -137976,7 +137976,7 @@
       "world_host_controls_drive.cpp:73 RetailWorldControlsDrive::vehicleTurn",
       "world_host_controls_drive.cpp:75 vehicle",
       "world_host_controls_drive.h:15 ?",
-      "world_host_controls_drive.h:94 RetailWorldControlsDrive::vehicleTurn"
+      "world_host_controls_drive.h:93 RetailWorldControlsDrive::vehicleTurn"
      ]
     }
    ],
@@ -138155,7 +138155,7 @@
       "world_host_controls_drive.cpp:106 retailDrivingDoorCanExit",
       "world_host_controls_drive.h:21 ?",
       "world_host_controls_drive.h:52 retailDrivingExitBlocked",
-      "world_host_controls_drive.h:98 RetailWorldControlsDrive::vehicleCanExit"
+      "world_host_controls_drive.h:97 RetailWorldControlsDrive::vehicleCanExit"
      ]
     }
    ],
@@ -138211,7 +138211,7 @@
       "vulkan.cpp:6122 playRadio",
       "world_host_camera.h:23 ?",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:99 RetailWorldControlsDrive::playRadio"
+      "world_host_controls_drive.h:98 RetailWorldControlsDrive::playRadio"
      ]
     }
    ],
@@ -138268,7 +138268,7 @@
       "retail_radio.h:102 RetailVehicleRadioHost::~RetailVehicleRadioAudio",
       "vulkan.cpp:6122 playRadio",
       "world_host_controls_drive.h:24 ?",
-      "world_host_controls_drive.h:100 RetailWorldControlsDrive::stopRadio",
+      "world_host_controls_drive.h:99 RetailWorldControlsDrive::stopRadio",
       "world_host_sound.h:47 ?"
      ]
     }
@@ -138326,7 +138326,7 @@
       "vulkan.cpp:2458 screen",
       "vulkan.cpp:8505 getNumRadioStations",
       "world_host_controls_drive.h:24 ?",
-      "world_host_controls_drive.h:101 RetailWorldControlsDrive::nextRadioStation",
+      "world_host_controls_drive.h:100 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:117 RetailWorldHudControlBinding::?"
      ]
     }
@@ -139795,7 +139795,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     }
    ],
@@ -139926,8 +139926,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -140350,9 +140350,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -141253,8 +141253,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -141558,7 +141558,7 @@
      "source": "above",
      "native_citations": [
       "city_items.h:108 Owners::updateObjects",
-      "city_vehicle_physics.cpp:1905 Impl::step",
+      "city_vehicle_physics.cpp:1910 Impl::step",
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:249 CityVehicleWorld::stepCharacters",
       "city_view.h:1645 AttackControl::rewindPending",
@@ -142746,9 +142746,9 @@
      "source": "above",
      "native_citations": [
       "city_assets.h:736 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:999 getOutOfVehicle",
-      "city_vehicle_physics.cpp:1120 spawnNpcInVehicle",
-      "city_vehicle_physics.cpp:1126 unreachable",
+      "city_vehicle_physics.cpp:1004 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1125 spawnNpcInVehicle",
+      "city_vehicle_physics.cpp:1131 unreachable",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7727 CityPlayback::addPedestrianAi",
       "city_view.h:819 RandomEdge::?",
@@ -142821,8 +142821,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1304 setDriver",
-      "city_vehicle_physics.cpp:2247 setDriver",
+      "city_vehicle_physics.cpp:1309 setDriver",
+      "city_vehicle_physics.cpp:2249 setDriver",
       "city_view.cpp:7836 setDriver",
       "retail_player.h:45 ?",
       "retail_vehicle.h:721 Tuning::setDriverRecord",
@@ -143227,11 +143227,11 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -143344,7 +143344,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:440 taggedKilled",
+      "city_vehicle_physics.cpp:445 taggedKilled",
       "retail_mission.cpp:1636 unbound",
       "retail_mission.h:329 RetailScriptExecution::vm",
       "retail_script_vm.h:384 ManagerState::taggedKilled",
@@ -143405,7 +143405,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
+      "city_vehicle_physics.cpp:972 ?",
       "city_view.cpp:7423 ~CityFightAi",
       "city_view.cpp:7440 remove",
       "city_view.cpp:7469 cityPedestrianGetOutOfVehicle",
@@ -143425,7 +143425,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.h:240 RetailAiContext::?",
@@ -143801,9 +143801,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -145278,7 +145278,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:1107 unreachable",
+      "city_vehicle_physics.cpp:1112 unreachable",
       "city_vehicle_physics.h:112 Side::void",
       "menu_runtime_fx.cpp:969 tutorialPart",
       "menu_runtime_fx.cpp:3534 RetailMenuState::serviceCorruptionNotify",
@@ -145423,7 +145423,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     }
    ],
@@ -145474,7 +145474,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -145596,7 +145596,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -148109,9 +148109,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -148380,8 +148380,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:631 void",
-      "city_vehicle_physics.cpp:1457 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:636 void",
+      "city_vehicle_physics.cpp:1462 Impl::canSeeLevelObject",
       "city_vehicle_physics.h:7 ?",
       "city_vehicle_physics.h:17 ?",
       "city_vehicle_physics.h:263 CityVehicleWorld::?",
@@ -148808,7 +148808,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -148950,7 +148950,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:440 taggedKilled",
+      "city_vehicle_physics.cpp:445 taggedKilled",
       "retail_mission.cpp:1636 unbound",
       "retail_mission.h:329 RetailScriptExecution::vm",
       "retail_script_vm.h:384 ManagerState::taggedKilled",
@@ -149187,9 +149187,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -151351,7 +151351,7 @@
       "city_assets.cpp:7397 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
-      "city_vehicle_physics.cpp:886 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:891 raisePlayerEvent4",
       "city_view.cpp:4601 npcMetatype",
       "city_view.cpp:8679 metatype",
       "retail_level_object.h:177 RetailLevelObject::metatype"
@@ -151614,7 +151614,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:386 closeDoor",
+      "city_vehicle_physics.cpp:391 closeDoor",
       "city_view.cpp:7994 closeDoor",
       "retail_vehicle.h:806 Tuning::closeDoor",
       "vulkan.cpp:7120 closeDoor",
@@ -151853,8 +151853,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:523 objectSpeed",
-      "city_vehicle_physics.cpp:834 speed",
+      "city_vehicle_physics.cpp:528 objectSpeed",
+      "city_vehicle_physics.cpp:839 speed",
       "city_view.cpp:10611 std::abs",
       "city_view.cpp:11664 speed",
       "city_view.h:2729 CityCameraTimeline::cityVehicleGetSpeed",
@@ -152504,11 +152504,11 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -152810,7 +152810,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -153436,7 +153436,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",
@@ -153941,8 +153941,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:519 canSeeLevelObject",
-      "city_vehicle_physics.cpp:1456 Impl::canSeeLevelObject",
+      "city_vehicle_physics.cpp:524 canSeeLevelObject",
+      "city_vehicle_physics.cpp:1461 Impl::canSeeLevelObject",
       "city_view.cpp:5272 meleeRayWorld",
       "city_view.cpp:5419 vehicleDriver",
       "city_view.cpp:5445 MeleeNpc::canSee",
@@ -154491,7 +154491,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent",
@@ -154783,8 +154783,8 @@
       "world_host_controls_drive.cpp:78 RetailWorldControlsDrive::vehicleShoot",
       "world_host_controls_drive.cpp:81 vehicle",
       "world_host_controls_drive.h:30 ?",
-      "world_host_controls_drive.h:78 RetailWorldControlsDriveOwners::void",
-      "world_host_controls_drive.h:95 RetailWorldControlsDrive::vehicleShoot",
+      "world_host_controls_drive.h:77 RetailWorldControlsDriveOwners::void",
+      "world_host_controls_drive.h:94 RetailWorldControlsDrive::vehicleShoot",
       "world_host_player_attack.cpp:290 retailVehicleShoot"
      ]
     },
@@ -156097,9 +156097,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -156162,7 +156162,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     }
    ],
@@ -156636,9 +156636,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -157196,7 +157196,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -157259,8 +157259,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -157474,7 +157474,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2346 setPathToFollow",
+      "city_vehicle_physics.cpp:2348 setPathToFollow",
       "city_vehicle_physics.h:504 CityVehiclePhysics::raceOpponent",
       "retail_vehicle.h:635 RetailVehicle::setPathToFollow",
       "world_host_script_vehicles.cpp:115 RetailWorldScriptVehicles::vehicleSetPath",
@@ -157534,8 +157534,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2354 setSpeed",
-      "city_vehicle_physics.cpp:2416 setSpeed",
+      "city_vehicle_physics.cpp:2356 setSpeed",
+      "city_vehicle_physics.cpp:2418 setSpeed",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:523 CityVehiclePhysics::spawnTraffic",
       "retail_height.h:163 RetailHeightController::wrongWay",
@@ -157940,9 +157940,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:2350 addAI",
-      "city_vehicle_physics.cpp:2377 addAI",
-      "city_vehicle_physics.cpp:2417 addAI",
+      "city_vehicle_physics.cpp:2352 addAI",
+      "city_vehicle_physics.cpp:2379 addAI",
+      "city_vehicle_physics.cpp:2419 addAI",
       "city_vehicle_physics.h:224 CityVehicleWorld::aiControllers",
       "city_vehicle_physics.h:506 CityVehiclePhysics::raceOpponent",
       "city_view.cpp:5016 addVehicleAi",
@@ -158001,11 +158001,11 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
-      "city_vehicle_physics.cpp:1240 ~Ai",
-      "city_vehicle_physics.cpp:2136 removeAi",
-      "city_vehicle_physics.cpp:2349 removeAI",
-      "city_vehicle_physics.cpp:2376 removeAI",
+      "city_vehicle_physics.cpp:972 ?",
+      "city_vehicle_physics.cpp:1245 ~Ai",
+      "city_vehicle_physics.cpp:2141 removeAi",
+      "city_vehicle_physics.cpp:2351 removeAI",
+      "city_vehicle_physics.cpp:2378 removeAI",
       "city_vehicle_physics.h:505 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:526 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI"
@@ -158104,7 +158104,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:400 stopSound",
+      "city_vehicle_physics.cpp:405 stopSound",
       "menu_runtime.cpp:359 playSound",
       "menu_runtime.cpp:403 playLoopedSound",
       "menu_runtime_fx.cpp:1136 RetailMenuWidget::objectiveOnEvent",
@@ -158165,7 +158165,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:439 displayOnMinimap",
+      "city_vehicle_physics.cpp:444 displayOnMinimap",
       "retail_level_object.h:22 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:17 retailScriptManagerDisplayOnMinimap",
       "retail_level_object_kinds.cpp:285 flags",
@@ -159206,9 +159206,9 @@
      "source": "trailing",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -159880,8 +159880,8 @@
      "native_citations": [
       "city_items.cpp:234 word",
       "city_vehicle_physics.cpp:179 playerVehicle",
-      "city_vehicle_physics.cpp:777 playerVehicleCar",
-      "city_vehicle_physics.cpp:1389 impl",
+      "city_vehicle_physics.cpp:782 playerVehicleCar",
+      "city_vehicle_physics.cpp:1394 impl",
       "city_vehicle_physics.h:430 CityVehicleCallees::?",
       "city_view.cpp:3486 cityPlayerHeldVehicle",
       "city_view.cpp:3497 CityPlaybackAiPlayer",
@@ -160988,9 +160988,9 @@
      "source": "above",
      "native_citations": [
       "city_items.cpp:214 level",
-      "city_vehicle_physics.cpp:573 ?",
-      "city_vehicle_physics.cpp:644 ?",
-      "city_vehicle_physics.cpp:1497 unboundRaycastCall",
+      "city_vehicle_physics.cpp:578 ?",
+      "city_vehicle_physics.cpp:649 ?",
+      "city_vehicle_physics.cpp:1502 unboundRaycastCall",
       "city_view.cpp:4079 meleeCategory",
       "city_view.cpp:4913 objectCategory",
       "city_view.cpp:8616 category",
@@ -161226,7 +161226,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.cpp:1083 RetailAiBoundNpcHost::removeAI",
@@ -161289,7 +161289,7 @@
      "source": "above",
      "native_citations": [
       "city_assets.cpp:2493 emplace",
-      "city_vehicle_physics.cpp:1016 attackTarget",
+      "city_vehicle_physics.cpp:1021 attackTarget",
       "city_view.cpp:3886 ?",
       "city_view.cpp:3887 ?",
       "city_view.cpp:3888 ?",
@@ -161478,7 +161478,7 @@
      "source": "above",
      "native_citations": [
       "city_assets.h:738 CityMeleeClipName::?",
-      "city_vehicle_physics.cpp:1001 getOutOfVehicle",
+      "city_vehicle_physics.cpp:1006 getOutOfVehicle",
       "city_vehicle_physics.h:136 Side::?",
       "city_view.cpp:7357 getOutOfVehicle",
       "city_view.cpp:7473 cityPedestrianGetOutOfVehicle",
@@ -162749,7 +162749,7 @@
       "vulkan.cpp:5370 bindSoundManager",
       "vulkan.cpp:17570 endCutscene",
       "world_host_controls_drive.h:23 ?",
-      "world_host_controls_drive.h:75 RetailWorldControlsDriveOwners::void"
+      "world_host_controls_drive.h:74 RetailWorldControlsDriveOwners::void"
      ]
     }
    ],
@@ -163260,7 +163260,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2136 removeAi",
+      "city_vehicle_physics.cpp:2141 removeAi",
       "city_vehicle_physics.h:18 ?",
       "retail_vehicle.cpp:676 RetailVehicle::clean",
       "retail_vehicle.cpp:1534 removeAI",
@@ -163278,11 +163278,11 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:967 ?",
-      "city_vehicle_physics.cpp:1240 ~Ai",
-      "city_vehicle_physics.cpp:2136 removeAi",
-      "city_vehicle_physics.cpp:2349 removeAI",
-      "city_vehicle_physics.cpp:2376 removeAI",
+      "city_vehicle_physics.cpp:972 ?",
+      "city_vehicle_physics.cpp:1245 ~Ai",
+      "city_vehicle_physics.cpp:2141 removeAi",
+      "city_vehicle_physics.cpp:2351 removeAI",
+      "city_vehicle_physics.cpp:2378 removeAI",
       "city_vehicle_physics.h:505 CityVehiclePhysics::raceOpponent",
       "city_vehicle_physics.h:526 CityVehiclePhysics::removeAi",
       "retail_ai.h:355 RetailAiManager::removeAI"
@@ -163325,7 +163325,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:1341 get",
+      "city_vehicle_physics.cpp:1346 get",
       "city_vehicle_physics.h:53 ?",
       "city_view.cpp:8174 ?",
       "retail_ai.cpp:1083 RetailAiBoundNpcHost::removeAI",
@@ -163346,11 +163346,11 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:432 vehicleDestroyed",
-      "city_vehicle_physics.cpp:436 raiseVehicleEvent",
-      "city_vehicle_physics.cpp:497 vehicleDeactivated",
-      "city_vehicle_physics.cpp:887 raisePlayerEvent4",
-      "city_vehicle_physics.cpp:894 unreachable",
+      "city_vehicle_physics.cpp:437 vehicleDestroyed",
+      "city_vehicle_physics.cpp:441 raiseVehicleEvent",
+      "city_vehicle_physics.cpp:502 vehicleDeactivated",
+      "city_vehicle_physics.cpp:892 raisePlayerEvent4",
+      "city_vehicle_physics.cpp:899 unreachable",
       "city_vehicle_physics.h:56 ?",
       "city_vehicle_physics.h:109 Side::raise",
       "city_vehicle_physics.h:226 CityVehicleWorld::raisePlayerEvent"
@@ -163479,7 +163479,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_vehicle_physics.cpp:2217 physicAttributesObject",
+      "city_vehicle_physics.cpp:2219 physicAttributesObject",
       "city_vehicle_physics.h:445 CityVehiclePhysics::CityVehiclePhysics",
       "city_view.cpp:3786 ?",
       "city_view.cpp:6798 physicAttributesWorld",
@@ -164123,7 +164123,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_vehicle_physics.cpp:508 stopSoundChannel",
+      "city_vehicle_physics.cpp:513 stopSoundChannel",
       "menu_runtime.cpp:417 stopSound",
       "menu_runtime_fx.cpp:1230 RetailMenuWidget::volumesHide",
       "retail_audio.cpp:1310 RetailAudio::playRadio",

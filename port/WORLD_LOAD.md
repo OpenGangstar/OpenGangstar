@@ -2282,3 +2282,48 @@ SceneNodeManager::update, the clock and CameraManager::getCamera run; SpawnPoint
 ScriptManager::isInCinematic 0x33d04d (OG-205: the session's K07 RetailWorldPlayerScript), and the stop
 is the GameObjectManager pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1. GS3DStuff::draw (Lock::render 0x2fd291) was also
 unported (native since OG-347).
+
+## CityRender's Vehicle::Load scene block (OG-610)
+
+`CityVehiclePhysics::loadScene` (city_vehicle_physics.cpp) is the CityRender stand-in for Vehicle::Load 0x30ff41's
+non-pooled scene block (0x31016a..0x310394). The world session's host runs the whole block
+(`RetailVehicle::loadUnpooledScene`, OG-273).
+
+OG-610 adds the door statements to the stand-in. `v.loadDoorNodes(scene)` (OG-606) now runs at their Load position:
+after the door animators, before +324.
+- 0x3101de `getSceneNodeFromUID("dummy_door_front_left-node")`, `str` +316 at 0x3101e8.
+- 0x3101ee `getSceneNodeFromUID("dummy_door_front_right-node")`, `str` +320 at 0x3101f8.
+- A missing dummy stores NULL. There is no NULL test in the original.
+
+The +316 / +320 words are now the one source of the doors:
+- `retailDrivingDoorNode` (world_host_controls_drive.h) returns the word. Its UID lookup fallback is gone.
+- `CityVehiclePhysics::seatFrame` (Character::positionInVehicle's door) reads the word. Its UID lookup fallback is
+  gone.
+
+No output moved. Before OG-610 both readers fell back to `root.findUid` of the same UID on the same scene (+16), so
+they returned the same node the word now holds. No other reader of +316 / +320 reaches a CityRender car:
+- the default path's `Vehicle::isDoorClear` hosts (city_view.cpp, vulkan.cpp) are proximity only and do not call
+  `RetailVehicle::isDoorClear`;
+- the K20 NPC door rows (`RetailWorldNpcVehicle::leftDoor` / `rightDoor`), the K04 player frame door, the NPC
+  combat binding, the player script's positionInVehicle and the player vehicle's moveToDoor / nearestDoor
+  (world_host_player_script.cpp, world_host_player_vehicle.cpp) read world-session Vehicles, whose Load is
+  `loadUnpooledScene` or the pool grab.
+
+### Tracked gaps: the block statements the stand-in still skips
+
+Addresses are from `llvm-objdump --triple=thumbv6 --mcpu=arm1136jf-s` of libsanangeles.so (sha256 b322b642...6ea8a).
+String literals resolve through the GOT base 0x4b0048 (0x30ff4c `ldr r2, =0x1a00f0`, `add r11, pc` at 0x30ff54).
+
+| Statement | ARM | Original effect | CityRender today |
+| --- | --- | --- | --- |
+| +908 rootRecord | 0x310164..0x310178 | ((+16 - 0x64) +0x28) +8, stored at +908 (the CarFactory morph) | not stored (+908 stays NULL); `rootRecord` is unreachable in this host |
+| +760 / +764 door animators | 0x310188 / 0x310196 constructAnimator(+768 / +772), str 0x310190 / 0x31019e; addAnimator (+16 vt+0x7c) 0x3101a8 / 0x3101c4; drop 0x3101ba / 0x3101d4 | the door open / close animators on the scene root | not built (both words stay NULL) |
+| +328 interior-node | 0x31020e, str 0x310216 | interior node for toggleInterior | not stored |
+| +408 / +412 textures | 0x310224 / 0x310238 (getVideoDriver vt+0x54 getTexture "./car_texture.tga" / "./car_texture_damage.tga"), str 0x31022c / 0x31023e | repair / damage textures | not loaded (`texture` is unreachable in this host) |
+| +416 repairMaterial | 0x310244 getSceneNodeFromUID("car_body-mesh-morpher-skin"), str 0x31024e | the skin again, as the repair material node | not stored |
+| +672 shadow block | 0x310254 "shadow-node", str 0x310258; getChildren 0x31025a and vt+0xec setRenderingLayer(1) 0x31026e; SetColor 0x310282 / 0x310296 / 0x3102aa / 0x3102be; SetMaterialFlag 0x3102ca / 0x3102d6 / 0x3102e0 | the shadow node and its layer, colours and flags | not stored; `setVisible(shadow)` returns and `hasNode` answers false |
+| finishLoadScene tail | enableSkinning(false) 0x31039a, enableBackfaceCulling(true) 0x3103a2, toggleInterior(false) 0x3103aa, getSceneManager vt+0x24 0x3103b6, getRootSceneNode vt+0x94 0x3103be, addChild(+672) vt+0x6c 0x3103c6 | scene state and the shadow under the scene root | `finishLoadScene` is empty (its comment: the car draws from its actor, vehicleTransform). |
+
+The stand-in already runs +316 / +320 (OG-610), +324 (0x3101fe, str 0x310208), +676..+688 (0x3102ea..0x310376,
+str through 0x310380) and +692 (0x310386, str 0x31038e). The flags4 bit 0 CreateBody (0x310390..0x310394,
+0x31046e) is RetailVehicle::load's.
