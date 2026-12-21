@@ -10109,9 +10109,9 @@
     },
     {
       "id": "OG-401",
-      "status": "AVAILABLE",
+      "status": "DONE",
       "description": "When Widgets::Achievement::UpdateLocalization (0x2ede8c reads +0x14, -1 from its ctor, unguarded) is ported, route it through RetailMenuWidget::localizedString so -1 is a strict stop (OG-394 review). Port the Achievement widget and its callers.",
-      "notes": ""
+      "notes": "Landed in BATCH202 (reviewed: categories 3..12 read the InfoHelp icon table at 0x47b1b8; K29 strict 3->1, gate 7->5)."
     },
     {
       "id": "OG-402",
@@ -11168,6 +11168,18 @@
       "status": "TODO",
       "description": "Second playback car slot: the title end spawnVehicle replaces CityRender single playback car, so a car the player arrived in vanishes where retail keeps it; also share the geometry/effects reset between rewindCityTitleCar and rewindCityMissionAttempt.",
       "notes": "From OG-576 open item 1 / review nits."
+    },
+    {
+      "id": "OG-580",
+      "status": "TODO",
+      "description": "Route scriptInCinematic / hudMessageDisplayed through RetailMenuInGameBinding (menu_runtime_map.h) for the achievement widget update.",
+      "notes": "From the OG-401 review."
+    },
+    {
+      "id": "OG-581",
+      "status": "TODO",
+      "description": "Smoke that completes an achievement so the live Menus::Achievement popup (widget 10, sound 0xd9, 5000 ms) is exercised end to end; also check the swf frame-label path for help-icon categories 3..12.",
+      "notes": "From the OG-401 review; only unit tests cover the popup today."
     }
   ],
   "orchestrator_resources": [

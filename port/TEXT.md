@@ -73,6 +73,14 @@ or a pixel row). Otherwise it reads word 0xfff of the next pack's "global"
 sheet, which has 250 strings: that is heap memory. No original caller reaches
 it; the port's callers are listed in the OG-394 notes.
 
+OG-401: `Widgets::Achievement::UpdateLocalization` 0x2ede5d reads +0x14
+(0x2ede8c) with no -1 test, and the widget's ctor (0x2ec9b1) stores -1 there.
+Only `Menus::Achievement::SetAchievement` 0x2e7d51 (SetTitle) sets it, and the
+one original refresh (ScriptManager::update 0x33f888) runs right after it. The
+port routes both reads through `RetailMenuWidget::localizedString`, so a refresh
+with the ctor's -1 stops naming the caller and the getString read
+(tests/world_host_menu.cpp).
+
 ## Text styles
 
 `Application` calls `loadStyles("./TextStyles.gmap")`. The file is a

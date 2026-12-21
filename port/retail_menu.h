@@ -362,6 +362,18 @@ public:
     // OG-478: the callees of Menus::Map::GotFocus 0x2e90cd / LostFocus 0x2e92f5 / Update 0x2ebb31 outside the menu.
     // ScriptManager::getInstance 0x33d361 -> getMission 0x33d08d -> Mission::getLastObjectiveText 0x335c35
     // (GotFocus 0x2e915a / 0x2e916a / 0x2e91b0).
+    // OG-401: the Menus::Achievement::Update 0x2e7659 reads outside the menu: ScriptManager::isInCinematic 0x33d04d and
+    // CHudManager::isAnyMessageDisplayed 0x2e7639 (Application +0x4c).
+    virtual bool scriptInCinematic()
+    {
+        throw RetailMenuError("RetailMenuHost::scriptInCinematic: ScriptManager::isInCinematic 0x33d04d has no owner on "
+                              "this host.");
+    }
+    virtual bool hudMessageDisplayed()
+    {
+        throw RetailMenuError("RetailMenuHost::hudMessageDisplayed: CHudManager::isAnyMessageDisplayed 0x2e7639 "
+                              "(Application +0x4c) has no owner on this host.");
+    }
     virtual int32_t lastObjectiveText()
     {
         throw RetailMenuError("RetailMenuHost::lastObjectiveText: ScriptManager::getMission 0x33d08d -> "
@@ -716,6 +728,12 @@ public:
     virtual void reachRunningCommand(int32_t) { RetailMenuHost::noOwner("ScriptManager::reachRunningCommand in this world"); }
     virtual void rewindRunningScripts() { RetailMenuHost::noOwner("ScriptManager::rewindRunningScripts 0x33ec05 in this world"); }
     virtual void resetGame(bool, int32_t) { RetailMenuHost::noOwner("ScriptManager::resetGame in this world"); }
+    // OG-401: the Menus::Achievement::Update 0x2e7659 callees (RetailMenuHost rows of the same name).
+    virtual bool scriptInCinematic() { RetailMenuHost::noOwner("ScriptManager::isInCinematic 0x33d04d in this world"); }
+    virtual bool hudMessageDisplayed()
+    {
+        RetailMenuHost::noOwner("CHudManager::isAnyMessageDisplayed 0x2e7639 in this world");
+    }
 };
 
 // ---------------------------------------------------------------- Shop

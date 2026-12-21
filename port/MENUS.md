@@ -393,6 +393,9 @@ The weapon shop and the car rental, from the pause menu's Services page and in t
 | Widgets::Shop OnEvent 0x2ed17d, UpdateLocalization 0x2ed6bd, SetItem 0x2ecb21, Reset 0x2eef25, SetAvailabilityText 0x2ebf09, GetSelectedItem 0x2ebf0d | `shopOnEvent`, `shopUpdateLocalization`, `shopSetItem`, `shopReset`, `shopSetAvailabilityText`, `shopSelectedItem` |
 | Widgets::IGMenu::HideButtons 0x2ec2c5, SetTitleText (+0x3c) | `igMenuHideButtons`, `igMenuSetTitleText` |
 | Widgets::Achievement::UpdateLocalization 0x2ede5d | `achievementUpdateLocalization` (text 0x308c into +0x14's field) |
+| Widgets::Achievement::SetTitle 0x2ebe79, SetIcon 0x2ecbbd (OG-401) | `achievementSetTitle`, `achievementSetIcon` |
+| Menus::Achievement::SetAchievement 0x2e7d51, Show 0x2ea2e5, GotFocus 0x2e91fd, LostFocus 0x2e948d, Update 0x2e7659 (OG-401) | `retailMenuAchievementSetAchievement`, `show()`, `gotFocus()`, `lostFocus()`, `achievementUpdate` |
+| ScriptManager::update 0x33f84e..0x33f8ba / 0x33f6de, the achievement popup (OG-401) | `retailMenuScriptShowAchievement` / `retailMenuScriptHideAchievement` (world_host_script_manager.cpp `showNextAchievement` / `hideAchievement`) |
 | MenuManager::setup 0x2e574d's ./CarRentals.gmap read (Structs::CarRental::Read 0x2e4459) | `retailMenuReadCarRentals` into `RetailMenuFX::carRentals` |
 
 - **Services.** Services::Notify 0x2eb5d9 switches to ServiceWeaponShop (button 1) and ServiceCarRental
@@ -439,7 +442,11 @@ the player at half health; btnBack returns to the world) and pushes GSCarRentalM
 is active near that position) to rent a car at 0.75 and return to the world. The cash is restored after each.
 
 Not covered:
-- Menus::Achievement (the state) is still unported; only the widget's UpdateLocalization is.
+- OG-401: Menus::Achievement is ported, but no original code pushes "Achievement" (ScriptManager::update only
+  getState()s it for SetAchievement), so its Show / GotFocus / LostFocus / Update run only in tests. Update's
+  ScriptManager::isInCinematic and CHudManager::isAnyMessageDisplayed reads (RetailMenuHost::scriptInCinematic /
+  hudMessageDisplayed) have no world owner yet: RetailMenuInGameHost's defaults throw. The popup itself runs from
+  ScriptManager::update in the world session; no smoke completes an achievement, so it is covered by unit tests only.
 - The smoke's in-game rental does not go through Shop::trigger (no active rental Shop near the save position).
 - The walking HUD's enter-shop button touch is not driven by the smoke (Shop::trigger is called directly).
 

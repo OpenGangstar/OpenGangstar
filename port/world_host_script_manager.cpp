@@ -5,6 +5,7 @@
 #include "TouchScreenBase.h"
 #include "../core/Rect.h"
 #include "retail_achievements.h"
+#include "menu_runtime_fx.h"
 #include "retail_menu.h"
 #include "retail_player_object.h"
 #include "retail_vehicle.h"
@@ -47,6 +48,17 @@ bool animationOver(const RetailAnimObject &animation, const RetailSprite &sprite
 [[noreturn]] void unowned(const char *method, const char *callee)
 {
     throw std::logic_error(std::string("RetailScriptManagerHost::") + method + ": " + callee + " has no native owner.");
+}
+
+// OG-401: widget 10 lives in the MenuManager's +0xbc MenuFX; it is resolved before any effect (the
+// AchievementManager pop), and a MenuManager without it is this host's strict stop.
+void requireAchievementWidget(const RetailMenuManager &menu, const char *method)
+{
+    try {
+        (void)retailMenuAchievementWidgetOwner(menu, "ScriptManager::update 0x33f511");
+    } catch (const RetailMenuError &error) {
+        unowned(method, ("MenuManager +0x1a4 widgets[10] (" + std::string(error.what()) + ")").c_str());
+    }
 }
 } // namespace
 
@@ -414,17 +426,22 @@ bool RetailWorldScriptManagerHost::hasNewCompletedAchievements()
 
 void RetailWorldScriptManagerHost::showNextAchievement()
 {
-    // 0x33f848: popCompletedAchievement, then MenuManager +0x1a4 widgets[10] (when +0x1a8 > 10),
-    // getState("Achievement") + Menus::Achievement::SetAchievement 0x2e7d51, widget vt+4 Show / vt+0x18
-    // UpdateLocalization, SoundManager playEx(217) with +0x8c set, resetWidgetVisibility. The widget
-    // table has no native owner; nothing runs (the pop would otherwise be lost).
-    unowned("showNextAchievement", "MenuManager +0x1a4 widgets[10] (Menus::Achievement::SetAchievement 0x2e7d51, "
-                                   "MenuWidget Show / UpdateLocalization)");
+    // 0x33f848: popCompletedAchievement 0x345c1d, then the popup on the MenuManager's widget 10
+    // (retailMenuScriptShowAchievement, OG-401). The MenuFX is resolved first: a MenuManager without it
+    // stops naming MenuManager +0x1a4 widgets[10] before the pop (which would otherwise be lost).
+    requireAchievementWidget(o.menu, "showNextAchievement");
+    auto &achievements = o.session.achievements();
+    const auto id = achievements.popCompletedAchievement();
+    if (!id)
+        throw std::logic_error("ScriptManager::update 0x33f84a: AchievementManager::popCompletedAchievement 0x345c1d "
+                               "with no completed achievement (hasNewCompletedAchievements was true).");
+    retailMenuScriptShowAchievement(o.menu, retailMenuAchievement(achievements, static_cast<std::int32_t>(*id)));
 }
 
 void RetailWorldScriptManagerHost::hideAchievement()
 {
-    unowned("hideAchievement", "MenuManager +0x1a4 widgets[10] vt+8 Hide(true)");
+    requireAchievementWidget(o.menu, "hideAchievement");
+    retailMenuScriptHideAchievement(o.menu); // 0x33f6de: widget 10 vt+8 Hide(true) (OG-401)
 }
 
 bool RetailWorldScriptManagerHost::tutorialsEnabled() { return tutorials.tutorialsEnabled(); }

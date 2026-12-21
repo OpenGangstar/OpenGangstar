@@ -551,6 +551,9 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     }
     int32_t missionState() override { return inGameOwner("missionState").missionState(); }
     int32_t lastObjectiveText() override { return inGameOwner("lastObjectiveText").lastObjectiveText(); }
+    // OG-401: the Menus::Achievement::Update 0x2e7659 reads: the bound world's.
+    bool scriptInCinematic() override { return inGameOwner("scriptInCinematic").scriptInCinematic(); }
+    bool hudMessageDisplayed() override { return inGameOwner("hudMessageDisplayed").hudMessageDisplayed(); }
     void initMap() override { inGameOwner("initMap").initMap(); }
     void updateMap() override { inGameOwner("updateMap").updateMap(); }
     void updateMarkers() override { inGameOwner("updateMarkers").updateMarkers(); }

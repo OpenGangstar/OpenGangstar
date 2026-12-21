@@ -57,8 +57,9 @@
 //                          SetAnim(-1), pushState<GSFailure>): forwarded to its single owner, the K31
 //                          RetailWorldMissionManagerHost (RetailScriptManagerMissionFlow, OG-266)
 //   hasNewCompletedAchievements   AchievementManager::hasNewCompletedAchievements 0x34505d (RetailAchievementState)
-//   showNextAchievement / hideAchievement   MenuManager +0x1a4 widgets[10] (Menus::Achievement) Show /
-//                          UpdateLocalization / Hide: no native owner (throws)
+//   showNextAchievement / hideAchievement   AchievementManager::popCompletedAchievement 0x345c1d, then the
+//                          MenuManager +0x1a4 widgets[10] popup (retailMenuScriptShowAchievement /
+//                          retailMenuScriptHideAchievement, OG-401); a MenuManager without its +0xbc MenuFX throws
 //   tutorialsEnabled       ScriptManager +0x4e (held here, ctor value 1)
 //   menuDepth              MenuManager::getDepth 0x2e465d
 //   hudMessageDisplayed    CHudManager::isAnyMessageDisplayed 0x2e7639: Message::isDisplayed 0x328df9 of

@@ -520,6 +520,13 @@ public:
     std::function<const char*(int32_t)> stringOf;
     // OG-388: Widgets::ConfirmPayment::UpdateLocalization's StringManager::formatAmount.
     std::function<std::string(int32_t, bool, bool)> amountOf;
+    // OG-401: the Menus::Achievement::Update reads (recorded into `volumes`) and the MenuManager +0xbc MenuFX of the
+    // ScriptManager::update popup (unset: RetailMenuHost's own throw).
+    bool cinematic = false, hudMessage = false;
+    bool scriptInCinematic() override { return sound("scriptInCinematic"), cinematic; }
+    bool hudMessageDisplayed() override { return sound("hudMessageDisplayed"), hudMessage; }
+    RetailMenuFX* fxStack = nullptr;
+    RetailMenuFX& menuFXStack() override { return fxStack ? *fxStack : RetailMenuHost::menuFXStack(); }
 };
 
 struct Rig {
@@ -658,6 +665,10 @@ const std::set<uint32_t> portedStateOverrides{
     0x2e8fb5, // Menus::InGameWeaponShop::GotFocus (OG-483)
     0x2e86bd, // Menus::InGameCarRental::Hide (OG-483)
     0x2e8ed9, // Menus::InGameCarRental::GotFocus (OG-483)
+    0x2ea2e5, // Menus::Achievement::Show (OG-401)
+    0x2e91fd, // Menus::Achievement::GotFocus (OG-401)
+    0x2e948d, // Menus::Achievement::LostFocus (OG-401)
+    0x2e7659, // Menus::Achievement::Update (OG-401)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -3310,6 +3321,132 @@ void og483Rows()
     }
 }
 
+// OG-401: Widgets::Achievement (ctor 0x2ec9b1, SetTitle 0x2ebe79, SetIcon 0x2ecbbd, UpdateLocalization 0x2ede5d),
+// Menus::Achievement (SetAchievement 0x2e7d51, Show 0x2ea2e5, GotFocus 0x2e91fd, LostFocus 0x2e948d, Update 0x2e7659)
+// and the ScriptManager::update popup (0x33f84e..0x33f8ba / 0x33f6de).
+void og401Rows()
+{
+    const auto thrown = [](const std::function<void()>& f) -> std::string {
+        try {
+            f();
+        } catch (const RetailMenuError& error) {
+            return error.what();
+        }
+        return {};
+    };
+    // The ctor's +0x14 = -1 (0x2ec9d2) and SetAchievement's title / icon.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& widget = *o->rig.menu.widget(10);
+        require(std::strcmp(widget.kind.className, "Widgets::Achievement") == 0 && widget.word(0x14) == -1,
+                "Widgets::Achievement::Achievement 0x2ec9b1: +0x14 = -1");
+        const char* icons[] = {"story", "discovery", "performance"};
+        for (int32_t category = 0; category < 3; ++category) {
+            retailMenuAchievementSetAchievement(o->rig.menu, {category, 0x3021, 0x3090 + category, false});
+            require(widget.word(0x14) == 0x3090 + category && o->labelled("widgetAchievement.anim.icon", icons[category]),
+                    std::string("SetAchievement: SetTitle(+0x10) and SetIcon(\"") + icons[category] + "\")");
+        }
+        // Categories 3..12 read on into Menus::s_helpSpecializedEntries 0x47b1b8, which follows the table.
+        const std::pair<int32_t, const char*> adjacent[] = {{3, "controle"}, {7, "Attack"}, {12, "wanted"}};
+        for (const auto& [category, icon] : adjacent) {
+            retailMenuAchievementSetAchievement(o->rig.menu, {category, 0x3021, 0x3090 + category, false});
+            require(widget.word(0x14) == 0x3090 + category && o->labelled("widgetAchievement.anim.icon", icon),
+                    "SetAchievement: category " + std::to_string(category) + " reads the icon \"" + icon +
+                        "\" at 0x47b1a4 + 8 * category");
+        }
+        retailMenuAchievementSetAchievement(o->rig.menu, {2, 0x3021, 0x3092, false});
+        // A category past both tables (or negative) stops before SetTitle's store.
+        for (const int32_t category : {13, -1}) {
+            const auto message = thrown([&] {
+                retailMenuAchievementSetAchievement(o->rig.menu, {category, 0, 0x3077, false});
+            });
+            require(message.find("0x47b1a0") != std::string::npos && widget.word(0x14) == 0x3092,
+                    "SetAchievement: category " + std::to_string(category) + " stops with no effect: " + message);
+        }
+        // UpdateLocalization 0x2ede5d: 0x308c, then getString(+0x14) through localizedString.
+        widget.setWord(0x14, -1);
+        o->strings.clear();
+        widget.updateLocalization();
+        require(o->texts["widgetAchievement.anim.txtName"] == "S0xffffffff",
+                "UpdateLocalization reads +0x14 unguarded (the fake StringManager answers -1; the retail one stops)");
+    }
+    // The ScriptManager::update popup.
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        auto& widget = *o->rig.menu.widget(10);
+        // Without the +0xbc MenuFX: the stop names the widget table, before any effect.
+        const auto stop = thrown([&] { retailMenuScriptShowAchievement(o->rig.manager, {2, 0, 0x3099, false}); });
+        require(stop.find("MenuManager +0x1a4 widgets[10]") != std::string::npos &&
+                    stop.find("RetailMenuHost::menuFXStack") != std::string::npos && !widget.isVisible() &&
+                    widget.word(0x14) == -1 && o->calls.empty(),
+                "the popup without MenuManager +0xbc stops first: " + stop);
+        require(thrown([&] { retailMenuScriptHideAchievement(o->rig.manager); }).find("MenuManager +0x1a4 widgets[10]") !=
+                    std::string::npos,
+                "the popup timeout without MenuManager +0xbc stops");
+        host.fxStack = &o->rig.menu;
+        o->rig.manager.allWidgetsHidden = true;
+        o->calls.clear();
+        retailMenuScriptShowAchievement(o->rig.manager, {2, 0, 0x3099, false});
+        require(widget.isVisible() && widget.word(0x14) == 0x3099 &&
+                    o->labelled("widgetAchievement.anim.icon", "performance") &&
+                    o->texts["widgetAchievement.anim.txtAchievement"] == "S0x308c" &&
+                    o->texts["widgetAchievement.anim.txtName"] == "S0x3099" &&
+                    o->calls == std::vector<std::string>{"sound 0xd9"} && !o->rig.manager.allWidgetsHidden,
+                "the popup: SetAchievement, Show, UpdateLocalization, sound 0xd9, resetWidgetVisibility");
+        retailMenuScriptHideAchievement(o->rig.manager);
+        require(!widget.isVisible(), "the popup timeout: widget 10 Hide(true)");
+    }
+    // Menus::Achievement over a push (no original caller pushes it; the slots run as the vtable holds them).
+    {
+        auto o = std::make_unique<PauseRig>();
+        auto& host = o->rig.menuHost;
+        o->rig.menu.popAll();
+        o->calls.clear();
+        o->rig.menu.pushMenu("Achievement");
+        auto& state = o->top();
+        auto& widget = *o->rig.menu.widget(10);
+        require(state.name == "Achievement" && state.word(0x68) == 5000 && widget.listener == &state &&
+                    widget.isVisible() && o->calls == std::vector<std::string>{"sound 0xd9"},
+                "Menus::Achievement::Show: sound 0xd9, +0x68 = 5000; GotFocus: widget 10 SetListener(this)");
+        // Update: +0x68 -= the time stamp; mission 0, no cinematic, no HUD message: stays.
+        host.stamp = 16;
+        o->calls.clear();
+        state.update();
+        require(state.word(0x68) == 4984 && o->rig.menu.depth() == 1 &&
+                    o->calls == std::vector<std::string>{"scriptInCinematic", "missionState", "hudMessageDisplayed"},
+                "Menus::Achievement::Update: 5000 - 16, every test passes");
+        // Mission 4 is read twice and still tests the HUD; a HUD message pops.
+        host.mission = 4;
+        host.hudMessage = true;
+        o->calls.clear();
+        state.update();
+        require(o->rig.menu.depth() == 0 && widget.listener == nullptr &&
+                    o->calls == std::vector<std::string>{"scriptInCinematic", "missionState", "missionState",
+                                                         "hudMessageDisplayed"},
+                "Update: mission 4 then a HUD message pops (LostFocus: SetListener(NULL))");
+        // Mission 2 pops without the HUD read; a cinematic pops without the mission read; a negative time pops at once.
+        const auto rerun = [&](int32_t mission, bool cinematic, double stamp, int32_t depth,
+                               std::vector<std::string> rows, const char* what) {
+            if (o->rig.menu.depth() == 0) o->rig.menu.pushMenu("Achievement");
+            host.mission = mission;
+            host.cinematic = cinematic;
+            host.hudMessage = false;
+            host.stamp = stamp;
+            o->calls.clear();
+            o->top().update();
+            require(o->rig.menu.depth() == depth && o->calls == rows, what);
+        };
+        rerun(2, false, 16, 0, {"scriptInCinematic", "missionState", "missionState"}, "Update: mission 2 pops");
+        o->rig.menu.pushMenu("Achievement");
+        rerun(0, true, 16, 0, {"scriptInCinematic"}, "Update: a cinematic pops");
+        o->rig.menu.pushMenu("Achievement");
+        rerun(0, false, 5000.5, 1, {"scriptInCinematic", "missionState", "hudMessageDisplayed"},
+              "Update: d2iz(5000 - 5000.5) = 0 is not negative");
+        rerun(0, false, 1, 0, {}, "Update: 0 - 1 < 0 pops before any read");
+    }
+}
+
 int main()
 {
     try {
@@ -3328,6 +3465,7 @@ int main()
         og479Rows();
         og481Rows();
         og483Rows();
+        og401Rows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

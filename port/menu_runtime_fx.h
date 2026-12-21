@@ -167,6 +167,9 @@ public:
     void shopSetItem(uint32_t index, int32_t textId, int32_t value, const char* frame, int32_t flags); // 0x2ecb21
     void shopSetAvailabilityText(int32_t id) { setWord(0x48, id); }         // Widgets::Shop::SetAvailabilityText 0x2ebf09
     int32_t shopSelectedItem() const { return word(0x44); }                 // Widgets::Shop::GetSelectedItem 0x2ebf0d
+    // OG-401: the Widgets::Achievement members Menus::Achievement::SetAchievement 0x2e7d51 calls.
+    void achievementSetTitle(int32_t id) { setWord(0x14, id); }             // Widgets::Achievement::SetTitle 0x2ebe79
+    void achievementSetIcon(const char* icon);                              // Widgets::Achievement::SetIcon 0x2ecbbd
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -373,6 +376,8 @@ private:
     void optionControlsGotFocus();                                                 // 0x2e8c65
     void optionGameSettingsGotFocus();                                             // 0x2e8b75
     void optionGameSettingsLostFocus();                                            // 0x2e93ad
+    // OG-401: Menus::Achievement::Show 0x2ea2e5 (in show()), GotFocus 0x2e91fd, LostFocus 0x2e948d and Update 0x2e7659.
+    void achievementUpdate();
     int32_t optionGameSettingsNotify(const RetailMenuWidget* source, int32_t message); // 0x2eac65
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
@@ -495,6 +500,28 @@ void retailMenuConfirmPaymentSetPrice(RetailMenuFX& menu, int32_t price);
 // Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c of the state (a NULL state or a class without the
 // field throws).
 bool retailMenuConfirmConfirmed(const RetailMenuState* confirm);
+
+// OG-401: Menus::Achievement::SetAchievement(achievement) 0x2e7d51 (`this`, MenuManager::getState("Achievement"), is not
+// read): widget 10 while +0x1a8 > 10 (else NULL), Widgets::Achievement::SetTitle(achievement +0x10) 0x2ebe79, then
+// Widgets::Achievement::SetIcon(retail_achievement_menu::icons[achievement +0].icon) 0x2ecbbd (the 8-byte {text id,
+// icon} table at 0x47b1a0: "story", "discovery", "performance"; categories 3..12 read on into the next .data.rel.ro
+// table, Menus::s_helpSpecializedEntries 0x47b1b8, as the original does). A NULL widget throws (SetTitle stores through
+// it), and so does a category outside 0..12 (past both tables): both before any effect.
+void retailMenuAchievementSetAchievement(RetailMenuFX& menu, const RetailMenuAchievement& achievement);
+// OG-401: the achievement popup of ScriptManager::update 0x33f511 on the MenuManager (its +0xbc MenuFX).
+//   show, 0x33f84e..0x33f8ba (after AchievementManager::popCompletedAchievement 0x345c1d, which the caller runs):
+//     widget = +0x1a8 > 10 ? widget 10 : NULL; MenuManager::getState("Achievement") 0x2e4229 and
+//     Menus::Achievement::SetAchievement(that, achievement); widget vt+4 Show, vt+0x18 UpdateLocalization; SoundManager
+//     +0x8c = 1, playEx(0xd9, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0 (RetailMenuHost::playSound);
+//     MenuManager::resetWidgetVisibility 0x2e3e7c (the byte +0xc4 = 0). ScriptManager +0x68 = 5000 is the caller's.
+//   hide, 0x33f6de..0x33f6fe: widget 10 vt+8 Hide(true) (a literal true, not MenuManager::areAnimsEnabled).
+// A manager without the MenuFX stack (RetailMenuHost::menuFXStack throws) stops naming "MenuManager +0x1a4
+// widgets[10]" before any effect.
+void retailMenuScriptShowAchievement(const RetailMenuManager& manager, const RetailMenuAchievement& achievement);
+void retailMenuScriptHideAchievement(const RetailMenuManager& manager);
+// The MenuFX the two above run on, resolved first so a caller can stop before its own effects (the
+// AchievementManager pop); the same stop.
+RetailMenuFX& retailMenuAchievementWidgetOwner(const RetailMenuManager& manager, const char* site);
 
 class RetailAchievementState;
 // OG-479: AchievementManager::getAchievementFromID(id) 0x344d91 over a RetailAchievementState (+0 category, +12

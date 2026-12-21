@@ -606,6 +606,30 @@ void menuHost(const std::filesystem::path& root)
             manager.popTo("Tutorial", true, true); // MenuFX::PushMenu ran before the refresh
             require(host.depth() == 0 && host.stateDepth("Tutorial") == 0, "the stopped push is popped");
         }
+        // OG-401: Widgets::Achievement (widget 10) over newmenu.swf and the retail strings. Its ctor's +0x14 = -1
+        // (0x2ec9d2) is read unguarded by UpdateLocalization (0x2ede8c): getString(-1) stops through localizedString,
+        // naming the caller. No original path refreshes it before SetAchievement (ScriptManager::update 0x33f874).
+        RetailMenuWidget& achievement = *host.menuFXStack().widget(10);
+        require(achievement.word(0x14) == -1, "Widgets::Achievement::Achievement 0x2ec9b1: +0x14 = -1");
+        std::string stop;
+        try {
+            achievement.updateLocalization();
+        } catch (const RetailMenuError& error) {
+            stop = error.what();
+        }
+        for (const char* name : {"Widgets::Achievement::UpdateLocalization 0x2ede5d of Widgets::Achievement",
+                                 "StringManager::getString 0x34bb5d(0xffffffff)", "SHEETS[15]"})
+            require(stop.find(name) != std::string::npos,
+                    std::string("the -1 achievement title stops naming ") + name + ": \"" + stop + "\"");
+        // The ScriptManager::update popup (0x33f84e..0x33f8ba) of the first retail achievement, then its timeout
+        // (0x33f6de: Hide(true)).
+        const RetailMenuAchievement first = host.achievement(0);
+        retailMenuScriptShowAchievement(manager, first);
+        require(host.widgetVisible(10) && host.widgetCharacterVisible(10) && achievement.word(0x14) == first.title &&
+                    !manager.allWidgetsHidden,
+                "the achievement popup shows widgetAchievement with the achievement's title");
+        retailMenuScriptHideAchievement(manager);
+        require(!host.widgetVisible(10), "the achievement popup timeout hides widgetAchievement");
     }
     if (audio) optionVolumes(menu, files, saves);
     app.bindSoundManager(nullptr);

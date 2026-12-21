@@ -157,8 +157,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::Controls", "widgetControls", 0x1c, {}},
         // OG-398: Widgets::Language::Show 0x2ed6a1, OnEvent 0x2efc31 and UpdateLocalization 0x2ed615 are ported.
         {"Widgets::Language", "widgetLanguage", 0x18, {}},
-        // OG-483: Widgets::Achievement::UpdateLocalization 0x2ede5d is ported (the Menus::Achievement state that shows
-        // the widget is not).
+        // OG-483: Widgets::Achievement::UpdateLocalization 0x2ede5d is ported. OG-401: so are SetTitle 0x2ebe79 and
+        // SetIcon 0x2ecbbd, and ScriptManager::update's popup (retailMenuScriptShowAchievement) that shows the widget.
         {"Widgets::Achievement", "widgetAchievement", 0x18, {}},
         // OG-479: Widgets::Achievements::Show 0x2ece59, Enable 0x2ed10d, Disable 0x2ef01d, OnEvent 0x2eeda1 and
         // UpdateLocalization 0x2ee489 are ported.
@@ -252,9 +252,10 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
         {"Menus::InfoAchievements", "InfoAchievements", 0x6c, {0x1b, 1, 0x11, 0x13, 0xb, 0x12, 0xf}, {}},
         {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc}, {}},
         {"Menus::Confirm", "Confirm", 0x70, {0x15}, {}, true},
-        {"Menus::Achievement", "Achievement", 0x6c, {0xa},
-         {{0xc, "Menus::Achievement::Show", 0x2ea2e5}, {0x14, "Menus::Achievement::GotFocus", 0x2e91fd},
-          {0x18, "Menus::Achievement::LostFocus", 0x2e948d}, {0x1c, "Menus::Achievement::Update", 0x2e7659}}},
+        // OG-401: Menus::Achievement::Show 0x2ea2e5, GotFocus 0x2e91fd, LostFocus 0x2e948d and Update 0x2e7659 are ported
+        // in RetailMenuState. No original code pushes "Achievement" (ScriptManager::update 0x33f86e only getState()s it
+        // for SetAchievement), so they run only when a caller pushes it.
+        {"Menus::Achievement", "Achievement", 0x6c, {0xa}, {}},
         {"Menus::BlockingTutorial", "BlockingTutorial", 0x68, {0x17}, {}},
         // OG-342: Menus::Tutorial::Show 0x2ea435 (also BlockingTutorial's vt+0xc), GotFocus 0x2e9255,
         // LostFocus 0x2e94e5 and Notify 0x2ea33d are ported in RetailMenuState.
@@ -2081,6 +2082,16 @@ void RetailMenuWidget::achievementUpdateLocalization()
     setPathText("widgetAchievement.anim.txtName", localizedString(title, site), true, title, site);
 }
 
+// OG-401: Widgets::Achievement::SetIcon 0x2ecbbd: RenderFX::GotoFrame(+0x8, "widgetAchievement.anim.icon" 0x41a9f4,
+// icon, false) 0x3ee1c1 (no NULL test of icon; its only caller passes a table string).
+void RetailMenuWidget::achievementSetIcon(const char* icon)
+{
+    if (!icon)
+        throw RetailMenuError("Widgets::Achievement::SetIcon 0x2ecbbd: a NULL frame label (RenderFX::GotoFrame 0x3ee1c1 "
+                              "passes it to gameswf::character vt+0x90 goto_labeled_frame).");
+    menu.gotoFrame("widgetAchievement.anim.icon", icon, false);
+}
+
 // ---------------------------------------------------------------- OG-481: the Infos submenu widgets
 
 namespace {
@@ -2395,6 +2406,12 @@ void RetailMenuState::show() // MenuState::Show 0x2e9519: +0x64 = MenuManager::g
     // then SoundManager +0x8c = 1, playEx(0xd5, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0
     // (RetailMenuHost::playSound is that bracketed call).
     if (isTutorialClass(kind.className)) menu.manager.renderFx().playSound(0xd5);
+    // OG-401: Menus::Achievement::Show 0x2ea2e5: MenuState::Show, SoundManager +0x8c = 1, playEx(0xd9, NULL, false,
+    // 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0, then +0x68 = 5000 (0x1388, the display time).
+    if (std::strcmp(kind.className, "Menus::Achievement") == 0) {
+        menu.manager.renderFx().playSound(0xd9);
+        setWord(0x68, 5000);
+    }
 }
 
 namespace {
@@ -2583,6 +2600,10 @@ void RetailMenuState::gotFocus()
     } else if (cls == "Menus::BlockingTutorial") {
         // OG-388: Menus::BlockingTutorial::GotFocus 0x2e9229: MenuState::GotFocus, then widget 0x18 SetListener(this).
         setWidgetListener(menu, 0x18, this, "Menus::BlockingTutorial::GotFocus 0x2e9229");
+    } else if (cls == "Menus::Achievement") {
+        // OG-401: Menus::Achievement::GotFocus 0x2e91fd: MenuState::GotFocus, then widget 10 (NULL while +0x1a8 <= 10)
+        // SetListener(this).
+        setWidgetListener(menu, 10, this, "Menus::Achievement::GotFocus 0x2e91fd");
     } else if (isConfirmClass(cls)) {
         // OG-388: Menus::Confirm::GotFocus 0x2e8899: Menus::Dialog::GotFocus 0x2e8879 (MenuState::GotFocus, the
         // vt+0x3c GetWidget's SetListener(this), MenuManager::clearFocus 0x2e44ed), then the byte +0x6c = 0.
@@ -2602,6 +2623,10 @@ void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
     } else if (cls == "Menus::BlockingTutorial") {
         // OG-388: Menus::BlockingTutorial::LostFocus 0x2e94b9: MenuState::LostFocus, widget 0x18 SetListener(NULL).
         setWidgetListener(menu, 0x18, nullptr, "Menus::BlockingTutorial::LostFocus 0x2e94b9");
+    } else if (cls == "Menus::Achievement") {
+        // OG-401: Menus::Achievement::LostFocus 0x2e948d: MenuState::LostFocus, then widget 10 (NULL while +0x1a8 <= 10)
+        // SetListener(NULL).
+        setWidgetListener(menu, 10, nullptr, "Menus::Achievement::LostFocus 0x2e948d");
     } else if (isConfirmClass(cls)) {
         // OG-388: Menus::Dialog::LostFocus 0x2e92b1: MenuState::LostFocus, then the vt+0x3c GetWidget's
         // SetListener(NULL) (which notifies this state, the previous listener, with message 0).
@@ -2660,6 +2685,8 @@ void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
         weaponShopUpdate(); // OG-483: 0x2eb45d
     else if (cls == "Menus::ServiceCarRental" || cls == "Menus::InGameCarRental")
         carRentalUpdate(); // OG-483: 0x2eb12d
+    else if (cls == "Menus::Achievement")
+        achievementUpdate(); // OG-401: 0x2e7659
 }
 
 void RetailMenuState::update(int32_t) // MenuFX::State::Update(int) 0x2e7329: vt+0x1c
@@ -3216,7 +3243,88 @@ constexpr GameSettingEntry gameSettings[7] = {
 struct AchievementCategory { int32_t textId; const char* icon; };
 constexpr AchievementCategory achievementCategories[3] = {
     {0x308d, "story"}, {0x309a, "discovery"}, {0x30a1, "performance"}};
+
+// Menus::InfoHelp's ten (page text id, icon) entries at 0x47b1b8 (the six entries at 0x41a654 are helpEntries); a page
+// without an icon shows "empty" (0x409c2c). OG-401: in .data.rel.ro they follow achievementCategories (0x47b1a0, three
+// 8-byte entries) directly, so Menus::Achievement::SetAchievement 0x2e7d51 reads category 3..12 from here.
+struct HelpIcon { int32_t textId; const char* icon; };
+constexpr HelpIcon helpIcons[10] = {{0x1062, "controle"}, {0x1065, "getin"},  {0x1066, "carControlB"},
+                                    {0x1067, "carControlA"}, {0x106b, "Attack"}, {0x106c, "weapon"},
+                                    {0x106f, "repair"},   {0x1072, "Radio"},  {0x1073, "CB"},
+                                    {0x107c, "wanted"}};
 } // namespace
+
+// ---------------------------------------------------------------- OG-401: Menus::Achievement and its widget
+
+// Menus::Achievement::Update 0x2e7659 (no MenuState::Update call): +0x68 = d2iz(i2d(+0x68) - StateMachine::getTimeStamp
+// 0x2d6195) (the application StateMachine through the GOT, 0x2e7670); ScriptManager::getInstance 0x33d361; then
+// MenuManager::pop(true) 0x2e6371 when +0x68 < 0 (signed), else when ScriptManager::isInCinematic 0x33d04d, else when
+// Mission::getState 0x335c99 (ScriptManager::getMission 0x33d08d) is neither 0 nor 4 (read twice when not 0), else
+// when CHudManager::isAnyMessageDisplayed 0x2e7639 (Application +0x4c, 0x2e76c2) is set.
+void RetailMenuState::achievementUpdate()
+{
+    auto& host = menu.manager.renderFx();
+    setWord(0x68, retailD2iz(static_cast<double>(word(0x68)) - host.timeStamp()));
+    bool pop = word(0x68) < 0 || host.scriptInCinematic();
+    if (!pop && host.missionState() != 0) pop = host.missionState() != 4;
+    if (!pop) pop = host.hudMessageDisplayed();
+    if (pop) menu.manager.pop(true);
+}
+
+void retailMenuAchievementSetAchievement(RetailMenuFX& menu, const RetailMenuAchievement& achievement)
+{
+    const char* site = "Menus::Achievement::SetAchievement 0x2e7d51";
+    RetailMenuWidget* widget = menuWidgetAt(menu, 10);
+    if (!widget)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 10 and Widgets::Achievement::"
+                                                  "SetTitle 0x2ebe79 stores +0x14 of NULL.");
+    // The icon word at 0x47b1a4 + 8 * category: categories 0..2 are retail_achievement_menu::icons; 3..12 read on
+    // into Menus::s_helpSpecializedEntries 0x47b1b8, which follows it (the retail Achievements.gmap has only 0..2).
+    constexpr auto categories = static_cast<int32_t>(std::size(achievementCategories));
+    constexpr auto adjacent = categories + static_cast<int32_t>(std::size(helpIcons));
+    if (achievement.category < 0 || achievement.category >= adjacent)
+        throw RetailMenuError(std::string(site) + ": achievement category " + std::to_string(achievement.category) +
+                              " is outside retail_achievement_menu::icons 0x47b1a0 and the adjacent "
+                              "Menus::s_helpSpecializedEntries 0x47b1b8 (0..12); the original reads the icon word at "
+                              "0x47b1a4 + 8 * category, past both tables.");
+    widget->achievementSetTitle(achievement.title);
+    widget->achievementSetIcon(achievement.category < categories ? achievementCategories[achievement.category].icon
+                                                                 : helpIcons[achievement.category - categories].icon);
+}
+
+RetailMenuFX& retailMenuAchievementWidgetOwner(const RetailMenuManager& manager, const char* site)
+{
+    try {
+        return manager.renderFx().menuFXStack();
+    } catch (const RetailMenuError& error) {
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a4 widgets[10] (Widgets::Achievement) live in the "
+                                                  "MenuManager +0xbc MenuFX: " + error.what());
+    }
+}
+
+void retailMenuScriptShowAchievement(const RetailMenuManager& manager, const RetailMenuAchievement& achievement)
+{
+    const char* site = "ScriptManager::update 0x33f84e (the achievement popup)";
+    RetailMenuFX& menu = retailMenuAchievementWidgetOwner(manager, site);
+    RetailMenuWidget* widget = menuWidgetAt(menu, 10);
+    (void)retailMenuGetState(menu, "Achievement"); // 0x33f86e: SetAchievement does not read it
+    retailMenuAchievementSetAchievement(menu, achievement); // stops on a NULL widget before the Show through it
+    widget->show();
+    widget->updateLocalization();
+    menu.manager.renderFx().playSound(0xd9);
+    menu.manager.allWidgetsHidden = false; // MenuManager::resetWidgetVisibility 0x2e3e7c: +0xc4 = 0
+}
+
+void retailMenuScriptHideAchievement(const RetailMenuManager& manager)
+{
+    const char* site = "ScriptManager::update 0x33f6de (the achievement popup timeout)";
+    RetailMenuFX& menu = retailMenuAchievementWidgetOwner(manager, site);
+    RetailMenuWidget* widget = menuWidgetAt(menu, 10);
+    if (!widget)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 10 and the original calls vt+8 "
+                                                  "Hide through NULL.");
+    widget->hide(true);
+}
 
 // Menus::Services::GotFocus 0x2e8d19: Menus::InGameMenu::GotFocus, then the IGMenu buttons 0x103d / 0x1039 / 0x103a /
 // 0x103c, title 0x1035, back 0x1027, "Show4" (0x419f0c) and BlackBox::SetState(0).
@@ -3715,16 +3823,6 @@ void RetailMenuState::infoHelpGotFocus()
     retailMenuArrowsSetPageCount(menu, arrows, infoHelpPages, 0, byte(0x68) == 0);
     igMenuSetActiveButton(menu, 2, site);
 }
-
-namespace {
-// Menus::InfoHelp's ten (page text id, icon) entries at 0x47b1b8 (the six entries at 0x41a654 are helpEntries); a page
-// without an icon shows "empty" (0x409c2c).
-struct HelpIcon { int32_t textId; const char* icon; };
-constexpr HelpIcon helpIcons[10] = {{0x1062, "controle"}, {0x1065, "getin"},  {0x1066, "carControlB"},
-                                    {0x1067, "carControlA"}, {0x106b, "Attack"}, {0x106c, "weapon"},
-                                    {0x106f, "repair"},   {0x1072, "Radio"},  {0x1073, "CB"},
-                                    {0x107c, "wanted"}};
-} // namespace
 
 // OG-481: Menus::InfoHelp::Notify 0x2eaa05: Menus::Infos::Notify (1 returns 1); then only messages 1 / 2 from widget 0x12
 // (Widgets::Arrows): page = GetCurrentPage; walking the six entries with first = the pages before them, the entry whose
