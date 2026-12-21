@@ -423,3 +423,70 @@ through `CityPedestrianAi` (SetTarget, attackTarget, runToLocation, clearOnAlert
 counted), and `CityPlayback::updatePedestrian` runs NPC::Update's _detect, attack branch, run arrival and wait end
 for them. EvWantedLevelChanged / EvWantedEscaped reach the cops through `CityWantedHost::raise`. Original addresses,
 the port, evidence and the open items (CopVehicleController, the arrest and busted flow): WANTED.md "OG-524".
+
+## OG-533: the guards and the remaining CivAgressiveController paths
+
+Re-checked against the arm1136jf-s text of libsanangeles.so (`build/reviews/OG-533/arm`). `RetailCivAgressiveController`
+and `RetailGuardController` (retail_ai.cpp) already follow every branch. OG-533 adds no second implementation and
+changes no controller code. It adds direct checks of each path to `retail_ai_test` (`runOg533`, tests/retail_ai.cpp)
+next to the OG-113 oracle replay.
+
+* Tables. The static initializers build the Transition objects from .rodata. CivAgressiveController's list
+  (0x3409e4: base 0x4b0048 + 0xfff801bc = 0x430204, 57 words) and GuardController's list (0x43057c, 42 words) are
+  word-for-word `civAggressiveWords` and `guardWords`. Every controller TU holds its own copy of every list: the
+  GuardController ctor's Transition (slot 0x4ba938) points at GuardController.cpp's copy (0x341da8: 0x4b0048 +
+  0xfff81ccc = 0x431d14, 42 words), and 0x43057c is CivAgressiveController.cpp's copy. Both copies hold the same
+  words.
+* CivAgressiveController::onEvent 0x34084d. It calls NPCController::onEvent 0x34228d first (the EvNPC table walk
+  keyed on +8 and +12). Then, only for id 22 (EvPlayer), it switches on the event's +8:
+  * 9 (0x34088a): SetTarget through vt+0xdc, with GetPlayer()->getVehicle() (PlayerTest vt+0x1c). There is no NULL
+    test on GetPlayer.
+  * 10 (0x340872): SetTarget(GetPlayer() + 4), or NULL when there is no player.
+  * Neither case tests the state. CivPassiveController, by contrast, retargets only in state 8.
+* CivAgressiveController::switchState 0x3408a9 (it ignores the condition):
+  * 1: goToNextPoint(false).
+  * 2: wait(2).
+  * 6: attackTarget(GetPlayer() + 4, or NULL).
+  * 8: attackTarget(Character +260).
+  * Then +4 = next for every state.
+* The ctor 0x340985 calls goToNextPoint(false) only for state 1, before it attaches 16 and 22. D2 0x340945 detaches
+  16 and 22.
+* The cycle the table gives (rows 1,8,6; 6,1,8; 8,13,1; 1,6,2 / 1,7,2; 2,5,1): state 1 walks; EvNPC 8 (Character::
+  punched) attacks the player in state 6. EvNPC 1 moves to 8, which attacks the +260 target. EvNPC 13 goes back to 1.
+  EvNPC 6 / 7 (wait 2 s) leads to state 2, then EvNPC 5 returns to 1.
+  * 8 re-attacks its target on 11, 12 and 21.
+  * EvPlayer 9 / 10 retarget the car or the player in any state, so the next re-attack in 8 follows the player in
+    and out of the car.
+* GuardController (0x342221 ctor, 0x3420cd switchState, 0x341f31 onEvent, D2 0x341d25). The ctor clears +356 0x40000
+  (literal 0xfffbffff), attaches 16 and 22, then calls switchState(3, 19). The switchState jump table is at 0x431814:
+  * 1 (0x3421aa): runToLocation(+360), then +356 |= 0x80000.
+  * 2 (0x3421da): wait(5).
+  * 3 (0x3420ec): clearOnAlert, goToIdle, SetTarget(the riding target), +356 |= 0x80.
+  * 8 (0x3421cc): attackTarget(+260).
+  * 10 (0x342146): +356 &= ~0x40, then runToLocation(the riding target's position) unless the weapon type is 8.
+* GuardController onEvent, EvPlayer 9 / 10: canSeeLevelObject(GetPlayer()->getVehicle(), (0, 0, 0)).
+  * The target is SetTarget(car) for 9 and SetTarget(player) for 10.
+  * Seen: +356 |= 0x80.
+  * Not seen: +356 |= 0x180, then switchState(3, 19).
+* GuardController onEvent, EvNPC tests on the event's +12 (applied to every event, after the table walk):
+  * 5 in state 1 clears 0x10000.
+  * 21 retargets to the riding target.
+  * 1 in state 1 would call SetRotation(+372) and clear 0x80000. It cannot fire, because the 1 -> 3 row has already
+    run.
+* `runOg533` checks these paths in 173 named checks over the OG-113 fixture's recording world:
+  * every switchState case;
+  * the ctor and D2 call order;
+  * the 8 -> 6 -> 2 -> 1 cycle and every other CivAgressive row;
+  * EvPlayer 9 / 10 / other values in states 1, 2, 6 and 8, with no car and with no player;
+  * the guard give-up cycle 3 -> 8 -> 10 -> 2 -> 1 -> 3 and every other guard row;
+  * weapon type 8;
+  * riding;
+  * EvNPC 5 / 21 / 1;
+  * EvPlayer seen and not seen.
+* 13 mutations of retail_ai.cpp (`build/reviews/OG-533/scripts/mutate.py`) each fail a named OG-533 check
+  (`build/reviews/OG-533/logs/mutations.log`).
+* CityRender. The guards are the fight NPCs' GuardControllers (OG-423 above). No SpawnPoint metatype has +428 5,
+  so `addPedestrianAi` refuses it (OG-524 retail pin). The gang members' CivAgressiveControllers are bound through
+  `CityPedestrianAi` (goToNextPoint, wait, SetTarget, attackTarget). No CityRender smoke yet drives a gang member
+  through EvPlayer 9 / 10 or the 8 -> 6 -> 2 -> 1 cycle. The smoke wiring in city_view.cpp / vulkan.cpp is the OG-533
+  follow-up (`build/reviews/OG-533/notes.md`).

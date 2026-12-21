@@ -1131,7 +1131,9 @@ Host callees are bound only where CityRender owns the state. Anything else throw
   accepts it).
 - The radio and car-sound hooks are documented no-ops: CityRender's own radio and V6 engine own those.
 - `~Vehicle`'s EvVehicleDestroyed has no CityRender listener. `playerMoveTarget` is NULL, because CityRender's
-  PlayerTest names the car by its object word.
+  PlayerTest names the car by its object word. OG-545 ("OG-545" below) lists the +368 readers and writers, ports the
+  retail side of the binding (`RetailPlayer::initMoveTo` / `stopMoving` / `stopMovingTo`) and gives the CityRender
+  wiring as a follow-up.
 
 Deviations (documented, not fabricated):
 - The car loads unpooled: the record's +4 & 0x200 is cleared, because the default path has no scene pools.
@@ -4222,3 +4224,81 @@ Deviations already listed elsewhere also apply here:
 - `city_collision_test <data>` (ctest `city_collision_assets`), `retailDoorParkedSpawnDepenetration`: every parked
   point of the opening district with the real terrain, Planes, Jumps and local cliffs. It checks the table above, and
   that no other point starts inside.
+
+# OG-545: PlayerTest +368 (moveToTarget) in the vehicle host (OG-537 review FU-2)
+
+`RetailVehicleHost::playerMoveTarget` is the Vehicle* PlayerTest +368 holds; `~Vehicle`, `Vehicle::disable`,
+`Vehicle::OnDespawn` and `_processAIFlags`' `isDrivenByPlayer` compare it with `this`. The world session answers it
+(K09 `RetailWorldVehiclePhysics::playerMoveTarget` through K21 `RetailWorldAiWorld::playerUnknown368`, the Player's
+`moveToTarget` object word). The CityRender vehicle host (`CityVehiclePhysics::Impl`, city_vehicle_physics.cpp) answers
+NULL and its `playerStopMovingTo` throws (unreachable while the answer is NULL).
+
+## Original (`build/reviews/OG-545/arm`)
+
+Every `[PlayerTest, #0x170]` access (`movs rN, #0xb8; lsls rN, #1`, scan over 0x2d0000..0x360000:
+`arm/scan_0x170_all.txt`; the hits in Vehicle sound / gear code are Vehicle +368, `gear`, not PlayerTest):
+
+| Function | Access | What |
+| --- | --- | --- |
+| `PlayerTest::PlayerTest` 0x3037a8 | write 0 | constructor |
+| `PlayerTest::initMoveTo` 0x300dc1 | write | +368 = vehicle (`str r1, [r0, r3]; bx lr`) |
+| `PlayerTest::onTargetCancelled` 0x301584 | write 0 | after Stop and setTouchScreenInputs(true); then flags240 &= ~0x1000 |
+| `PlayerTest::onTargetReached` 0x3017ca / 0x3017e0 | read, write 0 | justStoleCar(+368), +372 = 1, +368 = 0, flags240 &= ~0x1000 |
+| `PlayerTest::initDriving` 0x30192c.. | read, write | NULL: +368 = +312 then goBehind(+368); else +368 = 0, +312 = 0 |
+| `PlayerTest::Update` 0x3052cc / 0x305340 | read, write 0 | the move-to block: in a cinematic with +377, +368 = 0; else EvNPCVehicle(10, +312) once (flags240 0x1000), then `+312 && !+368->isDead()` (vt+0x54) -> moveTo(+368) / onTargetReached, else onTargetCancelled |
+| `Script::executeCommand` 0x33b82e | write 0 | the WaitCheckpoint tail (+368 = 0, +312 = 0, flags240 &= ~0x1000) |
+| `Vehicle::~Vehicle` D2 0x3114ee (D0 0x3112a6) | read | == this -> 0x311674: `initMoveTo(0)`, `stopMoving(false)`, flags240 &= 0xffffefff |
+| `Vehicle::disable` 0x310ff0 | read, write 0 | == this -> +368 = 0 |
+| `Vehicle::OnDespawn` 0x310ef0 | read, write 0 | == this -> +368 = 0 |
+| `Vehicle::_processAIFlags` 0x312ce4 | read | `isDrivenByPlayer`: car = +312 ? +312 : +368; car == this && +372 |
+| `CopVehicleController::onEvent` 0x341ccc | read | EvNPCVehicle 23: +312 ? +312 : +368 == the car && +372 -> no crew |
+| `GS3DStuff::forceDespawn(int)` 0x2dc3e4, `checkForDespawn` 0x2dd2a2 | read | the player-car keep (+368 / +312 / +316) |
+| `GS3DStuff::checkVehicleProximity` 0x2dc8d6 | read | +312, else +368: CHudManager::nearCar / notNearCar |
+
+`Script::executeCommand` 0x33bdf2 (`str r2, [r4, r3]` after +360 / +364) stores the third float of a GetPosition copy
+into another object, not PlayerTest. `PlayerTest::stopMoving` 0x3019c9: flags240 bit 2 -> setAnim(getSpecificAnimation(
+198)), else bit 1 -> setAnim(getSpecificAnimation(212)), (loop 0, force 1, mirror 0, speed 2.0f fast / 1.0f); then
+flags240 is read again and becomes (flags240 asr 8) lsl 8 | 1.
+
+So the vehicle host must expose: `playerMoveTarget` (+368 as the Vehicle it names: NULL, the car, or an object that
+equals no Vehicle; every reader only compares it with `this`), `playerStopMovingTo` (~Vehicle's three statements) and,
+for disable / OnDespawn, the disable host's `playerClearMoveTarget` (+368 = 0).
+
+## Port
+
+- `RetailPlayer::initMoveTo` (0x300dc1), `RetailPlayer::stopMoving` (0x3019c9) and `RetailPlayer::stopMovingTo` (~Vehicle
+  0x311674..0x31168e: initMoveTo(0), stopMoving(false), flags240 &= ~0x1000) in retail_player.cpp, the PlayerTest car
+  functions CityRender's PlayerTest (`CityRender::scriptPlayerCar`) and the world session's Player share.
+- `RetailPlayerObject::stopMoving` now runs `RetailPlayer::stopMoving` over the Player's own words (one body; the
+  `tests/retail_player_object.cpp` ARM oracle cases for stopMoving run it).
+- No production output changes: nothing in CityRender calls the new functions yet (the binding is the follow-up below),
+  and the world session's stopMoving runs the same statements.
+
+## Reachability of CityRender's NULL
+
+CityRender's PlayerTest stores +368 in `RetailPlayer::initDriving` (the door feed's enter press, cleared by
+`onTargetReached` in the same frame; and a script's ActorGetIn of the player, `playerInitDriving(false)`). `RetailPlayer::
+update` has no move-to block (PlayerTest::moveTo 0x302361 is not ported: the native door animation starts at the
+door), so after an ActorGetIn +368 keeps the car until the WaitCheckpoint tail, the next initDriving or
+`vehicleDisabled` (OG-466) clears it. In that window the original differs from the NULL answer at:
+- `~Vehicle` of that car: the original runs initMoveTo(0), stopMoving(false), flags240 &= ~0x1000.
+- `isDrivenByPlayer` when +312 is NULL and +372 != 0 (+312 = car takes precedence; +372 == 0 answers false either way).
+The CityRender readers outside the vehicle host already use the word: GS3DStuff's keep (vulkan.cpp
+`cityForceDespawnKeeps` 0x2dc3e0, the checkForDespawn keep 0x2dd29c), CopVehicleController (`CityAiManager::Player::object368`).
+
+## Follow-up (CityRender wiring; city_vehicle_physics.cpp / vulkan.cpp, not in this ticket's files)
+
+1. `CityVehicleCallees` gains `std::function<bool(const RetailVehicle &)> playerMoveTargetIs` (bound in vulkan.cpp:
+   `city.scriptPlayer.moveToTarget` names the CityPlayback car's actor, compared by object word through
+   `cityPlayerObjectName`, never through `playback.vehicle->physics`, which `std::unique_ptr::reset` has already
+   cleared while that physics' ~RetailVehicle runs) and `std::function<void()> playerStopMovingTo` (bound to
+   `city.scriptPlayerCar.stopMovingTo(*city.scriptPlayerCarHost)`, creating the host as the OG-466 disable does).
+2. `CityVehiclePhysics::Impl::playerMoveTarget`: `callees && callees->playerMoveTargetIs && car &&
+   callees->playerMoveTargetIs(*car) ? car.get() : nullptr`, keeping a raw `RetailVehicle *` taken at construction for
+   the destructor (not the AI world: the OG-537 review found `contacts.impl().vehicleAi()` unsafe from ~RetailVehicle).
+   A word naming another object answers NULL, which equals the original at every reader (they compare with `this`).
+3. `playerStopMovingTo`: call the callee (throws when unbound, as now).
+4. Test in city_vehicle_physics' test: ~RetailVehicle with +368 naming the car runs stopMovingTo (+368 cleared,
+   flags240 & 0x1000 cleared, mode 1); isDrivenByPlayer with +312 NULL, +368 the car, +372 7.
+
+Evidence: `build/reviews/OG-545/notes.md`.

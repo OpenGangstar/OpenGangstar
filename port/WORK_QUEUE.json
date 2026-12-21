@@ -10889,9 +10889,9 @@
     },
     {
       "id": "OG-533",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Guards and remaining CivAgressiveController paths (22 / 9 / 10 cases, 8-6-2-1 cycle) with smoke coverage (OG-524 review 3).",
-      "notes": ""
+      "notes": "Landed in BATCH205."
     },
     {
       "id": "OG-534",
@@ -10961,9 +10961,9 @@
     },
     {
       "id": "OG-545",
-      "status": "TODO",
+      "status": "DONE",
       "description": "PlayerTest +368 (playerMoveTarget) in the vehicle host (OG-537 review FU-2).",
-      "notes": ""
+      "notes": "Landed in BATCH205."
     },
     {
       "id": "OG-546",
@@ -11051,9 +11051,9 @@
     },
     {
       "id": "OG-560",
-      "status": "TODO",
+      "status": "DONE",
       "description": "NPC car arrest: port NPC::goToVehicle 0x2fe169 (door walk), Character::enterVehicle 0x2f50c8 / throwOutDriver, player Character::hijacked 0x2f64b9 and the seat swap; replace the counted npcGoToVehicle hold.",
-      "notes": "From OG-532 open item 1."
+      "notes": "From OG-532 open item 1. Landed in BATCH205."
     },
     {
       "id": "OG-561",
@@ -11063,9 +11063,9 @@
     },
     {
       "id": "OG-562",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Replace the CopBribe raster panel in GSBustedMenu with Menus::ConfirmPayment on the in-game MenuFX.",
-      "notes": "From OG-532 documented deviation."
+      "notes": "From OG-532 documented deviation. Landed in BATCH205."
     },
     {
       "id": "OG-563",
@@ -11129,9 +11129,9 @@
     },
     {
       "id": "OG-573",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Rewinds after the intro for titles below 4 should restart the running script at command 0 as retail rewindRunningScripts does, instead of mid-mission. Moves retry and lost-race logs; needs a toggle.",
-      "notes": "From OG-566 open item 3 / review follow-up 2."
+      "notes": "From OG-566 open item 3 / review follow-up 2. Landed in BATCH205."
     },
     {
       "id": "OG-574",
@@ -11234,6 +11234,48 @@
       "status": "TODO",
       "description": "NPC SetWeapon emulation: handle an NPC whose weapon slot (+388) is NULL as retail does.",
       "notes": "OG-433 review."
+    },
+    {
+      "id": "OG-591",
+      "status": "TODO",
+      "description": "Give the weapon shop's lock state its own flag apart from script 18's stage (weaponShopUnlocked), then port Script::rewind's shop unlock for a rewind at or after command 141 and check the shop lock at the first entrance.",
+      "notes": "OG-573 review FU-1."
+    },
+    {
+      "id": "OG-592",
+      "status": "TODO",
+      "description": "Smokes that reach titles 1 and 2 after their intro and fail there, exercising rewindCityTitleMission; optionally list the dead guard and Loco_00 in the rewind diagnostic.",
+      "notes": "OG-573 review FU-2/3."
+    },
+    {
+      "id": "OG-593",
+      "status": "TODO",
+      "description": "Wire OG-545 into CityRender: CityVehicleCallees playerMoveTargetIs (object-word compare) and playerStopMovingTo, Impl::playerMoveTarget answering the car; make CityPlayerCarHost::setAnim safe inside ~RetailVehicle; tests for ~RetailVehicle and isDrivenByPlayer.",
+      "notes": "OG-545 notes.md and review.md."
+    },
+    {
+      "id": "OG-594",
+      "status": "TODO",
+      "description": "Port PlayerTest::moveTo 0x302361 and PlayerTest::Update's move-to block (0x3052cc/0x305340) so a script ActorGetIn clears +368 as retail does.",
+      "notes": "OG-545 worker suggestion."
+    },
+    {
+      "id": "OG-595",
+      "status": "TODO",
+      "description": "Wire OG-560 into CityRender: MeleeNpc implements RetailNpcVehicleApproach, remove the car-arrest hold (city_view.cpp npcGoToVehicle, city_vehicle_physics hold), combatThrowOutDriver via retailCharacterThrowOutDriver, player stopDriving(14,true) states 14->15->16 and hijacked 164; car variant of --arrest-smoke-test with OPENGANGSTAR_OG560_NO_CAR_ARREST.",
+      "notes": "OG-560 notes.md and review.md."
+    },
+    {
+      "id": "OG-596",
+      "status": "TODO",
+      "description": "Wire OG-562 into CityRender: CityBustedMenuHost derives RetailGSBustedMenuMenuManagerHost, delete the raster bribe panel, advance MenuManager over the touch screen while GSBustedMenu is up; keep Enter/Esc (and pad A/B) as a labelled Windows adaptation that posts a tap at btnYes/btnNo; btnNo arrest smoke variant; OPENGANGSTAR_OG562_RASTER_BRIBE restores the raster path; move RetailWorldSession::BustedMenuStateHost onto the base.",
+      "notes": "OG-562 notes.md and review.md (reviewer recommends keeping the keys as a tap adaptation)."
+    },
+    {
+      "id": "OG-597",
+      "status": "TODO",
+      "description": "Gang-member CityRender smoke for CivAgressiveController (punch -> state 6, 8-1-2-1 cycle, EvPlayer 9/10 car/player retarget); guard car retarget smoke once CityFightAi has a car LevelObject.",
+      "notes": "OG-533 notes.md."
     }
   ],
   "orchestrator_resources": [

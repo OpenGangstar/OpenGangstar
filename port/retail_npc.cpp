@@ -629,33 +629,137 @@ void RetailNpc::setTarget(const std::shared_ptr<RetailTargetEntity> &object) {
         flags356 &= ~0x2800u;
 }
 
-// ---------------------------------------------------------------- vehicles
-void RetailNpc::goToVehicle(const std::shared_ptr<RetailNpcVehicle> &value, bool left, bool run, bool force,
-                            bool flag) {
-    if (isDead())
+// ---------------------------------------------------------------- vehicles (OG-560: retail_npc.h)
+void retailNpcGoToVehicle(RetailNpcVehicleApproach &npc, const std::shared_ptr<RetailNpcVehicle> &value, bool left,
+                          bool run, bool force, bool flag) {
+    if (npc.isDead()) // 0x2fe186 vt+0x54
         return;
-    flags356 &= 0xffffbfe0u;
+    std::uint32_t &flags356 = npc.flags356();
+    flags356 &= 0xffffbfe0u; // 0x2fe194
     flags356 |= run ? 2u : 1u;
     if (force) {
         flags356 |= 0x800u;
-        flags356 &= ~0x2000u;
+        flags356 &= ~0x2000u; // 0x2fe1b6 & 0xffffdfff
     }
     if (flag)
         flags356 |= 0x2000u;
-    if (vehicleFieldValue() == std::static_pointer_cast<RetailCharacterVehicle>(value) || !value)
+    if (npc.vehicleIs(value) || !value) // 0x2fe1d0 / 0x2fe1d4
         return;
-    setVehicle(value); // vt+0xb8
-    auto v = npcVehicle(vehicleFieldValue());
+    npc.setVehicle(value); // 0x2fe1e2 vt+0xb8
+    auto v = npc.vehicle();
     if (!v)
         throw std::runtime_error("NPC::goToVehicle door read without a vehicle (original NULL deref).");
-    const void *door = left ? v->leftDoor() : v->rightDoor();
-    entryDoor = door;
-    setDestination(v->doorAbsolutePosition(door), 100);
-    const auto adjusted = movementState().adjustedDestinationCm; // +104 copy
+    const void *door = left ? v->leftDoor() : v->rightDoor(); // +316 / +320
+    npc.setEntryDoor(door);                                   // +192
+    npc.setDestination(v->doorAbsolutePosition(door), 100);   // 0x2fe208
+    const auto adjusted = npc.adjustedDestination();          // +104 copy
     if (run)
-        characterRunToLocation(adjusted);
+        npc.runToLocation(adjusted); // 0x2fe222
     else
-        characterWalkToLocation(adjusted);
+        npc.walkToLocation(adjusted); // 0x2fe248
+}
+
+void retailNpcReapproachVehicle(RetailNpcVehicleApproach &npc) {
+    std::uint32_t &flags356 = npc.flags356();
+    if (flags356 & 0x800u) { // 0x30017e
+        if (auto previous = npc.vehicle()) {
+            npc.clearVehicleField(); // 0x30018e
+            npc.goToVehicle(previous, npc.entryDoor() == previous->leftDoor(), (flags356 & 2u) != 0, true, false);
+        } else {
+            flags356 &= ~0x800u;
+        }
+    }
+    if (flags356 & 0x2000u) { // 0x3001c0
+        if (auto previous = npc.vehicle()) {
+            npc.clearVehicleField(); // 0x3001d0
+            npc.goToVehicle(previous, npc.entryDoor() == previous->leftDoor(), (flags356 & 2u) != 0, false, true);
+        } else {
+            flags356 &= ~0x2000u;
+        }
+    }
+}
+
+namespace {
+// The shared arrival of both bits: the nearest door's x / y (two door reads) at the NPC's z, then enterVehicle.
+void npcSeatAtNearestDoor(RetailNpcVehicleApproach &npc, RetailNpcVehicle &again, bool getIn, bool waitForDoor) {
+    const auto *door = again.nearestDoorDummy(npc.position());
+    const auto a = again.doorAbsolutePosition(door);
+    const auto b = again.doorAbsolutePosition(door);
+    const auto p = npc.position();
+    npc.setPosition({a[0], b[1], p[2]}); // vt+0x40
+    const auto left = npc.vehicle();
+    npc.enterVehicle(left && door == left->leftDoor(), getIn, waitForDoor);
+}
+} // namespace
+
+bool retailNpcArriveAtVehicle(RetailNpcVehicleApproach &npc) {
+    std::uint32_t &flags356 = npc.flags356();
+    if (flags356 & 0x800u) {
+        auto v = npc.vehicle();
+        if (v && !v->explosionFlag() && !v->explosionFinished()) {
+            bool clearBit = true;
+            if (v->getSpeed() <= 10.f) {
+                if (auto again = npc.vehicle())
+                    npcSeatAtNearestDoor(npc, *again, true, false);
+            } else if (npc.vehicle()) {
+                clearBit = false;
+            }
+            if (clearBit)
+                flags356 &= ~0x800u;
+        } else {
+            flags356 &= ~0x800u;
+        }
+        return true;
+    }
+    if (flags356 & 0x2000u) {
+        bool clearBit = true;
+        if (auto v = npc.vehicle()) {
+            if (v->getSpeed() <= 10.f) {
+                if (auto again = npc.vehicle())
+                    npcSeatAtNearestDoor(npc, *again, false, true);
+            } else if (npc.vehicle()) {
+                clearBit = false;
+            }
+        }
+        if (clearBit)
+            flags356 &= ~0x2000u;
+        return true;
+    }
+    return false;
+}
+
+// The canonical NPC as the OG-560 vehicle approach reads it (its own words and self calls).
+struct RetailNpc::VehicleApproach final : RetailNpcVehicleApproach {
+    explicit VehicleApproach(RetailNpc &npc) : npc(npc) {}
+    bool isDead() override { return npc.isDead(); }
+    std::uint32_t &flags356() override { return npc.flags356; }
+    std::shared_ptr<RetailNpcVehicle> vehicle() override { return npc.npcVehicle(npc.vehicleFieldValue()); }
+    bool vehicleIs(const std::shared_ptr<RetailNpcVehicle> &value) override {
+        return npc.vehicleFieldValue() == std::static_pointer_cast<RetailCharacterVehicle>(value);
+    }
+    void setVehicle(const std::shared_ptr<RetailNpcVehicle> &value) override { npc.setVehicle(value); }
+    void clearVehicleField() override { npc.storeVehicleField(nullptr); }
+    const void *entryDoor() override { return npc.entryDoor; }
+    void setEntryDoor(const void *door) override { npc.entryDoor = door; }
+    void setDestination(const Point &p, std::int32_t limit) override { npc.setDestination(p, limit); }
+    Point adjustedDestination() override { return npc.movementState().adjustedDestinationCm; }
+    void runToLocation(const Point &p) override { npc.characterRunToLocation(p); }
+    void walkToLocation(const Point &p) override { npc.characterWalkToLocation(p); }
+    Point position() override { return npc.getPosition(); }
+    void setPosition(const Point &p) override { npc.setPosition(p); }
+    void goToVehicle(const std::shared_ptr<RetailNpcVehicle> &v, bool left, bool run, bool force, bool flag) override {
+        npc.goToVehicle(v, left, run, force, flag); // vt+0xe0
+    }
+    void enterVehicle(bool left, bool getIn, bool waitForDoor) override {
+        npc.npcOwners.host.enterVehicle(npc, left, getIn, waitForDoor);
+    }
+    RetailNpc &npc;
+};
+
+void RetailNpc::goToVehicle(const std::shared_ptr<RetailNpcVehicle> &value, bool left, bool run, bool force,
+                            bool flag) {
+    VehicleApproach approach(*this);
+    retailNpcGoToVehicle(approach, value, left, run, force, flag);
 }
 
 bool RetailNpc::isUnderCar() {
@@ -889,21 +993,9 @@ void RetailNpc::update(std::int32_t elapsed) {
             }
         }
         // 0x300178
-        if (flags356 & 0x800u) {
-            if (auto previous = npcVehicle(vehicleFieldValue())) {
-                storeVehicleField(nullptr);
-                goToVehicle(previous, entryDoor == previous->leftDoor(), (flags356 & 2u) != 0, true, false);
-            } else {
-                flags356 &= ~0x800u;
-            }
-        }
-        if (flags356 & 0x2000u) {
-            if (auto previous = npcVehicle(vehicleFieldValue())) {
-                storeVehicleField(nullptr);
-                goToVehicle(previous, entryDoor == previous->leftDoor(), (flags356 & 2u) != 0, false, true);
-            } else {
-                flags356 &= ~0x2000u;
-            }
+        {
+            VehicleApproach approach(*this);
+            retailNpcReapproachVehicle(approach);
         }
         // 0x300206
         if (!(flags356 & 0x400u)) {
@@ -925,48 +1017,8 @@ void RetailNpc::update(std::int32_t elapsed) {
                     flags356 &= ~3u;
                     if (!(flags356 & 0x400000u))
                         stop(); // vt+0x70
-                    if (flags356 & 0x800u) {
-                        auto v = npcVehicle(vehicleFieldValue());
-                        if (v && !v->explosionFlag() && !v->explosionFinished()) {
-                            bool clearBit = true;
-                            if (v->getSpeed() <= 10.f) {
-                                if (auto again = npcVehicle(vehicleFieldValue())) {
-                                    const auto *door = again->nearestDoorDummy(getPosition());
-                                    const auto a = again->doorAbsolutePosition(door);
-                                    const auto b = again->doorAbsolutePosition(door);
-                                    const auto p = getPosition();
-                                    setPosition({a[0], b[1], p[2]}); // vt+0x40
-                                    const auto left = npcVehicle(vehicleFieldValue());
-                                    host.enterVehicle(*this, left && door == left->leftDoor(), true, false);
-                                }
-                            } else if (npcVehicle(vehicleFieldValue())) {
-                                clearBit = false;
-                            }
-                            if (clearBit)
-                                flags356 &= ~0x800u;
-                        } else {
-                            flags356 &= ~0x800u;
-                        }
-                    } else if (flags356 & 0x2000u) {
-                        bool clearBit = true;
-                        if (auto v = npcVehicle(vehicleFieldValue())) {
-                            if (v->getSpeed() <= 10.f) {
-                                if (auto again = npcVehicle(vehicleFieldValue())) {
-                                    const auto *door = again->nearestDoorDummy(getPosition());
-                                    const auto a = again->doorAbsolutePosition(door);
-                                    const auto b = again->doorAbsolutePosition(door);
-                                    const auto p = getPosition();
-                                    setPosition({a[0], b[1], p[2]});
-                                    const auto left = npcVehicle(vehicleFieldValue());
-                                    host.enterVehicle(*this, left && door == left->leftDoor(), false, true);
-                                }
-                            } else if (npcVehicle(vehicleFieldValue())) {
-                                clearBit = false;
-                            }
-                        }
-                        if (clearBit)
-                            flags356 &= ~0x2000u;
-                    } else {
+                    VehicleApproach approach(*this);
+                    if (!retailNpcArriveAtVehicle(approach)) {
                         flags356 |= 0x4000u;
                         owners.host.raiseNpcEvent(1, *this);
                         startTurn(8.f);

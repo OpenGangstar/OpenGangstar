@@ -3228,3 +3228,101 @@ Open:
   existing one-car model of the title end, not the rewind.
 - No smoke reaches titles 4 and 9..11 or a seated player (`rewindKept`) in this window. Those paths are the same
   function with the attempt branch's tested seat test (OG-466 unit test).
+
+## OG-573: a failure in a mission attempt of titles 1..3 (Script::rewind's restart at command 0)
+
+Before OG-573, a failure in the attempt of mission titles 1..3 after the intro took `rewindCityMissionAttempt`'s
+per-stage branches. These restart a stage in the middle of the mission:
+- script 26's guard branch;
+- `activatePostLcDrive`, script 25's drive: also taken for script 26 after its guard, for example in the Cooper chase;
+- `activateNextMissionVehicle`, script 18's car program.
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-573/arm/`; case addresses from the opcode jump table,
+`arm/jumptable.py`):
+- ScriptManager::rewindRunningScripts 0x33ec04 is the same as in OG-566:
+  - it stores -999 in the fade statics;
+  - running scripts of the player's context: Script::rewind, then setState(0) only for a child; frozen or waiting
+    scripts: rewind, then setState(2); state 0 scripts are skipped;
+  - it ends with Mission::idle.
+  The route's main script (state 2, no parent) restarts at command 0, its entrance WaitCheckpoint, wherever the
+  attempt stood.
+- Script::rewind 0x3399f0 walks the script's action map in key order, then sets commandIndex = 0. Each entry is undone
+  as follows:
+  - 1: disable, except that the car the player is seated in is kept (+4 |= 0x400);
+  - 2: showHighlight(-1);
+  - 4: displayOnMinimap(false);
+  - 8 / 16: Shop unlock / lock;
+  - 32: the kill tag;
+  - 64: the race's wanted lock;
+  - 128: limitToWeapon(-1) if limited;
+  - 256: the placed items;
+  - 512 / 1024: the cinematic action.
+- What scripts 18, 25 and 26 record:
+  - Enable (case 21 0x33b490: action 1), undone by Disable (case 22 0x33b250, unset 1 at 0x33b268);
+  - VehicleChasePlayer (37, 0x33afda: the driver's enable, action 1);
+  - WaitStolen (89, 0x33a2aa: set 2 / 4 at 0x33a344 / 0x33a350), WaitKilled (87, 0x33a526) and WaitEscape (101,
+    0x33a0a2: set 2 / 4 at 0x33a10e / 0x33a118, unset 1 / 2 / 4 when the wait ends);
+  - WaitCheckpoint / WaitCheckpointCar (64 / 105, 0x33a8fe: the checkpoint's 1 / 4, cleared when it passes);
+  - LimitToWeapon 80 (0x33a67c: set 128 at 0x33a68e) and release 81 (0x33a64c: unset 128 at 0x33a672). Script 18
+    limits at 5 and releases only at 139. Scripts 25 and 26 release at the end of each scene;
+  - ShopLock 76 / ShopUnlock 77 (script 18 141 / 144: 8 / 16);
+  - CinematicStart 15 (512) until CinematicEnd 16.
+  No Script::rewind entry stores the player, cash, wanted level or a timer. PlayerTest::Respawn 0x3049e4 (nearest
+  Respawn_*, health, wanted 0) runs at GSFailure's press for a death or an arrest, not at a checkpoint. A failed
+  condition's press calls none.
+- At the restart, every mission car and NPC the attempt had enabled is disabled: the Hummer unless the player is seated
+  in it, LC_00 / Juan_00 / Matadore_00, the Locos, the guard (alive or dead), the Cooper and its driver. The restarted
+  script enables them again from its later commands.
+
+Now ported (vulkan.cpp, `rewindCityTitleMission`), for a failure with mission title 1..3 that is neither at the entrance
+(OG-561) nor in the intro (OG-566 / 572 / 576). It runs, in order:
+1. `rewindRunningScriptsOnly`;
+2. key 0, bit 128 (tested first, 0x339ab4): the weapon limit (`rewindCityWeaponLimit`): `cityHudLimitToWeapon(-1)`
+   when the last LimitToWeapon is the running script's and a weapon is limited. `lastWeaponLimitCommand` is reset,
+   because the restarted script runs its commands again;
+3. key 0, bit 512 (0x339abc): the cinematic action of a scene the failure caught (`rewindCityCinematicAction`, OG-572).
+   A still-pending mission cinematic throws "unported", as in the title >= 4 branch;
+4. the Hummer's action 1 (`rewindCityTitleCar`: kept for a seated player, else Vehicle::disable);
+5. the fight NPCs (`clearFightOpponents`), the Cooper and its driver (`despawnCityCooper`), and the escape and guard
+   marks (2 / 4);
+6. CityRender's per-stage programs and flags for scripts 18 / 25 / 26 go back to command 0. For title 1 this includes
+   the weapon shop flags. For title 2 it includes `postLcIntroFinished`;
+7. `activateRewoundRouteScripts`.
+
+Review fix: the route intro rewind (OG-566 / 572 / 576) also runs `rewindCityWeaponLimit` before its cinematic action.
+The intro scenes of scripts 18, 25 and 26 run LimitToWeapon at command 5, so a failure in the scene left the weapon
+limited until the restarted scene's release, and the scene dedupe skipped the restarted LimitToWeapon. The original
+releases it at the rewind (bit 128). Under the toggle the intro rewind keeps the earlier behaviour. The death smoke's
+chase line prints the CHudManager::limitToWeapon calls so far: 6 (LimitToWeapon 5, the intro rewind's release, 5 again
+in the restarted scene, its release 28, the Cooper scene's 36 and 48), 4 under the toggle (no release at the rewind,
+the restarted 5 skipped by the dedupe).
+
+Counters and diagnostics: `missionScriptRewinds`, `missionRewindStage`, `missionRewindDisabled` / `Kept`,
+`missionRewindWeaponRelease`. Review toggle `OPENGANGSTAR_OG573_STAGE_REWIND=1` keeps the per-stage branches.
+
+What moved: no run200 smoke, no pin and no matrix case. None of them reaches this window. The retry smoke (207 cm) is
+the opening's script 17 protection failure, mission title 0. Its rebuild branch is not part of this ticket and is
+unchanged. The explosion-victims smoke's failure in script 18's drive ends before its rewind.
+
+Smoke: `--death-smoke-test` on the script 26 checkpoint continues after OG-576's rewind. The restarted script runs
+through the intro scene, the guard, the Cooper scene and into the chase. With the player on foot inside the escape
+distance, the labelled `cityDeathSmoke` kills the player. The rewind then:
+- disables aHummer_00 and aCooper_00 (with its driver);
+- clears both escape marks;
+- releases no weapon limit;
+- restarts script 26 at its entrance with title index 3, no programs, no Cooper, no car, the HUD shown and no lock.
+Script 26's marker then starts the fade, title and intro scene again with the Hummer at its placement. Under the
+toggle, the same death is sent to `activatePostLcDrive` (script 25's drive).
+
+Open:
+- Only title 3's chase is in a smoke. Title 1 (script 18 after its intro) and title 2 (script 25 after its intro, where
+  the player is seated in the Hummer) take the same function, but no smoke reaches them.
+- CityRender's weapon shop lock is `weaponShopUnlocked`, which also selects script 18's stage. A rewind at or after
+  command 141 unlocks the shop in the original: LockShop 76 sets entry 8 (0x33a6e6), UnlockShop 77 at 144 adds 16
+  (0x33a6c8) without clearing 8, and Script::rewind tests 8 first (Shop::unlock 0x339b24) and 16 only otherwise.
+  CityRender sets the flag back to its first-entrance value (locked) instead. Setting it would also move the stage
+  selection (the marker, the intro test), so the two need separating first (follow-up).
+- The playback car is taken as the script's Hummer. A car the player took instead is dropped unless the player is
+  seated in it (CityRender's one-car model, as in the title >= 4 branch).
+- LC_00, Juan_00 and Matadore_00 are scene actors only on CityRender (not world objects after their scene), so their
+  disable has no CityRender statement.

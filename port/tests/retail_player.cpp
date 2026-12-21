@@ -1432,6 +1432,66 @@ void testVehicleDisabled()
     std::cout << "Vehicle::disable's PlayerTest branch and the frames after it: original statements\n";
 }
 
+// OG-545: the PlayerTest +368 (moveToTarget) writers a Vehicle reaches: PlayerTest::initMoveTo 0x300dc1, PlayerTest::
+// stopMoving 0x3019c9 and ~Vehicle 0x311674..0x31168e (RetailPlayer::stopMovingTo, RetailVehicleHost::
+// playerStopMovingTo's statements). Expected values from the listings (port/build/reviews/OG-545/arm).
+void testMoveTargetWriters()
+{
+    {
+        // initMoveTo: `str r1, [r0, #0x170]` and `bx lr`: +368 only, no callee.
+        auto w = std::make_unique<DoorWorld>();
+        w->player.nearVehicle() = testWord("other");
+        w->player.flags240 = 0x1004u;
+        w->host.log.clear();
+        w->player.initMoveTo(testWord("car"));
+        require(w->player.moveToTarget() == testWord("car") && w->player.nearVehicle() == testWord("other") &&
+                    w->player.flags240 == 0x1004u && w->host.log.empty(),
+                "PlayerTest::initMoveTo stored more than +368");
+        w->player.initMoveTo(RetailPlayerObjectWord{});
+        require(!w->player.moveToTarget() && w->host.log.empty(), "PlayerTest::initMoveTo(0) did not clear +368");
+    }
+    struct StopCase {
+        uint32_t flags;
+        bool fast;
+        int32_t animation; // -1: no setAnim
+        const char* speed;
+        uint32_t after;
+    };
+    // 0x3019d8 `lsls r2, r3, #29; bmi` (bit 2: 198) before 0x3019dc `lsls #30; bmi` (bit 1: 212); speed 0x40000000
+    // fast / 0x3f800000; then `asrs #8; lsls #8; orrs 1`.
+    for (const auto& c : {StopCase{0x00001004u, false, 198, "1", 0x00001001u}, StopCase{0x00000206u, true, 198, "2", 0x00000201u},
+                          StopCase{0x00000402u, true, 212, "2", 0x00000401u}, StopCase{0x800012f2u, false, 212, "1", 0x80001201u},
+                          StopCase{0x00001000u, true, -1, "", 0x00001001u}, StopCase{0x000000f9u, false, -1, "", 0x00000001u}}) {
+        auto w = std::make_unique<DoorWorld>();
+        w->player.flags240 = c.flags;
+        w->player.moveToTarget() = testWord("car");
+        w->host.log.clear();
+        w->player.stopMoving(w->host, c.fast);
+        std::vector<std::string> expected;
+        if (c.animation >= 0)
+            expected = {"Character::getSpecificAnimation(" + std::to_string(c.animation) + ")",
+                        "PlayerTest::setAnim(" + std::to_string(c.animation) + ",0,1,0," + c.speed + ")"};
+        require(w->host.log == expected && w->player.flags240 == c.after && w->player.moveToTarget() == testWord("car"),
+                "PlayerTest::stopMoving(" + std::to_string(c.fast) + ") with flags240 " + std::to_string(c.flags));
+    }
+    {
+        // ~Vehicle's +368 branch: initMoveTo(0), stopMoving(false), flags240 &= 0xffffefff; +312 and +372 untouched.
+        auto w = std::make_unique<DoorWorld>();
+        w->player.nearVehicle() = testWord("other");
+        w->player.moveToTarget() = testWord("car");
+        w->player.carState = RetailPlayerCarState::atDoor;
+        w->player.flags240 = 0x00011006u;
+        w->host.log.clear();
+        w->player.stopMovingTo(w->host);
+        require(!w->player.moveToTarget() && w->player.nearVehicle() == testWord("other") &&
+                    w->player.carState == RetailPlayerCarState::atDoor && w->player.flags240 == 0x00010001u &&
+                    w->host.log == std::vector<std::string>{"Character::getSpecificAnimation(198)",
+                                                            "PlayerTest::setAnim(198,0,1,0,1)"},
+                "~Vehicle's PlayerTest +368 statements (initMoveTo(0), stopMoving(false), & ~0x1000)");
+    }
+    std::cout << "PlayerTest +368 writers (initMoveTo, stopMoving, ~Vehicle's stopMovingTo): original statements\n";
+}
+
 // OG-468: the rewind (Script::rewind's Vehicle::disable) runs after the frame's object pass, as GS3DStuff::update 0x2e078d
 // orders PlayerTest::Update (0x2e08a4) before ScriptManager::update (0x2e0a46). A +372 left by an earlier frame is then
 // dispatched on the live car first; what the rewind frame's own steps leave after its dispatch still meets the feed's
@@ -1698,6 +1758,7 @@ int main()
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();
         testVehicleDisabled();
+        testMoveTargetWriters();
         testRewindAfterObjectPass();
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();

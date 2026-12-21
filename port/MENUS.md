@@ -512,6 +512,13 @@ Confirm, answered with btnNo).
   setMusicVolume (SoundManager 0x352bbd / 0x352d29; MenuRuntime's SoundManager) and the save tail
   RetailMenuHost::sampleAndSavePreferences (Preferences::SampleAndSave 0x3438e5) followed by
   Widgets::Volumes::UpdateLocalization 0x2ef415.
+- OG-562: GSBustedMenu's "CopBribe" (Menus::CopBribe, ConfirmPayment 0x2ea221 over widget 0x1c) on the in-game MenuFX.
+  `RetailGSBustedMenuMenuManagerHost` (retail_gs_busted_menu.h) answers GSBustedMenu's MenuManager callees over a
+  RetailMenuManager. `world_host_menu_assets` runs the whole state over the in-game MenuRuntime and the retail
+  newmenu.swf: push("CopBribe", false) shows the priced dialog in the in-game overlay (drawTexts), and a btnYes or
+  btnNo tap through the application TouchScreenBase and MenuManager::update 0x2e4e7d reaches Widgets::Dialog::OnEvent
+  0x2ee061 and Menus::Confirm::Notify 0x2e7591, then GSBustedMenu::update pays or refuses. CityRender still draws its
+  OG-532 raster stand-in until vulkan.cpp's `CityBustedMenuHost` is moved onto that host (WANTED.md "OG-532").
 - OG-395: the options volume screen. Menus::OptionVolumes::GotFocus 0x2e8cc1 (MenuState::GotFocus, then
   Menus::Options::GotFocus 0x2e8ac9: the IGMenu buttons 0x1011 / 0x100d / 0x1000 / 0x1017, "Show4", BlackBox state
   0; widget 7 Volumes listens to the state, IGMenu button 0 active), LostFocus 0x2e8c95 (Menus::Options::GotFocus, then widget

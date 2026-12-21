@@ -83,3 +83,28 @@ void retailGSBustedMenuSetBribeDialog(const RetailMenuManager &manager, std::int
 bool retailGSBustedMenuBribeConfirmed(const RetailMenuManager &manager) {
     return retailMenuConfirmConfirmed(retailMenuGetState(bribeMenuFX(manager), bribeMenu));
 }
+
+// OG-562: GSBustedMenu's MenuManager callees over one RetailMenuManager (retail_gs_busted_menu.h).
+std::int32_t RetailGSBustedMenuMenuManagerHost::menuDepth() {
+    return bribeMenuManager("MenuManager::getDepth 0x2e465d").getDepth();
+}
+
+void RetailGSBustedMenuMenuManagerHost::hideMenuTexts() {
+    retailMenuHideTexts(bribeMenuManager("MenuManager::hideTexts 0x2e4185"));
+}
+
+void RetailGSBustedMenuMenuManagerHost::showMenuTexts() {
+    retailMenuShowTexts(bribeMenuManager("MenuManager::showTexts 0x2e4161"));
+}
+
+void RetailGSBustedMenuMenuManagerHost::setBribeDialog(std::int32_t message, std::int32_t price) {
+    retailGSBustedMenuSetBribeDialog(bribeMenuManager("MenuManager::getState 0x2e4229"), message, price);
+}
+
+void RetailGSBustedMenuMenuManagerHost::pushMenu(const char *name, bool silent) {
+    bribeMenuManager("MenuManager::push 0x2e64bd").push(name, silent);
+}
+
+bool RetailGSBustedMenuMenuManagerHost::bribeConfirmed() {
+    return retailGSBustedMenuBribeConfirmed(bribeMenuManager("MenuManager::getState 0x2e4229"));
+}

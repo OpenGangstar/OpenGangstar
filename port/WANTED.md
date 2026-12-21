@@ -589,6 +589,25 @@ Open:
   reaches _detect's arrest as on foot). `MeleeNpc::npcGoToVehicle` still holds the NPC where it is (COMBAT.md OG-415)
   and counts the call (`pedestrianUnboundCalls`); the door walk, enterVehicle's seat swap and the player's hijacked
   animation have no CityRender owner yet.
+  OG-560 made the NPC side one shared body (retail_npc.h): `retailNpcGoToVehicle` (NPC::goToVehicle 0x2fe169: +356
+  &= 0xffffbfe0, run 2 / walk 1, force 0x800 and ~0x2000, flag 0x2000, setVehicle, +192 = the side's door,
+  setDestination(door, 100), Character::runToLocation / walkToLocation of +104), `retailNpcReapproachVehicle`
+  (NPC::Update 0x300178..0x300204: +188 = 0 and vt+0xe0 again, (…, true, false) for 0x800 and (…, false, true) for
+  0x2000) and `retailNpcArriveAtVehicle` (the arrival at the destination: speed <= 10, SetPosition at the nearest
+  door, Character::enterVehicle(that door is the left one, true, false) for 0x800 or (…, false, true) for 0x2000) over
+  `RetailNpcVehicleApproach`. The canonical RetailNpc runs them (its 619 unicorn cases are unchanged) and the OG-560
+  unit cases cover the arrest's goToVehicle(car, true, true, false, true). For the arrest, enterVehicle(left, false,
+  true) at a closed door runs openVehicleDoor and +236 |= 0x100000 (0x2f5102..0x2f5118); the door clip 22 / 23 ends in
+  switchMoveAnimation's throwOutDriver(left) (retail_character.cpp), whose Player-driver branch (0x2f4d36..0x2f4d6e)
+  is Vehicle Stop, the cop's left throw clip 28 / 26, and PlayerTest::stopDriving(14, true). Still open (CityRender,
+  outside the NPC files): `MeleeNpc` as a `RetailNpcVehicleApproach` (its +188 / +192 words, the player's car as a
+  `RetailNpcVehicle`), `CityPlayback::updatePedestrian` calling the re-walk and arrival, a CityRender
+  `RetailCharacterVehicleTransition` for the cop with the door rows (isDoorClosed, openDoor, positionAtDoor) and
+  `MeleeNpc::combatThrowOutDriver`, and the player side: PlayerTest::stopDriving(14, true) 0x304701, PlayerTest's car
+  state 14 (PlayerTest.cpp 985: setAnimation(32, the car's doorAnimationScale, false, true, false), `_SetTarget(0,
+  !isInCinematic)`, state 15 while a 30..33 clip runs, then 16 and finishedStopDriving) and the thrown clip's end
+  (Character::switchMoveAnimation 30..33: Character::hijacked 0x2f64b9, the 164 with bit 31 that _detect's arrest
+  reads). Until then the hold and its count stay.
 - OG-561 (closed): an arrest while the next mission waits at its marker after a closing, or before the first mission
   title of a Continue, used to rewind through `rewindCityMissionAttempt`'s per-stage branches for mission titles 0..3
   and throw "unbound host" (the released aHummer_00, or the opening rebuild's first WaitCheckpoint). As in the original
@@ -596,11 +615,25 @@ Open:
   rewind now restarts the waiting route script at its entrance WaitCheckpoint and keeps the rest (MISSIONS.md
   "OG-561"); `--arrest-smoke-test` with the script 18 checkpoint arrests in both windows.
 - GSBustedMenu's refused path (sound 219, lockAllWeapons, armour 0) and the CopBribe's `getDepth` > +8 wait are covered
-  by the RetailGSBustedMenu unit tests, not by the smoke (it accepts).
+  by the RetailGSBustedMenu unit tests, not by the smoke (it accepts). OG-562: `world_host_menu_assets` also runs both
+  over the retail newmenu.swf MenuFX (a btnNo tap refuses).
 - isRichAsCroesus has no CityRender debug menu.
 - Deviation: the "CopBribe" dialog is a CityRender raster stand-in (string 0x305f, the price, English Enter / Esc key
   hints), as the repair prompt's, not Menus::ConfirmPayment's MenuFX widgets (the in-game MenuFX has no ConfirmPayment
   state on CityRender). It goes when the in-game menu stack carries the CopBribe state.
+  OG-562: the GS / Menus side of the replacement is ported and tested; the CityRender wiring is not landed, so the
+  stand-in is still what the arrest smoke shows. `RetailGSBustedMenuMenuManagerHost` (retail_gs_busted_menu.h) answers
+  GSBustedMenu's six MenuManager callees (getDepth, hideTexts, showTexts, getState("CopBribe") + Dialog::SetMessage +
+  ConfirmPayment::SetPrice, push, getState("CopBribe") + Confirm::Confirmed) over any RetailMenuManager. The derived
+  host answers the other callees. `world_host_menu_assets` runs RetailGSBustedMenu over the in-game MenuRuntime
+  (newmenu.swf, after GSMainMenu::dtor): push("CopBribe", false) shows widget 0x1c Widgets::ConfirmPayment with
+  message 0x305f and the cost in the in-game overlay; update waits while getDepth 1 > +8 0; a btnYes / btnNo tap
+  through TouchScreenBase -> MenuManager::update -> RenderFX -> Widgets::Dialog::OnEvent 0x2ee061 -> Menus::Confirm::Notify
+  0x2e7591 stores +0x6c and pops CopBribe; the next update pays (214, subCash) or refuses (219, lockAllWeapons, armour
+  0) and the dtor shows the Texts again. Both paths, the refused one included, now run over the MenuFX, not over a
+  stand-in. Remaining: CityRender's `CityBustedMenuHost` (vulkan.cpp) derives from it over `city.menu->menuManager()`,
+  presentCity draws the in-game MenuFX while CopBribe is up, and the GSBustedMenu frame block feeds the touch screen
+  to MenuManager::update (port/build/reviews/OG-562/notes.md lists the exact wiring).
 - `_SetTarget(NULL, true)`'s NPC::notifyTargeted(false) of an old category-5 target (0x301302..0x301308) is not called,
   as in Stop's and Respawn's `_SetTarget` on CityPlayback (`clearPlayerTarget` drops the fight lock only).
 

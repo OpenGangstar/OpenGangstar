@@ -440,6 +440,32 @@ bool RetailPlayer::vehicleDisabled(RetailPlayerHost& host, RetailPlayerObjectWor
     return cameraToPlayer;
 }
 
+void RetailPlayer::initMoveTo(RetailPlayerObjectWord target)
+{
+    // PlayerTest::initMoveTo 0x300dc1 (PlayerTest.cpp:182): +368 = vehicle, nothing else.
+    moveToTarget() = target;
+}
+
+void RetailPlayer::stopMoving(RetailPlayerHost& host, bool fast)
+{
+    // PlayerTest::stopMoving 0x3019c9 (PlayerTest.cpp:539).
+    const float speed = fast ? 2.f : 1.f; // 0x40000000 / 0x3f800000
+    if (flags240 & 4u)                    // lsls #29; bmi
+        host.setAnim(host.specificAnimation(198), false, true, false, speed);
+    else if (flags240 & 2u)               // lsls #30; bmi
+        host.setAnim(host.specificAnimation(212), false, true, false, speed);
+    // 0x3019e0: +0xf0 re-read after setAnim, asrs #8, lsls #8, orrs 1 (Character::Stop's mode update).
+    flags240 = static_cast<uint32_t>(static_cast<int32_t>(flags240) >> 8) << 8 | 1u;
+}
+
+void RetailPlayer::stopMovingTo(RetailPlayerHost& host)
+{
+    // ~Vehicle 0x311674..0x31168e, reached when GetPlayer()->+368 == this (0x3114ee).
+    initMoveTo(RetailPlayerObjectWord{}); // 0x311678
+    stopMoving(host, false);              // 0x311680
+    flags240 &= ~moveToTargetFlag;        // 0x311684..0x31168c: & 0xffffefff
+}
+
 void RetailPlayer::resetPlayerTest(RetailPlayerHost& host)
 {
     // PlayerTest::ResetPlayerTest 0x3013bd (PlayerTest.cpp:401); its bool argument is unused.

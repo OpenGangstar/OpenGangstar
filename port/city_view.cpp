@@ -2559,6 +2559,15 @@ bool cityOg576NoTitleCarRewind()
     return on;
 }
 
+bool cityOg573StageRewind()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG573_STAGE_REWIND");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
 bool cityOg565ScriptGatedDeath()
 {
     static const bool on = [] {

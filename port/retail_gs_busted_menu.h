@@ -54,6 +54,31 @@ class RetailGSBustedMenuHost {
     virtual void popApplicationState() = 0;
 };
 
+class RetailMenuManager;
+// OG-562: the six MenuManager callees of GSBustedMenu (MenuManager::getInstance 0x2e4895 ->getDepth / hideTexts /
+// showTexts / getState("CopBribe") + Dialog::SetMessage + ConfirmPayment::SetPrice / push / getState("CopBribe") +
+// Confirm::Confirmed) answered once over an application MenuManager and its +0xbc MenuFX, for every host whose
+// MenuManager is a RetailMenuManager (the world session's, CityRender's in-game MenuRuntime). The "CopBribe" state is
+// then the MenuFX's Menus::CopBribe (Menus::ConfirmPayment 0x2ea221, widget 0x1c Widgets::ConfirmPayment), drawn by
+// the MenuFX and answered by Widgets::Dialog::OnEvent 0x2ee061 -> Menus::Confirm::Notify 0x2e7591. The derived host
+// answers the other callees and names the MenuManager it reaches. Cluster K31, as RetailGSBustedMenuHost.
+// Staged: no production host derives from it yet. CityRender's CityBustedMenuHost (vulkan.cpp) and the world session's
+// BustedMenuStateHost (world_session.cpp) move onto it in the follow-up (WANTED.md "OG-532").
+class RetailGSBustedMenuMenuManagerHost : public RetailGSBustedMenuHost {
+  public:
+    std::int32_t menuDepth() final;                    // MenuManager::getDepth 0x2e465d
+    void hideMenuTexts() final;                        // MenuManager::hideTexts 0x2e4185 (retailMenuHideTexts)
+    void showMenuTexts() final;                        // MenuManager::showTexts 0x2e4161 (retailMenuShowTexts)
+    void setBribeDialog(std::int32_t message, std::int32_t price) final; // retailGSBustedMenuSetBribeDialog
+    void pushMenu(const char *name, bool silent) final; // MenuManager::push 0x2e64bd
+    bool bribeConfirmed() final;                       // retailGSBustedMenuBribeConfirmed
+
+  protected:
+    // MenuManager::getInstance 0x2e4895 as this host reaches it. `callee` names the original call, for a host
+    // without one to throw with.
+    virtual RetailMenuManager &bribeMenuManager(const char *callee) = 0;
+};
+
 // GSBustedMenu (12 bytes). GSBustedMenu() 0x2e1031: the vtable and +8 = 0 (+4 is not written: native 0).
 class RetailGSBustedMenu final : public StateBase {
   public:
@@ -99,7 +124,6 @@ RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &, RetailGSBustedMenuHos
 // MenuFX is RetailMenuHost::menuFXStack (the menu layer's OG-285b helpers, menu_runtime_fx.h; a host without the
 // MenuFX stack throws, naming it). hideMenuTexts / showMenuTexts are retailMenuHideTexts / retailMenuShowTexts
 // (menu_runtime_fx.h, OG-305) over the same MenuManager.
-class RetailMenuManager;
 // GSBustedMenu::ctor 0x2e0fb5 (bl 0x2e1000 / 0x2e1008 / 0x2e1010): MenuManager::getState("CopBribe") 0x2e4229 once, then
 // Menus::Dialog::SetMessage(message) 0x2e75dd and Menus::ConfirmPayment::SetPrice(price) 0x2e8529 on it.
 void retailGSBustedMenuSetBribeDialog(const RetailMenuManager &, std::int32_t message, std::int32_t price);

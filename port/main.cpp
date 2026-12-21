@@ -464,7 +464,11 @@ int wmain(int argc, wchar_t** argv)
                 // dropped (MISSIONS.md "OG-572"). OG-576: with a script 26 checkpoint instead, one death while mission
                 // title 3's intro scene plays after the title end's Hummer Enable, rewound with the cinematic action and
                 // Script::rewind's Vehicle::disable of the Hummer; script 26's marker then stages the title, the Hummer
-                // and the scene again (MISSIONS.md "OG-576").
+                // and the scene again (MISSIONS.md "OG-576"). OG-573: the restarted script then runs on to a second
+                // death in its Cooper chase (mission title 3's attempt), rewound to script 26's entrance with
+                // Script::rewind's action walk (the Hummer, the Cooper and its driver disabled, the escape marks
+                // cleared), not a mid-mission stage; its marker then stages the title and scene again (MISSIONS.md
+                // "OG-573").
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;

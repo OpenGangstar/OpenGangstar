@@ -449,6 +449,11 @@ bool cityOg572NoSceneRewind();
 // scene of mission title 3, 4 or 9..11 plays and leaves out Script::rewind's disable (vt+0x78 Vehicle::disable at
 // 0x339afa) of the car the title-end Enable (Script::executeCommand case 21) recorded, as before OG-576.
 bool cityOg576NoTitleCarRewind();
+// OG-573 review toggle: OPENGANGSTAR_OG573_STAGE_REWIND=1 sends a failure in a mission attempt of titles 1..3 (scripts 18,
+// 25 and 26 after their intro) through rewindCityMissionAttempt's per-stage branches (script 18's car program, script 25's
+// drive, script 26's guard), which restart a stage mid-mission, and leaves a route intro's rewind without Script::rewind's
+// weapon-limit release (the scene's LimitToWeapon stays limited and is not run again), as before OG-573.
+bool cityOg573StageRewind();
 // OG-565 review toggle: OPENGANGSTAR_OG565_SCRIPT_GATED_DEATH=1 restores the frame loop's script-gated death test (health
 // 0 in the fight / escape scripts or beside an exploded playback car) and leaves PlayerTest::Update's death branch
 // (Character::die, the death sound, stat 5) unrun, as before OG-565 (the earlier baselines, byte for byte).

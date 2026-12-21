@@ -317,15 +317,9 @@ void RetailPlayerObject::setSpeedFromBody() {
     const auto v = body().GetLinearVelocity();
     speed = std::sqrt(v.x * v.x + v.y * v.y); // sqrtf(x*x + y*y)
 }
-void RetailPlayerObject::stopMoving(bool fast) {
-    const float s = fast ? 2.f : 1.f;
-    auto &m = movementState();
-    if (m.movementFlags & 4)
-        setAnim(getSpecificAnimation(198), false, true, false, s);
-    else if (m.movementFlags & 2)
-        setAnim(getSpecificAnimation(212), false, true, false, s);
-    m.movementFlags = withMode(m.movementFlags, 1);
-}
+// OG-545: one body, RetailPlayer::stopMoving over this Character's words (car.flags240 is movementFlags; the CarHost's
+// setAnim / specificAnimation are this Player's setAnim / getSpecificAnimation).
+void RetailPlayerObject::stopMoving(bool fast) { car.stopMoving(*carHost, fast); }
 void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
 void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
 void RetailPlayerObject::initDriving(bool value) { car.initDriving(*carHost, value); }

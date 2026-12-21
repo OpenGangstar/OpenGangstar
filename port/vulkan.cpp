@@ -1630,6 +1630,13 @@ struct CityRender : CityMaterialPipelines {
     // (titles 3, 4, 9..11): the cars Vehicle::disable (vt+0x78) dropped and the cars kept for a seated player (+4 |=
     // 0x400 at 0x339c32). Smoke evidence.
     uint32_t titleCarDisables = 0, titleCarsKept = 0;
+    // OG-573: rewindRunningScripts 0x33ec05 in a mission attempt of titles 1..3 (rewindCityTitleMission): its count, the
+    // stage the failure caught (the smoke's log), the objects Script::rewind's action walk disabled or kept, and whether
+    // its weapon-limit entry (128) released CHudManager::limitToWeapon.
+    uint32_t missionScriptRewinds = 0;
+    const char* missionRewindStage = "";
+    std::vector<std::string> missionRewindDisabled, missionRewindKept;
+    bool missionRewindWeaponRelease = false;
     uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
@@ -11769,6 +11776,133 @@ void activateRewoundRouteScripts(CityRender& city, const std::vector<RetailScrip
         throw std::logic_error("unported: rewindRunningScripts 0x33ec05 rewound no running route script.");
 }
 
+// OG-573: Script::rewind 0x3399f1's weapon-limit entry (key 0 bit 128: set by LimitToWeapon 80 at 0x33a68e, unset by its
+// release 81 at 0x33a672) in the running route script's action walk: CHudManager::limitToWeapon(-1) (0x339bc0) unless
+// WeaponManager::getWeaponLimitedTo(-1) is -1 (0x339bb0). The entry is the running script's when the last LimitToWeapon
+// command a scene ran is that script's. The restarted script runs its LimitToWeapon commands again, so the scene dedupe
+// (lastWeaponLimitCommand) is cleared. Returns whether the limit was released.
+bool rewindCityWeaponLimit(CityRender& city)
+{
+    bool released = false;
+    if (city.routeMainScript && city.lastWeaponLimitCommand &&
+        city.lastWeaponLimitCommand->first == static_cast<uint32_t>(*city.routeMainScript) && city.playerWeapons &&
+        city.playerWeapons->loaded() && city.playerWeapons->manager().getWeaponLimitedTo(-1) != -1) {
+        cityHudLimitToWeapon(city, -1);
+        released = true;
+    }
+    city.lastWeaponLimitCommand.reset();
+    return released;
+}
+
+// OG-573: ScriptManager::rewindRunningScripts 0x33ec05 for a failure in a mission attempt of titles 1..3 (scripts 18, 25
+// and 26 after their intro: script 18's car program, pier scene, weapon shop and return to LC; script 25's drive, Loco
+// scene, tail, walk, phone scene and fight; script 26's guard, Cooper scene and chase). The failure's update ran
+// Mission::idle (0x33f5fe); this update stores -999 in s_fadeTime / s_fadeIntensity (0x33ec16 / 0x33ec1c) and rewinds the
+// running script of the player's context, the route's main script (state 2, no parent: Script::rewind 0x3399f1, still
+// state 2; the closed missions' scripts are state 0 and skipped at 0x33ec5c), then Mission::idle again (0x33ec66).
+// Script::rewind walks the script's action map (Script objectActions, a std::map keyed by the LevelObject pointer) in key
+// order, then restarts the script at command 0, its entrance WaitCheckpoint. The entries these scripts record:
+// - key 0: LimitToWeapon 80's 128 until release 81 (0x33a68e / 0x33a672): CHudManager::limitToWeapon(-1) unless
+//   WeaponManager::getWeaponLimitedTo is -1 (rewindCityWeaponLimit; script 18 limits at 5 and releases only at 139, so
+//   its car program, pier scene and drive run limited; scripts 25 and 26 release at the end of each scene), then
+//   CinematicStart 15's 512 while its scene runs (the cinematic action, rewindCityCinematicAction);
+// - action 1, the Enables (case 21 0x33b548, VehicleChasePlayer 37's enable of its driver) not yet undone by a Disable
+//   (case 22 unsets it, 0x33b268): the Hummer (18 6, 25 6, 26 9) is kept (+4 |= 0x400) only for a player seated in it,
+//   otherwise Vehicle::disable (vt+0x78 0x310fa9, rewindCityTitleCar); every other object is disabled (the NPC's vt+0x78,
+//   NPC::disable 0x2fec29: the fight Locos and the guard, alive or dead; the Cooper and its driver Loco_00);
+// - 2 / 4 of a WaitStolen (89), WaitKilled (87) or WaitEscape (101) in progress: showHighlight(-1), displayOnMinimap
+//   (false) (the escape and guard marks).
+// Nothing else is an action: no wanted level, cash, timer or player store is in Script::rewind, and the player stands
+// where GSFailure's press left him (a death's or an arrest's PlayerTest::Respawn 0x3049e5 at the nearest Respawn_*; a
+// failed condition's press calls none). The restarted script's later commands (the title, the intro scene, its Enables)
+// stage the mission again. CityRender holds the script's progress as per-stage programs and flags; they go back to the
+// script's command 0 here, and activateRewoundRouteScripts starts its entrance WaitCheckpoint.
+void rewindCityTitleMission(CityRender& city)
+{
+    auto& playback = city.playback;
+    const auto title = city.missionTitleIndex;
+    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
+    city.missionRewindStage = city.postFightCinematic || city.activeMissionCinematic ? "a mission scene"
+                            : city.locoCooperScript ? "the Cooper chase"
+                            : city.locoGuardScript ? "the guard"
+                            : city.postLcFightScript ? "the Loco fight"
+                            : city.postLcWalkScript || city.postLcWalkMarker ? "the walk"
+                            : city.postLcTailMs ? "the tail"
+                            : city.weaponShopOpen || city.weaponShopUnlocked || city.weaponShopApproach ? "the weapon shop"
+                            : city.returningToLc ? "the return to LC"
+                            : city.weaponShopDrive ? "the weapon shop drive"
+                            : city.hummerRouteScript ? "the car program"
+                                                     : "between stages";
+    city.missionRewindDisabled.clear();
+    city.missionRewindKept.clear();
+    city.missionRewindWeaponRelease = false;
+    if (!playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
+    playback.nextMissionVehicleAcquired = false; // WaitStolen's progress (89), command 89 runs again
+    // Key 0: the weapon limit (bit 128, tested at 0x339ab4), then the cinematic action of a scene the failure caught
+    // (bit 512, tested at 0x339abc; OG-572).
+    city.missionRewindWeaponRelease = rewindCityWeaponLimit(city);
+    rewindCityCinematicAction(city);
+    if (city.activeMissionCinematic)
+        throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while mission title " + std::to_string(title) +
+                               "'s mission cinematic is pending (Script::rewind's cinematic action 0x339b4c).");
+    // Action 1 of the script's car: kept for a seated player, else Vehicle::disable.
+    const bool hadCar = playback.vehicle.has_value();
+    rewindCityTitleCar(city);
+    if (hadCar) (playback.vehicle ? city.missionRewindKept : city.missionRewindDisabled).push_back(route.targetVehicle);
+    city.hummerRemovalPending = false;
+    // Action 1 of the NPCs the script enabled (NPC::disable), and of the Cooper with its seated driver.
+    for (const auto& [name, opponent] : playback.locoOpponents)
+        if (!opponent.disabled) city.missionRewindDisabled.push_back(name);
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    if (city.locoCooper) {
+        city.missionRewindDisabled.push_back(city.cooperActor ? city.opening.actors.at(*city.cooperActor).name
+                                                              : std::string("the Cooper"));
+        despawnCityCooper(city);
+    }
+    city.locoCooperPending = false;
+    // 2 / 4: the highlight and minimap marks of the wait in progress.
+    city.escapeMarks.clear();
+    city.locoGuardMarked = false;
+    // The script's per-stage programs and flags back to its command 0.
+    city.hummerRouteScript.reset();
+    city.hummerRouteMarker.reset();
+    city.hummerTutorialVisible = false;
+    city.hummerArrivalFadeMs.reset();
+    city.pendingHummerCinematic = nullptr;
+    city.pendingStartHeld = false;       // OG-540
+    city.deferredEntranceStop = nullptr; // OG-540
+    city.blockingTutorialFrame.clear();  // OG-473
+    city.nextMissionFadeMs.reset();      // the -999 fade statics
+    city.returnToLcFadeMs.reset();
+    city.locoGuardScript.reset();
+    city.locoCooperScript.reset();
+    city.postLcWalkScript.reset();
+    city.postLcFightScript.reset();
+    city.postLcWalkMarker.reset();
+    city.postLcTailMs.reset();
+    city.postLcTailTutorialsPushed = 0;
+    city.postLcTailTutorial.reset();
+    city.postLcAmbushFinished = false;
+    if (title == 1) {
+        // Script 18's stages (its car program, the weapon shop drive, approach, unlock and menu, the return to LC).
+        // The weapon shop's lock is CityRender's weaponShopUnlocked: back at command 0 it is as at the first entrance.
+        city.weaponShopDrive = false;
+        city.returningToLc = false;
+        city.weaponShopApproach = false;
+        city.weaponShopUnlocked = false;
+        city.weaponShopTriggered = false;
+        city.weaponShopTutorialVisible = false;
+        city.weaponShopOpen = false;
+        city.weaponShopConfirmPurchase = false;
+        city.weaponShopPurchaseDenied = false;
+    }
+    if (title == 2) city.postLcIntroFinished = false; // script 25's intro end (activatePostLcDrive), run again
+    city.lastMinimapTarget.reset();
+    ++city.missionScriptRewinds;
+    activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
+}
+
 // OG-462: ScriptManager::rewindRunningScripts 0x33ec05 as the Play path's mission sites stand for it, run by the first
 // ScriptManager::update after GSFailure's press (s_failure set: 0x33f6a2, then s_failure = 0 at 0x33f6a8). The original
 // stores -999 in the script fade statics, then for every script of the player's context (+0x38 == PlayerTest +0x1ac)
@@ -11832,6 +11966,10 @@ void rewindCityMissionAttempt(CityRender& city)
                               : city.nextMissionFadeMs ? "the FadeOut before the mission title"
                               : city.pendingHummerCinematic ? "the FadeOut before the entrance scene"
                                                             : "the mission title";
+        // OG-573 review: key 0's weapon-limit entry (bit 128, before the cinematic bit 512): an intro scene's
+        // LimitToWeapon (script 18 5, 25 5, 26 5) is released, and the restarted scene runs it again
+        // (rewindCityWeaponLimit). OPENGANGSTAR_OG573_STAGE_REWIND=1 keeps the limit and the dedupe, as before OG-573.
+        if (!cityOg573StageRewind()) rewindCityWeaponLimit(city);
         if (cityOg572NoSceneRewind()) city.failureCinematicScene = nullptr;
         else rewindCityCinematicAction(city);
         if (titleCar) rewindCityTitleCar(city); // OG-576: the title-end Enable's action 1, after key 0
@@ -11844,6 +11982,15 @@ void rewindCityMissionAttempt(CityRender& city)
         city.deferredEntranceStop = nullptr;
         activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
         ++city.introRewinds;
+        return;
+    }
+    // OG-573: a failure in a mission attempt of titles 1..3 (after the intro): the same rewindRunningScripts 0x33ec05
+    // restart of the running script at command 0, its entrance WaitCheckpoint, with Script::rewind's action walk
+    // (rewindCityTitleMission), not a mid-mission stage. OPENGANGSTAR_OG573_STAGE_REWIND=1 keeps the per-stage branches
+    // below (the review diagnostic).
+    if (city.playback.missionFailure && city.playback.failureAcknowledged && city.missionTitleIndex >= 1 &&
+        city.missionTitleIndex <= 3 && !cityOg573StageRewind()) {
+        rewindCityTitleMission(city);
         return;
     }
     // OG-572: for a mission attempt (title 4 on), Script::rewind's cinematic action (key 0, first in its action walk) and
@@ -23949,7 +24096,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       << playback.vehicle->position[0] << ", " << playback.vehicle->position[1] << ", "
                                       << playback.vehicle->position[2] << ") and started the intro scene again.\n"
                                       << std::flush;
-                            return;
+                            // OG-573: the restarted script runs on (the intro scene, the guard, the Cooper scene) to a
+                            // death in its chase, below.
                         }
                         int introFrames = 0;
                         for (; introFrames < 12000 && render.postFightCinematic; ++introFrames)
@@ -24110,6 +24258,99 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.locoCooperScript || playback.playerCash != cashBeforeEscape ||
                             !render.locoCooper->occupied || playback.missionFailure)
                             throw std::runtime_error("Script 26 did not wait for the live Cooper escape distance.");
+                        if (deathTest) {
+                            // OG-573 (--death-smoke-test on the script 26 checkpoint, after OG-576's rewind): a death in
+                            // mission title 3's attempt, during the chase (WaitEscape(Loco_00, 20000) with the Cooper's
+                            // VehicleChasePlayer pursuit), with the player on foot inside the escape distance. The same
+                            // labelled cityDeathSmoke path; the next update's rewindRunningScripts 0x33ec05 restarts
+                            // script 26 at command 0, its entrance WaitCheckpoint (rewindCityTitleMission), not a stage:
+                            // Script::rewind disables the Hummer (the player is on foot), the Cooper with its driver and
+                            // the guard, and clears the WaitEscape marks. Its marker then starts the fade, title and
+                            // scene again with the Hummer enabled again. No harness step sets a script, scene, car or
+                            // title state.
+                            const auto& cooperName = render.opening.actors.at(*render.cooperActor).name;
+                            const auto rewindsBefore = render.missionScriptRewinds;
+                            const auto introRewindsBefore = render.introRewinds;
+                            const auto entranceRewindsBefore = render.entranceRewinds;
+                            const auto failuresBefore = playback.missionFailureCount;
+                            std::cout << "OG-573: script 26's chase runs: Cooper " << cooperName << " occupied "
+                                      << render.locoCooper->occupied << ", pursuit " << render.locoCooperChasing
+                                      << ", escape marks " << render.escapeMarks.size() << ", Hummer "
+                                      << playback.vehicle.has_value() << ", fight opponents "
+                                      << playback.locoOpponents.size() << ", mission title index "
+                                      << render.missionTitleIndex << ", Mission state " << render.mission.getState()
+                                      // OG-573 review: the CHudManager::limitToWeapon calls so far, the intro rewind's
+                                      // release (rewindCityWeaponLimit) and the restarted scene's LimitToWeapon 5 included.
+                                      << ", limitToWeapon calls " << render.weaponLimitCalls << ".\n" << std::flush;
+                            cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                           "in script 26's chase");
+                            std::ostringstream disabled, kept;
+                            for (const auto& name : render.missionRewindDisabled) disabled << ' ' << name;
+                            for (const auto& name : render.missionRewindKept) kept << ' ' << name;
+                            std::cout << "OG-573: the rewind in script 26's chase (mission rewind "
+                                      << render.missionScriptRewinds - rewindsBefore << ", caught "
+                                      << render.missionRewindStage << "): Script::rewind disabled" << disabled.str()
+                                      << ", kept" << (kept.str().empty() ? std::string(" none") : kept.str())
+                                      << ", weapon limit released " << render.missionRewindWeaponRelease
+                                      << "; route script " << windowsPostLocoCheckpointScript << " "
+                                      << (render.routeScripts.state(windowsPostLocoCheckpointScript) ==
+                                                  RetailScriptVm::State::running ? "running" : "NOT running")
+                                      << " (main " << render.routeMainScript.value_or(-1) << "), entrance WaitCheckpoint "
+                                      << (render.nextMissionScript ? "restarted" : "missing") << ", mission title index "
+                                      << render.missionTitleIndex << ", title shown " << missionTitleActive(render)
+                                      << ", Mission state " << render.mission.getState() << ", guard program "
+                                      << (render.locoGuardScript ? "running" : "none") << ", chase program "
+                                      << (render.locoCooperScript ? "running" : "none") << ", Cooper "
+                                      << render.locoCooper.has_value() << ", fight opponents "
+                                      << playback.locoOpponents.size() << ", escape marks " << render.escapeMarks.size()
+                                      << ", playback car " << playback.vehicle.has_value() << ", post-LC car active "
+                                      << playback.postLcVehicleActive << ", HUD visible " << cityHudVisible(render)
+                                      << ", controls locked " << playback.controlsLocked() << ", failures "
+                                      << playback.missionFailureCount << ", cash " << playback.playerCash
+                                      << ", player at (" << playback.player->position[0] << ", "
+                                      << playback.player->position[1] << ", " << playback.player->position[2] << ").\n"
+                                      << std::flush;
+                            const auto disabledHas = [&](std::string_view name) {
+                                return std::find(render.missionRewindDisabled.begin(), render.missionRewindDisabled.end(),
+                                                 name) != render.missionRewindDisabled.end();
+                            };
+                            if (render.missionScriptRewinds != rewindsBefore + 1 ||
+                                render.introRewinds != introRewindsBefore ||
+                                render.entranceRewinds != entranceRewindsBefore ||
+                                std::string_view(render.missionRewindStage) != "the Cooper chase" ||
+                                render.routeScripts.state(windowsPostLocoCheckpointScript) !=
+                                    RetailScriptVm::State::running ||
+                                render.routeMainScript != windowsPostLocoCheckpointScript || !render.nextMissionScript ||
+                                !render.routeEntranceWaiting || render.routeIntroRunning || render.missionTitleIndex != 3 ||
+                                missionTitleActive(render) || render.activeMissionCinematic || render.postFightCinematic ||
+                                render.locoGuardScript || render.locoCooperScript || render.locoCooper ||
+                                !playback.locoOpponents.empty() || !render.escapeMarks.empty() || playback.vehicle ||
+                                playback.postLcVehicleActive || !render.missionRewindKept.empty() ||
+                                !disabledHas(route.targetVehicle) || !disabledHas(cooperName) ||
+                                playback.missionFailure ||
+                                render.failureStateEntered || playback.missionFailureCount != failuresBefore + 1 ||
+                                !cityHudVisible(render) || playback.controlsLocked())
+                                throw std::runtime_error("OG-573 smoke: the rewind in script 26's chase did not run "
+                                                         "Script::rewind's action walk and restart route script 26 at "
+                                                         "its entrance WaitCheckpoint.");
+                            placeSmokePlayer(render, route.marker.position);
+                            update(16);
+                            if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs || render.nextMissionScript ||
+                                !render.routeIntroRunning || playback.missionFailure)
+                                throw std::runtime_error("OG-573 smoke: after the chase's rewind script 26's marker did "
+                                                         "not start its retail fade again.");
+                            for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) update(16);
+                            if (render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic ||
+                                !playback.vehicle || !playback.postLcVehicleActive)
+                                throw std::runtime_error("OG-573 smoke: script 26's restarted title did not enable the "
+                                                         "Hummer and start its intro scene again.");
+                            std::cout << "OG-573: script 26's marker started its fade (mission title 3) again after the "
+                                         "chase's rewind; the title end enabled the Hummer at ("
+                                      << playback.vehicle->position[0] << ", " << playback.vehicle->position[1] << ", "
+                                      << playback.vehicle->position[2] << ") and started the intro scene again.\n"
+                                      << std::flush;
+                            return;
+                        }
                         // OG-463: the Cooper is VehicleChasePlayer's pursuit (0x33afda): the AIManager's controller in
                         // state 8 (addAI(car, 8)), +344 with 0x400800 and 0x1000 (a target: +776 = +188) and exactly
                         // one side bit of the opcode's lrand48 (0x200000 / 0x100000), its +140 target the player on

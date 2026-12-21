@@ -16,6 +16,7 @@
 #include "IFileStream.h"
 #include "menu_swf.h"
 #include "retail_application.h"
+#include "retail_gs_busted_menu.h"
 #include "world_host_save.h"
 #include "world_host_script_manager.h"
 #include "retail_hud.h"
@@ -340,6 +341,125 @@ void mainMenuOwners(MenuRuntime& menu, RetailApplication& app, const ResourceFil
     std::filesystem::remove(saves / retailPreferencesFilename);
 }
 
+// OG-562: GSBustedMenu (retail_gs_busted_menu.h) over the in-game MenuRuntime, the MenuManager CityRender and the world
+// session hold after GSMainMenu::dtor: RetailGSBustedMenuMenuManagerHost answers its MenuManager callees, so the "CopBribe"
+// offer is the MenuFX's Menus::CopBribe over newmenu.swf (widget 0x1c, Widgets::ConfirmPayment), not a stand-in panel.
+// The other callees are recorded.
+struct BustedMenuHost final : RetailGSBustedMenuMenuManagerHost {
+    MenuRuntime& runtime;
+    RetailGSBustedMenu* state = nullptr;
+    std::int32_t cost = 0;
+    std::vector<std::string> calls;
+    explicit BustedMenuHost(MenuRuntime& owner) : runtime(owner) {}
+    void clearTouchScreen() override { calls.push_back("TouchScreenBase::clear"); }
+    void pauseScripts() override { calls.push_back("ScriptManager::pause"); }
+    void resumeScripts() override { calls.push_back("ScriptManager::resume"); }
+    void hideHud() override { calls.push_back("CHudManager::hide"); }
+    void showHud() override { calls.push_back("CHudManager::show"); }
+    std::int32_t keepWeaponsWhenBustedCost() override
+    {
+        calls.push_back("WeaponManager::getKeepWeaponsWhenBustedCost");
+        return cost;
+    }
+    void lockAllWeapons() override { calls.push_back("WeaponManager::lockAllWeapons"); }
+    void playSound(std::int32_t id) override { calls.push_back("SoundManager::playEx(" + std::to_string(id) + ")"); }
+    void subPlayerCash(std::int32_t amount) override { calls.push_back("PlayerTest::subCash(" + std::to_string(amount) + ")"); }
+    void clearPlayerContextArmor() override { calls.push_back("setContextArmor(0)"); }
+    void popApplicationState() override
+    {
+        calls.push_back("StateMachine::popState");
+        state->dtor(nullptr); // GSBustedMenu::dtor, as StateMachine::popState runs it
+    }
+
+protected:
+    RetailMenuManager& bribeMenuManager(const char*) override { return runtime.menuManager(); }
+};
+
+// A tap on a newmenu.swf button through the application TouchScreenBase: MenuManager::update 0x2e4e7d presses and
+// releases RenderFX cursor 0 there, and MenuFX::Update (MenuRuntime::advance) sends the click once its release
+// animation stopped.
+void tapButton(MenuRuntime& menu, TestScreen& screen, const char* button, long external)
+{
+    const auto centre = menu.centreOf(button);
+    require(centre.has_value(), std::string("the CopBribe dialog shows ") + button);
+    const Point2D<short> point(static_cast<short>(centre->first), static_cast<short>(centre->second));
+    const long slot = screen.id(external);
+    screen.touchBegan(point, slot);
+    menu.menuManager().update();
+    screen.touchEnded(point, slot);
+    menu.menuManager().update();
+    RetailMenuHost& host = menu.menuHost();
+    for (int frame = 0; frame < 60 && host.depth() > 0; ++frame) {
+        menu.advance(1000.0 / 30);
+        menu.menuManager().update();
+    }
+}
+
+void bustedMenu(MenuRuntime& menu, TestScreen& screen)
+{
+    RetailMenuHost& host = menu.menuHost();
+    RetailMenuManager& manager = menu.menuManager();
+    const RetailFxRef texts = host.findText("Texts");
+    require(texts != nullptr && host.depth() == 0, "the in-game MenuFX is empty and has its Texts clip");
+    auto* bribe = host.menuFXStack().getState("CopBribe");
+    RetailMenuWidget* payment = host.menuFXStack().widget(0x1c);
+    require(bribe != nullptr && payment != nullptr && std::string(bribe->kind.className) == "Menus::CopBribe" &&
+                std::string(payment->kind.className) == "Widgets::ConfirmPayment",
+            "MenuManager::setup registers Menus::CopBribe and widget 0x1c Widgets::ConfirmPayment");
+    for (const bool accept : {true, false}) {
+        const auto empty = menu.drawTexts();
+        BustedMenuHost busted(menu);
+        busted.cost = accept ? 1500 : 2750;
+        RetailGSBustedMenu state(busted);
+        busted.state = &state;
+        // GSBustedMenu::ctor 0x2e0fb5: +8 = getDepth (0), +4 = the cost, hideTexts, the CopBribe message and price,
+        // push("CopBribe", false) (MenuManager::push's sound 0xdf at depth 0; Menus::CopBribe GotFocus shows widget 0x1c
+        // and listens to it, +0x6c = 0).
+        state.ctor(nullptr);
+        require(busted.calls == std::vector<std::string>{"TouchScreenBase::clear", "ScriptManager::pause",
+                                                         "CHudManager::hide",
+                                                         "WeaponManager::getKeepWeaponsWhenBustedCost"},
+                "GSBustedMenu::ctor's callees outside the MenuManager, in order");
+        busted.calls.clear();
+        require(state.depth() == 0 && state.cost() == busted.cost, "GSBustedMenu +8 = getDepth 0, +4 = the cost");
+        require(host.depth() == 1 && host.currentStateName() == "CopBribe" && manager.getDepth() == 1 &&
+                    bribe->getDepth() == 1,
+                "push(\"CopBribe\", false) puts Menus::CopBribe on the in-game MenuFX");
+        require(host.widgetVisible(0x1c) && host.widgetCharacterVisible(0x1c) && payment->listener == bribe &&
+                    payment->word(0x14) == 0x305f && payment->word(0x1c) == busted.cost &&
+                    payment->word(0x18) == -1 && bribe->byte(0x6c) == 0,
+                "Widgets::ConfirmPayment is shown with message 0x305f and the cost, listened to by CopBribe");
+        require(!host.textVisible(texts), "MenuManager::hideTexts hid the Texts clip");
+        require(menu.drawTexts().bgra != empty.bgra, "the in-game overlay draws the CopBribe dialog");
+        // GSBustedMenu::update 0x2e11a5 waits while getDepth (1) > +8 (0).
+        for (int frame = 0; frame < 15; ++frame) {
+            menu.advance(1000.0 / 30);
+            manager.update();
+            state.update(nullptr);
+        }
+        require(busted.calls.empty() && host.depth() == 1, "GSBustedMenu::update waits while CopBribe is pushed");
+        // The tap: Widgets::Dialog::OnEvent 0x2ee061 stores the button (btnYes 0xb, btnNo 0xd), Menus::Confirm::Notify
+        // 0x2e7591 stores +0x6c (button == 0xb) and pops CopBribe silently (MenuManager::pop(true)).
+        tapButton(menu, screen, accept ? "btnYes" : "btnNo", accept ? 51 : 52);
+        require(host.depth() == 0 && bribe->getDepth() == 0 && payment->listener == nullptr &&
+                    payment->word(0x18) == (accept ? 0xb : 0xd) && bribe->byte(0x6c) == (accept ? 1 : 0),
+                std::string("the ") + (accept ? "btnYes" : "btnNo") + " tap answers Menus::CopBribe and pops it");
+        require(busted.calls.empty(), "the tap runs no GSBustedMenu callee");
+        // The next GSBustedMenu::update: getDepth 0 >= +8; Menus::Confirm::Confirmed (+0x6c) pays (sound 214,
+        // subCash(+4)) or refuses (sound 219, lockAllWeapons, the context armour 0); popState runs GSBustedMenu::dtor
+        // (showTexts, CHudManager::show, ScriptManager::resume).
+        state.update(nullptr);
+        const std::vector<std::string> paid{"SoundManager::playEx(214)", "PlayerTest::subCash(1500)",
+                                            "StateMachine::popState", "CHudManager::show", "ScriptManager::resume"};
+        const std::vector<std::string> refused{"SoundManager::playEx(219)", "WeaponManager::lockAllWeapons",
+                                               "setContextArmor(0)", "StateMachine::popState", "CHudManager::show",
+                                               "ScriptManager::resume"};
+        require(busted.calls == (accept ? paid : refused),
+                std::string("GSBustedMenu::update after the tap ") + (accept ? "pays the bribe" : "refuses it"));
+        require(host.textVisible(texts), "GSBustedMenu::dtor's MenuManager::showTexts shows the Texts clip again");
+    }
+}
+
 void menuHost(const std::filesystem::path& root)
 {
     // Per process: both configurations (and other worktrees) share the temporary directory.
@@ -630,6 +750,7 @@ void menuHost(const std::filesystem::path& root)
                 "the achievement popup shows widgetAchievement with the achievement's title");
         retailMenuScriptHideAchievement(manager);
         require(!host.widgetVisible(10), "the achievement popup timeout hides widgetAchievement");
+        bustedMenu(menu, screen);
     }
     if (audio) optionVolumes(menu, files, saves);
     app.bindSoundManager(nullptr);

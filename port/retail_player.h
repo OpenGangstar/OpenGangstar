@@ -255,6 +255,15 @@ public:
     // Script::rewind, vt+0x78 at 0x339afa). Returns true when the caller owes CameraManager::enterMode(0, player,
     // 0.3f, 0) (0x3110c0: the player held the car without the seat bit, mid-exit).
     bool vehicleDisabled(RetailPlayerHost& host, RetailPlayerObjectWord car);
+    // OG-545: the PlayerTest +368 (moveToTarget) writers a Vehicle reaches. PlayerTest::initMoveTo 0x300dc1 (`movs r3,
+    // #0xb8; lsls r3, #1; str r1, [r0, r3]`: +368 = vehicle); PlayerTest::stopMoving 0x3019c9 (flags240 bit 2: setAnim(
+    // getSpecificAnimation(198)), else bit 1: setAnim(getSpecificAnimation(212)), loop false, force true, mirror
+    // false, speed 2.0f fast / 1.0f; then flags240 re-read and = (flags240 asr 8) lsl 8 | 1); and ~Vehicle 0x311674..
+    // 0x31168e, the statements RetailVehicleHost::playerStopMovingTo stands for once the caller found +368 == the
+    // destroyed car (0x3114ee): initMoveTo(0), stopMoving(false), flags240 &= 0xffffefff (moveToTargetFlag).
+    void initMoveTo(RetailPlayerObjectWord vehicle);
+    void stopMoving(RetailPlayerHost& host, bool fast);
+    void stopMovingTo(RetailPlayerHost& host);
 
     RetailPlayerObjectWord& nearVehicle() { return scriptState().nearVehicle; }
     RetailPlayerObjectWord& moveToTarget() { return scriptState().moveToTarget; }

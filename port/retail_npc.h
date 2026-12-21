@@ -78,6 +78,61 @@ class RetailNpcVehicle : public RetailCharacterVehicle {
     virtual RetailLevelObject &levelObject() = 0;
 };
 
+// OG-560: the NPC's walk to a car door and its arrival there, as one body for every NPC owner (the canonical RetailNpc
+// below; CityRender's SpawnPoint MeleeNpc is the open follow-up, WANTED.md "OG-532"). The rows are the NPC words and
+// self calls these bodies read, in the original's order (llvm-objdump --mcpu=arm1136jf-s, port/build/reviews/OG-560/arm):
+//
+//   NPC::goToVehicle(Vehicle*, bool left, bool run, bool force, bool flag) 0x2fe169   retailNpcGoToVehicle
+//   NPC::Update 0x300178..0x300204 (the +356 0x800 / 0x2000 re-walk)                  retailNpcReapproachVehicle
+//   NPC::Update 0x300560.. at the destination (the 0x800 / 0x2000 arrival:            retailNpcArriveAtVehicle
+//       Character::enterVehicle 0x2f50c9 at the nearest door)
+//
+// CopController's arrest of a seated player (CopController.cpp 143 / 225, 0x341139 / 0x341381) is
+// goToVehicle(playerVehicle, true, true, false, true): the run to the left door with +356 |= 0x2002, then at the door
+// (speed <= 10) enterVehicle(the nearest door is the left one, false, true), whose door-open clip (22 / 23) ends in
+// Character::switchMoveAnimation's throwOutDriver 0x2f4cf9 (retail_character.cpp, retail_character_vehicle.h). Offsets
+// are evidence only. A row the original reaches with a NULL it dereferences must throw.
+class RetailNpcVehicleApproach {
+  public:
+    using Point = RetailActorHeadingPoint;
+    virtual ~RetailNpcVehicleApproach() = default;
+    virtual bool isDead() = 0;                                     // vt+0x54 Character::isDead
+    virtual std::uint32_t &flags356() = 0;                         // +356
+    // Character +188 as the NPC's Vehicle (re-read at every call; NULL stays NULL).
+    virtual std::shared_ptr<RetailNpcVehicle> vehicle() = 0;
+    virtual bool vehicleIs(const std::shared_ptr<RetailNpcVehicle> &) = 0; // the raw +188 == argument compare
+    virtual void setVehicle(const std::shared_ptr<RetailNpcVehicle> &) = 0; // vt+0xb8 setVehicle
+    virtual void clearVehicleField() = 0;                          // raw +188 = 0 (NPC::Update 0x30018e / 0x3001d0)
+    virtual const void *entryDoor() = 0;                           // Character +192
+    virtual void setEntryDoor(const void *door) = 0;               // +192 store
+    virtual void setDestination(const Point &, std::int32_t limit) = 0; // Character::setDestination 0x2f2105
+    virtual Point adjustedDestination() = 0;                       // Character +104 (copied to the stack)
+    virtual void runToLocation(const Point &) = 0;                 // Character::runToLocation 0x2f3fa5 (bl)
+    virtual void walkToLocation(const Point &) = 0;                // Character::walkToLocation 0x2f400d (bl)
+    virtual Point position() = 0;                                  // vt+0x30 GetPosition
+    virtual void setPosition(const Point &) = 0;                   // vt+0x40 SetPosition
+    // vt+0xe0 goToVehicle (NPC::goToVehicle for an NPC: the re-walk dispatches through the vtable).
+    virtual void goToVehicle(const std::shared_ptr<RetailNpcVehicle> &, bool left, bool run, bool force, bool flag) = 0;
+    virtual void enterVehicle(bool left, bool getIn, bool waitForDoor) = 0; // Character::enterVehicle 0x2f50c9
+};
+
+// 0x2fe169: isDead returns; +356 &= 0xffffbfe0, |= run ? 2 : 1; force: |= 0x800, &= ~0x2000; flag: |= 0x2000; the
+// vehicle already +188, or NULL, returns; setVehicle(vehicle); door = +188's left (+316) or right (+320) dummy, +192 =
+// door; setDestination(door absolute position (door vt+0xb8), 100); run: runToLocation(+104), else walkToLocation(+104).
+// +188 NULL after setVehicle (the original's NULL dereference) throws.
+void retailNpcGoToVehicle(RetailNpcVehicleApproach &, const std::shared_ptr<RetailNpcVehicle> &vehicle, bool left,
+                          bool run, bool force, bool flag);
+// 0x300178: +356 & 0x800: +188 set: +188 = 0, vt+0xe0 goToVehicle(it, +192 == its left door, +356 & 2, true, false);
+// +188 NULL: +356 &= ~0x800. Then (+356 re-read) & 0x2000 the same with (…, false, true) and ~0x2000.
+void retailNpcReapproachVehicle(RetailNpcVehicleApproach &);
+// NPC::Update's arrival at the destination after +356 &= ~3 and Stop: +356 & 0x800 first, else & 0x2000. 0x800: +188
+// set, not exploding (+421) and not exploded (+901): speed <= 10: +188 re-read set: door = getNearestDoorDummy(
+// GetPosition()), SetPosition(door x, door y (a second door read), GetPosition() z), enterVehicle(door == the +188
+// re-read's left door, true, false); faster with +188 still set keeps 0x800; otherwise 0x800 is cleared. 0x2000: the
+// same arrival without the explosion test and with enterVehicle(…, false, true), a NULL +188 clearing it. Returns false
+// when neither bit is set (the caller's +356 |= 0x4000, EvNPC 1 and startTurn(8) branch); true otherwise.
+bool retailNpcArriveAtVehicle(RetailNpcVehicleApproach &);
+
 // Required unported owners. Each call resolves the genuine current owner. The
 // RetailCharacterHost (events, GetPlayer, cinematic, sounds) is shared.
 class RetailNpcHost {
@@ -294,6 +349,7 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
 
   private:
     struct PathHost;
+    struct VehicleApproach; // OG-560: retailNpcGoToVehicle / retailNpcReapproachVehicle / retailNpcArriveAtVehicle
     std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailActorScene &);
     std::unique_ptr<RetailActorAnimationBinding> bindAnimation(RetailActorAnimationSceneHost &, RetailAnimationClock &,
                                                                std::uint32_t &flags); // 0x2f23fd

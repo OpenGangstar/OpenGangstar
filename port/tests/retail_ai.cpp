@@ -756,11 +756,378 @@ int runNpcOps()
     std::printf("retail_ai: %u original NPC operation cases, %d failures\n", cases, bad);
     return bad;
 }
+
+// ---- OG-533: CivAgressiveController and GuardController paths, written from the arm1136jf-s text of
+// libsanangeles.so (build/reviews/OG-533/arm): CivAgressiveController onEvent 0x34084d, switchState 0x3408a9,
+// ctor 0x340985, D2 0x340945; GuardController onEvent 0x341f31, switchState 0x3420cd (jump table 0x431814:
+// 1 0x3421aa, 2 0x3421da, 3 0x3420ec, 8 0x3421cc, 10 0x342146, else 0x34213c), ctor 0x342221, D2 0x341d25;
+// NPCController::onEvent 0x34228d. The expected rows are the original call sequences, so a mutated branch, table
+// row or argument fails a named check. Ids: NPC 2, Player 10, the Player's car 5, another LevelObject 7.
+int og533Bad = 0, og533Checks = 0;
+
+void og533Expect(const char *what, const std::vector<Row> &got, const std::vector<Row> &want)
+{
+    ++og533Checks;
+    if (got == want)
+        return;
+    ++og533Bad;
+    std::printf("OG-533 %s: call trace mismatch\n", what);
+    const auto n = std::max(got.size(), want.size());
+    for (std::size_t i = 0; i < n; ++i)
+        std::printf("  exp %s  got %s\n", i < want.size() ? show(want[i]).c_str() : "-",
+                    i < got.size() ? show(got[i]).c_str() : "-");
+}
+
+void og533Check(const char *what, bool ok)
+{
+    ++og533Checks;
+    if (ok)
+        return;
+    ++og533Bad;
+    std::printf("OG-533 %s: failed\n", what);
+}
+
+// Each check builds its scene on the heap (std::make_unique): a Debug build gives every scene of a check function its
+// own frame slot, and the scenes together overflow the 1 MB main-thread stack.
+struct Og533Scene {
+    Fixture fx;
+    RetailAiManager manager{fx, fx};
+    FakeNpc *npc = nullptr;
+    explicit Og533Scene(std::int32_t category, std::uint32_t flags = 0)
+    {
+        fx.aiManager = &manager;
+        fx.receiverIds.clear(); // AIManager()'s attaches ran before the manager's id 1 was known (as runCase)
+        fx.nextReceiver = 100;
+        auto n = std::make_unique<FakeNpc>(fx);
+        n->id = 2;
+        n->category = category;
+        n->flags = flags;
+        n->pos = {100, 200, 0};
+        n->origin = {-300, 40, 5};
+        n->r372 = {0.5f, 0.5f, 0.5f, 0.5f};
+        n->weapon = 1;
+        npc = n.get();
+        fx.npcs[2] = std::move(n);
+        fx.playerPos = {1000, 2000, 30};
+        fx.playerVehicleId = 5;
+        fx.objects[5] = {1100, 2100, 40};
+        fx.objects[7] = {-50, -60, 0};
+        fx.log.rows.clear();
+    }
+    ~Og533Scene() { fx.aiManager = nullptr; }
+    RetailNpcController &controller() { return *manager.npcControllers().front(); }
+    std::vector<Row> add(std::uint32_t initial)
+    {
+        fx.log.rows.clear();
+        manager.addAI(*npc, initial);
+        return fx.log.rows;
+    }
+    std::vector<Row> evnpc(std::uint32_t condition, std::uint32_t subject = 2)
+    {
+        fx.log.rows.clear();
+        controller().onEvent(RetailAiEvent(16, std::int32_t(condition), token(subject)), fx.sender);
+        return fx.log.rows;
+    }
+    // EvPlayer 22 (PlayerTest state +8); the 12-byte event has no +12 word (the harness passes NULL).
+    std::vector<Row> player(std::int32_t state)
+    {
+        fx.log.rows.clear();
+        controller().onEvent(RetailAiEvent(22, state, nullptr), fx.sender);
+        return fx.log.rows;
+    }
+    std::uint32_t state() { return controller().stateValue(); }
+};
+
+void og533CivAgressive()
+{
+    // AIManager::addAI 0x340455: +428 1 and 2 build CivAgressiveController (state 0 becomes 1). The ctor runs
+    // goToNextPoint(false) for state 1 before both attaches (0x3409a6 beq 0x3409cc), and nothing for other states.
+    for (std::int32_t category : {1, 2}) {
+        auto scene = std::make_unique<Og533Scene>(category);
+        Og533Scene &s = *scene;
+        og533Expect("CivAgressive ctor state 1", s.add(0),
+                    {{GoToNextPoint, 2, 0}, {Attach, 16, 100}, {Attach, 22, 100}});
+        og533Check("CivAgressive ctor state 1 stored", s.state() == 1);
+        og533Check("CivAgressive table", TableProbe::of(s.controller()) == &retail_ai::civAgressive);
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        og533Expect("CivAgressive ctor state 8", s.add(8), {{Attach, 16, 100}, {Attach, 22, 100}});
+        og533Check("CivAgressive ctor state 8 stored", s.state() == 8);
+        s.fx.log.rows.clear();
+        s.manager.removeAI(*s.npc);
+        og533Expect("CivAgressive D2", s.fx.log.rows, {{Detach, 16, 100}, {Detach, 22, 100}});
+    }
+    // The 8 -> 6 -> 2 -> 1 cycle over the retail table (rows 1,8,6; 6,1,8; 8,13,1; 1,6,2; 2,5,1; ...).
+    {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        s.npc->tgt = token(7);
+        s.add(0);
+        og533Expect("CivAgressive 1 -8-> 6 attacks the Player", s.evnpc(8), {{AttackTarget, 2, 10}});
+        og533Check("CivAgressive state 6", s.state() == 6);
+        og533Expect("CivAgressive 6 -21-> 6", s.evnpc(21), {{AttackTarget, 2, 10}});
+        og533Check("CivAgressive state 6 kept", s.state() == 6);
+        og533Expect("CivAgressive 6 -1-> 8 attacks +260", s.evnpc(1), {{AttackTarget, 2, 7}});
+        og533Check("CivAgressive state 8", s.state() == 8);
+        for (std::uint32_t c : {11u, 12u, 21u})
+            og533Expect("CivAgressive 8 -11/12/21-> 8", s.evnpc(c), {{AttackTarget, 2, 7}});
+        og533Expect("CivAgressive 8 -8-> no row", s.evnpc(8), {});
+        og533Expect("CivAgressive 8 -6-> no row", s.evnpc(6), {});
+        og533Check("CivAgressive state 8 after no row", s.state() == 8);
+        og533Expect("CivAgressive EvNPC of another NPC", s.evnpc(13, 3), {});
+        og533Expect("CivAgressive EvPlayer 13 is no EvNPC", s.player(13), {});
+        og533Check("CivAgressive state 8 kept", s.state() == 8);
+        og533Expect("CivAgressive 8 -13-> 1 goToNextPoint(false)", s.evnpc(13), {{GoToNextPoint, 2, 0}});
+        og533Check("CivAgressive state 1", s.state() == 1);
+        og533Expect("CivAgressive 1 -6-> 2 wait(2)", s.evnpc(6), {{NpcWait, 2, 2}});
+        og533Check("CivAgressive state 2", s.state() == 2);
+        og533Expect("CivAgressive 2 -9-> no row", s.evnpc(9), {});
+        og533Expect("CivAgressive 2 -5-> 1", s.evnpc(5), {{GoToNextPoint, 2, 0}});
+        og533Expect("CivAgressive 1 -7-> 2", s.evnpc(7), {{NpcWait, 2, 2}});
+        og533Expect("CivAgressive 2 -5-> 1 again", s.evnpc(5), {{GoToNextPoint, 2, 0}});
+        og533Expect("CivAgressive 1 -1-> 1", s.evnpc(1), {{GoToNextPoint, 2, 0}});
+        og533Expect("CivAgressive 1 -9-> 8", s.evnpc(9), {{AttackTarget, 2, 7}});
+        og533Expect("CivAgressive 8 -13-> 1 once more", s.evnpc(13), {{GoToNextPoint, 2, 0}});
+        og533Expect("CivAgressive 1 -21-> 8", s.evnpc(21), {{AttackTarget, 2, 7}});
+        og533Check("CivAgressive state 8 at the end", s.state() == 8);
+    }
+    // State 9 (an addAI initial state; its only row is 9,22,8) and a state without a switchState case (4).
+    {
+        auto scene = std::make_unique<Og533Scene>(1);
+        Og533Scene &s = *scene;
+        s.npc->tgt = token(7);
+        s.add(9);
+        og533Expect("CivAgressive 9 -22-> 8", s.evnpc(22), {{AttackTarget, 2, 7}});
+        og533Check("CivAgressive 9 -22-> state 8", s.state() == 8);
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(1);
+        Og533Scene &s = *scene;
+        og533Expect("CivAgressive ctor state 4", s.add(4), {{Attach, 16, 100}, {Attach, 22, 100}});
+        for (std::uint32_t c : {1u, 5u, 6u, 9u, 21u})
+            og533Expect("CivAgressive state 4 has no row", s.evnpc(c), {});
+        og533Check("CivAgressive state 4 kept", s.state() == 4);
+    }
+    // switchState(6) without a Player: GetPlayer() NULL gives attackTarget(NULL) (0x3408e4 beq 0x3408fa).
+    {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.fx.playerPresent = false;
+        og533Expect("CivAgressive switchState(6) without a Player", s.evnpc(8), {{AttackTarget, 2, 0}});
+    }
+    // EvPlayer 22: 9 (the Player got into a car) SetTarget(GetPlayer()->getVehicle()) through vt+0xdc; 10 (got out)
+    // SetTarget(the Player, NULL without one). Neither tests the state (unlike CivPassiveController's state 8).
+    for (std::uint32_t initial : {1u, 2u, 6u, 8u}) {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        s.npc->tgt = token(7);
+        s.add(initial);
+        const auto before = s.state();
+        og533Expect("CivAgressive EvPlayer 9 targets the car", s.player(9), {{SetTarget, 2, 5}});
+        og533Check("CivAgressive EvPlayer 9 keeps the state", s.state() == before);
+        og533Expect("CivAgressive EvPlayer 10 targets the Player", s.player(10), {{SetTarget, 2, 10}});
+        og533Check("CivAgressive EvPlayer 10 keeps the state", s.state() == before);
+        for (std::int32_t other : {0, 1, 2, 4, 8, 11, 22})
+            og533Expect("CivAgressive EvPlayer other", s.player(other), {});
+    }
+    // The car entry / exit then the attack: state 8 re-attacks its +260 on 21, so the target follows the Player.
+    {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.evnpc(9);
+        og533Expect("CivAgressive EvPlayer 9 in state 8", s.player(9), {{SetTarget, 2, 5}});
+        og533Expect("CivAgressive 8 -21-> 8 attacks the car", s.evnpc(21), {{AttackTarget, 2, 5}});
+        og533Expect("CivAgressive EvPlayer 10 in state 8", s.player(10), {{SetTarget, 2, 10}});
+        og533Expect("CivAgressive 8 -21-> 8 attacks the Player", s.evnpc(21), {{AttackTarget, 2, 10}});
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(2);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.fx.playerVehicleId = 0;
+        og533Expect("CivAgressive EvPlayer 9 with no car", s.player(9), {{SetTarget, 2, 0}});
+        s.fx.playerPresent = false;
+        og533Expect("CivAgressive EvPlayer 10 without a Player", s.player(10), {{SetTarget, 2, 0}});
+        // EvPlayer 9 calls GetPlayer()->getVehicle() with no NULL test (0x340892..0x34089a): the fixture's NULL
+        // player dereference.
+        bool threw = false;
+        try {
+            s.player(9);
+        } catch (const std::logic_error &) {
+            threw = true;
+        }
+        og533Check("CivAgressive EvPlayer 9 reads getVehicle of the Player", threw);
+    }
+}
+
+void og533Guard()
+{
+    // ctor 0x342221: NPCController(state), +356 &= ~0x40000, attach 16 and 22, switchState(3, 19): clearOnAlert,
+    // Character::goToIdle, SetTarget(the riding target), +356 |= 0x80. State 3 whatever addAI passed.
+    for (std::uint32_t initial : {0u, 8u, 1u}) {
+        auto scene = std::make_unique<Og533Scene>(5, 0x40040u);
+        Og533Scene &s = *scene;
+        og533Expect("Guard ctor", s.add(initial),
+                    {{Attach, 16, 100}, {Attach, 22, 100}, {NpcClearOnAlert, 2}, {GoToIdle, 2}, {SetTarget, 2, 10}});
+        og533Check("Guard ctor state 3", s.state() == 3);
+        og533Check("Guard ctor flags", s.npc->flags == 0xc0u);
+        og533Check("Guard table", TableProbe::of(s.controller()) == &retail_ai::guard);
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.fx.flags240 = 0x400;
+        og533Expect("Guard ctor riding", s.add(0),
+                    {{Attach, 16, 100}, {Attach, 22, 100}, {NpcClearOnAlert, 2}, {GoToIdle, 2}, {SetTarget, 2, 5}});
+        s.fx.log.rows.clear();
+        s.manager.removeAI(*s.npc);
+        og533Expect("Guard D2", s.fx.log.rows, {{Detach, 16, 100}, {Detach, 22, 100}});
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.fx.flags240 = 0x400;
+        s.fx.playerVehicleId = 0; // the seat bit without a vehicle: the Player
+        og533Expect("Guard ctor seat bit without a car", s.add(0),
+                    {{Attach, 16, 100}, {Attach, 22, 100}, {NpcClearOnAlert, 2}, {GoToIdle, 2}, {SetTarget, 2, 10}});
+    }
+    // The give-up cycle: 3 -18-> 8 -19-> 10 -1-> 2 -5-> 1 -1-> 3.
+    {
+        auto scene = std::make_unique<Og533Scene>(5, 0x10040u);
+        Og533Scene &s = *scene;
+        s.add(0);
+        og533Expect("Guard 3 -18-> 8", s.evnpc(18), {{AttackTarget, 2, 10}});
+        og533Check("Guard state 8", s.state() == 8);
+        og533Expect("Guard 8 -19-> 10 runs to the Player", s.evnpc(19), {{RunToLocation, 2, bits(1000), bits(2000), bits(30)}});
+        og533Check("Guard state 10 clears 0x40", s.state() == 10 && (s.npc->flags & 0x40u) == 0);
+        og533Expect("Guard 10 -1-> 2 wait(5)", s.evnpc(1), {{NpcWait, 2, 5}});
+        og533Check("Guard state 2", s.state() == 2);
+        og533Check("Guard 0x10000 before state 1", (s.npc->flags & 0x10000u) != 0);
+        og533Expect("Guard 2 -5-> 1 runs to +360", s.evnpc(5), {{RunToLocation, 2, bits(-300), bits(40), bits(5)}});
+        og533Check("Guard state 1", s.state() == 1);
+        // EvNPC 5 in state 1 (tested after NPCController::onEvent's transition) clears 0x10000; state 1 sets 0x80000.
+        og533Check("Guard state 1 flags", (s.npc->flags & 0x10000u) == 0 && (s.npc->flags & 0x80000u) != 0);
+        // EvNPC 1: the 1 -> 3 row runs first, so the state == 1 test (SetRotation(+372), clear 0x80000) never passes.
+        og533Expect("Guard 1 -1-> 3", s.evnpc(1), {{NpcClearOnAlert, 2}, {GoToIdle, 2}, {SetTarget, 2, 10}});
+        og533Check("Guard state 3 again", s.state() == 3);
+        og533Check("Guard 0x80000 kept", (s.npc->flags & 0x80000u) != 0);
+    }
+    // The other rows: 8 -26-> 2, 8 -11-> 1, and 9 / 18 to 8 from 3, 10, 2 and 1.
+    {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.evnpc(9);
+        og533Expect("Guard 8 -26-> 2", s.evnpc(26), {{NpcWait, 2, 5}});
+        og533Expect("Guard 2 -9-> 8", s.evnpc(9), {{AttackTarget, 2, 10}});
+        og533Expect("Guard 8 -11-> 1", s.evnpc(11), {{RunToLocation, 2, bits(-300), bits(40), bits(5)}});
+        og533Expect("Guard 1 -9-> 8", s.evnpc(9), {{AttackTarget, 2, 10}});
+        s.evnpc(26);
+        og533Expect("Guard 2 -18-> 8", s.evnpc(18), {{AttackTarget, 2, 10}});
+        s.evnpc(11);
+        og533Expect("Guard 1 -18-> 8", s.evnpc(18), {{AttackTarget, 2, 10}});
+        s.evnpc(19);
+        og533Expect("Guard 10 -9-> 8", s.evnpc(9), {{AttackTarget, 2, 10}});
+        s.evnpc(19);
+        og533Expect("Guard 10 -18-> 8", s.evnpc(18), {{AttackTarget, 2, 10}});
+        og533Expect("Guard 8 -18-> no row", s.evnpc(18), {});
+        og533Check("Guard state 8 kept", s.state() == 8);
+    }
+    // State 10: getWeapon()->getWeaponType() 8 skips the run (0x342164); a riding Player is run to at the car.
+    {
+        auto scene = std::make_unique<Og533Scene>(5, 0x40u);
+        Og533Scene &s = *scene;
+        s.npc->weapon = 8;
+        s.add(0);
+        s.evnpc(18);
+        og533Expect("Guard state 10 with weapon type 8", s.evnpc(19), {});
+        og533Check("Guard state 10 weapon 8 still clears 0x40", s.state() == 10 && (s.npc->flags & 0x40u) == 0);
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.evnpc(18);
+        s.fx.flags240 = 0x400;
+        og533Expect("Guard state 10 riding", s.evnpc(19), {{RunToLocation, 2, bits(1100), bits(2100), bits(40)}});
+    }
+    // EvNPC 21 (any state): SetTarget(the riding target); EvNPC 5 outside state 1 keeps 0x10000.
+    {
+        auto scene = std::make_unique<Og533Scene>(5, 0x10000u);
+        Og533Scene &s = *scene;
+        s.add(0);
+        og533Expect("Guard EvNPC 21", s.evnpc(21), {{SetTarget, 2, 10}});
+        s.fx.flags240 = 0x400;
+        og533Expect("Guard EvNPC 21 riding", s.evnpc(21), {{SetTarget, 2, 5}});
+        og533Expect("Guard EvNPC 5 in state 3", s.evnpc(5), {});
+        og533Check("Guard EvNPC 5 in state 3 keeps 0x10000", (s.npc->flags & 0x10000u) != 0);
+        og533Expect("Guard EvNPC 21 of another NPC", s.evnpc(21, 3), {});
+    }
+    // EvPlayer 22 9 / 10: canSeeLevelObject(the Player's car, (0, 0, 0)); seen: SetTarget(car / Player), +356 |= 0x80;
+    // not seen: SetTarget, +356 |= 0x180, switchState(3, 19).
+    for (const bool seen : {true, false}) {
+        for (const std::int32_t playerState : {9, 10}) {
+            auto scene = std::make_unique<Og533Scene>(5);
+            Og533Scene &s = *scene;
+            s.add(0);
+            s.evnpc(18);
+            s.npc->cansee = seen;
+            s.npc->flags = 0;
+            const std::uint32_t target = playerState == 9 ? 5u : 10u;
+            std::vector<Row> want{{CanSee, 2, 5, 0, 0, 0}, {SetTarget, 2, target}};
+            if (!seen) {
+                want.push_back({NpcClearOnAlert, 2});
+                want.push_back({GoToIdle, 2});
+                want.push_back({SetTarget, 2, 10});
+            }
+            og533Expect(seen ? "Guard EvPlayer 9/10 seen" : "Guard EvPlayer 9/10 not seen", s.player(playerState), want);
+            og533Check("Guard EvPlayer 9/10 state", s.state() == (seen ? 8u : 3u));
+            og533Check("Guard EvPlayer 9/10 flags", s.npc->flags == (seen ? 0x80u : 0x180u));
+            for (std::int32_t other : {0, 2, 4, 11})
+                og533Expect("Guard EvPlayer other", s.player(other), {});
+        }
+    }
+    {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.fx.playerPresent = false;
+        s.npc->cansee = true;
+        bool threw = false;
+        try {
+            s.player(10); // canSeeLevelObject(GetPlayer()->getVehicle()) with no NULL test (0x341f68..0x341f70)
+        } catch (const std::logic_error &) {
+            threw = true;
+        }
+        og533Check("Guard EvPlayer 10 reads getVehicle of the Player", threw);
+    }
+}
+
+int runOg533()
+{
+    og533Bad = 0;
+    og533Checks = 0;
+    for (auto [name, part] : {std::pair{"CivAgressive", &og533CivAgressive}, std::pair{"Guard", &og533Guard}}) {
+        try {
+            part();
+        } catch (const std::exception &e) {
+            ++og533Bad;
+            std::printf("OG-533 %s checks threw: %s\n", name, e.what());
+        }
+    }
+    std::printf("retail_ai: OG-533 CivAgressive / Guard paths, %d checks, %d failures\n", og533Checks, og533Bad);
+    return og533Bad;
+}
 } // namespace
 
 int main()
 {
     failures += runNpcOps();
+    failures += runOg533();
     const unsigned int *p = retailAiOriginal;
     const unsigned int cases = *p++;
     std::size_t words = 0;

@@ -7561,6 +7561,234 @@ void replayLoads(const std::filesystem::path &directory) {
 }
 } // namespace
 
+// OG-560: NPC::goToVehicle 0x2fe169 and NPC::Update's vehicle re-walk / arrival as the shared retail_npc.h bodies
+// (retailNpcGoToVehicle, retailNpcReapproachVehicle, retailNpcArriveAtVehicle) over a recording NPC, in the original's
+// order (port/build/reviews/OG-560/arm). The canonical RetailNpc runs the same bodies; its unicorn cases above still
+// pass unchanged. The scenario is CopController's arrest of a seated player: goToVehicle(car, true, true, false, true).
+namespace og560 {
+using Point = RetailActorHeadingPoint;
+std::string pt(const Point &p) {
+    std::ostringstream o;
+    o << p[0] << "," << p[1] << "," << p[2];
+    return o.str();
+}
+struct Car final : RetailNpcVehicle {
+    std::vector<std::string> &log;
+    int leftId = 1, rightId = 2;
+    Point left{100, 50, 3}, right{-100, 50, 3};
+    float speed = 0;
+    bool exploding = false, exploded = false;
+    bool nearestLeft = true;
+    explicit Car(std::vector<std::string> &l) : log(l) {}
+    void setDriver(RetailCharacter *) override { throw std::logic_error("og560 Car::setDriver is not reached"); }
+    bool isLowVehicle() override { throw std::logic_error("og560 Car::isLowVehicle is not reached"); }
+    std::int32_t seatedAnimation() override { throw std::logic_error("og560 Car::seatedAnimation is not reached"); }
+    Point getPosition() override { throw std::logic_error("og560 Car::getPosition is not reached"); }
+    Point getRight() override { throw std::logic_error("og560 Car::getRight is not reached"); }
+    Point getFront() override { throw std::logic_error("og560 Car::getFront is not reached"); }
+    RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("og560 Car::absolute is not reached"); }
+    Point leftDoorAbsolutePosition() override { throw std::logic_error("og560 Car::leftDoorAbsolute is not reached"); }
+    Point rightDoorAbsolutePosition() override { throw std::logic_error("og560 Car::rightDoorAbsolute is not reached"); }
+    RetailLevelObject *driver() override { throw std::logic_error("og560 Car::driver is not reached"); }
+    bool isEnabled() override { throw std::logic_error("og560 Car::isEnabled is not reached"); }
+    bool explosionFlag() override { log.push_back("car.+421"); return exploding; }
+    bool explosionFinished() override { log.push_back("car.+901"); return exploded; }
+    float getSpeed() override { log.push_back("car.GetSpeed"); return speed; }
+    const void *leftDoor() override { return &leftId; }
+    const void *rightDoor() override { return &rightId; }
+    Point doorAbsolutePosition(const void *door) override {
+        log.push_back(std::string("car.door") + (door == &leftId ? "L" : "R") + ".getAbsolutePosition");
+        return door == &leftId ? left : right;
+    }
+    const void *nearestDoorDummy(const Point &p) override {
+        log.push_back("car.getNearestDoorDummy(" + pt(p) + ")");
+        return nearestLeft ? &leftId : &rightId;
+    }
+    std::array<Point, 4> collisionRect(float) override { throw std::logic_error("og560 Car::collisionRect is not reached"); }
+    Point wheelPosition(std::size_t) override { throw std::logic_error("og560 Car::wheelPosition is not reached"); }
+    void setWheelGroundHeight(std::size_t, float) override { throw std::logic_error("og560 Car::wheels is not reached"); }
+    RetailLevelObject &levelObject() override { throw std::logic_error("og560 Car::levelObject is not reached"); }
+};
+struct Npc final : RetailNpcVehicleApproach {
+    std::vector<std::string> log;
+    bool dead = false;
+    std::uint32_t flags = 0;
+    std::shared_ptr<RetailNpcVehicle> field; // Character +188
+    const void *door = nullptr;              // +192
+    Point adjusted{7, 8, 9}, pos{90, 40, 2};
+    bool isDead() override { log.push_back("isDead"); return dead; }
+    std::uint32_t &flags356() override { return flags; }
+    std::shared_ptr<RetailNpcVehicle> vehicle() override { return field; }
+    bool vehicleIs(const std::shared_ptr<RetailNpcVehicle> &v) override { return field == v; }
+    void setVehicle(const std::shared_ptr<RetailNpcVehicle> &v) override { log.push_back("setVehicle"); field = v; }
+    void clearVehicleField() override { log.push_back("+188=0"); field.reset(); }
+    const void *entryDoor() override { return door; }
+    void setEntryDoor(const void *d) override { door = d; }
+    void setDestination(const Point &p, std::int32_t limit) override {
+        log.push_back("setDestination(" + pt(p) + "," + std::to_string(limit) + ")");
+    }
+    Point adjustedDestination() override { return adjusted; }
+    void runToLocation(const Point &p) override { log.push_back("runToLocation(" + pt(p) + ")"); }
+    void walkToLocation(const Point &p) override { log.push_back("walkToLocation(" + pt(p) + ")"); }
+    Point position() override { log.push_back("GetPosition"); return pos; }
+    void setPosition(const Point &p) override { log.push_back("SetPosition(" + pt(p) + ")"); pos = p; }
+    void goToVehicle(const std::shared_ptr<RetailNpcVehicle> &v, bool l, bool r, bool f, bool g) override {
+        log.push_back("vt+0xe0(" + std::to_string(l) + std::to_string(r) + std::to_string(f) + std::to_string(g) + ")");
+        retailNpcGoToVehicle(*this, v, l, r, f, g);
+    }
+    void enterVehicle(bool l, bool getIn, bool wait) override {
+        log.push_back("enterVehicle(" + std::to_string(l) + "," + std::to_string(getIn) + "," + std::to_string(wait) + ")");
+    }
+};
+void expect(bool ok, const std::string &what) {
+    if (!ok)
+        throw std::runtime_error("OG-560 vehicle approach: " + what);
+}
+void expectLog(const std::vector<std::string> &got, const std::vector<std::string> &want, const std::string &what) {
+    if (got == want)
+        return;
+    std::string g;
+    for (const auto &s : got)
+        g += s + " | ";
+    throw std::runtime_error("OG-560 vehicle approach: " + what + " trace was: " + g);
+}
+int run() {
+    int cases = 0;
+    // CopController's arrest (CopController.cpp 143 / 225): goToVehicle(the player's car, true, true, false, true).
+    {
+        std::vector<std::string> carLog;
+        auto car = std::make_shared<Car>(carLog);
+        Npc npc;
+        npc.flags = 0x40180u | 0x4000u | 0x1du; // detect / attack bits kept; 0x4000 and the low 5 bits cleared
+        retailNpcGoToVehicle(npc, car, true, true, false, true);
+        expect(npc.flags == (0x40180u | 0x2002u), "arrest goToVehicle +356");
+        expect(npc.field == car && npc.door == car->leftDoor(), "arrest goToVehicle +188 / +192");
+        expectLog(npc.log, {"isDead", "setVehicle", "setDestination(100,50,3,100)", "runToLocation(7,8,9)"}, "arrest walk");
+        expectLog(carLog, {"car.doorL.getAbsolutePosition"}, "arrest door read");
+        ++cases;
+        // The next frame's re-walk (0x3001c0): +188 = 0, then vt+0xe0(+192 == left door, +356 & 2, false, true).
+        npc.log.clear();
+        carLog.clear();
+        retailNpcReapproachVehicle(npc);
+        expectLog(npc.log, {"+188=0", "vt+0xe0(1101)", "isDead", "setVehicle", "setDestination(100,50,3,100)",
+                            "runToLocation(7,8,9)"}, "0x2000 re-walk");
+        expect(npc.flags == (0x40180u | 0x2002u) && npc.field == car, "0x2000 re-walk state");
+        ++cases;
+        // The arrival (after +356 &= ~3): the car still moving (> 10) keeps 0x2000 and does not enter.
+        npc.flags &= ~3u;
+        npc.log.clear();
+        carLog.clear();
+        car->speed = 10.5f;
+        expect(retailNpcArriveAtVehicle(npc), "arrival handled 0x2000");
+        expect((npc.flags & 0x2000u) != 0, "moving car keeps 0x2000");
+        expectLog(npc.log, {}, "moving car arrival");
+        expectLog(carLog, {"car.GetSpeed"}, "moving car reads");
+        ++cases;
+        // Stopped (<= 10): at the nearest door's x / y and the NPC's z, enterVehicle(left, false, true); 0x2000 cleared.
+        npc.log.clear();
+        carLog.clear();
+        car->speed = 10.f;
+        expect(retailNpcArriveAtVehicle(npc), "arrival handled 0x2000 (stopped)");
+        expect(!(npc.flags & 0x2000u), "stopped car clears 0x2000");
+        expectLog(npc.log, {"GetPosition", "GetPosition", "SetPosition(100,50,2)", "enterVehicle(1,0,1)"}, "stopped arrival");
+        expectLog(carLog, {"car.GetSpeed", "car.getNearestDoorDummy(90,40,2)", "car.doorL.getAbsolutePosition",
+                           "car.doorL.getAbsolutePosition"}, "stopped arrival reads");
+        ++cases;
+        // The nearest door the right one: enterVehicle(false, …).
+        npc.flags |= 0x2000u;
+        npc.log.clear();
+        car->nearestLeft = false;
+        expect(retailNpcArriveAtVehicle(npc), "right-door arrival");
+        expectLog(npc.log, {"GetPosition", "GetPosition", "SetPosition(-100,50,2)", "enterVehicle(0,0,1)"}, "right arrival");
+        ++cases;
+    }
+    // Same vehicle already in +188, NULL vehicle, dead NPC.
+    {
+        std::vector<std::string> carLog;
+        auto car = std::make_shared<Car>(carLog);
+        Npc npc;
+        npc.field = car;
+        retailNpcGoToVehicle(npc, car, false, false, true, false);
+        expect(npc.flags == 0x801u, "same vehicle: walk bit and force only");
+        expectLog(npc.log, {"isDead"}, "same vehicle");
+        Npc none;
+        none.flags = 0x2000u;
+        retailNpcGoToVehicle(none, nullptr, false, true, true, false);
+        expect(none.flags == 0x802u && !none.field, "NULL vehicle: force clears 0x2000");
+        Npc dead;
+        dead.dead = true;
+        dead.flags = 0x1fu;
+        retailNpcGoToVehicle(dead, car, true, true, true, true);
+        expect(dead.flags == 0x1fu && !dead.field, "dead NPC untouched");
+        // Walk (run false) to the right door.
+        Npc walker;
+        retailNpcGoToVehicle(walker, car, false, false, false, false);
+        expect(walker.flags == 1u && walker.door == car->rightDoor(), "walk to the right door");
+        expectLog(walker.log, {"isDead", "setVehicle", "setDestination(-100,50,3,100)", "walkToLocation(7,8,9)"}, "walk");
+        cases += 4;
+    }
+    // 0x800: re-walk without a vehicle clears it; the arrival at an exploding car clears it; a stopped car enters (true,
+    // false); the 0x800 branch wins over 0x2000; neither bit returns false.
+    {
+        std::vector<std::string> carLog;
+        auto car = std::make_shared<Car>(carLog);
+        Npc npc;
+        npc.flags = 0x2800u;
+        retailNpcReapproachVehicle(npc);
+        expect(npc.flags == 0u && npc.log.empty(), "re-walk without +188 clears both bits");
+        npc.flags = 0x2800u;
+        npc.field = car;
+        car->exploding = true;
+        expect(retailNpcArriveAtVehicle(npc), "0x800 arrival");
+        expect(npc.flags == 0x2000u, "exploding car clears 0x800 only");
+        expectLog(carLog, {"car.+421"}, "exploding reads");
+        car->exploding = false;
+        npc.flags = 0x2800u;
+        carLog.clear();
+        expect(retailNpcArriveAtVehicle(npc), "0x800 stopped arrival");
+        expect(npc.flags == 0x2000u, "stopped 0x800 arrival clears 0x800 only");
+        expectLog(carLog, {"car.+421", "car.+901", "car.GetSpeed", "car.getNearestDoorDummy(90,40,2)",
+                           "car.doorL.getAbsolutePosition", "car.doorL.getAbsolutePosition"}, "0x800 reads");
+        expect(npc.log.back() == "enterVehicle(1,1,0)", "0x800 enters with getIn");
+        npc.flags = 0x4u;
+        expect(!retailNpcArriveAtVehicle(npc), "neither bit");
+        cases += 4;
+    }
+    // +188 NULL after setVehicle (the original's NULL dereference) throws.
+    {
+        struct Dropping final : RetailNpcVehicleApproach {
+            Npc base;
+            bool isDead() override { return false; }
+            std::uint32_t &flags356() override { return base.flags; }
+            std::shared_ptr<RetailNpcVehicle> vehicle() override { return nullptr; }
+            bool vehicleIs(const std::shared_ptr<RetailNpcVehicle> &) override { return false; }
+            void setVehicle(const std::shared_ptr<RetailNpcVehicle> &) override {}
+            void clearVehicleField() override {}
+            const void *entryDoor() override { return nullptr; }
+            void setEntryDoor(const void *) override {}
+            void setDestination(const Point &, std::int32_t) override {}
+            Point adjustedDestination() override { return {}; }
+            void runToLocation(const Point &) override {}
+            void walkToLocation(const Point &) override {}
+            Point position() override { return {}; }
+            void setPosition(const Point &) override {}
+            void goToVehicle(const std::shared_ptr<RetailNpcVehicle> &, bool, bool, bool, bool) override {}
+            void enterVehicle(bool, bool, bool) override {}
+        } dropping;
+        std::vector<std::string> carLog;
+        bool threw = false;
+        try {
+            retailNpcGoToVehicle(dropping, std::make_shared<Car>(carLog), true, true, false, true);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        expect(threw, "+188 NULL after setVehicle throws");
+        ++cases;
+    }
+    return cases;
+}
+} // namespace og560
+
 int main(int argc, char **argv) {
     try {
         if (argc == 4 && std::string(argv[1]) == "--dump-loads") {
@@ -7568,6 +7796,8 @@ int main(int argc, char **argv) {
             return 0;
         }
         replayOriginal();
+        std::cout << "retail_npc: OG-560 vehicle approach (goToVehicle / re-walk / arrival): " << og560::run()
+                  << " cases\n";
         constructorDefaults();
         checkedDomains();
         {

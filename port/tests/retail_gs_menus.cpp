@@ -783,6 +783,46 @@ void bustedMenuCalls() {
     retailMenuShowTexts(r.manager);
     require(r.world.log == std::vector<std::string>{"Texts 0", "Texts 1"},
             "MenuManager::hideTexts / showTexts are RenderFX::SetVisible(\"Texts\", false / true)");
+    // OG-562: RetailGSBustedMenuMenuManagerHost answers the same six callees over the MenuManager its host names.
+    struct ManagerHost final : RetailGSBustedMenuMenuManagerHost {
+        RetailMenuManager &manager;
+        std::vector<std::string> reached;
+        explicit ManagerHost(RetailMenuManager &m) : manager(m) {}
+        void clearTouchScreen() override {}
+        void pauseScripts() override {}
+        void resumeScripts() override {}
+        void hideHud() override {}
+        void showHud() override {}
+        std::int32_t keepWeaponsWhenBustedCost() override { return 0; }
+        void lockAllWeapons() override {}
+        void playSound(std::int32_t) override {}
+        void subPlayerCash(std::int32_t) override {}
+        void clearPlayerContextArmor() override {}
+        void popApplicationState() override {}
+
+      protected:
+        RetailMenuManager &bribeMenuManager(const char *callee) override {
+            reached.push_back(callee);
+            return manager;
+        }
+    } managerHost(r.manager);
+    RetailGSBustedMenuHost &bustedHost = managerHost;
+    bustedHost.setBribeDialog(0x305f, 2750);
+    bribe->setByte(0x6c, 1);
+    const bool confirmed = bustedHost.bribeConfirmed();
+    r.world.log.clear();
+    bustedHost.hideMenuTexts();
+    bustedHost.showMenuTexts();
+    require(dialog.word(0x14) == 0x305f && dialog.word(0x1c) == 2750 && confirmed && bustedHost.menuDepth() == 0 &&
+                r.world.log == std::vector<std::string>{"Texts 0", "Texts 1"},
+            "RetailGSBustedMenuMenuManagerHost: SetMessage / SetPrice on widget 0x1c, Confirmed, getDepth, Texts");
+    bribe->setByte(0x6c, 0);
+    require(!bustedHost.bribeConfirmed(), "RetailGSBustedMenuMenuManagerHost::bribeConfirmed reads +0x6c 0");
+    require(managerHost.reached ==
+                std::vector<std::string>{"MenuManager::getState 0x2e4229", "MenuManager::getState 0x2e4229",
+                                         "MenuManager::hideTexts 0x2e4185", "MenuManager::showTexts 0x2e4161",
+                                         "MenuManager::getDepth 0x2e465d", "MenuManager::getState 0x2e4229"},
+            "RetailGSBustedMenuMenuManagerHost names each original MenuManager call it reaches");
     // A MenuManager host without the MenuFX stack throws (the base RetailMenuHost::menuFXStack).
     MenuRig bare;
     bare.menu.states.push_back(std::make_unique<RetailMenuState>(bare.menu, stateKind("Menus::CopBribe")));
