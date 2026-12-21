@@ -432,6 +432,14 @@ bool cityOg524NoCopAi();
 // (no arrest, so +424 stays false), PlayerTest::Respawn's flags240 and +424 stores off the Character clock word and
 // CityPlayback::playerArrested, and the CopBribe dialog's raster (and its descriptor set) unloaded, as before OG-532.
 bool cityOg532NoArrest();
+// OG-605 review diagnostic only: OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY=1 skips the old target's NPC::notifyTargeted(false)
+// in CityPlayback::clearPlayerTarget (PlayerTest::_SetTarget(NULL, ...)'s 0x301302..0x301308), as before OG-605.
+bool cityOg564NoReleaseNotify();
+// OG-604 review diagnostic only: OPENGANGSTAR_OG527_LEGACY_EXIT=1 keeps the car button on the pre-OG-604 stand-in: the exit
+// button's Released and E / gamepad A are CityPlayback::drive's `interact`, whose seated exit is the |speed| < 90 / 210 cm
+// side ground test (CityRender::exitButtonReleases), and the CDrivingControlHandler's button-2 rows stay unbound. Also
+// under OPENGANGSTAR_OG508_LEGACY_480=1, whose driving IHud routes and draws no element (no exit button to press).
+bool cityOg527LegacyExit();
 // OG-596 review diagnostic only: OPENGANGSTAR_OG562_RASTER_BRIBE=1 keeps GSBustedMenu's "CopBribe" on the OG-532 raster
 // stand-in (CityRasterBribeHost in vulkan.cpp: its own depth / message / price / confirmed state, the 0x305f raster panel
 // and its descriptor set, Enter / Esc read as the panel's answer, the push sound through cityMissionAudio) instead of
@@ -502,6 +510,11 @@ struct CityVehiclePose {
     };
     std::optional<DoorAction> doorAction;
     size_t entrySide = 0;
+    // OG-604: the door the car button's PlayerTest::stopDriving(6, left) 0x304701 seated the player beside
+    // (Character::positionInVehicle(left)): 0 left, 1 right. Vehicle::getNearestDoorDummy 0x30b22d answers it to
+    // updateCarInteraction case 6 (CityPlayerCarHost::nearestDoor), and the exit animation drive() starts for case 6's
+    // Vehicle::openDoorFromInside plays on that side. Cleared when that exit starts.
+    std::optional<size_t> buttonExitSide;
     double seatedMs = 0;
     double wheelTravel = 0;
     bool airborne = false;
@@ -1043,6 +1056,10 @@ struct CityPlayback {
     bool payphoneActive = false;
     bool payphoneReached = false;
     bool scriptedVehicleExit = false;
+    // OG-604: the car button is the CDrivingControlHandler's (CityRender's cityDrivingButtonRaise), so drive()'s
+    // `interact` no longer exits a seat. False (a playback no CityRender drives, or OPENGANGSTAR_OG527_LEGACY_EXIT=1):
+    // the pre-OG-604 stand-in exit (`interact` below 90 cm/s, the 210 cm side ground test).
+    bool carButtonOnHandler = false;
     std::optional<CityActorAttack> payphoneAttack;
     std::optional<CityPlayerPose> payphonePursuer;
     CityMeleeState payphoneMelee; // OG-415: the payphone attacker's melee AI words
@@ -1332,7 +1349,9 @@ struct CityPlayback {
     // is skipped (controlUpdateSkipped: a cinematic). Only while sniperHandlerActive.
     void stepSniping(const CityOpening& opening, const CityTerrain& terrain, const SniperInput& input);
     // OG-504: FPSCamera::enter 0x333f71 / exit 0x3340c1 on the Player (CityCameraHost's fpsEnter / fpsExit rows).
-    void fpsEnter(const CityOpening& opening, const CityTerrain& terrain);
+    void fpsEnter(const CityOpening& opening, const CityTerrain& terrain, bool payphoneTargetLocked);
+    // A playback without CityRender holds no payphone lock (CityRender::payphoneTargetLocked).
+    void fpsEnter(const CityOpening& opening, const CityTerrain& terrain) { fpsEnter(opening, terrain, false); }
     void fpsExit(const CityOpening& opening, const CityTerrain& terrain);
     // OG-504: FPSCamera::scroll's and SniperControlHandler's PlayerTest::SetRotation(GetRotation() * quaternion(0, 0,
     // angle)): the Player's yaw.
@@ -1458,15 +1477,52 @@ struct CityPlayback {
     // (0x2e1fc2, controlUnlock), then the player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce, playerTestStop). The
     // dtor's CHudManager::show (0x2e1fb0) and ScriptManager::resume (0x2e1fb8) precede them; the CityRender owns both,
     // and the CityRender's part of Stop's _SetTarget (cityPlayerClearTargetScene) follows. `holdsVehicleWord`: the
-    // Character vehicle word +0xc0 is set (cityPlayerHoldsVehicleWord).
+    // Character vehicle word +0xc0 is set (cityPlayerHoldsVehicleWord). OG-605: `payphoneTargetLocked` is
+    // CityRender::payphoneTargetLocked (the other half of PlayerTest +0x108, for Stop's _SetTarget notify).
+    void failureScreenDestroyed(const CityOpening& opening, const CityTerrain& terrain, bool holdsVehicleWord,
+                                bool payphoneTargetLocked);
+    // A playback without a CityRender scene (no opening / terrain bound): Stop's _SetTarget(NULL, false) cannot reach
+    // NPC::notifyTargeted, so a fight Character lock throws (clearPlayerTargetWithoutScene).
     void failureScreenDestroyed(bool holdsVehicleWord);
     // OG-466: PlayerTest::Stop 0x301a3d on the playback, in order: Character::Stop 0x2f1d3d (0x301a42: the walk ends);
     // with the Character vehicle word +0xc0 (0x301a4a) the car's vt+0x70 Vehicle::Stop 0x309ead (0x301a52: its speed);
     // the body velocity +0xb8 +0x40/+0x44/+0x48 = 0 (0x301a5c..0x301a64: the pose's walk is its only motion); then
     // _SetTarget(NULL, false) (0x301a68): clearPlayerTarget.
+    void playerTestStop(const CityOpening& opening, const CityTerrain& terrain, bool holdsVehicleWord,
+                        bool payphoneTargetLocked);
     void playerTestStop(bool holdsVehicleWord);
     // OG-466: PlayerTest::_SetTarget(NULL, false) 0x301261 on the playback: the player's fight lock target goes.
-    void clearPlayerTarget();
+    // OG-605: first the old target's NPC::notifyTargeted(false) (notifyPlayerTargetReleased), as _SetTarget does before
+    // its +0x108 store and Lock::setTarget. Callers: Stop (playerTestStop), Respawn (cityPlayerClearTarget), NPC::_arrest
+    // (the arrest adapter) and FPSCamera::enter (fpsEnter).
+    void clearPlayerTarget(const CityOpening& opening, const CityTerrain& terrain, bool payphoneTargetLocked);
+    // OG-605: PlayerTest::_SetTarget 0x301261's old-target block 0x30126e..0x30128c / 0x301302..0x301308: +0x108 read,
+    // a category-5 object (a fight Character, or the payphone attacker once ActorAttack made its Character) gets
+    // NPC::notifyTargeted(false, this + 4) 0x2fedad: WeaponManager::getCurrentWeapon read (0x2fedc8, unused on this
+    // branch), EvNPC {16, 4, npc} raised (0x2fedec), no +312 store. OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY=1 skips it.
+    void notifyPlayerTargetReleased(const CityOpening& opening, const CityTerrain& terrain, bool payphoneTargetLocked);
+    // OG-605: PlayerTest +0x108 as a CityMeleeState: the fight Character lock (locoLockTarget, while it names a fight
+    // Character), else, with CityRender's payphone lock, the payphone attacker's Character (from ActorAttack on).
+    // nullptr: +0x108 is NULL, or the payphone lock names WaitForLock's placement before ActorAttack (no Character here:
+    // `payphoneLockWithoutCharacter`).
+    CityMeleeState* playerLockMelee(bool payphoneTargetLocked, bool* payphoneLockWithoutCharacter = nullptr);
+    // OG-605 probes: notifyTargeted(false) calls made, and _SetTarget(NULL) calls whose +0x108 was the payphone lock before
+    // ActorAttack (WaitForLock's NPC has no Character on CityRender: no EvNPC raised, counted).
+    std::uint64_t playerTargetReleaseNotifications = 0, playerTargetReleaseWithoutCharacter = 0;
+    // OG-605: CityRender::payphoneTargetLocked as NPC::_arrest's _SetTarget(NULL, true) reads it (bindCityArrest).
+    std::function<bool()> arrestPayphoneTargetLocked;
+    // OG-604: CDrivingControlHandler::onEvent's no-door exit 0x32e248: PhysicAttributes::GetRandomDestination
+    // 0x31aa5d(MATERIAL_TYPE_SIDEWALK, triangle, position, 0, 0) over the terrain's heightmap navigation (LoadArrays'
+    // material table: CityNavigation::materialBuffers) with the application lrand48 stream (random48). `material` and
+    // `triangle` are its outputs for the following PhysicAttributes::Init.
+    std::array<float, 3> sidewalkRandomDestination(const CityTerrain& terrain, const std::array<float, 3>& position,
+                                                   std::uint16_t& material, std::uint16_t& triangle);
+    // OG-604: PhysicAttributes::GetHeight 0x31ff49(position, 0, false) on the player's PhysicAttributes (+0x1c), as
+    // updatePlayerFloor's query (the pose's ground triangle follows its selection). Before the first Init it throws.
+    float playerPhysicHeight(const CityTerrain& terrain, const std::array<float, 3>& position);
+    // OG-604: Vehicle::Load's door dummies of the playback car (retailDrivingDoorNode) were missing when its Vehicle was
+    // made (stepVehiclePhysics): the car button's canGoToPoint would read a NULL door there (the original's crash).
+    std::uint64_t doorlessVehicleLoads = 0;
     // OG-461: CControlManager +0x14 as lock / unlock write it (the ctor and GS3DStuff::load 0x2e04a6 clear it).
     bool controlLockWord = false;
     // OG-461: the cinematic and the script fade syncScriptControlLock saw last frame.

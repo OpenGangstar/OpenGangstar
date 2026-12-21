@@ -11315,15 +11315,15 @@
     },
     {
       "id": "OG-604",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Wire OG-527 into CityRender: cityDrivingButtonRaise raises button 2 into RetailDrivingControlHandler; bind vehicleExitBlocked / vehicleCanExit to retailDrivingExitBlocked / retailDrivingDoorCanExit, cameraUpdateUpVector, stopDriving, exitVehicleToSidewalk; delete CityPlayback::drive stand-in exit behind OPENGANGSTAR_OG527_LEGACY_EXIT; re-pin leave/drive and matrix 19/20/33+leave.",
-      "notes": "From OG-527 notes.md. OG-527 review adds: the stand-in exit also sets car.speed=0, gear=1, updateLights(false) (take from the native path or drop deliberately); keep the !car.airborne && scriptedVehicleExit gate; a drivable car with a NULL door would throw, so check doors at load; add a door-selection test (swapping left/right in retailDrivingDoorCanExit survives today because the rig has NULL doors; needs the scene-pool rig plus PhysicAttributes)."
+      "notes": "From OG-527 notes.md. OG-527 review adds: the stand-in exit also sets car.speed=0, gear=1, updateLights(false) (take from the native path or drop deliberately); keep the !car.airborne && scriptedVehicleExit gate; a drivable car with a NULL door would throw, so check doors at load; add a door-selection test (swapping left/right in retailDrivingDoorCanExit survives today because the rig has NULL doors; needs the scene-pool rig plus PhysicAttributes). Landed in BATCH214 (matrix b214: 13 out logs move vs b213 from the left-door exit 2 frames later; byte-identical to reviewer r604m; both toggles = b213)."
     },
     {
       "id": "OG-605",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender: CityPlayback::clearPlayerTarget (city_view.cpp ~8320) must notify the old fight NPC (notifyTargeted(false): read getCurrentWeapon, raise EvNPC {16,4,npc}, no +312 write) as PlayerTest::_SetTarget 0x301261 does for Stop, Respawn and the arrest; pass opening/terrain from playerTestStop, cityPlayerClearTarget (vulkan.cpp ~10670), the arrest adapter (city_view.cpp ~5001) and FPSCamera::enter (~9611). Toggle OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY, run the matrix.",
-      "notes": "From OG-564 notes.md."
+      "notes": "From OG-564 notes.md. Landed in BATCH214 (matrix b214: 13 out logs move vs b213 from the left-door exit 2 frames later; byte-identical to reviewer r604m; both toggles = b213)."
     },
     {
       "id": "OG-606",
@@ -11341,13 +11341,19 @@
       "id": "OG-608",
       "status": "TODO",
       "description": "Port the car-exit jump-out above 18 km/h (PlayerTest::stopDriving case 9: syncBodyToPosition / faceAwayFromVehicleRight) for CityRender; today the press is refused and counted (carButtonJumpOutsUnported) (OG-604 follow-up 4).",
-      "notes": "From OG-604 notes.md."
+      "notes": "From OG-604 notes.md. HUD.md Limitations bullet added by the OG-604 review (0x3047fa, 0x304888, 0x30485a, 0x304864); remove it when ported."
     },
     {
       "id": "OG-609",
       "status": "TODO",
       "description": "Win32TouchInput: give E / pad A a real driving-button finger and delete the key-tap posting; move tests off the old 1-argument Stop and 2-argument fpsEnter signatures; remove WANTED.md OG-532 open item; smokes for a held lock at Stop, Respawn, arrest and FPSCamera::enter (OG-604 follow-ups 1, 5, 6, 7).",
-      "notes": "From OG-604 notes.md."
+      "notes": "From OG-604 notes.md. OG-604 review: OG-605 code is executed by no automated run (no lock held at Stop/Respawn/arrest/FPSCamera::enter); a mutation would survive every gate. Smoke needed."
+    },
+    {
+      "id": "OG-610",
+      "status": "TODO",
+      "description": "CityVehiclePhysics::loadScene (city_vehicle_physics.cpp ~248) calls v.loadDoorNodes(scene) before bindSceneNodes so the CityRender car has its +316/+320 door words (comment ~2172 kept them NULL for OG-425 door behaviour: check what moves, matrix og610m/L vs latest b, toggle OPENGANGSTAR_OG606_NULL_DOOR_WORDS); then drop the UID-lookup fallbacks in retailDrivingDoorNode (world_host_controls_drive.h) and CityVehiclePhysics::seatFrame (~2176), and use retailVehicleDoorNodeUid in city_view.cpp ~1128. Also list the other skipped Load statements (+908 rootRecord, +760/+764 door animators, +328 interior, +408/+412 textures, +416 repairMaterial, +672 shadow block, finishLoadScene tail) as tracked gaps.",
+      "notes": "From OG-606 notes.md follow-ups 1-4."
     }
   ],
   "orchestrator_resources": [

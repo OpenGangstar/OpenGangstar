@@ -63,6 +63,7 @@
 #include "world_host_mission_flow.h"  // OG-288: PlayerTest::subCash
 #include "world_host_script_flow.h"   // OG-481: retailWorldMenuStartMissionScript
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
+#include "world_host_controls_drive.h" // OG-604: the car button's retailDrivingExitBlocked / DoorCanExit
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
 #include "retail_device_screen.h"   // OG-508: the device screen (2D, touch, camera ray, HUD)
@@ -1417,7 +1418,12 @@ struct CityRender : CityMaterialPipelines {
     std::shared_ptr<CityDrivingControls> drivingControls; // shared_ptr: CityRender is complete before it
     TouchScreenBase* hudTouchScreen = nullptr;
     std::optional<float> drivingThrottle;
-    int exitButtonReleases = 0;
+    int exitButtonReleases = 0; // OPENGANGSTAR_OG527_LEGACY_EXIT=1 only
+    // OG-604: the car button on the CDrivingControlHandler: `carButtonKeyTap` the E / gamepad A tap posted on the exit
+    // button (lifted in the next frame, as copBribeKeyTap); the stopDriving(6) exits, the presses refused above 18 km/h
+    // (the jump-out has no CityRender presentation), the no-door exits, and the key taps posted (smoke evidence).
+    std::optional<LPARAM> carButtonKeyTap;
+    uint64_t carButtonExits = 0, carButtonJumpOutsUnported = 0, carButtonSidewalkExits = 0, carButtonKeyTaps = 0;
     // OG-525 smoke evidence: routing passes, EvVirtualButton raises by type (0 attack, 2 exit, 4 / 5 pedals, 8 radio
     // toggle), the raises onEvent dropped under a CControlManager lock or a cinematic, the handler's Vehicle::accelerate /
     // brake calls and the throttles drive() took from them, Vehicle::shoot (Fists: the original's return at 0x310954; a
@@ -5913,6 +5919,10 @@ std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& cit
 // of the events CityRender does not raise here throw naming the original (the keyboard, the stick, slide and wheel
 // events, the accelerometer, the car (2) and weapon (6) buttons, which keep their CityRender paths, the pause (7) and
 // next-station (9) buttons, which the driving IHud does not show).
+// OG-604: the car button's PlayerTest calls on the CityRender player (defined with CityPlayerCarHost).
+void cityCarButtonStopDriving(CityRender& city, int32_t state, bool left);
+void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car);
+
 struct CityDrivingControls final : RetailDrivingControls {
     explicit CityDrivingControls(CityRender& owner) : city(owner), handler(*this) {}
     CityDrivingControls(const CityDrivingControls&) = delete;
@@ -5928,6 +5938,24 @@ struct CityDrivingControls final : RetailDrivingControls {
     {
         auto& vehicle = city.playback.vehicle;
         return token && vehicle && token == reinterpret_cast<RetailControlObject>(&*vehicle) ? &*vehicle : nullptr;
+    }
+    // OG-604: the +8 Vehicle the car button reads with no NULL test: a car that is gone, or one with no Vehicle yet,
+    // throws naming the original's dereference.
+    CityVehiclePose& requireCar(RetailControlObject token, const char* callee)
+    {
+        auto* vehicle = car(token);
+        if (!vehicle)
+            throw std::logic_error(std::string("OG-604: ") + callee + " of a CDrivingControlHandler +8 Vehicle that is no "
+                                   "CityPlayback car (original NULL dereference).");
+        return *vehicle;
+    }
+    CityVehiclePhysics& requireVehicle(RetailControlObject token, const char* callee)
+    {
+        auto& vehicle = requireCar(token, callee);
+        if (!vehicle.physics)
+            throw std::logic_error(std::string("OG-604: ") + callee + " of the CityPlayback car before its Vehicle::Load "
+                                   "(stepVehiclePhysics).");
+        return *vehicle.physics;
     }
 
     struct Host final : RetailControlHost {
@@ -5978,13 +6006,12 @@ struct CityDrivingControls final : RetailDrivingControls {
         }
         bool hasClosestShop() override { unbound("PlayerTest closestShop (the on-foot handler)"); }
         void triggerClosestShop() override { unbound("Shop::trigger (the on-foot handler)"); }
-        void stopDriving(int32_t, bool) override
+        // OG-604: button 2's PlayerTest::stopDriving(6, left) 0x304701 (onEvent 0x32dd2a / 0x32e190) on the CityRender
+        // player (cityCarButtonStopDriving) and the no-door exit 0x32e20c..0x32e2ee (cityCarButtonExitToSidewalk).
+        void stopDriving(int32_t state, bool left) override { cityCarButtonStopDriving(city(), state, left); }
+        void exitVehicleToSidewalk(RetailControlObject token) override
         {
-            unbound("PlayerTest::stopDriving (the car button 2 is CityPlayback::drive's interact)");
-        }
-        void exitVehicleToSidewalk(RetailControlObject) override
-        {
-            unbound("the no-door exit (the car button 2 is CityPlayback::drive's interact)");
+            cityCarButtonExitToSidewalk(city(), c.requireCar(token, "CDrivingControlHandler::onEvent 0x32e21c (+8)"));
         }
         void rotatePlayer(float) override { unbound("PlayerTest::SetRotation (the sniping code)"); }
         void hudWalking() override { unbound("CHudManager::walking (CControlManager::exitCar)"); }
@@ -6065,16 +6092,28 @@ struct CityDrivingControls final : RetailDrivingControls {
         {
             unbound("Vehicle +984 / +988 / +992 (the driving keyboard and the accelerometer)");
         }
-        bool vehicleExitBlocked(RetailControlObject) override { unbound("Vehicle +510 (the car button 2)"); }
-        bool vehicleCanExit(RetailControlObject, bool) override { unbound("LevelObject::canGoToPoint (the car button 2)"); }
+        // OG-604: onEvent 0x32dce8..0x32dcf4: the +8 Vehicle's +510 byte (retailDrivingExitBlocked over the CityPlayback
+        // car's Vehicle, whose Vehicle::Update stores it while airborne).
+        bool vehicleExitBlocked(RetailControlObject token) override
+        {
+            return retailDrivingExitBlocked(
+                c.requireVehicle(token, "CDrivingControlHandler::onEvent 0x32dcee (Vehicle +510)").vehicle());
+        }
+        // OG-604: onEvent 0x32dcf6 (left, +316) / 0x32e15e (right, +320): the door's absolute position (the scene's last
+        // animateRoot), then LevelObject::canGoToPoint 0x318be5 on the car's Vehicle (its Box2D world).
+        bool vehicleCanExit(RetailControlObject token, bool left) override
+        {
+            auto& physics = c.requireVehicle(token, left ? "CDrivingControlHandler::onEvent 0x32dcf6"
+                                                         : "CDrivingControlHandler::onEvent 0x32e15e");
+            return retailDrivingDoorCanExit(physics.vehicle(), left);
+        }
         void cameraEnterMode(int32_t, RetailControlCameraTarget, float, int32_t) override
         {
             unbound("CameraManager::enterMode (CControlManager::enterCar / exitCar)");
         }
-        void cameraUpdateUpVector(float) override
-        {
-            unbound("CameraManager::updateUpVector (the car button 2, disableAccelerometer)");
-        }
+        // OG-604: CameraManager::updateUpVector 0x332081 (the car button's 0x32dd1e / 0x32e184, literal 0.0f) on the
+        // city camera's manager.
+        void cameraUpdateUpVector(float angle) override { city().camera.manager.updateUpVector(angle); }
         void fpsZoom(int32_t) override { unbound("FPSCamera::zoom (the sniping code)"); }
         void fpsIncVerticalAngle(float) override { unbound("FPSCamera::incVerticalAngle (the sniping code)"); }
         int32_t orientation() override { unbound("GS3DStuff::s_orientation (the accelerometer)"); }
@@ -6143,11 +6182,11 @@ constexpr std::array<uint16_t, 6> cityDrivingHudSlots{hudButton60, hudButton64, 
                                                       hudRadio};
 
 // One EvVirtualButton raise of a routed driving element (CityHudInput::raiseVirtualButton, EventManager::raise
-// 0x35494d). Button 2 (the exit button +96) is the car button, CityPlayback::drive's `interact` (the E key's): its
-// Released is counted into CityRender::exitButtonReleases, which the frame takes with the key press. The others reach the
-// CDrivingControlHandler: onEvent 0x32da91 drops every button under CControlManager::isLocked and
-// ScriptManager::isInCinematic (counted here, as the handler drops them), then buttons 0 (Vehicle::shoot on Pressed /
-// Held), 4 / 5 (accelerate / brake on every action) and 8 (the radio toggle on Released). A raise that would reach the
+// 0x35494d). Every routed button reaches the CDrivingControlHandler (OG-604: button 2, the exit button +96, too; E and
+// gamepad A are a tap on it while it is shown, cityCarButtonKeyTap): onEvent 0x32da91 drops every button under
+// CControlManager::isLocked and ScriptManager::isInCinematic (counted here, as the handler drops them), then buttons 0
+// (Vehicle::shoot on Pressed / Held), 2 (the car button on Released: +510, the doors' canGoToPoint, stopDriving or the
+// no-door exit), 4 / 5 (accelerate / brake on every action) and 8 (the radio toggle on Released). A raise that would reach the
 // handler's NULL +8 vehicle (the original dereferences it) is dropped and counted.
 void cityDrivingButtonRaise(CityRender& city, int32_t action, int32_t buttonType)
 {
@@ -6160,7 +6199,9 @@ void cityDrivingButtonRaise(CityRender& city, int32_t action, int32_t buttonType
     default:
         throw std::logic_error("OG-525: a routed driving element raised button type " + std::to_string(buttonType) + ".");
     }
-    if (buttonType == RetailButtonType::car) {
+    // OG-604: button 2 reaches the handler like the others (onEvent 0x32dce0: Released only). Under
+    // OPENGANGSTAR_OG527_LEGACY_EXIT=1 its Released is still counted for drive()'s stand-in `interact`.
+    if (buttonType == RetailButtonType::car && cityOg527LegacyExit()) {
         if (action == RetailVirtualButtonEvent::released) ++city.exitButtonReleases;
         return;
     }
@@ -6794,6 +6835,7 @@ void bindCityArrest(CityRender& city, Win32TouchInput* touch)
     CityRender* const render = &city;
     city.touchScreen = touch; // Application +0x2c (GSBustedMenu::ctor / GS3DStuff::resume's TouchScreenBase::clear)
     city.playback.arrestClearPlayerTargetScene = [render] { cityPlayerClearTargetScene(*render, true); };
+    city.playback.arrestPayphoneTargetLocked = [render] { return render->payphoneTargetLocked; }; // OG-605
 }
 
 // OG-255: the object word of an opening actor name (interned; never the empty word).
@@ -7080,7 +7122,8 @@ public:
     RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override
     {
         const auto& car = playbackCar(vehicle, "Vehicle::getNearestDoorDummy 0x0030b22d");
-        const auto side = car.doorAction ? car.doorAction->side : car.entrySide;
+        // OG-604: after the car button's stopDriving(6, left) the player sits beside that door (positionInVehicle).
+        const auto side = car.doorAction ? car.doorAction->side : car.buttonExitSide ? *car.buttonExitSide : car.entrySide;
         return side == 0 ? RetailPlayerDoor::left : RetailPlayerDoor::right;
     }
     // Vehicle::setDriver(player) / Vehicle::startDriving: CityVehiclePose::occupied, which
@@ -8303,6 +8346,11 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
     key('E', true);
     update(16);
     key('E', false);
+    // OG-604: E is a tap on the exit button (Pressed in this frame's routing pass, Released in the next: the
+    // CDrivingControlHandler's stopDriving(6, left)); the next PlayerTest::Update's case 6 opens the door and drive()'s
+    // exit animation leaves the seat in the frame after it. The stand-in (OPENGANGSTAR_OG527_LEGACY_EXIT) left it at once.
+    int exitFrames = 0;
+    for (; exitFrames < 8 && car.occupied; ++exitFrames) update(16);
     if (car.occupied) throw std::runtime_error(std::string("Leave-car smoke: the exit press did not leave ") + label + "'s car.");
     // The exit animation, then 60 frames on foot: WaitCheckpointCar tests isEnabled of its disabled checkpoint each frame.
     int lockedFrames = 0;
@@ -8324,7 +8372,11 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
         throw std::runtime_error(std::string("Leave-car smoke: getting back into ") + label +
                                  "'s car did not enable its checkpoint again.");
     std::cout << "OG-500: left " << label << "'s car during its WaitCheckpointCar (exit lock " << lockedFrames
-              << " frames); " << checkpoint << " (metatype " << record->metatype << ") stayed "
+              << " frames";
+    if (!cityOg527LegacyExit())
+        std::cout << "; OG-604: the car button left the seat " << exitFrames << " frames after the press, "
+                  << render.carButtonExits << " stopDriving(6), " << render.carButtonKeyTaps << " key taps";
+    std::cout << "); " << checkpoint << " (metatype " << record->metatype << ") stayed "
               << (carCheckpoint ? "disabled" : "enabled") << " on foot; one press re-entered the car, the checkpoint "
               << (carCheckpoint ? "enabled again " : "stayed enabled, the player seated ") << entryFrames
               << " frames later.\n" << std::flush;
@@ -8349,7 +8401,12 @@ std::string cityDrivingControlsSummary(const CityRender& city)
            std::to_string(city.drivingRadioVehicleStores) + " (" + std::to_string(city.drivingRadioNoAudio) +
            " without the radio, " + std::to_string(city.drivingRadioNoVehicle) + " without a Vehicle); Radio swipes " +
            std::to_string(city.drivingRadioSwipes) + " (" + std::to_string(city.drivingRadioSwipesNoRadio) +
-           " without the radio).\n";
+           " without the radio)" +
+           (cityOg527LegacyExit() ? std::string()
+                                  : "; OG-604 car button: " + std::to_string(city.carButtonExits) + " stopDriving(6), " +
+                                        std::to_string(city.carButtonSidewalkExits) + " no-door exits, " +
+                                        std::to_string(city.carButtonJumpOutsUnported) + " refused above 18 km/h") +
+           ".\n";
 }
 
 // OG-525 (--driving-controls-smoke-test, with a script 19 checkpoint): the driving IHud's touch controls while script 19's
@@ -8458,12 +8515,14 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
               << " Vehicle::shoot.\n";
     if (render.driveByFists + render.driveByUnported - shots < 2)
         throw std::runtime_error("Driving-controls smoke: the attack button did not reach Vehicle::shoot.");
-    // Stop the car, then the exit button: Released is the car button (drive()'s exit at a speed under 90).
+    // Stop the car, then the exit button: Released is the car button (OG-604: the CDrivingControlHandler's
+    // stopDriving(6, left); the next PlayerTest::Update's case 6 and drive()'s exit animation leave the seat).
     for (int frame = 0; frame < 300 && std::fabs(car.speed) >= 1; ++frame) hold(brake, 0);
     touchAt(exitButton[0], exitButton[1], WM_LBUTTONDOWN);
     update(16);
     touchAt(exitButton[0], exitButton[1], WM_LBUTTONUP);
     update(16);
+    for (int frame = 0; frame < 8 && car.occupied && !cityOg527LegacyExit(); ++frame) update(16);
     std::cout << "OG-525: the exit button (speed " << car.speed << "): " << render.drivingExitRaises
               << " exit raises in all; car occupied " << (car.occupied ? "yes" : "no") << ".\n";
     if (car.occupied) throw std::runtime_error("Driving-controls smoke: the exit button did not leave the car.");
@@ -10885,7 +10944,8 @@ void cityPlayerClearTargetScene(CityRender& city, bool changeCamera)
 // goes (the fight lock and the payphone pursuer lock), then the camera test.
 void cityPlayerClearTarget(CityRender& city)
 {
-    city.playback.clearPlayerTarget();
+    // OG-605: the old target's NPC::notifyTargeted(false) first (CityPlayback::clearPlayerTarget).
+    city.playback.clearPlayerTarget(city.opening, city.terrain, city.payphoneTargetLocked);
     cityPlayerClearTargetScene(city);
 }
 
@@ -11029,16 +11089,115 @@ struct CityFailureCutsceneStartHost {
 // (getSpecificAnimation(165)), vt+0xa0 Character::setAnimation(165, 1, true, false, false). The player's Character clock
 // (CityPlayback::playerGoToIdle), and with the player car clips the native PlayerTest's +124 through CityPlayerCarHost's
 // isCurrentAnimation / specificAnimation / setAnimation (as Respawn's setAnimation(165)).
-void cityPlayerGoToIdle(CityRender& city)
+static void cityPlayerGoToIdleFrom(CityRender& city, const char* unboundCall)
 {
-    if (!city.playback.playerGoToIdle(city.opening, city.terrain))
-        ++city.missionUnboundCalls["Character::goToIdle 0x2f1cfd (ScriptManager::setState State1: no CityPlayback "
-                                   "player pose or payphone route for the player's Character clock)"];
+    if (!city.playback.playerGoToIdle(city.opening, city.terrain)) ++city.missionUnboundCalls[unboundCall];
     if (!city.opening.vehicleCharacterClips) return;
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
     auto& host = *city.scriptPlayerCarHost;
     const auto idle = host.specificAnimation(165);
     if (!host.isCurrentAnimation(idle)) host.setAnimation(RetailPlayerObjectWord{}, idle, 1.f, true, false, false);
+}
+
+void cityPlayerGoToIdle(CityRender& city)
+{
+    cityPlayerGoToIdleFrom(city, "Character::goToIdle 0x2f1cfd (ScriptManager::setState State1: no CityPlayback player pose "
+                                 "or payphone route for the player's Character clock)");
+}
+
+// OG-604: CDrivingControlHandler::onEvent's button 2 stopDriving(6, left) (0x32dd2a left door clear / 0x32e190 right
+// door clear) on the CityRender player: PlayerTest::stopDriving 0x304701.
+//   - At GetSpeed above 18 km/h (0x3047f6..0x3047fa) the original jumps out (+372 9: Vehicle::openDoorFromInside(true),
+//     then updateCarInteraction case 9's SetXForm / GetRight / animation 7). CityRender has no presentation for it
+//     (CityPlayerCarHost::syncBodyToPosition / faceAwayFromVehicleRight refuse), so the press is refused before
+//     stopDriving and counted (carButtonJumpOutsUnported, missionUnboundCalls): the player stays seated.
+//   - With the player car clips: the native PlayerTest's stopDriving(6, left) (RetailPlayer::stopDriving: the ambient
+//     sound, +0x178 / +256, Vehicle::stopDriving, flags240 &= ~0x400, +372 = 6, EvPlayer 10, playerDrives(NULL)), and its
+//     CControlManager::lock 0x3047c6 (the playback's control word: CityPlayerCarHost::lockControls has no word of its
+//     own). Character::positionInVehicle(left) seats the player beside that door: CityVehiclePose::buttonExitSide, which
+//     Vehicle::getNearestDoorDummy then answers. The next PlayerTest::Update's case 6 (feedCityPlayerDoorAnimation):
+//     Vehicle::immobilize (+1006, Stop: the car's speed 0), CameraManager::goToSide(left), Vehicle::openDoorFromInside
+//     (CityPlayback::scriptedVehicleExit: drive() plays the exit animation on that door; it also stores gear 1 and the
+//     lights off, as the ActorGetOut exit does), the exit animation, _SetTarget(0, true), +372 = 8.
+//   - Without them there is no native PlayerTest: the car's occupancy is the seat (cityPlayerHoldsVehicleWord), and the
+//     exit is drive()'s exit animation on that door in this frame (scriptedVehicleExit); the IHud follows the occupancy
+//     (cityHudFrameSync's seatWithoutPlayerTest), and the camera is the stand-in exit's, as for every no-clips seat
+//     change (no finishedStopDriving / exitCar without a PlayerTest).
+void cityCarButtonStopDriving(CityRender& city, int32_t state, bool left)
+{
+    auto& playback = city.playback;
+    if (state != RetailPlayerCarState::exitDoor)
+        throw std::logic_error("OG-604: CDrivingControlHandler::onEvent's stopDriving with state " + std::to_string(state) +
+                               " (the car button passes 6 only).");
+    if (!playback.vehicle || !playback.vehicle->occupied || !city.opening.vehicleActor)
+        throw std::logic_error("OG-604: PlayerTest::stopDriving 0x304701 (the car button) without the seated CityPlayback "
+                               "car (Character vehicle).");
+    auto& car = *playback.vehicle;
+    if (cityVehicleGetSpeed(car) > 18.0f) {
+        ++city.carButtonJumpOutsUnported;
+        ++city.missionUnboundCalls["PlayerTest::stopDriving 0x304701 above 18 km/h (the car button's jump-out, +372 9: "
+                                   "no CityRender presentation; the press was refused)"];
+        return;
+    }
+    car.buttonExitSide = left ? 0u : 1u;
+    ++city.carButtonExits;
+    if (!city.opening.vehicleCharacterClips) {
+        playback.scriptedVehicleExit = true;
+        return;
+    }
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    city.scriptPlayerCar.script = &city.scriptPlayer;
+    city.scriptPlayerCar.stopDriving(*city.scriptPlayerCarHost, state, left);
+    playback.controlLock(); // CControlManager::lock 0x3047c6
+}
+
+// OG-604: CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (both doors' canGoToPoint false), the K25
+// RetailWorldControlsFoot::exitVehicleToSidewalk statements on the CityRender player, in order:
+//   GetPlayer()->stopDriving(MovingOut 7, true) 0x32e216: with the clips the native PlayerTest's, whose
+//     Vehicle::stopDriving leaves the seat at once (no exit animation: CityPlayerCarHost::teleporting, as Vehicle::
+//     disable's stopDriving(7)); without them the occupancy, with the same gear and light stores. The next PlayerTest::
+//     Update's case 7 is finishedStopDriving (exitCar: the walking IHud and camera, the unlock);
+//   MATERIAL_TYPE_SIDEWALK (0x32e226), the +8 Vehicle's GetPosition (0x32e22e: the pose drive()'s world frame wrote),
+//     PhysicAttributes::GetRandomDestination(material, triangle, position, 0, 0) 0x32e248
+//     (CityPlayback::sidewalkRandomDestination, the application lrand48);
+//   SetPosition(destination) 0x32e256; the rotationFromTo up-alignment and SetRotation 0x32e26e..0x32e2aa (the pose has a
+//     yaw only: the identity, CityPlayerCarHost::alignRotationToSceneUp); PhysicAttributes::Init(material, triangle,
+//     GetPosition()) 0x32e2c6; destination.Z = GetHeight(destination, 0, false) 0x32e2d2; SetPosition 0x32e2e0;
+//   _SetTarget(NULL, true) 0x32e2e8 (OG-605: the old target's notify first; then CityRender's part with changeCamera);
+//   Character::goToIdle 0x2f1cfd (0x32e2ee).
+void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car)
+{
+    auto& playback = city.playback;
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    auto& host = static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost); // the one production host
+    if (city.opening.vehicleCharacterClips) {
+        city.scriptPlayerCar.script = &city.scriptPlayer;
+        host.teleporting = true;
+        try {
+            city.scriptPlayerCar.stopDriving(host, RetailPlayerCarState::movingOut, true);
+        } catch (...) {
+            host.teleporting = false;
+            throw;
+        }
+        host.teleporting = false;
+    } else {
+        car.occupied = false;
+        car.gear = 1;
+        car.updateLights(false);
+        playback.scriptedVehicleExit = false;
+    }
+    std::uint16_t material = 0, triangle = 0;
+    auto destination = playback.sidewalkRandomDestination(city.terrain, car.position, material, triangle);
+    host.setPosition(destination);
+    host.alignRotationToSceneUp();
+    host.initPhysicAttributes(material, triangle, host.position());
+    destination[2] = playback.playerPhysicHeight(city.terrain, destination);
+    host.setPosition(destination);
+    playback.clearPlayerTarget(city.opening, city.terrain, city.payphoneTargetLocked);
+    cityPlayerClearTargetScene(city, true);
+    cityPlayerGoToIdleFrom(city, "Character::goToIdle 0x2f1cfd (the car button's no-door exit: no CityPlayback player "
+                                 "pose or payphone route for the player's Character clock)");
+    ++city.carButtonSidewalkExits;
 }
 
 // GS3DStuff::forceDespawn(int) 0x2dc395 on CityRender's path: GameObjectManager list 0 (GetFirst(0) 0x314ff5, then +0xc),
@@ -18219,16 +18378,40 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // OG-525: CHudManager::update's pass over the driving IHud's elements (Application::_Update runs it before
             // this frame's GS3DStuff::update). Under GSCarRepairMenu / GSWeaponShopMenu the HUD takes no touch.
             using RepairShop = CityRender::RepairShop;
-            if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing ||
-                cityRender->weaponShopOpen) {
+            const bool hudTakesNoTouch = cityRender->repairShop == RepairShop::confirm ||
+                                         cityRender->repairShop == RepairShop::repairing || cityRender->weaponShopOpen;
+            // OG-604: the Windows adaptation (CONTROLS.md "Platform adaptation"): E / gamepad A while the exit button
+            // (+96, button 2) is shown is a finger on it: a left-button touch posted through the touch screen at its
+            // centre before this frame's routing pass (Pressed), lifted before the next one (Released: the
+            // CDrivingControlHandler's car button), as copBribeKeyTap. Such a press is never drive()'s `interact`, which
+            // stays the on-foot entry press.
+            if (const auto lifted = std::exchange(cityRender->carButtonKeyTap, std::nullopt))
+                touch->message(window, WM_LBUTTONUP, 0, *lifted);
+            bool vehiclePress = touch->takeVehiclePress();
+            if (vehiclePress && !cityOg527LegacyExit() && !hudTakesNoTouch && cityRender->hudSprite) {
+                if (const auto region = cityDrivingElementRegion(*cityRender, hudButton96)) {
+                    vehiclePress = false;
+                    RECT client{};
+                    // A window without a client area takes no left-button touch (Win32TouchInput::message drops it).
+                    if (GetClientRect(window, &client) && client.right > 0 && client.bottom > 0) {
+                        const POINT at = touch->clientPoint(std::floor(((*region)[0] + (*region)[2]) / 2),
+                                                            std::floor(((*region)[1] + (*region)[3]) / 2), client);
+                        cityRender->carButtonKeyTap = MAKELPARAM(int(at.x), int(at.y));
+                        touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, *cityRender->carButtonKeyTap);
+                        ++cityRender->carButtonKeyTaps;
+                    }
+                }
+            }
+            if (hudTakesNoTouch) {
                 touch->setDrivingButtons({});
                 cityRender->drivingThrottle.reset();
                 cityRender->exitButtonReleases = 0;
             } else {
                 cityDrivingHudRouting(*cityRender, *touch, delta);
             }
-            // The exit button's Released (button 2, the car button) is the E key's car press (drive()'s interact).
-            const bool interact = touch->takeVehiclePress() | (std::exchange(cityRender->exitButtonReleases, 0) > 0);
+            // OPENGANGSTAR_OG527_LEGACY_EXIT=1: the exit button's Released (button 2, the car button) is the E key's car
+            // press (drive()'s stand-in interact).
+            const bool interact = vehiclePress | (std::exchange(cityRender->exitButtonReleases, 0) > 0);
             if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing) {
                 const auto navigation = touch->takeMenuNavigation();
                 touch->clearMenuPointerEvents();
@@ -18438,6 +18621,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool pedalThrottle = cityRender->drivingThrottle.has_value() && seatedBeforeDrive;
                 if (pedalThrottle) frameInput[1] = *cityRender->drivingThrottle;
                 const bool driveRuns = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender);
+                // OG-604: the car button is the CDrivingControlHandler's (cityDrivingButtonRaise), not drive()'s interact.
+                playback.carButtonOnHandler = !cityOg527LegacyExit();
                 if (driveRuns && pedalThrottle) ++cityRender->drivingThrottlesTaken;
                 const auto doorSounds = driveRuns
                     ? playback.drive(cityRender->opening, cityRender->terrain, frameInput, delta, driveInteract)
@@ -18894,8 +19079,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-461: GSFailure::dtor's CControlManager::unlock (0x2e1fc2). OG-462: its last statement, the
                     // player's vt+0xc PlayerTest::Stop 0x301a3d (0x2e1fce). OG-466: both are
                     // CityPlayback::failureScreenDestroyed; Stop's _SetTarget(NULL, false) ends with the CityRender's
-                    // part (the payphone lock, the camera from mode 1).
-                    playback.failureScreenDestroyed(cityPlayerHoldsVehicleWord(*cityRender));
+                    // part (the payphone lock, the camera from mode 1). OG-605: _SetTarget's old-target notify reads both
+                    // halves of +0x108 (the fight lock and CityRender::payphoneTargetLocked) before either goes.
+                    playback.failureScreenDestroyed(cityRender->opening, cityRender->terrain,
+                                                    cityPlayerHoldsVehicleWord(*cityRender), cityRender->payphoneTargetLocked);
                     cityPlayerClearTargetScene(*cityRender);
                     // OG-456: no sound is stopped here. GSFailure::update, its dtor, respawnFromBustedOrDie, Revive,
                     // PlayerTest::Respawn and rewindRunningScripts call no SoundManager stop, nativeStopAllSounds or
@@ -25719,6 +25906,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!ground) throw std::runtime_error("Missing retail Cooper drive test ground.");
                         // OG-261: WaitCheckpointCar (157) reads PlayerTest +0xf0 0x400, so the player leaves the
                         // Cooper by input (the exit press) to check the on-foot state, as at script 31 (OG-174).
+                        // OG-604: the press is the car button. The departure's MoveTo seat leaves the Cooper settling
+                        // onto the ground for two frames with no wheel contact, so Vehicle +510 is set (playDriveSfx),
+                        // and CDrivingControlHandler::onEvent 0x32dcee ignores the button then, as the original does.
+                        // The press waits until +510 clears (at most 30 frames).
+                        if (!cityOg527LegacyExit() && car.physics)
+                            for (int step = 0; step < 30 && retailDrivingExitBlocked(car.physics->vehicle()); ++step)
+                                update(16);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -26186,7 +26380,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Deterministic across runs.
                         const bool og508Legacy = cityScreen().legacy480;
                         const bool og539Span = cityMissionBarsSpan() && !og508Legacy && !cityOg502StoreOnly();
-                        const uint32_t pinnedRandomizer = og539Span ? 0x30291fdfu : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
+                        // OG-604 re-pin of the Randomizer (was 0x30291fdf, which OPENGANGSTAR_OG527_LEGACY_EXIT=1 brings
+                        // back; lrand48 unchanged): the script 31 exit press is the car button. The player leaves by the
+                        // left door (the stand-in tried the right side first), two frames later (Released, then PlayerTest
+                        // case 6), so the SpawnPoint rolls around the player happen at other frames. HUD.md "OG-604".
+                        // Deterministic across runs.
+                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu : 0x3c9da71au)
+                                                          : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).

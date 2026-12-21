@@ -4365,3 +4365,25 @@ isDead go to the K05 part as before. A NULL +316 / +320 is the original NULL der
 tests/world_host_player_frame.cpp (`moveToWorldSession`) runs the body over a Vehicle loaded through the non-pooled
 scene block: the far, near, blocked and no-clear-door cases, and the block's EvNPCVehicle, arrival and dead-car cancel.
 Evidence: `build/reviews/OG-603/notes.md`.
+
+# The car button's exit on CityRender (OG-604)
+
+The player leaves a car through CDrivingControlHandler::onEvent's car button (HUD.md "OG-604: the car button on
+CityRender"). It no longer uses CityPlayback::drive's stand-in exit (speed under 90 cm/s and a +-210 cm side ground test,
+in the press's frame), which is kept only under OPENGANGSTAR_OG527_LEGACY_EXIT=1 and OPENGANGSTAR_OG508_LEGACY_480=1.
+
+* The door words: Vehicle +316 / +320 are the pooled door dummies (grabSceneNode) or, for an unpooled Vehicle,
+  Vehicle::Load's `getSceneNodeFromUID("dummy_door_front_left-node")` (0x3101de, stored at 0x3101e8) and
+  `("dummy_door_front_right-node")` (0x3101ee, at 0x3101f8). RetailVehicle's loadUnpooledScene stand-in
+  (`bindSceneNodes`) does not store them, so `retailDrivingDoorNode` (world_host_controls_drive.h) reads the same
+  lookup. world_host_controls_drive_test's `doorSelection` pins left and right.
+* The door the player leaves by: the button's stopDriving(6, left) stores `CityVehiclePose::buttonExitSide`
+  (Character::positionInVehicle). Vehicle::getNearestDoorDummy (CityPlayerCarHost::nearestDoor) and drive()'s
+  scripted exit use it, falling back to the other side only when the ground test fails. Without it (ActorGetOut, the
+  stand-in) drive() tries the right side (-210 cm) first, as before.
+* The stores of the old stand-in (speed 0, gear 1, the lights off, startDoorAction) were the statements of drive()'s
+  exit block, which it shared with the scripted (ActorGetOut) exit. That block is unchanged and now runs for the car
+  button's exit too: with the clips after PlayerTest case 6's Vehicle::immobilize (the speed is already 0) and
+  openDoorFromInside, without them in the press's frame.
+* Above 18 km/h the original jumps out (PlayerTest::stopDriving 0x3047f6, +372 9). That path has no CityRender
+  presentation, so the press is refused and counted (`carButtonJumpOutsUnported`).

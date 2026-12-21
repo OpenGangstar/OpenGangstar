@@ -1063,8 +1063,31 @@ execution of Stop and _arrest (54 rows: old NULL / NPC / vehicle, camera mode 0 
 before the +0x108 store and Lock::setTarget(NULL), a vehicle (category 3) or NULL old target raises nothing, +312 is
 left as it was. Dropping the notify from setRetailPlayerTarget fails it.
 
-Open items:
-* CityRender's playback does not run that body. CityPlayback::clearPlayerTarget (Stop's playerTestStop, Respawn's
-  cityPlayerClearTarget) and the arrest adapter's playerClearTarget (city_view.cpp) drop the fight lock
-  (locoLockTarget) and, in vulkan.cpp, the payphone lock without NPC::notifyTargeted(false) of the old fight
-  Character; port/build/reviews/OG-564/notes.md has the exact follow-up for those files.
+## The old lock's notify in CityRender's _SetTarget(NULL) (OG-564, OG-605)
+
+PlayerTest::_SetTarget 0x301261 reads the old target (+0x108, 0x301270). If it is not NULL and is an NPC
+(`s_type[old+0x24] == 5`, 0x30127e..0x30128c), it calls `NPC::notifyTargeted(old, false, this + 4)` (0x301302) before
+the +0x108 store (0x301292) and Lock::setTarget. The false branch of notifyTargeted 0x2fedad reads
+WeaponManager::getCurrentWeapon (0x2fedc8; the result is unused), raises EvNPC {16, 4, npc} and stores nothing at
++312 (that store, 0x2fee08, is on the true branch only). The shared layer (`setRetailPlayerTarget`) already did this.
+OG-605 ports it into CityRender's playback:
+
+* `CityPlayback::clearPlayerTarget(opening, terrain, payphoneTargetLocked)` calls `notifyPlayerTargetReleased`, then
+  resets the lock. The old target is `playerLockMelee`: the fight Character named by `locoLockTarget`, or, while the
+  payphone lock is held, the payphone attacker from ActorAttack (29) on (`payphoneMelee`). Both are NPCs (category 5).
+  The EvNPC goes out through the fight NPCs' AIManager (`MeleeNpc::raiseNpcEvent(4, token)`). A NULL WeaponManager
+  throws (the original's NULL `this`). A payphone lock taken before ActorAttack names WaitForLock's placement, which
+  has no Character on CityRender. That case is counted (`playerTargetReleaseWithoutCharacter`) and raises nothing.
+* The callers pass the opening, the terrain and the payphone lock:
+  * playerTestStop: PlayerTest::Stop 0x301a3d, `_SetTarget(NULL, false)` at 0x301a68, reached from
+    failureScreenDestroyed.
+  * cityPlayerClearTarget: Respawn, 0x304a3c.
+  * The arrest adapter's playerClearTarget: NPC::_arrest, `_SetTarget(NULL, true)` at 0x2fd6de. It also needs
+    `arrestPayphoneTargetLocked`, or it stays unbound.
+  * FPSCamera::enter: `_SetTarget(NULL, false)` at 0x333f9a, after CHudManager::sniping and before hideMesh and the
+    unlock.
+* The 1-argument `playerTestStop` / `failureScreenDestroyed` are kept for the scene-less tests. They refuse a fight
+  Character lock, whose notify needs the scene.
+* Counters: `playerTargetReleaseNotifications` and `playerTargetReleaseWithoutCharacter`.
+
+Diagnostic: OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY=1 restores the reset without the notify, byte for byte.

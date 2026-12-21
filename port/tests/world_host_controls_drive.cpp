@@ -535,6 +535,72 @@ void carButtonRows() {
     rejects([&] { retailDrivingDoorCanExit(*r->car, false); }, "0x32e15e: Vehicle +320 rightDoor", "free right door");
 }
 
+// OG-604: door selection. An unpooled Vehicle's +316 / +320 are Vehicle::Load's getSceneNodeFromUID of
+// "dummy_door_front_left-node" (0x3101de, stored at 0x3101e8) and "dummy_door_front_right-node" (0x3101ee, at 0x3101f8)
+// on its LevelObject scene. Over a scene holding one door only, the row of that side reaches the door's position (and
+// then canGoToPoint, which this door-less-physics rig's Vehicle refuses: no PhysicAttributes) while the other side reads
+// the NULL door: a left / right swap in retailDrivingDoorNode or in retailDrivingDoorCanExit fails here.
+std::shared_ptr<RetailActorScene> doorScene(bool left, bool right) {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    auto node = [](const std::string &name, std::int32_t parent, const std::array<float, 3> &t) {
+        CityNode n{};
+        n.name = name;
+        n.parent = parent;
+        n.translation = t;
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        return n;
+    };
+    source->model.path = "./door_selection.bdae";
+    source->model.nodes.push_back(node("car_body-node", -1, {0, 0, 0}));
+    if (left) source->model.nodes.push_back(node("dummy_door_front_left-node", 0, {-95, 40, 60}));
+    if (right) source->model.nodes.push_back(node("dummy_door_front_right-node", 0, {95, 40, 60}));
+    source->model.visualScenes.push_back({"visual", "visual", 0, source->model.nodes.size()});
+    return std::make_shared<RetailActorScene>(std::shared_ptr<const RetailActorSceneSource>(source));
+}
+// The scene store (LevelObject +16) is the derived classes' (PlayerTest::switchContext's storeSceneNode); this Vehicle
+// takes Vehicle::Load's place for the test. Leaked as the rig's car (its destructor reaches the strict K08 host).
+struct SceneVehicle final : RetailVehicle {
+    using RetailVehicle::RetailVehicle;
+    using RetailLevelObject::storeSceneNode;
+};
+RetailVehicle &sceneVehicle(Rig &r, bool left, bool right) {
+    auto *v = new SceneVehicle(r.level, *r.world, r.vehicleHost);
+    v->storeSceneNode(doorScene(left, right));
+    r.car = v;
+    r.seats.target = v;
+    return *v;
+}
+void doorSelection() {
+    const char *noPhysics = "Vehicle physics requires its PhysicAttributes";
+    for (const bool left : {true, false}) {
+        auto r = rig();
+        sceneVehicle(*r, left, !left);
+        const auto *door = retailDrivingDoorNode(*r->car, left);
+        require(door && door->uid() == (left ? "dummy_door_front_left-node" : "dummy_door_front_right-node") &&
+                    door->absolute()[12] == (left ? -95.0f : 95.0f) && door->absolute()[13] == 40.0f &&
+                    door->absolute()[14] == 60.0f,
+                fmt("the %s door is Vehicle::Load's %s dummy at its absolute position", left ? "left" : "right",
+                    left ? "left" : "right"));
+        require(!retailDrivingDoorNode(*r->car, !left), "the scene's missing door is NULL");
+        rejects([&] { retailDrivingDoorCanExit(*r->car, left); }, noPhysics,
+                fmt("the %s row reads its own door, then canGoToPoint", left ? "left" : "right"));
+        rejects([&] { retailDrivingDoorCanExit(*r->car, !left); },
+                left ? "0x32e15e: Vehicle +320 rightDoor" : "0x32dcf6: Vehicle +316 leftDoor",
+                fmt("the %s row reads the missing door", left ? "right" : "left"));
+        // The vehicleCanExit row on the resolved identity runs the same selection.
+        rejects([&] { r->drive.vehicleCanExit(1, left); }, noPhysics, "vehicleCanExit selects the same door");
+        rejects([&] { r->drive.vehicleCanExit(1, !left); },
+                left ? "0x32e15e: Vehicle +320 rightDoor" : "0x32dcf6: Vehicle +316 leftDoor",
+                "vehicleCanExit's other door is NULL");
+    }
+    auto r = rig();
+    sceneVehicle(*r, true, true);
+    require(retailDrivingDoorNode(*r->car, true)->absolute()[12] == -95.0f &&
+                retailDrivingDoorNode(*r->car, false)->absolute()[12] == 95.0f,
+            "both doors: left is -95 cm, right +95 cm");
+}
+
 // ------------------------------------------------------------------ CControlManager::enterCar radio statements
 void enterCarRows() {
     for (std::uint32_t flags : {0u, 0x800000u, 0xffffffffu, 0xff7fffffu})
@@ -631,6 +697,7 @@ int main() {
         setterRows();
         handlerRows();
         carButtonRows();
+        doorSelection();
         enterCarRows();
         radioRows();
         boundaries();

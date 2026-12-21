@@ -32,6 +32,8 @@
 //                                       owner; an unbound owner throws after resolving the Vehicle
 
 #include "world_host_controls.h"
+#include "retail_actor_scene.h"
+#include "retail_vehicle.h"
 
 #include <cstdint>
 #include <functional>
@@ -41,7 +43,6 @@ class RetailAudio;
 class RetailPlayerObjectHost;
 class RetailWorldHud;
 class RetailSpawnSeatVehicles;
-class RetailVehicle;
 
 // OG-527: the two Vehicle reads of CDrivingControlHandler::onEvent's car button (button 2, Released), over a native
 // Vehicle. RetailWorldControlsDrive's vehicleExitBlocked / vehicleCanExit rows run them on the resolved Vehicle; a
@@ -52,6 +53,16 @@ class RetailVehicle;
 //                              vt+0xb8 on it unconditionally).
 bool retailDrivingExitBlocked(const RetailVehicle &vehicle);
 bool retailDrivingDoorCanExit(RetailVehicle &vehicle, bool left);
+// OG-604: the Vehicle +316 leftDoor / +320 rightDoor word the door row reads. A pooled Vehicle's comes from
+// grabSceneNode (setupSceneNode's parameter words 3 / 4); an unpooled one's from Vehicle::Load 0x3101de / 0x3101ee:
+// getSceneNodeFromUID("dummy_door_front_left-node") stored at +316 (0x3101e8), ("dummy_door_front_right-node") at
+// +320 (0x3101f8), on its LevelObject scene (+16). RetailVehicle's loadUnpooledScene stand-in (bindSceneNodes) does not
+// store those two words, so the unpooled case reads the same lookup here. NULL: the scene has no such node (or none).
+inline const RetailActorSceneNode *retailDrivingDoorNode(const RetailVehicle &vehicle, bool left) {
+    if (const auto *pooled = left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor) return pooled;
+    auto *scene = vehicle.sceneNode();
+    return scene ? scene->root().findUid(left ? "dummy_door_front_left-node" : "dummy_door_front_right-node") : nullptr;
+}
 
 // The owners the K26 part reads, all outliving it. The session parts that exist only from a world-load step
 // on are resolved at each call.

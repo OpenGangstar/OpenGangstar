@@ -1126,10 +1126,48 @@ world_host_controls_drive.h) that the world session's K26 rows run and a host ho
 directly. world_host_controls_drive_test replays every +510 / left / right combination through the native handler
 against the original rows (+510 set natively, any nonzero byte blocking).
 
-CityRender still routes the exit button's Released (and E) to CityPlayback::drive's `interact` exit stand-in (speed
-below 90, a side ground test); its RetailControlHost rows for button 2 (vulkan.cpp CityDrivingControls) stay unbound
-and cityDrivingButtonRaise does not raise button 2 into the handler. Binding them is the open follow-up in
-port/build/reviews/OG-527/notes.md.
+#### OG-604: the car button on CityRender
+
+cityDrivingButtonRaise raises the exit button's events (button 2) into CityRender's RetailDrivingControlHandler like
+every other driving element, and its RetailControlHost rows (vulkan.cpp CityDrivingControls) are bound:
+
+- vehicleExitBlocked / vehicleCanExit: `retailDrivingExitBlocked` / `retailDrivingDoorCanExit` over the car's
+  CityVehiclePhysics::vehicle(). The doors are Vehicle +316 / +320 (`retailDrivingDoorNode`): the pooled words, or for
+  CityRender's unpooled car Vehicle::Load's `getSceneNodeFromUID("dummy_door_front_left-node" / "..._right-node")`
+  (0x3101de / 0x3101ee, stored at 0x3101e8 / 0x3101f8), which RetailVehicle's loadUnpooledScene stand-in does not
+  store. stepVehiclePhysics reports a car model without either dummy when its Vehicle is made (doorlessVehicleLoads).
+- cameraUpdateUpVector: the city CameraManager's updateUpVector.
+- stopDriving(6, left) (`cityCarButtonStopDriving`): above 18 km/h (PlayerTest::stopDriving 0x3047f6) the original
+  jumps out (+372 9); CityRender has no presentation for it, so that press is refused and counted
+  (carButtonJumpOutsUnported, missionUnboundCalls) and the player stays seated. Otherwise, with the player car clips,
+  the native PlayerTest's stopDriving(6, left) and the CControlManager lock; Character::positionInVehicle(left) is
+  CityVehiclePose::buttonExitSide, which Vehicle::getNearestDoorDummy answers. The next PlayerTest::Update's case 6
+  (immobilize, goToSide, openDoorFromInside) sets scriptedVehicleExit, and drive()'s exit animation leaves the seat on
+  that door (gear 1 and the lights off, as for ActorGetOut). Without the clips there is no native PlayerTest: drive()'s
+  exit animation on that door starts in the same frame; the IHud follows the occupancy (cityHudFrameSync) and the
+  camera is the stand-in exit's, as for every no-clips seat change.
+- exitVehicleToSidewalk (`cityCarButtonExitToSidewalk`, both doors blocked, 0x32e20c..0x32e2ee): stopDriving(7, true)
+  (with the clips the native one, whose Vehicle::stopDriving leaves the seat at once; without them the occupancy, gear
+  1, lights off), the sidewalk PhysicAttributes::GetRandomDestination from the car's position, SetPosition, the up
+  alignment, PhysicAttributes::Init, GetHeight(destination, 0, false), SetPosition, _SetTarget(NULL, true) and
+  Character::goToIdle. The statements mirror the K25 RetailWorldControlsFoot::exitVehicleToSidewalk body (CityRender
+  has no RetailPlayerObject); factoring the two together is a follow-up (port/build/reviews/OG-604/notes.md).
+
+CityPlayback::drive's stand-in exit (`interact` below 90 cm/s, the +-210 cm side ground test, the same frame) is gone
+from CityRender (`carButtonOnHandler`); its `!airborne && scriptedVehicleExit` exit stays. On Windows, E and gamepad A
+while the exit button is shown are a tap on it: a left-button touch posted at its centre before the frame's routing
+pass and lifted before the next (as the cop bribe's key tap). So the seat is left two frames after the press's frame
+(Released, then PlayerTest case 6, then drive()). The smokes wait for it (at most 8 frames) and print the frames and
+counters. Two harness steps follow from the original's gates:
+
+- Script 30's exit press waits while the Cooper's Vehicle +510 is set. That byte is set for the two frames the car
+  settles after the departure's MoveTo seat, and onEvent ignores the button then.
+- Checkpoint 31's Randomizer pin moves to 0x3c9da71a, because the player leaves by the left door two frames later.
+  OPENGANGSTAR_OG527_LEGACY_EXIT=1 restores 0x30291fdf.
+
+Diagnostics: OPENGANGSTAR_OG527_LEGACY_EXIT=1 restores the stand-in byte for byte (E and the exit button's Released are
+drive()'s `interact`, button 2 is not raised into the handler). OPENGANGSTAR_OG508_LEGACY_480=1 routes and draws no
+driving element, so it keeps the stand-in too.
 
 ## Limitations
 
@@ -1154,6 +1192,15 @@ port/build/reviews/OG-527/notes.md.
 - **No `isInCinematic` source.** vulkan.cpp has no live ScriptManager, so the integration passes
   `inCinematic = false`.
 - **Collapsed requests.** Several requests between two rendered frames reduce to the last one.
+- **No jump-out from a moving car (OG-604).** PlayerTest::stopDriving 0x304701 compares Vehicle::GetSpeed (vt+0x58,
+  km/h) with 18.0f (`__aeabi_fcmpgt` at 0x3047fa, literal 0x41900000 at 0x304888). Above it, with state 6, the
+  original calls Vehicle::openDoorFromInside(true) (0x30485a) and stores +372 = 9 (0x304864): the player jumps out
+  of the moving car (updateCarInteraction case 9). CityRender has no presentation for case 9
+  (CityPlayerCarHost::syncBodyToPosition / faceAwayFromVehicleRight refuse), so `cityCarButtonStopDriving` refuses
+  the car button above 18 km/h before any of stopDriving runs: the player stays seated, and the press is counted
+  (CityRender::carButtonJumpOutsUnported, plus a missionUnboundCalls entry; the driving-controls smoke prints it).
+  Before OG-604 the stand-in exit refused every press at 90 cm/s (3.24 km/h) or more, so no exit was lost. Open
+  item: port case 9 on CityRender, then drop the refusal (port/build/reviews/OG-604/notes.md follow-up 4).
 - **message176's -2/-3 animations are not ported.** `IsAnimOver` would read `GetAnimDuration(-2)`
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.

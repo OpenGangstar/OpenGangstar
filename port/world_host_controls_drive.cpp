@@ -108,7 +108,7 @@ bool retailDrivingExitBlocked(const RetailVehicle &vehicle) { return vehicle.sta
 // PhysicAttributes throws there).
 bool retailDrivingDoorCanExit(RetailVehicle &vehicle, bool left) {
     const char *callee = left ? "CDrivingControlHandler::onEvent 0x32dcf6" : "CDrivingControlHandler::onEvent 0x32e15e";
-    const RetailActorSceneNode *door = left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor;
+    const RetailActorSceneNode *door = retailDrivingDoorNode(vehicle, left);
     if (!door)
         throw std::logic_error(std::string(callee) + ": Vehicle " + (left ? "+316 leftDoor" : "+320 rightDoor") +
                                " vt+0xb8 getAbsolutePosition of a NULL door (original NULL call).");

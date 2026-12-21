@@ -34,6 +34,7 @@
 #include "retail_game_object_list.h"
 #include "world_host_gs3d.h" // OG-418: GS3DStuff::checkForDespawn of the fight NPCs
 #include "world_host_npc_combat_binding.h"
+#include "world_host_controls_drive.h" // OG-604: retailDrivingDoorNode (Vehicle +316 / +320)
 #include "world_host_npc_vehicle.h" // OG-489: Vehicle::getCollisionRect (NPC::isUnderCar)
 #include "world_host_player_attack.h"
 #include "world_host_player_frame.h" // OG-442: retailPlayerOnKilledNpc
@@ -44,6 +45,7 @@
 #include <cstring>
 #include <functional>
 #include <charconv>
+#include <iostream>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -2523,6 +2525,26 @@ bool cityOg532NoArrest()
     return off;
 }
 
+bool cityOg564NoReleaseNotify()
+{
+    static const bool off = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY");
+        return value && std::string_view(value) == "1";
+    }();
+    return off;
+}
+
+bool cityOg527LegacyExit()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG527_LEGACY_EXIT");
+        return value && std::string_view(value) == "1";
+    }();
+    // OPENGANGSTAR_OG508_LEGACY_480 routes and draws no driving IHud element (cityDrivingHudRouting): no exit button
+    // exists there, so its car button stays the stand-in.
+    return on || retailOg508Legacy480();
+}
+
 bool cityOg562RasterBribe()
 {
     static const bool on = [] {
@@ -2921,9 +2943,19 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         return sounds;
     }
     car.seatedMs += deltaMs;
-    if (!car.airborne && (scriptedVehicleExit || (interact && std::abs(car.speed) < 90))) {
+    // OG-604: the car button is the CDrivingControlHandler's (CityRender's cityDrivingButtonRaise: onEvent 0x32dce0's
+    // +510 byte, canGoToPoint of each door, PlayerTest::stopDriving(6, left)); `interact` no longer exits a seat. The exit
+    // animation below plays for a PlayerTest exit: updateCarInteraction case 6's Vehicle::openDoorFromInside of the
+    // car button's or a script's ActorGetOut stopDriving (scriptedVehicleExit), on the car button's door first
+    // (buttonExitSide). Without a CDrivingControlHandler bound to the car button (carButtonOnHandler: CityRender binds it
+    // unless OPENGANGSTAR_OG527_LEGACY_EXIT=1) the pre-OG-604 stand-in stays: `interact` below 90 cm/s.
+    const bool legacyButtonExit = !carButtonOnHandler && interact && std::abs(car.speed) < 90;
+    if (!car.airborne && (scriptedVehicleExit || legacyButtonExit)) {
         const auto angle = car.yaw * radians;
-        for (const float side : {-210.f, 210.f}) {
+        // Side -210 is the right door (1), +210 the left (0).
+        std::array<float, 2> sides{-210.f, 210.f};
+        if (car.buttonExitSide && *car.buttonExitSide == 0) sides = {210.f, -210.f};
+        for (const float side : sides) {
             auto exit = add(car.position, {std::cos(angle) * side, std::sin(angle) * side, 0});
             if (const auto hit = terrain.groundContact(exit, car.groundTriangle)) {
                 exit[2] = hit->height;
@@ -2932,6 +2964,7 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
                 player->groundTriangle = hit->triangle;
                 car.occupied = false;
                 scriptedVehicleExit = false;
+                car.buttonExitSide.reset();
                 car.speed = 0;
                 car.gear = 1;
                 car.updateLights(false);
@@ -3521,6 +3554,15 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
                                                            context.vehicleWorld(), car.position, car.yaw, ground(),
                                                            car.health);
         car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
+        // OG-604: the car button reads both door dummies (CDrivingControlHandler::onEvent 0x32dcf6 / 0x32e15e, no NULL
+        // test). A model without one is reported here, at Vehicle::Load, before a press reaches the NULL door.
+        if (!cityOg527LegacyExit() &&
+            (!retailDrivingDoorNode(car.physics->vehicle(), true) || !retailDrivingDoorNode(car.physics->vehicle(), false))) {
+            ++doorlessVehicleLoads;
+            std::cerr << "OG-604: the player car " << actor.name << " has no dummy_door_front_"
+                      << (retailDrivingDoorNode(car.physics->vehicle(), true) ? "right" : "left")
+                      << "-node: its car button's Vehicle::canGoToPoint reads a NULL door (the original crashes).\n";
+        }
     } else if (car.physicsSync) {
         const auto& sync = *car.physicsSync;
         if (car.position != sync.position || car.yaw != sync.yaw)
@@ -3793,6 +3835,40 @@ void CityPlayback::updatePlayerFloor(const CityTerrain& terrain)
     // GetHeight may select a neighbour triangle (PhysicInfo +0x4/+0x0/+0x8); the pose's ground index
     // follows the selection as Init's does.
     player->groundTriangle = cityGroundIndexOf(terrain, info.state(0).triangle, "PhysicAttributes::GetHeight 0x31ff49");
+}
+
+float CityPlayback::playerPhysicHeight(const CityTerrain& terrain, const std::array<float, 3>& position)
+{
+    if (!player || !playerPhysicAttributes || playerPhysicAttributes->context != terrain.heightmap)
+        throw std::logic_error("OG-604: PhysicAttributes::GetHeight 0x31ff49 on the player before its PhysicAttributes::Init.");
+    auto& info = playerPhysicAttributes->info;
+    const float height = info.height(RetailHeightPoint{position[0], position[1], position[2]}, 0, false);
+    player->groundTriangle = cityGroundIndexOf(terrain, info.state(0).triangle, "PhysicAttributes::GetHeight 0x31ff49");
+    return height;
+}
+
+std::array<float, 3> CityPlayback::sidewalkRandomDestination(const CityTerrain& terrain, const std::array<float, 3>& position,
+                                                             std::uint16_t& material, std::uint16_t& triangle)
+{
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: PhysicAttributes::GetRandomDestination 0x31aa5d (the terrain has no retail "
+                                 "heightmap)");
+    if (!random48)
+        throw std::logic_error("OG-604: PhysicAttributes::GetRandomDestination 0x31aa5d without the application "
+                               "RetailRandom48 stream.");
+    // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970, ldrh at 0x32e226): LoadArrays' value, the heightmap's
+    // sidewalk buffer.
+    material = static_cast<std::uint16_t>(
+        terrain.heightmap->navigation.materialBuffers[static_cast<size_t>(CityNavigation::Material::sidewalk)]);
+    struct Source final : RetailRandomPositionSource {
+        RetailRandom48& random;
+        explicit Source(RetailRandom48& r) : random(r) {}
+        std::int32_t lrand48() override { return static_cast<std::int32_t>(random.lrand48()); }
+    } source{*random48};
+    RetailRandomPosition random(terrain.heightmap->heightTerrain(), source);
+    const auto point = random.randomDestination(material, triangle, RetailHeightPoint{position[0], position[1], position[2]},
+                                                0.f, 0.f);
+    return {point[0], point[1], point[2]};
 }
 
 const RetailHeightState* CityPlayback::playerPhysicInfo() const
@@ -5005,13 +5081,14 @@ public:
     // PlayerTest::_SetTarget(NULL, true) 0x301261 (0x2fd6de): the lock target goes as in CityPlayback::clearPlayerTarget
     // (Stop's and Respawn's _SetTarget); targetLocked / lockRequested and Lock::setTarget(NULL) are that lock's; the camera
     // test (changeCamera true) and the payphone attacker's lock are the CityRender's part (arrestClearPlayerTargetScene).
-    // The old target's NPC::notifyTargeted(false) (0x301302..0x301308, a category-5 target only) is not called, as in
-    // Stop's and Respawn's _SetTarget on CityPlayback (WANTED.md "OG-532" open items).
+    // OG-605: the old target's NPC::notifyTargeted(false) (0x301302..0x301308, a category-5 target only) comes first, in
+    // clearPlayerTarget, over this NPC's opening and terrain; +0x108's payphone half is CityRender::payphoneTargetLocked
+    // (arrestPayphoneTargetLocked, read before the scene part clears it).
     void playerClearTarget() override
     {
-        if (!playback.arrestClearPlayerTargetScene)
+        if (!playback.arrestClearPlayerTargetScene || !playback.arrestPayphoneTargetLocked)
             meleeUnported("PlayerTest::_SetTarget(NULL, true) 0x301261 (NPC::_arrest) without the CityRender camera part");
-        playback.clearPlayerTarget();
+        playback.clearPlayerTarget(opening, terrain, playback.arrestPayphoneTargetLocked());
         playback.arrestClearPlayerTargetScene();
     }
 
@@ -8313,21 +8390,85 @@ void CityPlayback::controlUnlock()
     controlLockWord = false;
 }
 
+void CityPlayback::failureScreenDestroyed(const CityOpening& opening, const CityTerrain& terrain, bool holdsVehicleWord,
+                                          bool payphoneTargetLocked)
+{
+    controlUnlock();                                                                // CControlManager::unlock 0x2e1fc2
+    playerTestStop(opening, terrain, holdsVehicleWord, payphoneTargetLocked); // vt+0xc PlayerTest::Stop 0x2e1fce
+}
+
 void CityPlayback::failureScreenDestroyed(bool holdsVehicleWord)
 {
     controlUnlock();                  // CControlManager::unlock 0x2e1fc2
     playerTestStop(holdsVehicleWord); // vt+0xc PlayerTest::Stop 0x2e1fce
 }
 
+void CityPlayback::playerTestStop(const CityOpening& opening, const CityTerrain& terrain, bool holdsVehicleWord,
+                                  bool payphoneTargetLocked)
+{
+    if (player) player->walking = false;                           // Character::Stop 0x301a42
+    if (holdsVehicleWord && vehicle) vehicle->speed = 0;              // Vehicle::Stop 0x301a52
+    clearPlayerTarget(opening, terrain, payphoneTargetLocked); // _SetTarget(NULL, false) 0x301a68
+}
+
 void CityPlayback::playerTestStop(bool holdsVehicleWord)
 {
     if (player) player->walking = false;              // Character::Stop 0x301a42
     if (holdsVehicleWord && vehicle) vehicle->speed = 0; // Vehicle::Stop 0x301a52
-    clearPlayerTarget();                              // _SetTarget(NULL, false) 0x301a68
+    // _SetTarget(NULL, false) 0x301a68 with no CityRender scene: NPC::notifyTargeted(false) of a fight Character lock
+    // needs the opening and terrain (its EvNPC goes through the fight NPCs' AIManager), so that case refuses.
+    if (!cityOg564NoReleaseNotify() && playerLockMelee(false))
+        throw std::logic_error("OG-605: PlayerTest::Stop 0x301a3d's _SetTarget(NULL, false) of a fight Character lock "
+                               "without the CityRender scene (NPC::notifyTargeted(false) 0x2fedad needs it).");
+    locoLockTarget.reset();
 }
 
-void CityPlayback::clearPlayerTarget()
+CityMeleeState* CityPlayback::playerLockMelee(bool payphoneTargetLocked, bool* payphoneLockWithoutCharacter)
 {
+    if (payphoneLockWithoutCharacter) *payphoneLockWithoutCharacter = false;
+    // A fight Character is +0x108 while it is the lock (updatePlayerLock: a name that is no fight Character is no lock).
+    if (locoLockTarget) {
+        const auto found = locoOpponents.find(*locoLockTarget);
+        return found != locoOpponents.end() ? &found->second.melee : nullptr;
+    }
+    if (!payphoneTargetLocked) return nullptr;
+    // The payphone lock: from ActorAttack (29) the attacker is a Character (payphonePursuer / payphoneAttack); before it
+    // the lock names WaitForLock's placement, for which CityRender has no Character.
+    if (payphonePursuer && payphoneAttack) return &payphoneMelee;
+    if (payphoneLockWithoutCharacter) *payphoneLockWithoutCharacter = true;
+    return nullptr;
+}
+
+void CityPlayback::notifyPlayerTargetReleased(const CityOpening& opening, const CityTerrain& terrain,
+                                              bool payphoneTargetLocked)
+{
+    if (cityOg564NoReleaseNotify()) return;
+    bool withoutCharacter = false;
+    auto* melee = playerLockMelee(payphoneTargetLocked, &withoutCharacter);
+    if (withoutCharacter) ++playerTargetReleaseWithoutCharacter;
+    // 0x30127a / 0x30128c: NULL, or s_type[+0x24] != 5, goes straight to the store. Both CityRender locks are NPCs (5).
+    if (!melee) return;
+    // NPC::notifyTargeted 0x2fedad: Application +0x50 WeaponManager::getCurrentWeapon (0x2fedc8; a NULL manager is the
+    // original's NULL `this`), its result unused on the false branch.
+    auto* manager = playerArmory ? playerArmory->weaponManager() : nullptr;
+    if (!manager)
+        throw std::logic_error("OG-605: NPC::notifyTargeted 0x2fedad before GS3DStuff::load step 9 (Application +0x50 "
+                               "WeaponManager is NULL: original NULL dereference).");
+    static_cast<void>(manager->getCurrentWeapon());
+    if (!player || !opening.payphone)
+        throw std::logic_error("OG-605: NPC::notifyTargeted(false) of the player's lock without the Player.");
+    // EvNPC {16, 4, npc} through EventManager::raise 0x35494d (the fight NPCs' AIManager: MeleeNpc::raiseNpcEvent); the
+    // `character` argument (this + 4) is stored only on the true branch (+312, 0x2fee08).
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    self.raiseNpcEvent(4, meleeToken(*melee));
+    ++playerTargetReleaseNotifications;
+}
+
+void CityPlayback::clearPlayerTarget(const CityOpening& opening, const CityTerrain& terrain, bool payphoneTargetLocked)
+{
+    // _SetTarget 0x301261: the old target's notify (0x301302..0x301308) before the +0x108 store (0x301292).
+    notifyPlayerTargetReleased(opening, terrain, payphoneTargetLocked);
     locoLockTarget.reset();
 }
 
@@ -9613,11 +9754,12 @@ void CityPlayback::stepSniping(const CityOpening& opening, const CityTerrain& te
 // CHudManager::sniping, PlayerTest::_SetTarget(NULL, false), PlayerTest::hideMesh 0x300d85 (+0xf0 |= 0x800, the scene
 // node's setVisible(false): the Player and its gun are not drawn, citySurfaceVisible / poseCityActors), then
 // CControlManager::unlock.
-void CityPlayback::fpsEnter(const CityOpening&, const CityTerrain&)
+void CityPlayback::fpsEnter(const CityOpening& opening, const CityTerrain& terrain, bool payphoneTargetLocked)
 {
     if (!snipingHooks.hudSniping) throw std::logic_error("OG-504: FPSCamera::enter's CHudManager::sniping is unbound.");
     snipingHooks.hudSniping();
-    locoLockTarget.reset(); // _SetTarget(NULL, false): PlayerTest +0x108
+    // _SetTarget(NULL, false) (0x333f9a): OG-605 the old target's notify, then PlayerTest +0x108.
+    clearPlayerTarget(opening, terrain, payphoneTargetLocked);
     if (!snipingHooks.clearPlayerTarget)
         throw std::logic_error("OG-504: FPSCamera::enter's PlayerTest::_SetTarget(NULL, false) is unbound.");
     snipingHooks.clearPlayerTarget();
@@ -11563,7 +11705,7 @@ public:
     void fpsEnter(RetailCameraObject object) override
     {
         requirePlayer(object, "FPSCamera::enter 0x333f71");
-        scene.playback.fpsEnter(scene.opening, scene.terrain);
+        scene.playback.fpsEnter(scene.opening, scene.terrain, scene.payphoneTargetLocked);
     }
     void fpsExit(RetailCameraObject object) override
     {
