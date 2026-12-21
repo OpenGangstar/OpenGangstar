@@ -2541,6 +2541,15 @@ bool cityOg566IntroStageRewind()
     return on;
 }
 
+bool cityOg572NoSceneRewind()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG572_NO_SCENE_REWIND");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
 bool cityOg565ScriptGatedDeath()
 {
     static const bool on = [] {

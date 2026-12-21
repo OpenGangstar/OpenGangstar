@@ -459,7 +459,9 @@ int wmain(int argc, wchar_t** argv)
                 // test takes GSFailure, the press, Revive and PlayerTest::Respawn, then the waiting route script's
                 // entrance rewind (MISSIONS.md "OG-565"). OG-566: then a third death in script 25's intro (its entrance
                 // passed, the MissionStart title showing), rewound to script 25's entrance with the fade and title ended
-                // (MISSIONS.md "OG-566").
+                // (MISSIONS.md "OG-566"). OG-572: then a fourth death while script 25's intro scene plays, rewound with
+                // Script::rewind's cinematic action (the bars-up span, the camera back to the player) and the scene
+                // dropped (MISSIONS.md "OG-572").
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;

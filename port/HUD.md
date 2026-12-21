@@ -706,7 +706,9 @@ commands after the 16 wait for it); the postBasketballBriefing 15 runs before it
 the mission cinematics' skip button +0x48 (draw and press, ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton
 0x33d195, OG-355); the HUD under script fades (OG-542); GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu,
 GSInGameMenu::update, Vehicle::onCameraEnter, StartRace 0x33bbb2 show / hide; the race's wanted store / restore;
-failure during a timeline scene.
+failure during a timeline scene (OG-572, MISSIONS.md "OG-572": the failure's setState(0), the scene held under
+GSFailure, and the rewind's Script::rewind cinematic action: setState(3) with its bars-up span on the mission bar switch
+(`missionRewindBarsSpan`), the camera back to the player, the scene dropped).
 
 ## OG-539: the mission cinematics' bars span
 

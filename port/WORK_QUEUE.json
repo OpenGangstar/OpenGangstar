@@ -11105,9 +11105,9 @@
     },
     {
       "id": "OG-569",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Apply ScriptManager::update cinematic and state gates to the frame-loop failure test that sets missionFailure (death, mission state 6, busted).",
-      "notes": "From OG-565 review F3."
+      "notes": "From OG-565 review F3. | Closed invalid (OG-572 worker and reviewer, ARM-verified): retail ScriptManager::update has no cinematic or state gate on the failure test; the cases OG-565 F3 read as gates are bar-switch arms that fall through to 0x33f5c0. The frame-loop test already matches retail; nothing to port."
     },
     {
       "id": "OG-570",
@@ -11123,9 +11123,9 @@
     },
     {
       "id": "OG-572",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port Script::rewind cinematic action (0x339b4c) so a failure while a route intro scene plays rewinds instead of throwing unported.",
-      "notes": "From OG-566 open item 1 / review follow-up 1."
+      "notes": "From OG-566 open item 1 / review follow-up 1. | Landed BATCH199: retail raises the failure mid-cinematic (no gate; ScriptManager::update cinematic cases fall through to 0x33f5c0), setState(0) at 0x33f5f0 ends the section, GSFailure holds the scene. New rewindCityCinematicAction ports Script::rewind cinematic action (0x339b44..0x339b9e): setState(3)/6, setSceneCamera(0), enterMode(2 vehicle 0.1 / 0 player 0.0), setTouchScreenInputs(true), bars-up span on the existing bar switch then State0. Scene held while failure pending; failureCinematicScene recorded. --death-smoke-test 4th death in script 25 intro scene. Toggle OPENGANGSTAR_OG572_NO_SCENE_REWIND=1. Nothing moved except death18 stdout appended. Reviewer approved unchanged."
     },
     {
       "id": "OG-573",
@@ -11138,6 +11138,30 @@
       "status": "TODO",
       "description": "Smokes for the remaining route-intro failure stages: FadeOut stage, scripts 32/33/36 arrival fade, titles 1 and >=3, and an arrest during the intro.",
       "notes": "From OG-566 open item 2 / review follow-up 3."
+    },
+    {
+      "id": "OG-575",
+      "status": "TODO",
+      "description": "Mission scene actors should outlive a scene dropped by a failure rewind, as retail world objects keep walking (CityRender scene actors are timeline tracks that vanish with the scene).",
+      "notes": "From OG-572 open item 5 / review N2."
+    },
+    {
+      "id": "OG-576",
+      "status": "TODO",
+      "description": "Port Script::rewind car disable (vt+0x78) for the intro scenes of titles 3, 4 and 9..11 that follow a car enable, removing the remaining strict unported throw.",
+      "notes": "From OG-572 open item 3 / review follow-up 2."
+    },
+    {
+      "id": "OG-577",
+      "status": "TODO",
+      "description": "Smokes for scene failures: a failure from title 4 on, a seated player (enterMode 2), an OG-540 pre-scene CinematicStart, and a failure cutscene script waiting on the bars-up span.",
+      "notes": "From OG-572 open item 4 / review follow-up 3."
+    },
+    {
+      "id": "OG-578",
+      "status": "TODO",
+      "description": "(Low) cityInCinematic should follow ScriptManager +16 (0) while a failure holds a scene under GSFailure.",
+      "notes": "From OG-572 review N1."
     }
   ],
   "orchestrator_resources": [

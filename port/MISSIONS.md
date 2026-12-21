@@ -3052,8 +3052,89 @@ no title, no intro scene, no Hummer program, no playback car, title index 2) and
 again. Under the toggle the run throws at the third rewind.
 
 Open:
-- The intro scene itself: a failure while it plays (a death from the scene's object pass; NPC::_detect makes no arrest
-  in a cinematic) still throws: Script::rewind's cinematic action (setManagerState 3 / 6, the camera back to the player)
-  has no CityRender statement.
+- (Closed by OG-572, below.) The intro scene itself: a failure while it plays threw: Script::rewind's cinematic action
+  (setManagerState 3 / 6, the camera back to the player) had no CityRender statement.
 - Only the title stage is in the smoke; the FadeOut stage was checked once with the title 2 FadeOut lengthened to
   1400 ms in an uncommitted build (`build/reviews/OG-566/logs/experiment/`).
+
+## OG-572: a failure while a mission scene plays (Script::rewind's cinematic action)
+
+The window: a mission scene (CityRender's timeline cinematic, `postFightCinematic`) between its CinematicStart (15) and
+its CinematicEnd (16): a route intro's scene (script 25's after its MissionStart title) or, from title 4 on, a scene in
+the mission attempt. A death (OG-565) can land there: the scene's commands run beside the player's PlayerTest::Update.
+
+The original (llvm-objdump `--mcpu=arm1136jf-s`, `build/reviews/OG-572/arm/`):
+
+- **The failure is raised in a cinematic.** ScriptManager::update 0x33f511's isInCinematic call (0x33f586) and its +16
+  cases 1 / 3 / 4 / 6 / 2 (0x33f590..0x33f5ae: the skip button and checkScreenPress at 0x33f8c0..0x33f8fe, the bar
+  switch at 0x33f91c / 0x33f93e / 0x33f960 / 0x33f954 / 0x33f7ba) all branch back to 0x33f590 / 0x33f5b0 / 0x33f5b2 and
+  fall through to the failure test at 0x33f5c0 (`ldr s_failure; cmp 0`, then the 0x4000 / 0x2000 death test, Mission
+  state 6, +424). None of them is a gate: a death or an arrest in a cinematic fails at once. (The OG-565 review's F3
+  read them as gates; OG-569 has no retail gate to port.) The failure branch's setState(0) (0x33f5f0) ends the cinematic
+  section at once: State0 0x33f3fa (CHudManager::show, setTouchScreenInputs(1), setNextAnimation(-1),
+  CControlManager::unlock); the bars are drawn only while isInCinematic, so they go with it. In that update and under
+  GSFailure (ScriptManager::pause in GSFailure::ctor; StateMachine::update updates only the top state) neither the
+  script loop nor GS3DStuff's objects run: the scene holds.
+- **NPC::_detect 0x2ff181** reads isInCinematic (0x2ff19a) only to set NPC +356 bit 0x800000 (no attack); its
+  NPC::_arrest calls (0x2ff51e) test the player's +0xec sign bit and the 200 cm distance, not the cinematic. State1's
+  forceDespawn(3) / (5) despawns the SpawnPoint cops at the 15, so an arrest in a scene needs a cop the scene itself
+  enabled; none of CityRender's scenes has one, and the smoke uses a death.
+- **The cinematic action.** CinematicStart (15) stores `setScriptObjectAction(0, 512)` (Script.cpp 1811) and
+  CinematicEnd (16) unsets it; CinematicStart 17 / CinematicEnd 18 use 1024 (the startup's script 94). Script::rewind
+  0x3399f1 walks the action map in key order, so the key-0 entry comes first; for 512 / 1024 (0x339b44..0x339b9e):
+  ScriptManager::setState(3), or 6 for 1024 (0x339b4e / 0x339bdc, 0x339b52); CameraManager::setSceneCamera(0)
+  (0x339b5c); enterMode(2, PlayerTest::getVehicle, 0.1f, 0) (0x339c52) when the player's vehicle is enabled
+  (LevelObject::isEnabled 0x339b70), else enterMode(0, player, 0.0f, 0) (0x339b90); setTouchScreenInputs(true)
+  (0x339b9a). State3 (0x33f3c6): hideSkipButton, the skipped-cutscene resume (+0x4d), WantedLevelManager unlock and
+  restoreWantedLevel (the level the 15's State1 stored), PlayerTest +0x179 = 0, bIsInCutscene = 0; it locks nothing.
+  The following updates' bar switch sets +84 (BARS_UP) and stores State0 once it is over (0x33f93e..0x33f958), as after
+  a CinematicEnd: isInCinematic stays true for that span. Then the script restarts at command 0.
+- **What the rewind does not undo.** The scene's walks, drives and camera moves are GS3DStuff's objects and its sounds
+  SoundManager's: no rewind call stops them. Objects the script enabled (action 1) are disabled; the player's
+  scripted-movement bit 0x8000 (cleared by the 16, not by the rewind) and position are PlayerTest::Respawn's at the press
+  (flags240 = 0). GSFailure::ctor / update / dtor have no cinematic test.
+- **One +16.** A failure cutscene script started at the press (script 91 / 92 / 90) runs its 15 in the rewind's own
+  update, after rewindRunningScripts: it finds +16 3 (isInCinematic) and waits (0x33b622) until the bar switch's State0.
+
+CityRender before OG-572: the mission scene went on advancing under GSFailure (its commands and tracks ran with the
+failure pending), and the rewind threw "unported: ... while a route intro's scene plays (Script::rewind's cinematic
+action 0x339b4c)" (titles >= 4: "while a mission cinematic plays").
+
+Now (vulkan.cpp):
+- `CityMissionHost::enterFailure` records the scene whose 15 ran and whose 16 did not (`failureCinematicScene`, from
+  `missionCinematicPhase` before the setState(0) phase reset) and the scene time (`failureSceneMs`).
+- The frame loop does not advance a mission scene while a failure is pending (`cityPostFightPhase` is skipped with
+  `playback.missionFailure` set): the scene holds until the rewind.
+- `rewindCityCinematicAction` (the intro branch, and the attempt branch from title 4 on, before the car's disable):
+  the scene is dropped (`postFightCinematic`, `activeMissionCinematic`: the restart at command 0), and with a recorded
+  action `setCityScriptManagerState(missionCinematicState, 3)` (the State3 body above), `cityCameraDefault(..., 0)`
+  (setSceneCamera(0), enterMode 2 / 0, setTouchScreenInputs(true)) and `touchScreenInputs = true`; then
+  `missionRewindBarsSpan` keeps the mission bar switch (`missionBarsSpanActive`, `stepCityMissionCinematicBars`) until
+  its State0. Without the bars span (OPENGANGSTAR_OG539_NO_BARS_SPAN=1 / OG505_SCENE_BOUNDS=1) State0 follows at once.
+  A pending scene whose 15 ran before its pre-scene commands (OG-540) takes the same action.
+- While the span runs, `cityInCinematic` is true, the CControlManager lock sync holds no lock, and the failure cutscene
+  scripts' `cinematicPhase` reads the mission word (the one +16).
+- `introRewindStage` reads "the intro scene"; the `>= 4` throw stays only under the toggle.
+- Strict: the intro scenes of titles 3, 4 and 9..11 follow the mission car's Enable at the title's end; a failure in
+  them throws "unported: ... (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its Enable staged at the
+  title's end)". The titles 1..3 attempt branches (which restart a stage, not the script: OG-566's open item) keep
+  their scene as before.
+- Review toggle `OPENGANGSTAR_OG572_NO_SCENE_REWIND=1`: the scene advances under the failure, the intro throw, no
+  cinematic action (the behaviour before OG-572).
+
+Smoke: `--death-smoke-test` with the script 18 checkpoint goes on after OG-566's step: script 25's marker started its
+fade again; the frames run until script 25's intro scene plays with +16 2 (its 15 released); a fourth `cityDeathSmoke`
+("in script 25's intro scene"; the death fails 52 frames later, at scene time 855 ms, before the scene's 16 at 7850
+ms), then `cityIntroSceneRewindSmokeCheck`: one cinematic action, the scene time at the failure equal to the rewind's
+(held), camera mode 0, touch inputs on, a bars-up span of 6 State3 updates and one State0 store, +16 0, skip button
+hidden, HUD shown, no lock, no cinematic, script 25 running at its entrance WaitCheckpoint with the scene dropped; then
+script 25's marker starts its fade again. Under the toggle the run throws at the fourth rewind.
+
+Open:
+- The attempt branches of titles 1..3 (script 18's and script 25's in-mission scenes) keep the scene through the
+  rewind: they restart a stage, not the script (OG-566 open item 4).
+- The intro scenes that follow a title-end car Enable (titles 3, 4, 9..11) throw (Script::rewind's car disable).
+- No smoke reaches a scene failure from title 4 on, a pre-scene 15's action, a seated player (enterMode 2), or a
+  failure cutscene script waiting on the span (the smoke's death is the fourth; s_bCutsceneDie is already set).
+- CityRender's scene actors and their walks are the scene's timeline tracks, so they end with the dropped scene,
+  where the original's GS3DStuff objects walk on (the rewind disables only the objects the script enabled).

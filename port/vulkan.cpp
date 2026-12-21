@@ -1611,6 +1611,20 @@ struct CityRender : CityMaterialPipelines {
     uint32_t introRewinds = 0;    // OG-566: rewindRunningScripts 0x33ec05 in a route intro (routeIntroRunning)
     const char* introRewindStage = ""; // OG-566: the intro stage the last of them ended (the smoke's log)
     int32_t failureMissionState = 0;   // OG-566: the Mission state at the last failure, before its Mission::idle
+    // OG-572: Script::rewind 0x3399f1's cinematic action (0x339b44..0x339b9e). CinematicStart (15, 0x33bd84) stores
+    // Script::setScriptObjectAction(0, 512) in the running script's action map and CinematicEnd (16) unsets it, so a
+    // failure between the two leaves it there for the next rewindRunningScripts. `failureCinematicScene`: the mission
+    // scene whose 15 ran and whose 16 did not when the failure was raised (CityMissionHost::enterFailure, before its
+    // setState(0) phase reset). `missionRewindBarsSpan`: the rewind's setState(3) is in its bars-up span (the bar switch
+    // stores State0 once the +84 animation is over) with no scene left: ScriptManager +16 is in a cinematic
+    // (isInCinematic 0x33d04d) and the bar switch runs, while no lock is held (State3 locks nothing; the failure's
+    // setState(0) and GSFailure::dtor unlocked). Smoke evidence: the actions run, the scene time at the failure and at
+    // the rewind (the scene holds under GSFailure), the camera mode the action entered.
+    const void* failureCinematicScene = nullptr;
+    bool missionRewindBarsSpan = false;
+    uint32_t rewindCinematicActions = 0;
+    double failureSceneMs = -1, rewoundSceneMs = -1;
+    int32_t rewindCameraMode = -1;
     uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
@@ -4423,9 +4437,10 @@ bool missionTitleActive(const CityRender& city)
 // cinematic sections: the startup cinematic, the payphone cinematic and the mission cinematics.
 bool cityInCinematic(const CityRender& city)
 {
-    // OG-491: and the failure cutscene scripts' ScriptManager +16 in 1..6 (isInCinematic 0x33d04d).
+    // OG-491: and the failure cutscene scripts' ScriptManager +16 in 1..6 (isInCinematic 0x33d04d). OG-572: and the
+    // bars-up span of a rewound mission cinematic (Script::rewind's setState(3), no scene left).
     return city.startup.has_value() || city.payphoneCinematic.has_value() || city.postFightCinematic.has_value() ||
-           (city.failureCinematicState >= 1 && city.failureCinematicState <= 6);
+           (city.failureCinematicState >= 1 && city.failureCinematicState <= 6) || city.missionRewindBarsSpan;
 }
 
 // ---- OG-502: CityRender's CHudManager (Application +0x4c) is CityRender::hud (HUD.md "OG-502") ----
@@ -5015,6 +5030,11 @@ public:
         // camera shake reset are the production failure acknowledgement's resets (CityPlayback and the
         // route state), hideDialogArrow and the character SetAnim(-1) have no production widget.
         city.failureMissionState = city.mission.getState(); // OG-566: the Mission state the failure idles (smoke log)
+        // OG-572: the running script's cinematic action (setScriptObjectAction(0, 512) of the scene's 15, unset by its
+        // 16) as the failure finds it; the rewind after the press runs it (rewindCityCinematicAction).
+        const auto& phase = city.missionCinematicPhase;
+        city.failureCinematicScene = phase.scene && phase.started && !phase.ended ? phase.scene : nullptr;
+        city.failureSceneMs = city.postFightCinematic ? city.postFightCinematic->elapsedMs() : -1;
         setCityScriptManagerState(city, city.missionCinematicState, 0);
         // OG-502 review: +16 is 0 now, so no timeline scene owns it; the scene the word was set for must not give
         // CinematicEnd's 3 and the bar switch's 0 (State3's WantedLevelManager restore, State0's CHudManager::show
@@ -9827,6 +9847,58 @@ void cityIntroRewindSmokeCheck(CityRender& render, int32_t script, size_t titleI
                                  "restart route script " + std::to_string(script) + " at its entrance WaitCheckpoint alone.");
 }
 
+// OG-572: the state of a mission scene's section before the death, which cityIntroSceneRewindSmokeCheck compares.
+struct CityIntroSceneSmokeBefore {
+    uint64_t barsUp = 0, barsState3Updates = 0;
+    uint32_t cinematicActions = 0;
+    int32_t storedWanted = 0;
+};
+
+// OG-572: after cityDeathSmoke in a route intro's scene (`script` passed its entrance wait, its MissionStart title ended
+// and its intro scene's CinematicStart released: ScriptManager +16 2): the failure's setState(0) left the scene held
+// (no script loop, GSFailure on top) and the next update's rewindRunningScripts 0x33ec05 ran Script::rewind's cinematic
+// action 0x339b4c (setState(3): skip button hidden, the wanted level restored from the 15's store; setSceneCamera(0),
+// enterMode(0, player, 0) for a player on foot, setTouchScreenInputs(true)); the bar switch then played the bars up and
+// stored State0 (HUD shown, no lock), and the script restarted at command 0, its entrance WaitCheckpoint, with the
+// scene dropped.
+void cityIntroSceneRewindSmokeCheck(CityRender& render, int32_t script, size_t titleIndex,
+                                    const CityIntroSceneSmokeBefore& before, const char* window)
+{
+    const auto& playback = render.playback;
+    std::cout << "OG-572: the rewind " << window << " (intro rewind " << render.introRewinds << ", ended "
+              << render.introRewindStage << "; the failure idled Mission state " << render.failureMissionState
+              << "): cinematic actions " << render.rewindCinematicActions - before.cinematicActions << ", scene time "
+              << render.failureSceneMs << " ms at the failure and " << render.rewoundSceneMs << " ms at the rewind, camera "
+              << "mode " << render.rewindCameraMode << ", touch inputs " << render.touchScreenInputs << ", bars-up span "
+              << render.missionBarsState3Updates - before.barsState3Updates << " State3 updates, State0 stores "
+              << render.missionBarsUp - before.barsUp << ", +16 " << render.missionCinematicState << ", skip button "
+              << render.failureSkipButtonVisible << ", HUD visible " << cityHudVisible(render) << ", controls locked "
+              << playback.controlsLocked() << ", stored wanted level " << before.storedWanted << "; route script "
+              << script << " "
+              << (render.routeScripts.state(script) == RetailScriptVm::State::running ? "running" : "NOT running")
+              << " (main " << render.routeMainScript.value_or(-1) << "), entrance WaitCheckpoint "
+              << (render.nextMissionScript ? "restarted" : "missing") << ", mission title index "
+              << render.missionTitleIndex << ", title shown " << missionTitleActive(render) << ", Mission state "
+              << render.mission.getState() << ", intro scene " << (render.postFightCinematic ? "playing" : "none")
+              << ", failures " << playback.missionFailureCount << ", cash " << playback.playerCash << ", player at ("
+              << playback.player->position[0] << ", " << playback.player->position[1] << ", "
+              << playback.player->position[2] << ").\n" << std::flush;
+    if (render.routeScripts.state(script) != RetailScriptVm::State::running || render.routeMainScript != script ||
+        !render.nextMissionScript || !render.routeEntranceWaiting || render.routeIntroRunning ||
+        render.missionTitleIndex != titleIndex || missionTitleActive(render) || render.activeMissionCinematic ||
+        render.postFightCinematic || render.pendingHummerCinematic || render.postLcIntroFinished || playback.vehicle ||
+        playback.missionFailure || render.failureStateEntered || render.introRewinds != 2 ||
+        std::string_view(render.introRewindStage) != "the intro scene" ||
+        render.rewindCinematicActions != before.cinematicActions + 1 || render.failureSceneMs < 0 ||
+        render.rewoundSceneMs != render.failureSceneMs || render.rewindCameraMode != 0 || !render.touchScreenInputs ||
+        render.missionBarsUp != before.barsUp + 1 || render.missionBarsState3Updates == before.barsState3Updates ||
+        render.missionCinematicState != 0 || render.missionRewindBarsSpan || render.failureSkipButtonVisible ||
+        !cityHudVisible(render) || playback.controlsLocked() || cityInCinematic(render))
+        throw std::runtime_error(std::string("OG-572 smoke: the rewind ") + window + " did not run Script::rewind's "
+                                 "cinematic action, end the bars-up span and restart route script " +
+                                 std::to_string(script) + " at its entrance WaitCheckpoint with the scene dropped.");
+}
+
 void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
                         const std::function<void(WPARAM, bool)>& key)
 {
@@ -10885,7 +10957,9 @@ void relocateCityLastUsedCar(CityRender& city)
 // CinematicEnd and the update's bar switch, retailScriptManagerCinematicBarsStep) and the mission cinematics'
 // (missionCinematicState: the startup's states, CityStartupPlayback::takeStateChanges, and the timeline cinematics',
 // cityTimelineCinematicStates). The original has one +16; CityRender's two owners never run a cinematic together (a
-// failure in a mission cinematic is unported: rewindCityMissionAttempt), and isInCinematic is cityInCinematic over both.
+// failure in a mission cinematic stores the mission word's 0, CityMissionHost::enterFailure; OG-572: while its rewind's
+// State3 bars-up span runs, the failure cutscene scripts read the mission word, runCityFailureCutsceneScripts), and
+// isInCinematic is cityInCinematic over both.
 // CControlManager::lock / unlock is CityPlayback::syncScriptControlLock over cityInCinematic, which reads
 // failureCinematicState and the mission cinematics. The skip button is the flag Revive::update's hideSkipButton reads
 // (CityReviveHost); OG-541: a mission cinematic's is drawn and pressed (cityMissionSkipButtonShown,
@@ -11153,7 +11227,8 @@ void syncCityMissionCinematicState(CityRender& city)
     // OG-539: with the bars span the timeline holds at its 15 / 16 (CityTimelineBlock), just below their times: they ran
     // once the timeline reached its block (the 16 of a scene without one recorded is at its end, cityTimelineBlocks).
     const bool span = cityMissionBarsSpan() && ((playing && playing->usesBlocks()) || preScene);
-    city.missionBarsSpanActive = span && scene;
+    // OG-572: a rewound cinematic's State3 keeps the bar switch until its State0 (missionRewindBarsSpan).
+    city.missionBarsSpanActive = (span && scene) || city.missionRewindBarsSpan;
     if (span && scene && !city.cinematicsHudSprite)
         throw std::logic_error("OG-539: a timeline cinematic runs without ScriptManager +0x20 cinematics_hud.bsprite.");
     const bool startReached =
@@ -11335,6 +11410,8 @@ void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed)
     CityFailureBarsWorld world{city, word};
     retailScriptManagerCinematicBarsStep(world, city.missionBarsAnimations.unknown84,
                                          city.missionBarsAnimations.unknown88, elapsed);
+    // OG-572: the rewound cinematic's bars-up span ends with the switch's State3 -> State0 (0x33f93e..0x33f958).
+    if (city.missionRewindBarsSpan && word == 0) city.missionRewindBarsSpan = false;
 }
 
 // OG-541: the ScriptManager +0x48 skip button of a mission cinematic: VirtualButton(+0x20 cinematics_hud.bsprite, frame 1,
@@ -11452,7 +11529,14 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
     RetailTravelHooks travel;
     bindRetailScriptWorld(city, travel);
     RetailMissionHooks hooks;
-    hooks.cinematicPhase = [&city] { return static_cast<RetailCinematicPhase>(city.failureCinematicState); };
+    // OG-572: the original has one ScriptManager +16: while a rewound mission cinematic's State3 runs its bars-up span
+    // (missionRewindBarsSpan), a failure cutscene script's CinematicStart (15) finds isInCinematic set and waits
+    // (0x33b622) until the bar switch's State0.
+    hooks.cinematicPhase = [&city] {
+        return static_cast<RetailCinematicPhase>(city.failureCinematicState == 0 && city.missionRewindBarsSpan
+                                                     ? city.missionCinematicState
+                                                     : city.failureCinematicState);
+    };
     hooks.setCinematicPhase = [&city](RetailCinematicPhase phase, bool) {
         setCityFailureCinematicState(city, static_cast<int32_t>(phase));
     };
@@ -11536,6 +11620,43 @@ void cityVehicleDisablePlayer(CityRender& city)
     if (cameraToPlayer) cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
+// OG-572: Script::rewind 0x3399f1 of the script that runs the mission scene (the route's main script), for the scene the
+// failure caught: its action walk takes the entry of the scene's CinematicStart first (key 0, the lowest), then the
+// restart at command 0 drops the scene's remaining commands. The cinematic action (0x339b44..0x339b9e) for action 512
+// (CinematicStart 15; 1024, CinematicStart 17's 4 / 5 / 6, is the startup's alone, and the rewind's setState(6) would
+// reach State0 in the next update with no span): ScriptManager::setState(3) 0x339b52 (State3 0x33f3c6: hideSkipButton,
+// the skipped-cutscene resume, WantedLevelManager unlock and restoreWantedLevel, PlayerTest +0x179 = 0, bIsInCutscene
+// = 0; the failure's setState(0) already showed the HUD and unlocked), CameraManager::setSceneCamera(0) 0x339b5c, then
+// enterMode(2, PlayerTest::getVehicle, 0.1f, 0) 0x339c52 when the player's vehicle is enabled (LevelObject::isEnabled
+// 0x339b70), else enterMode(0, player, 0.0f, 0) 0x339b90, and setTouchScreenInputs(true) 0x339b9a: Script CamDefault's
+// calls with no transition (cityCameraDefault). The next updates' bar switch then plays +84 (BARS_UP) and stores State0
+// once it is over (0x33f93e..0x33f958; State0 0x33f3fa: CHudManager::show, setTouchScreenInputs(1), setNextAnimation(-1),
+// CControlManager::unlock): missionRewindBarsSpan. Without the bars span (OPENGANGSTAR_OG539_NO_BARS_SPAN=1 /
+// OG505_SCENE_BOUNDS=1) State0 follows at once, as those diagnostics end every section. Nothing else of the scene is
+// undone by the action: its walks, drives and sounds are GS3DStuff's and SoundManager's (the rewind stops none), and
+// the player's scripted-movement bit 0x8000 and position are PlayerTest::Respawn's at the press. CityRender's scene
+// is one timeline (its actors and their walks are its tracks), so they end with it.
+void rewindCityCinematicAction(CityRender& city)
+{
+    const bool action = city.failureCinematicScene != nullptr;
+    city.failureCinematicScene = nullptr;
+    if (city.postFightCinematic) {
+        city.rewoundSceneMs = city.postFightCinematic->elapsedMs();
+        city.postFightCinematic.reset();
+        city.activeMissionCinematic = nullptr;
+    }
+    if (!action) return;
+    ++city.rewindCinematicActions;
+    setCityScriptManagerState(city, city.missionCinematicState, 3);
+    if (city.cameraLoaded) {
+        cityCameraDefault(city.camera, cityCameraScene(city), 0);
+        city.rewindCameraMode = city.camera.manager.mode;
+    }
+    city.touchScreenInputs = true; // the CameraManager store CityMissionHost::setTouchScreenInputs writes
+    if (cityMissionBarsSpan()) city.missionRewindBarsSpan = true;
+    else setCityScriptManagerState(city, city.missionCinematicState, 0);
+}
+
 // OG-430: the route scripts rewindRunningScripts 0x33ec05 left running restart at their command 0, the entrance
 // WaitCheckpoint (one CityRender wait slot: the rewound scripts with an entrance are the main route's, one at a time).
 void activateRewoundRouteScripts(CityRender& city, const std::vector<RetailScriptStateTable::Rewound>& rewound)
@@ -11575,6 +11696,7 @@ void rewindCityMissionAttempt(CityRender& city)
     // WaitCheckpoint again. OPENGANGSTAR_OG561_OPENING_REWIND=1 restores the earlier branches (the review diagnostic).
     if (city.routeEntranceWaiting && !cityOg561OpeningRewind()) {
         if (!city.playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
+        city.failureCinematicScene = nullptr; // no scene runs at the entrance wait
         activateRewoundRouteScripts(city, city.routeScripts.rewindRunningScripts(0));
         ++city.entranceRewinds;
         return;
@@ -11590,16 +11712,29 @@ void rewindCityMissionAttempt(CityRender& city)
     // Script::executeCommand case 64) is disabled by the rewind and enabled again by the restarted wait (the marker
     // activateRouteScriptEntrance re-arms); the intro's commands after it (FadeOut 42, StopObject 99, MissionStart) set
     // no Script::rewind action, so no other object, car, wanted level or cash is reset here; PlayerTest::Respawn and
-    // GSFailure's dtor (CControlManager::unlock) ran at the press. The intro scene itself (Script::rewind's cinematic
-    // action 0x339b4c) has no CityRender statement yet.
+    // GSFailure's dtor (CControlManager::unlock) ran at the press. OG-572: the intro scene itself (and a pending scene's
+    // CinematicStart that ran before its pre-scene commands, OG-540): Script::rewind's cinematic action 0x339b4c and the
+    // scene's drop (rewindCityCinematicAction); ScriptManager::update raised the failure with no cinematic test (the
+    // isInCinematic and +16 cases at 0x33f586..0x33f5ae fall through to the failure test at 0x33f5c0).
     if (city.routeIntroRunning && !cityOg566IntroStageRewind()) {
-        if (city.postFightCinematic)
+        if (city.postFightCinematic && cityOg572NoSceneRewind())
             throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while a route intro's scene plays (Script::"
                                    "rewind's cinematic action 0x339b4c).");
+        // The intro scenes of titles 3, 4 and 9..11 follow the Enable of the mission car at the title's end (the Hummer,
+        // script 29's car, script 33's Lincoln: CityPlayback::spawnVehicle there); Script::rewind disables that car
+        // (action 1, vt+0x78 at 0x339afa) unless the player is seated in it, which this branch does not port.
+        const auto title = city.missionTitleIndex;
+        if (city.postFightCinematic && (title == 3 || title == 4 || (title >= 9 && title <= 11)))
+            throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while mission title " + std::to_string(title) +
+                                   "'s intro scene plays (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its "
+                                   "Enable staged at the title's end).");
         if (!city.playback.rewindRunningScriptsOnly(city.mission, *city.missionHost)) return;
-        city.introRewindStage = city.nextMissionFadeMs ? "the FadeOut before the mission title"
+        city.introRewindStage = city.postFightCinematic ? "the intro scene"
+                              : city.nextMissionFadeMs ? "the FadeOut before the mission title"
                               : city.pendingHummerCinematic ? "the FadeOut before the entrance scene"
                                                             : "the mission title";
+        if (cityOg572NoSceneRewind()) city.failureCinematicScene = nullptr;
+        else rewindCityCinematicAction(city);
         // s_fadeTime = s_fadeIntensity = -999: the FadeOut before the title or before the entrance scene ends. The
         // pending scene and its OG-540 holds are the restarted script's later commands.
         city.nextMissionFadeMs.reset();
@@ -11611,6 +11746,12 @@ void rewindCityMissionAttempt(CityRender& city)
         ++city.introRewinds;
         return;
     }
+    // OG-572: for a mission attempt (title 4 on), Script::rewind's cinematic action (key 0, first in its action walk) and
+    // the scene's drop precede the car's disable below (rewindCityCinematicAction). The earlier titles' branches below
+    // restart a stage, not the script, and keep their scene as before.
+    const bool acknowledged = city.playback.missionFailure && city.playback.failureAcknowledged;
+    if (acknowledged && city.missionTitleIndex >= 4 && !cityOg572NoSceneRewind()) rewindCityCinematicAction(city);
+    else if (acknowledged) city.failureCinematicScene = nullptr;
     const bool seated = cityRewindPlayerSeatedInCar(city);
     // OG-466: Script::rewind's disable of the script's car (rewindFailedAttempt drops it) runs Vehicle::disable's
     // player branch first.
@@ -11624,10 +11765,9 @@ void rewindCityMissionAttempt(CityRender& city)
     // script 36's closing that is script 37 (and 43), and in script 32's own cinematic script 32's wait.
     const auto rewound = city.routeScripts.rewindRunningScripts(0);
     if (city.missionTitleIndex >= 4) {
-        // OG-430: Script::rewind's cinematic action (0x339b4c..0x339b9a: setManagerState 3 or 6, setSceneCamera(0),
-        // enterMode back to the player, setTouchScreenInputs(true)) has no CityRender statement for a mission cinematic
-        // that is still playing (script 32's intro once its fade ended). A failure before that (the pending scene and
-        // its fade, reset below) restarts script 32 at its wait.
+        // OG-430: a failure before script 32's intro plays (the pending scene and its fade, reset below) restarts script
+        // 32 at its wait. OG-572: a mission cinematic still playing was dropped above with Script::rewind's cinematic
+        // action (rewindCityCinematicAction); OPENGANGSTAR_OG572_NO_SCENE_REWIND=1 keeps the earlier throw.
         if (city.activeMissionCinematic)
             throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while a mission cinematic plays (Script::rewind's "
                                    "cinematic action 0x339b4c).");
@@ -18277,7 +18417,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // OG-461: the script locks of the CControlManager (ScriptManager::setState's cinematic lock and unlock, the
             // script FadeOut / FadeIn lock) as the previous frame left them: onEvent 0x32ed5d reads the lock word from
             // the event pump, before this frame's states update.
-            playback.syncScriptControlLock(cityInCinematic(*cityRender), cityScriptFadeRunning(*cityRender));
+            // OG-572: a rewound cinematic's State3 bars-up span holds no lock (missionRewindBarsSpan).
+            playback.syncScriptControlLock(cityInCinematic(*cityRender) && !cityRender->missionRewindBarsSpan,
+                                           cityScriptFadeRunning(*cityRender));
             // OG-497: the weapon button's Released events from the event pump (COnFootControlHandler::onEvent 0x32ed5d,
             // type 6: handleWeaponSwitched 0x32e589), under the lock word as this frame starts; then the button's touch
             // region for the next pump (visible or not as this frame starts).
@@ -19338,7 +19480,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             };
-            if (postFight) {
+            // OG-572: a mission scene is its script's commands (Script::execute, ScriptManager::update's script loop) and
+            // the GS3DStuff-updated objects they started. Neither runs from the failure on: ScriptManager::update skips the
+            // script loop while s_failure is set (0x33f634..0x33f638), GSFailure::ctor pauses the ScriptManager, and
+            // StateMachine::update updates only GSFailure while it is on top; the rewind after the press then restarts the
+            // script at command 0 (rewindCityMissionAttempt). The scene holds its time until then.
+            if (postFight && (!playback.missionFailure || cityOg572NoSceneRewind())) {
                 cityPostFightPhase();
             }
             // OG-297: ScriptManager::update 0x33f511 sets state 0 when the bars animation is over
@@ -23310,6 +23457,43 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                              "not start its retail fade again.");
                                 std::cout << "OG-566: script 25's marker started its fade (mission title 2) again after "
                                              "the intro rewind.\n" << std::flush;
+                                // OG-572: a death while script 25's intro scene plays (its MissionStart title ended and
+                                // the scene's CinematicStart released: +16 2), the same cityDeathSmoke path; the rewind
+                                // runs Script::rewind's cinematic action and drops the scene, and the marker then starts
+                                // the fade again. No harness step sets a script, scene, cinematic or title state.
+                                for (int step = 0; step < 2000 && !(render.activeMissionCinematic == &mission.postLcIntro &&
+                                                                    render.missionCinematicState == 2);
+                                     ++step)
+                                    update(16, false);
+                                if (render.activeMissionCinematic != &mission.postLcIntro || !render.postFightCinematic ||
+                                    render.missionCinematicState != 2 || !render.routeIntroRunning)
+                                    throw std::runtime_error("OG-572 smoke: script 25's intro scene did not start (+16 2).");
+                                std::cout << "OG-572: script 25's intro scene plays: scene time "
+                                          << render.postFightCinematic->elapsedMs() << " of " << mission.postLcIntro.durationMs
+                                          << " ms, CinematicEnd at "
+                                          << (mission.postLcIntro.cinematicEnd ? int64_t(mission.postLcIntro.cinematicEnd->timeMs)
+                                                                               : int64_t(-1))
+                                          << " ms, +16 " << render.missionCinematicState << ", HUD visible "
+                                          << cityHudVisible(render) << ", skip button " << render.failureSkipButtonVisible
+                                          << ", controls locked " << playback.controlsLocked() << ", wanted level "
+                                          << render.wanted.level() << ".\n" << std::flush;
+                                CityIntroSceneSmokeBefore before;
+                                before.barsUp = render.missionBarsUp;
+                                before.barsState3Updates = render.missionBarsState3Updates;
+                                before.cinematicActions = render.rewindCinematicActions;
+                                before.storedWanted = render.wanted.manager().savedLevel;
+                                cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                               "in script 25's intro scene");
+                                cityIntroSceneRewindSmokeCheck(render, windowsPostLcCheckpointScript, 2, before,
+                                                               "in script 25's intro scene");
+                                placeSmokePlayer(render, mission.marker.position);
+                                update(0);
+                                if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs || render.nextMissionScript ||
+                                    !render.routeIntroRunning || playback.missionFailure)
+                                    throw std::runtime_error("OG-572 smoke: after the intro scene's rewind script 25's marker "
+                                                             "did not start its retail fade again.");
+                                std::cout << "OG-572: script 25's marker started its fade (mission title 2) again after "
+                                             "the intro scene's rewind.\n" << std::flush;
                             }
                             return;
                         }
