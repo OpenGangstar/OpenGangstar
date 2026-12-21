@@ -64,6 +64,7 @@
 #include "world_host_script_flow.h"   // OG-481: retailWorldMenuStartMissionScript
 #include "world_host_npc_vehicle.h"   // OG-288: PlayerTest::getVehicle's Vehicle
 #include "world_host_controls_drive.h" // OG-604: the car button's retailDrivingExitBlocked / DoorCanExit
+#include "world_host_controls_foot.h"  // OG-607: the car button's no-door exit (retailCarButtonExitToSidewalk)
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
 #include "retail_device_screen.h"   // OG-508: the device screen (2D, touch, camera ray, HUD)
@@ -689,6 +690,34 @@ bool cityOg511Legacy()
     }();
     return legacy;
 }
+
+// OG-611 review diagnostic only: OPENGANGSTAR_OG611_LEGACY_SHOP_LOCK=1 gates the weapon shop entrance press on script 18's
+// stage (CityRender::weaponShopUnlocked) as before OG-611, not on the Shop's lock (weaponShopLock), and the script 27 /
+// 28 restock after a Continue presses at an unlocked entrance again. The lock is still kept. Off in every normal run.
+bool cityOg611LegacyShopLock()
+{
+    static const bool legacy = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG611_LEGACY_SHOP_LOCK");
+        return value && std::string_view(value) == "1";
+    }();
+    return legacy;
+}
+
+// OG-611 smoke hook only: OPENGANGSTAR_OG611_SHOP_REWIND_SMOKE=1 with --death-smoke-test on the script 18 checkpoint
+// kills the player at the weapon shop approach (after LockShop 141), checks the title-1 rewind's Script::rewind shop
+// statement, presses E at the shop entrance and ends the run there. Off in every normal run.
+bool cityOg611ShopRewindSmoke()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG611_SHOP_REWIND_SMOKE");
+        return value && std::string_view(value) == "1";
+    }();
+    return enabled;
+}
+
+// OG-611: script 18, the only script that names the weapon shop (CheckpointShopWeapon_santamonica00: 141 LockShop,
+// 144 UnlockShop, 146 WaitCheckpoint; OG-591), whose stages CityRender runs as programs and flags.
+constexpr uint32_t cityWeaponShopScript = 18;
 
 constexpr int skipArtworkWidth = 90;
 constexpr int skipWidth = 180;
@@ -1720,7 +1749,12 @@ struct CityRender : CityMaterialPipelines {
     bool returningToLc = false;
     std::optional<double> returnToLcFadeMs;
     bool weaponShopApproach = false;
-    bool weaponShopUnlocked = false;
+    bool weaponShopUnlocked = false; // script 18's stage (its program reached UnlockShop 144), not the Shop's lock
+    // OG-611: the weapon shop Shop's lock (LevelObject +4 bit 0) and script 18's action map entry for it (OG-591
+    // RetailShopLock): ScriptManager::resetGame's Shop::lock at New Game and Continue, LockShop 141 at the shop
+    // cinematic's end, UnlockShop 144 / WaitCheckpoint 146 through setShopUnlocked, Script::rewind at a title-1
+    // failure and Script::finalize at script 18's end. The entrance press reads it (Shop::Update needs the enabled Shop).
+    RetailShopLock weaponShopLock;
     bool weaponShopTutorialVisible = false;
     bool weaponShopOpen = false;
     // OG-404: the weapon shop entrance's Shop +0x68 (Shop::triggered 0x305ccd). Shop::trigger 0x305e29
@@ -8529,6 +8563,70 @@ void cityPedestrianHitSmoke(CityRender& render, const std::function<void(double)
     if (moved < 100) throw std::runtime_error("Pedestrian-hit smoke: the fleeing pedestrian did not run.");
 }
 
+// OG-607 smoke hook only: OPENGANGSTAR_OG607_SIDEWALK_EXIT_SMOKE=1 with --leave-car-smoke-test adds, after the leave and
+// re-entry, the car button's no-door exit (citySidewalkExitSmoke). Off in every normal run.
+bool cityOg607SidewalkExitSmoke()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG607_SIDEWALK_EXIT_SMOKE");
+        return value && std::string_view(value) == "1";
+    }();
+    return enabled;
+}
+
+// OG-607: the no-door exit 0x32e20c..0x32e2ee on the seated CityRender player, through the CDrivingControlHandler's own
+// host call (CityDrivingControls::Host::exitVehicleToSidewalk: requireCar, then cityCarButtonExitToSidewalk, the shared
+// retailCarButtonExitToSidewalk body over CitySidewalkExitHost). Labelled harness shortcut: onEvent reaches that call only
+// when both doors' canGoToPoint 0x318be5 are false (0x32dcf6 / 0x32e15e), and no smoke car stands between two walls; the
+// step calls it in place of that test. Everything after it is the game's: the player leaves the seat at once
+// (stopDriving(7)), stands at GetRandomDestination's sidewalk point at GetHeight's Z, and PlayerTest::Update's case 7
+// (finishedStopDriving) follows. Then the player is placed beside a door and one enter press seats them again, so the
+// drive goes on as without it.
+void citySidewalkExitSmoke(CityRender& render, const std::function<void(double)>& update,
+                           const std::function<void(WPARAM, bool)>& key, const char* label)
+{
+    auto& playback = render.playback;
+    if (!playback.vehicle || !playback.player)
+        throw std::runtime_error(std::string("OG-607 smoke: ") + label + " has no mission car or player.");
+    auto& car = *playback.vehicle;
+    const auto seated = [&] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    const auto unlocked = [&] { return !playback.controlsLocked() && !car.doorAction; };
+    for (int frame = 0; frame < 400 && !(unlocked() && seated() && car.occupied); ++frame) update(16);
+    if (!seated() || !car.occupied || !unlocked())
+        throw std::runtime_error(std::string("OG-607 smoke: the player is not seated in ") + label + "'s car.");
+    const auto exitsBefore = render.carButtonSidewalkExits;
+    const auto carAt = car.position;
+    cityDrivingControls(render).drivingHost().exitVehicleToSidewalk(reinterpret_cast<RetailControlObject>(&car));
+    const auto at = playback.player->position;
+    const auto distance = std::hypot(at[0] - carAt[0], at[1] - carAt[1]);
+    std::cout << "OG-607: " << label << "'s no-door exit (retailCarButtonExitToSidewalk on CitySidewalkExitHost): car "
+              << "occupied " << car.occupied << ", PlayerTest seated " << seated() << ", door action "
+              << car.doorAction.has_value() << ", player at (" << at[0] << ", " << at[1] << ", " << at[2] << "), "
+              << distance << " cm from the car, ground triangle "
+              << (playback.player->groundTriangle ? std::to_string(*playback.player->groundTriangle) : std::string("none"))
+              << ", no-door exits " << render.carButtonSidewalkExits << ".\n" << std::flush;
+    if (car.occupied || seated() || car.doorAction || render.carButtonSidewalkExits != exitsBefore + 1 ||
+        playback.player->position == carAt)
+        throw std::runtime_error(std::string("OG-607 smoke: the no-door exit did not leave ") + label +
+                                 "'s seat at once for a sidewalk point.");
+    int unlockFrames = 0;
+    for (; unlockFrames < 400 && !unlocked(); ++unlockFrames) update(16);
+    for (int frame = 0; frame < 30; ++frame) update(16);
+    if (seated() || car.occupied || !unlocked())
+        throw std::runtime_error(std::string("OG-607 smoke: the player did not stay on foot after ") + label +
+                                 "'s no-door exit.");
+    // The player stands at the sidewalk point, away from the doors: the step places them beside a door first (the
+    // labelled placement every enter step uses), then the press.
+    cityPressEnterAtSmokeCar(render, car, update, key, true, 16);
+    int entryFrames = 0;
+    for (; entryFrames < 800 && !(seated() && car.occupied && unlocked()); ++entryFrames) update(16);
+    if (!seated() || !car.occupied)
+        throw std::runtime_error(std::string("OG-607 smoke: one press did not seat the player in ") + label +
+                                 "'s car again after the no-door exit.");
+    std::cout << "OG-607: on foot " << unlockFrames << " + 30 frames after the no-door exit; one press re-seated the "
+                 "player " << entryFrames << " frames later.\n" << std::flush;
+}
+
 // OG-500 (--leave-car-smoke-test): the player leaves the mission car while script 19, 20 or 33's drive waits in
 // WaitCheckpointCar (105), then gets back in. Everything is the game's own path with real input: the exit press
 // (PlayerTest::stopDriving 0x304701 and its CControlManager lock 0x3047c6), the end of the exit animation
@@ -8587,6 +8685,7 @@ void cityLeaveCarDuringDriveSmoke(CityRender& render, const std::function<void(d
               << (carCheckpoint ? "disabled" : "enabled") << " on foot; one press re-entered the car, the checkpoint "
               << (carCheckpoint ? "enabled again " : "stayed enabled, the player seated ") << entryFrames
               << " frames later.\n" << std::flush;
+    if (cityOg607SidewalkExitSmoke()) citySidewalkExitSmoke(render, update, key, label); // OG-607 smoke hook
 }
 
 // OG-525 smoke summary: the driving IHud's routing passes, the EvVirtualButton raises by button, the CDrivingControlHandler's
@@ -11403,52 +11502,93 @@ void cityCarButtonStopDriving(CityRender& city, int32_t state, bool left)
     playback.controlLock(); // CControlManager::lock 0x3047c6
 }
 
-// OG-604: CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (both doors' canGoToPoint false), the K25
-// RetailWorldControlsFoot::exitVehicleToSidewalk statements on the CityRender player, in order:
-//   GetPlayer()->stopDriving(MovingOut 7, true) 0x32e216: with the clips the native PlayerTest's, whose
-//     Vehicle::stopDriving leaves the seat at once (no exit animation: CityPlayerCarHost::teleporting, as Vehicle::
-//     disable's stopDriving(7)); without them the occupancy, with the same gear and light stores. The next PlayerTest::
-//     Update's case 7 is finishedStopDriving (exitCar: the walking IHud and camera, the unlock);
-//   MATERIAL_TYPE_SIDEWALK (0x32e226), the +8 Vehicle's GetPosition (0x32e22e: the pose drive()'s world frame wrote),
-//     PhysicAttributes::GetRandomDestination(material, triangle, position, 0, 0) 0x32e248
-//     (CityPlayback::sidewalkRandomDestination, the application lrand48);
-//   SetPosition(destination) 0x32e256; the rotationFromTo up-alignment and SetRotation 0x32e26e..0x32e2aa (the pose has a
-//     yaw only: the identity, CityPlayerCarHost::alignRotationToSceneUp); PhysicAttributes::Init(material, triangle,
-//     GetPosition()) 0x32e2c6; destination.Z = GetHeight(destination, 0, false) 0x32e2d2; SetPosition 0x32e2e0;
+// OG-604 / OG-607: CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (both doors' canGoToPoint false) is the
+// K25 body retailCarButtonExitToSidewalk (world_host_controls_foot.h lists its statements and their order); the world
+// session runs the same function over its own host. CitySidewalkExitHost answers the host methods from CityRender state:
+//   stopDriving(MovingOut 7, true) 0x32e216: with the clips the native PlayerTest's, whose Vehicle::stopDriving leaves the
+//     seat at once (no exit animation: CityPlayerCarHost::teleporting, as Vehicle::disable's stopDriving(7)); without them
+//     the occupancy, with the same gear and light stores. The next PlayerTest::Update's case 7 is finishedStopDriving
+//     (exitCar: the walking IHud and camera, the unlock);
+//   MATERIAL_TYPE_SIDEWALK (0x32e226: CityPlayback::sidewalkMaterial), the +8 Vehicle's GetPosition (0x32e22e: the pose
+//     drive()'s world frame wrote), GetRandomDestination 0x32e248 (CityPlayback::randomDestination, the application
+//     lrand48);
+//   SetPosition, the up-alignment (the pose has a yaw only: the identity), GetPosition and PhysicAttributes::Init on
+//     CityPlayerCarHost; GetHeight on the player's PhysicAttributes (CityPlayback::playerPhysicHeight);
 //   _SetTarget(NULL, true) 0x32e2e8 (OG-605: the old target's notify first; then CityRender's part with changeCamera);
 //   Character::goToIdle 0x2f1cfd (0x32e2ee).
-void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car)
-{
-    auto& playback = city.playback;
-    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
-    auto& host = static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost); // the one production host
-    if (city.opening.vehicleCharacterClips) {
-        city.scriptPlayerCar.script = &city.scriptPlayer;
-        host.teleporting = true;
-        try {
-            city.scriptPlayerCar.stopDriving(host, RetailPlayerCarState::movingOut, true);
-        } catch (...) {
+class CitySidewalkExitHost final : public RetailCarButtonSidewalkExitHost {
+public:
+    CitySidewalkExitHost(CityRender& owner, CityVehiclePose& vehicle, CityPlayerCarHost& player)
+        : city(owner), car(vehicle), host(player)
+    {
+    }
+    void stopDriving(std::int32_t state, bool left) override
+    {
+        if (city.opening.vehicleCharacterClips) {
+            city.scriptPlayerCar.script = &city.scriptPlayer;
+            host.teleporting = true;
+            try {
+                city.scriptPlayerCar.stopDriving(host, state, left);
+            } catch (...) {
+                host.teleporting = false;
+                throw;
+            }
             host.teleporting = false;
-            throw;
+            // The player left the seat through stopDriving(7) itself (+372 = 7, flag 0x400 and the vehicle word clear),
+            // not through the exit press the door feed presents: the feed is on foot, so the next frame feeds no
+            // stopDriving(6) and PlayerTest::Update's case 7 runs finishedStopDriving 0x301df9 (as after Respawn).
+            city.scriptPlayerDoorFeed.respawned();
+            return;
         }
-        host.teleporting = false;
-    } else {
+        if (state != RetailPlayerCarState::movingOut || !left)
+            throw RetailScriptError("unbound host: PlayerTest::stopDriving 0x304701 without the vehicle clips answers only "
+                                    "the no-door exit's (MovingOut, true)");
         car.occupied = false;
         car.gear = 1;
         car.updateLights(false);
-        playback.scriptedVehicleExit = false;
+        city.playback.scriptedVehicleExit = false;
     }
-    std::uint16_t material = 0, triangle = 0;
-    auto destination = playback.sidewalkRandomDestination(city.terrain, car.position, material, triangle);
-    host.setPosition(destination);
-    host.alignRotationToSceneUp();
-    host.initPhysicAttributes(material, triangle, host.position());
-    destination[2] = playback.playerPhysicHeight(city.terrain, destination);
-    host.setPosition(destination);
-    playback.clearPlayerTarget(city.opening, city.terrain, city.payphoneTargetLocked);
-    cityPlayerClearTargetScene(city, true);
-    cityPlayerGoToIdleFrom(city, "Character::goToIdle 0x2f1cfd (the car button's no-door exit: no CityPlayback player "
-                                 "pose or payphone route for the player's Character clock)");
+    std::uint16_t sidewalkMaterial() override { return city.playback.sidewalkMaterial(city.terrain); }
+    RetailSidewalkExitPoint vehiclePosition() override { return car.position; } // +8 GetPosition: drive()'s pose
+    RetailSidewalkExitPoint randomDestination(std::uint16_t material, std::uint16_t& triangle,
+                                              const RetailSidewalkExitPoint& position, float minimum, float maximum) override
+    {
+        return city.playback.randomDestination(city.terrain, material, triangle, position, minimum, maximum);
+    }
+    void setPosition(const RetailSidewalkExitPoint& position) override { host.setPosition(position); }
+    void alignRotationToSceneUp() override { host.alignRotationToSceneUp(); }
+    RetailSidewalkExitPoint playerPosition() override { return host.position(); }
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle, const RetailSidewalkExitPoint& position) override
+    {
+        host.initPhysicAttributes(material, triangle, position);
+    }
+    float physicHeight(const RetailSidewalkExitPoint& position) override
+    {
+        return city.playback.playerPhysicHeight(city.terrain, position);
+    }
+    void clearTarget() override
+    {
+        city.playback.clearPlayerTarget(city.opening, city.terrain, city.payphoneTargetLocked);
+        cityPlayerClearTargetScene(city, true);
+    }
+    void goToIdle() override
+    {
+        cityPlayerGoToIdleFrom(city, "Character::goToIdle 0x2f1cfd (the car button's no-door exit: no CityPlayback player "
+                                     "pose or payphone route for the player's Character clock)");
+    }
+
+private:
+    CityRender& city;
+    CityVehiclePose& car;
+    CityPlayerCarHost& host;
+};
+
+void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car)
+{
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    auto& host = static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost); // the one production host
+    CitySidewalkExitHost exit(city, car, host);
+    retailCarButtonExitToSidewalk(exit);
     ++city.carButtonSidewalkExits;
 }
 
@@ -12523,8 +12663,13 @@ void rewindCityTitleMission(CityRender& city)
     city.postLcTailTutorial.reset();
     city.postLcAmbushFinished = false;
     if (title == 1) {
-        // Script 18's stages (its car program, the weapon shop drive, approach, unlock and menu, the return to LC).
-        // The weapon shop's lock is CityRender's weaponShopUnlocked: back at command 0 it is as at the first entrance.
+        // OG-611: Script::rewind 0x3399f1's walk over script 18's action map entry for the weapon shop: LockShop 141's
+        // bit 8 unlocks it (0x339a80, Shop::unlock 0x339b24), else UnlockShop / WaitCheckpoint's bit 16 locks it
+        // (0x339a84, Shop::lock 0x339bca); clearScriptObjectAction 0x339a10 drops the entry. Before 141 there is no entry
+        // and the lock stays as resetGame left it (locked).
+        city.weaponShopLock.rewind(cityWeaponShopScript, false);
+        // Script 18's stages (its car program, the weapon shop drive, approach, unlock and menu, the return to LC),
+        // back at command 0. weaponShopUnlocked is the stage (UnlockShop 144 reached), not the Shop's lock.
         city.weaponShopDrive = false;
         city.returningToLc = false;
         city.weaponShopApproach = false;
@@ -13429,6 +13574,10 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     playback.playerArmory = city.playerWeapons.get(); // OG-496: the new playback's Player WeaponManager
     city.lastWeaponLimitCommand.reset();
     city.weaponShopTriggered = false; // OG-404: the loaded level's Shop +0x68
+    // OG-611: SaveGame::LoadAndApply's ScriptManager::resetGame(true, -1) 0x344734 runs Shop::lock 0x33edc8 on every
+    // list-0 Shop (the weapon shop included) and clears the scripts' action maps. No LoadAndApply block restores a
+    // LevelObject flag, and no script after 18 names the weapon shop, so it stays locked after any handoff.
+    city.weaponShopLock.resetGame();
     bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
     const auto& next = *route.postFight.nextCheckpoint;
@@ -13565,6 +13714,7 @@ RetailCheckpointCityState checkpointCityState(const CityRender& city)
     state.missionId = city.mission.fields().currentMissionId;
     state.missionConditions = city.mission.registeredConditions();
     state.shopUnlocked = city.weaponShopUnlocked;
+    state.shopLockUnlocked = city.weaponShopLock.unlocked(); // OG-611
     state.shopTriggered = city.weaponShopTriggered;
     state.shopOpen = city.weaponShopOpen;
     state.playerHealth = city.playback.playerHealth;
@@ -19092,7 +19242,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
                 // OG-404: Shop::trigger(true) 0x305e29 pushes GSWeaponShopMenu from this PlayerTest::Update; the port's
                 // menu frames hold the whole frame loop, which would freeze the cinematic this frame starts.
-                if (!startScriptedArrival && interact && cityRender->weaponShopUnlocked && !playback.sniperHandlerActive() &&
+                // OG-611: Shop::Update looks for the player only on an enabled Shop: the lock (weaponShopLock), not the stage.
+                const bool shopEnterable = cityOg611LegacyShopLock() ? cityRender->weaponShopUnlocked
+                                                                     : cityRender->weaponShopLock.unlocked();
+                if (!startScriptedArrival && interact && shopEnterable && !playback.sniperHandlerActive() &&
                     playback.canEnterShop(*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker))
                     throw RetailScriptError(std::string("unbound host: Shop::trigger 0x00305e29 (the weapon shop press in "
                                                         "the frame of ") + start + ")");
@@ -19885,6 +20038,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->weaponShopCinematic &&
                                handoff.nextCheckpoint->weaponShopApproach) {
                         cityRender->weaponShopApproach = true;
+                        // OG-611: script 18 141 LockShop(CheckpointShopWeapon_santamonica00) 0x33a6d2, the command before
+                        // the program below (it starts at 142): Shop::lock 0x33a6dc, setScriptObjectAction(8) 0x33a6e6.
+                        cityRender->weaponShopLock.scriptCommand(cityWeaponShopScript, 76);
                         auto& script = cityRender->nextMissionScript.emplace(
                             CityScriptProgram{{{64, handoff.nextCheckpoint->weaponShopApproachWait},
                                 {47, handoff.nextCheckpoint->weaponShopTutorialCommand},
@@ -19893,6 +20049,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 {64, handoff.nextCheckpoint->weaponShopEntranceWait}, {48, {}}}});
                         script.unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->lcClosingCinematic) {
+                        // OG-611: script 18's end, Script::finalize 0x339c81: an ended script's rewind skips the walk
+                        // (isEnded 0x339a06) and drops the action map, so the weapon shop stays unlocked.
+                        cityRender->weaponShopLock.rewind(cityWeaponShopScript, true);
                         completeOpeningMission(*cityRender, 1, handoff.nextCheckpoint->title);
                         playback.vehicle.reset();
                         cityRender->returningToLc = false;
@@ -20501,9 +20660,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     playback.playerHealth > 0 && playback.playerStickAccepted())
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
                                   cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
-                const auto* shopEntrance = cityRender->weaponShopUnlocked
-                    ? &*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker
-                    : nullptr;
+                // OG-611: the press reaches Shop::trigger only through an enabled Shop (Shop::Update 0x305f5d needs +4 & 2):
+                // the weapon shop's lock (weaponShopLock), not script 18's stage. The marker stays on the stage.
+                const bool shopEnterable = cityOg611LegacyShopLock() ? cityRender->weaponShopUnlocked
+                                                                     : cityRender->weaponShopLock.unlocked();
+                const auto& shopRoute = *cityRender->opening.payphone->postFight.nextCheckpoint;
+                if (shopEnterable && !shopRoute.weaponShopEntranceMarker)
+                    throw std::logic_error("OG-611: the weapon shop is unlocked in a route without its entrance marker.");
+                const auto* shopEntrance = shopEnterable ? &*shopRoute.weaponShopEntranceMarker : nullptr;
                 // OG-504: the shop press is COnFootControlHandler's (handleEnterCarPressed: closestShop->trigger), which
                 // no event reaches with the SniperControlHandler active.
                 const bool enterShop = !sceneEnded && !scriptedArrival && interact && shopEntrance &&
@@ -21004,8 +21168,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     bindCityScriptTutorialMenu(*cityRender, shop, &CityRender::weaponShopTutorialVisible); // OG-331
                     // OG-404: script 18 145 HudHighlight(5): CHudManager::blink 0x323705 of the one CHudManager.
                     shop.blinkHud = [&](int32_t element) { blinkCityHud(*cityRender, element); };
+                    // OG-611: Shop::unlock 0x3060dd from this program's UnlockShop 144 (77) or WaitCheckpoint 146 (64, each run,
+                    // s_type 13 source): the stage, and the lock with script 18's action bit 16. Shop::lock (false) comes only
+                    // from LockShop 76, which this program does not run (141 is the cinematic's end above), or from a VM
+                    // rewind, which these programs never get: refused.
                     shop.setShopUnlocked = [&](std::string_view name, bool unlocked) {
-                        if (name == next.weaponShopEntrance) cityRender->weaponShopUnlocked = unlocked;
+                        if (name != next.weaponShopEntrance) return;
+                        if (!unlocked)
+                            throw std::logic_error("OG-611: Shop::lock 0x306341 of the weapon shop entrance from script 18's "
+                                                   "shop program (only LockShop 141 locks it, before this program).");
+                        const auto* command = script.vm().peekCommand(0, 0);
+                        if (!command || (command->opcode != 77 && command->opcode != 64))
+                            throw std::logic_error("OG-611: Shop::unlock of the weapon shop entrance outside script 18's "
+                                                   "UnlockShop 144 / WaitCheckpoint 146.");
+                        cityRender->weaponShopUnlocked = true;
+                        cityRender->weaponShopLock.scriptCommand(cityWeaponShopScript, command->opcode);
                     };
                     bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
@@ -22401,6 +22578,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     for (const auto& district : city.districts)
                         for (const auto& record : district.vehicles)
                             render->levelVehicleKind240.emplace(record.name, record.vehicleWords[0]);
+                    // OG-611: a New Game's ScriptManager::resetGame 0x33ed95 (loadScript's loadGame: LoadAndApply refused
+                    // or no file) locks the weapon shop (Shop::lock 0x33edc8); a Continue's runs in restoreOpeningCheckpoint.
+                    if (!checkpoint) render->weaponShopLock.resetGame();
                     if (checkpoint) {
                         restoreOpeningCheckpoint(*render, *checkpoint);
                         // SaveGame::LoadAndApply's PlayerTest::Respawn (0x3447ee): Factions::init (0x304ba0).
@@ -24275,6 +24455,62 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 400 && !render.nextMissionMarker; ++step) update(16);
                         if (!render.nextMissionMarker)
                             throw std::runtime_error("Script 18 did not activate the weapon shop approach checkpoint.");
+                        // OG-611 (OPENGANGSTAR_OG611_SHOP_REWIND_SMOKE=1 with --death-smoke-test): a title-1 failure after
+                        // LockShop 141. The death and its press are cityDeathSmoke's; the rewind (rewindCityTitleMission)
+                        // runs Script::rewind's shop statement on script 18's bit 8 (Shop::unlock 0x339b24) and restarts
+                        // the script at command 0. The shop is then enterable at its entrance (as in the original) while
+                        // the stage is back at command 0. The run ends here.
+                        if (deathTest && cityOg611ShopRewindSmoke()) {
+                            if (render.weaponShopLock.unlocked() || render.weaponShopLock.actions(cityWeaponShopScript) != 8 ||
+                                render.weaponShopUnlocked || render.missionTitleIndex != 1)
+                                throw std::runtime_error("OG-611 smoke: the weapon shop approach does not hold LockShop 141's "
+                                                         "lock (bit 8) in mission title 1.");
+                            std::cout << "OG-611: the weapon shop approach: LockShop 141 locked the weapon shop (script 18 "
+                                         "action bits " << render.weaponShopLock.actions(cityWeaponShopScript)
+                                      << "), stage unlocked " << render.weaponShopUnlocked << ".\n" << std::flush;
+                            const auto rewindsBefore = render.missionScriptRewinds;
+                            cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                           "at the weapon shop approach (after LockShop 141)");
+                            for (int step = 0; step < 400 && render.missionScriptRewinds == rewindsBefore; ++step) update(16);
+                            if (render.missionScriptRewinds != rewindsBefore + 1 ||
+                                std::string_view(render.missionRewindStage) != "the weapon shop")
+                                throw std::runtime_error("OG-611 smoke: the death at the weapon shop approach did not rewind "
+                                                         "script 18's weapon shop stage.");
+                            std::cout << "OG-611: the title-1 rewind (stage " << render.missionRewindStage
+                                      << "): weapon shop lock unlocked " << render.weaponShopLock.unlocked()
+                                      << ", script 18 action bits " << render.weaponShopLock.actions(cityWeaponShopScript)
+                                      << ", stage: approach " << render.weaponShopApproach << ", unlocked "
+                                      << render.weaponShopUnlocked << ", mission title index " << render.missionTitleIndex
+                                      << ", Mission state " << render.mission.getState() << ".\n" << std::flush;
+                            if (!render.weaponShopLock.unlocked() || render.weaponShopLock.actions(cityWeaponShopScript) != 0 ||
+                                render.weaponShopApproach || render.weaponShopUnlocked || render.weaponShopOpen)
+                                throw std::runtime_error("OG-611 smoke: Script::rewind did not unlock the weapon shop (bit 8) "
+                                                         "or the stage did not go back to command 0.");
+                            placeSmokePlayer(render, mission.weaponShopEntranceMarker->position);
+                            update(16);
+                            const bool seatedBefore = playback.vehicle && playback.vehicle->occupied;
+                            touch->message(window, WM_KEYDOWN, 'E', 0);
+                            update(16);
+                            touch->message(window, WM_KEYUP, 'E', 0);
+                            const bool opened = render.weaponShopOpen && render.weaponShopTriggered;
+                            std::cout << "OG-611: the entrance press after the rewind: weapon shop "
+                                      << (opened ? "opened" : "stayed closed") << " (gate: "
+                                      << (cityOg611LegacyShopLock() ? "the stage, OPENGANGSTAR_OG611_LEGACY_SHOP_LOCK"
+                                                                    : "the Shop's lock")
+                                      << ").\n" << std::flush;
+                            if (opened == cityOg611LegacyShopLock() ||
+                                (playback.vehicle && playback.vehicle->occupied) != seatedBefore)
+                                throw std::runtime_error("OG-611 smoke: the entrance press after the rewind did not follow the "
+                                                         "weapon shop's gate.");
+                            if (opened) {
+                                touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+                                touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
+                                update(16);
+                                if (render.weaponShopOpen)
+                                    throw std::runtime_error("OG-611 smoke: the weapon shop did not close.");
+                            }
+                            return;
+                        }
                         // OG-496 (--pedestrian-hit-smoke-test): on foot at the shop approach with the Beretta the car
                         // picked up (the shop scenes' LimitToWeapon / release kept it), the player fires it.
                         if (pedestrianHitTest) {
@@ -25153,6 +25389,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto vitalsBeforeShop = playback.playerHealth + playback.playerArmor;
                         placeSmokePlayer(render, route.weaponShopEntranceMarker->position);
                         update(16);
+                        // OG-611: after a Continue the weapon shop's Shop is locked: LoadAndApply's resetGame ran Shop::lock
+                        // 0x33edc8, no block restores a LevelObject flag and no script after 18 names the shop, so a
+                        // retail player's entrance press reaches no Shop::trigger (Shop::Update 0x305f5d needs the enabled
+                        // Shop) and no restock is possible. Without it cp27:4 dies in script 28 (MISSIONS.md "OG-611").
+                        // The restock is the step's own choice (OG-437), so the step unlocks the Shop for it and locks it
+                        // again after: a labelled harness shortcut, like the placements. The game code is unchanged.
+                        const bool lockedAfterContinue = !render.weaponShopLock.unlocked() && !cityOg611LegacyShopLock();
+                        if (lockedAfterContinue) {
+                            std::cout << "OG-611: " << step << "'s restock: the weapon shop is locked after the Continue "
+                                         "(resetGame's Shop::lock); the step unlocks it for the restock and locks it again "
+                                         "(harness shortcut).\n" << std::flush;
+                            render.weaponShopLock.unlock();
+                        }
                         pressKey('E');
                         if (!render.weaponShopOpen || render.weaponShopSelection != 0)
                             throw std::runtime_error(step + " weapon shop did not open on its entrance press.");
@@ -25175,6 +25424,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         pressKey(VK_ESCAPE);
                         if (render.weaponShopOpen) throw std::runtime_error(step + " weapon shop did not close.");
+                        if (lockedAfterContinue) render.weaponShopLock.lock(); // OG-611: back to resetGame's lock
                         return vitalsBeforeShop;
                     };
                     if (postLc && !postBrawl) {

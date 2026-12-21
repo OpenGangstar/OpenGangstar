@@ -1127,7 +1127,8 @@ Transform vehicleCharacterTransform(const CityActor& player, const CityActor& ca
                                     const CityAnimationClip& clip)
 {
     const auto side = vehicle.doorAction ? vehicle.doorAction->side : vehicle.entrySide;
-    const auto* doorName = side == 0 ? "dummy_door_front_left-node" : "dummy_door_front_right-node";
+    // OG-610: the door dummy's UID, Vehicle::Load's +316 / +320 string (retailVehicleDoorNodeUid; side 0 is the left).
+    const auto* doorName = retailVehicleDoorNodeUid(side == 0);
     const auto door = std::find_if(car.model.nodes.begin(), car.model.nodes.end(),
         [&](const CityNode& node) { return node.name == doorName; });
     const auto carWorld = vehicleTransform(car, vehicle);
@@ -3905,8 +3906,20 @@ float CityPlayback::playerPhysicHeight(const CityTerrain& terrain, const std::ar
     return height;
 }
 
-std::array<float, 3> CityPlayback::sidewalkRandomDestination(const CityTerrain& terrain, const std::array<float, 3>& position,
-                                                             std::uint16_t& material, std::uint16_t& triangle)
+std::uint16_t CityPlayback::sidewalkMaterial(const CityTerrain& terrain) const
+{
+    if (!terrain.heightmap)
+        throw std::runtime_error("unbound: PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970; the terrain has no retail "
+                                 "heightmap)");
+    // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970, ldrh at 0x32e226): LoadArrays' value, the heightmap's
+    // sidewalk buffer.
+    return static_cast<std::uint16_t>(
+        terrain.heightmap->navigation.materialBuffers[static_cast<size_t>(CityNavigation::Material::sidewalk)]);
+}
+
+std::array<float, 3> CityPlayback::randomDestination(const CityTerrain& terrain, std::uint16_t material,
+                                                     std::uint16_t& triangle, const std::array<float, 3>& position,
+                                                     float minimum, float maximum)
 {
     if (!terrain.heightmap)
         throw std::runtime_error("unbound: PhysicAttributes::GetRandomDestination 0x31aa5d (the terrain has no retail "
@@ -3914,10 +3927,6 @@ std::array<float, 3> CityPlayback::sidewalkRandomDestination(const CityTerrain& 
     if (!random48)
         throw std::logic_error("OG-604: PhysicAttributes::GetRandomDestination 0x31aa5d without the application "
                                "RetailRandom48 stream.");
-    // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970, ldrh at 0x32e226): LoadArrays' value, the heightmap's
-    // sidewalk buffer.
-    material = static_cast<std::uint16_t>(
-        terrain.heightmap->navigation.materialBuffers[static_cast<size_t>(CityNavigation::Material::sidewalk)]);
     struct Source final : RetailRandomPositionSource {
         RetailRandom48& random;
         explicit Source(RetailRandom48& r) : random(r) {}
@@ -3925,7 +3934,7 @@ std::array<float, 3> CityPlayback::sidewalkRandomDestination(const CityTerrain& 
     } source{*random48};
     RetailRandomPosition random(terrain.heightmap->heightTerrain(), source);
     const auto point = random.randomDestination(material, triangle, RetailHeightPoint{position[0], position[1], position[2]},
-                                                0.f, 0.f);
+                                                minimum, maximum);
     return {point[0], point[1], point[2]};
 }
 

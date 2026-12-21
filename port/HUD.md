@@ -1151,7 +1151,8 @@ every other driving element, and its RetailControlHost rows (vulkan.cpp CityDriv
   1, lights off), the sidewalk PhysicAttributes::GetRandomDestination from the car's position, SetPosition, the up
   alignment, PhysicAttributes::Init, GetHeight(destination, 0, false), SetPosition, _SetTarget(NULL, true) and
   Character::goToIdle. The statements mirror the K25 RetailWorldControlsFoot::exitVehicleToSidewalk body (CityRender
-  has no RetailPlayerObject); factoring the two together is a follow-up (port/build/reviews/OG-604/notes.md).
+  has no RetailPlayerObject). OG-607 factored the two together: CityRender now runs that one body
+  (`retailCarButtonExitToSidewalk`) over `CitySidewalkExitHost` (section "OG-607" below).
 
 CityPlayback::drive's stand-in exit (`interact` below 90 cm/s, the +-210 cm side ground test, the same frame) is gone
 from CityRender (`carButtonOnHandler`); its `!airborne && scriptedVehicleExit` exit stays. On Windows, E and gamepad A
@@ -1512,3 +1513,61 @@ so the damaged body sorts with car_texture_damage's identity (ACTOR_MATERIAL.md 
 MATERIAL_RENDERERS.md were corrected with it. OG-600 (FU-3) corrected the same assumption in the "OG-515", "OG-535" and
 "OG-583" sections above and in the retail_batch_grid.h / .cpp comments: the bit 1 of every textured material comes
 from prepareMaterial's setTexture, not from get.
+
+## OG-607: CityRender's no-door exit runs the shared K25 body
+
+`cityCarButtonExitToSidewalk` (vulkan.cpp) no longer mirrors the statements of CDrivingControlHandler::onEvent's
+no-door exit 0x32e20c..0x32e2ee. It builds a `CitySidewalkExitHost` (a `RetailCarButtonSidewalkExitHost`,
+world_host_controls_foot.h) over the CityRender player and the CityPlayback car, and calls
+`retailCarButtonExitToSidewalk`, the one body the world session's RetailWorldControlsFoot::exitVehicleToSidewalk also
+runs. The statement list and order are that header's (llvm-objdump --mcpu=arm1136jf-s, re-read for this ticket:
+GetPlayer 0x32e20c, stopDriving(7, 1) 0x32e216, the SIDEWALK ldrh 0x32e226, the +8 vt+0x30 0x32e22e,
+GetRandomDestination 0x32e248, SetPosition 0x32e256, the rotation 0x32e276..0x32e2aa, the triangle ldrh 0x32e2ae,
+GetPosition 0x32e2bc, Init 0x32e2c6, GetHeight 0x32e2d2, SetPosition 0x32e2e0, _SetTarget 0x32e2e8, goToIdle 0x32e2ee).
+This replaces the HUD "OG-604" bullet's "factoring the two together is a follow-up".
+
+| Host method | CityRender answer |
+|---|---|
+| stopDriving(7, true) | with the clips the native PlayerTest's (CityPlayerCarHost::teleporting), then the door feed on foot; without them the occupancy, gear 1, lights off (any other state throws) |
+| sidewalkMaterial | `CityPlayback::sidewalkMaterial(terrain)`: the heightmap navigation's LoadArrays SIDEWALK value |
+| vehiclePosition | `CityVehiclePose::position` (the +8 Vehicle the token names) |
+| randomDestination | `CityPlayback::randomDestination(terrain, material, triangle, position, minimum, maximum)`: RetailRandomPosition over the application lrand48 |
+| setPosition, alignRotationToSceneUp, playerPosition, initPhysicAttributes | CityPlayerCarHost |
+| physicHeight | `CityPlayback::playerPhysicHeight` |
+| clearTarget | `CityPlayback::clearPlayerTarget` (OG-605 notify), then `cityPlayerClearTargetScene(city, true)` |
+| goToIdle | `cityPlayerGoToIdleFrom` |
+
+OG-604's `CityPlayback::sidewalkRandomDestination(terrain, position, material&, triangle&)` is split into those two
+statements. The values and the lrand48 draws are the old ones. The only reorder: with no heightmap the material read
+now throws first, naming MATERIAL_TYPE_SIDEWALK.
+
+**Defect found and fixed (OG-604's path, never run before).** With the clips, stopDriving(7) leaves the seat through
+PlayerTest::stopDriving itself (+372 = 7, flag 0x400 and the vehicle word clear). The door feed still stood at its
+seated phase. So the next frame fed the exit press's stopDriving(6) on a player with no vehicle and threw
+"original null dereference: PlayerTest::stopDriving (Character vehicle)". The host now puts the feed on foot after the
+call (`RetailPlayerDoorFeed::respawned`, as after Respawn), and the next PlayerTest::Update's case 7 runs
+finishedStopDriving 0x301df9.
+
+**Smoke hook.** `OPENGANGSTAR_OG607_SIDEWALK_EXIT_SMOKE=1` with `--leave-car-smoke-test` (scripts 19, 20 and 33)
+adds `citySidewalkExitSmoke` after the leave-car step:
+- It calls the driving host's exitVehicleToSidewalk with the CityPlayback car's token. That is the call onEvent makes
+  after both canGoToPoint tests fail. The step skips the door tests (a labelled harness shortcut: no smoke car stands
+  between two walls).
+- It checks that the seat is left at once, the player stands at a sidewalk point, and no-door exits is 1.
+- It waits 30 frames on foot, places the player beside a door and presses enter once to re-seat them.
+Default runs do not print it, and their output is unchanged (no smoke reaches the no-door exit otherwise).
+
+Results:
+- cp19, cp20 and cp33 with the hook: rc 0. The player leaves the seat in the call's frame and stands 1644 / 1644 /
+  686 cm from the car. One press re-seats them 122 frames later.
+- Mutation: without `teleporting = true` in the host's stopDriving the hook fails, "the no-door exit did not leave
+  Script 19's seat at once" (the car stays occupied).
+
+Open:
+- PlayerTest::stopDriving's CControlManager::lock 0x3047c6 is on its common path (after Vehicle::stopDriving 0x3047ba).
+  CityRender stores the lock word through CityPlayback's door actions and `cityCarButtonStopDriving`'s
+  `controlLock()`, and the no-door exit (state 7, no door action) stores none. The smoke shows the controls unlocked
+  in the exit's frame. This was the same before OG-607.
+- After the final SetPosition the CityPlayback player's ground triangle is unset (the smoke prints "none"). GetHeight's
+  selection is not kept across `setTeleportedPlayerPosition`.
+- A smoke that blocks both doors for real (canGoToPoint false on each side) is still missing (OG-607 description; OG-609).

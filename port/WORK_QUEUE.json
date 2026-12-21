@@ -11357,15 +11357,15 @@
     },
     {
       "id": "OG-611",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Wire OG-591 RetailShopLock into CityRender (vulkan.cpp): weaponShopLock member; resetGame at New Game and restoreOpeningCheckpoint; scriptCommand(18,76) at weaponShopCinematic end (CityRender program starts at 142); scriptCommand(18,77) in setShopUnlocked(true), unlock=false throws; rewind(18,false) in rewindCityTitleMission title==1, rewind(18,true) at script 18 completion; gate the shop entrance (~vulkan.cpp:18826) on the lock, marker/stage stay on weaponShopUnlocked; smoke reaching a title-1 failure after 141; toggle. Settle Continue after script 18: by ARM the shop is locked (resetGame, LoadAndApply restores no object flags), vs requireCheckpointResetState (retail_mission.cpp ~1533).",
-      "notes": "From OG-591 notes.md follow-up and finding. OG-591 review: RetailShopLock mirrors statements that already exist on the VM path (retail_script_vm.cpp cases 76/77 ~1427, WaitCheckpoint shop ~657, rewind 418-419, resetGame ~1735; RetailShopObject::lock retail_level_object_kinds.cpp:182; RetailWorldScriptObjects::shopUnlock world_host_script_objects.cpp:359). It is a bool-level mirror for CityRender only; if CityRender moves onto the VM, drop the class with OG-611."
+      "notes": "From OG-591 notes.md follow-up and finding. OG-591 review: RetailShopLock mirrors statements that already exist on the VM path (retail_script_vm.cpp cases 76/77 ~1427, WaitCheckpoint shop ~657, rewind 418-419, resetGame ~1735; RetailShopObject::lock retail_level_object_kinds.cpp:182; RetailWorldScriptObjects::shopUnlock world_host_script_objects.cpp:359). It is a bool-level mirror for CityRender only; if CityRender moves onto the VM, drop the class with OG-611. Landed in BATCH220 with the OG-607 CityRender side and the OG-610 city_view follow-up. Matrix moves only by the labelled harness-shortcut restock lines (cp25_2 +2, cp26_3 +2, cp27_4 +2, cp28_5 +1); legacy toggle = b219. Open: RetailShopLock::resetGame does not rewind scripts afterwards (no effect today); map icon registration; a real --flag and matrix case for the shop-rewind hook; no smoke blocks both doors."
     },
     {
       "id": "OG-612",
       "status": "DONE",
       "description": "CityCharacterBody gets a b2Body accessor so CityRender finds the player physics body directly instead of the OG-602 owner search; port the player canGoToPoint used by moveTo CheckDestination (OG-602 follow-ups).",
-      "notes": "From OG-602 notes.md. Landed in BATCH219 (shared part; CityRender wiring OG-615). BATCH219 found an intermittent Release-only crash, see OG-616."
+      "notes": "From OG-602 notes.md. Landed in BATCH219 (shared part; CityRender wiring OG-615). The BATCH219 failures were external kills (OG-616), not a crash."
     },
     {
       "id": "OG-613",
@@ -11387,9 +11387,9 @@
     },
     {
       "id": "OG-616",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Intermittent Release-only silent exit (rc 127, no message) in --arrest-smoke-test from checkpoint 18: the process dies right after \"OG-561: the rewind after the Continue (entrance rewind 1)...\" before \"Entered aHummer_00\". Debug passes and matches the reference. On BATCH219 Release: 3 of 4 runs died; on the same tree without OG-612 (which adds no executed code, only two non-virtual methods and a free function) 2 of 2 passed, so code layout changes how often it hits: a latent memory or UB bug. Also matrix case 25:2 under OPENGANGSTAR_OG508_LEGACY_480=1 OPENGANGSTAR_OG505_SCENE_BOUNDS=1 ended rc -1 twice mid-script-25. Find the root cause (RelWithDebInfo + crash dump / ASan / page heap), fix it, and add whatever check makes it deterministic.",
-      "notes": "Logs: port/build/orch/s219_arrest18.*, b219with_arrest18.*, b219base_arrest18.*, matrix/logs/b219L*/cp25_2.*."
+      "notes": "Logs: port/build/orch/s219_arrest18.*, b219with_arrest18.*, b219base_arrest18.*, matrix/logs/b219L*/cp25_2.*. Resolved: no game bug. An external process (another project's session) ran Get-Process ...,gangstar-wch | Stop-Process -Force, ending every instance with 0xFFFFFFFF (rc -1 in PowerShell, rc 127 in Git Bash). 41/41 runs outside kill windows passed byte-identical; failures hit all parallel instances at the same moment. Evidence: port/build/reviews/OG-616/notes.md. The BATCH219 commit message wrongly called it a Release-only exit."
     }
   ],
   "orchestrator_resources": [

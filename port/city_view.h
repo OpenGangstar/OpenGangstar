@@ -1537,12 +1537,16 @@ struct CityPlayback {
     std::uint64_t playerTargetReleaseNotifications = 0, playerTargetReleaseWithoutCharacter = 0;
     // OG-605: CityRender::payphoneTargetLocked as NPC::_arrest's _SetTarget(NULL, true) reads it (bindCityArrest).
     std::function<bool()> arrestPayphoneTargetLocked;
-    // OG-604: CDrivingControlHandler::onEvent's no-door exit 0x32e248: PhysicAttributes::GetRandomDestination
-    // 0x31aa5d(MATERIAL_TYPE_SIDEWALK, triangle, position, 0, 0) over the terrain's heightmap navigation (LoadArrays'
-    // material table: CityNavigation::materialBuffers) with the application lrand48 stream (random48). `material` and
-    // `triangle` are its outputs for the following PhysicAttributes::Init.
-    std::array<float, 3> sidewalkRandomDestination(const CityTerrain& terrain, const std::array<float, 3>& position,
-                                                   std::uint16_t& material, std::uint16_t& triangle);
+    // OG-604 / OG-607: the two statements of CDrivingControlHandler::onEvent's no-door exit that read the terrain (the
+    // CityRender answers of RetailCarButtonSidewalkExitHost, world_host_controls_foot.h):
+    // - sidewalkMaterial: PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970, ldrh at 0x32e226), LoadArrays' value in
+    //   the terrain's heightmap navigation (CityNavigation::materialBuffers). No heightmap throws "unbound".
+    // - randomDestination: PhysicAttributes::GetRandomDestination 0x31aa5d(material, triangle, position, minimum, maximum)
+    //   (0x32e248: 0, 0) over that heightmap with the application lrand48 stream (random48). `triangle` is its output
+    //   for the following PhysicAttributes::Init. No heightmap or no random48 throws.
+    std::uint16_t sidewalkMaterial(const CityTerrain& terrain) const;
+    std::array<float, 3> randomDestination(const CityTerrain& terrain, std::uint16_t material, std::uint16_t& triangle,
+                                           const std::array<float, 3>& position, float minimum, float maximum);
     // OG-604: PhysicAttributes::GetHeight 0x31ff49(position, 0, false) on the player's PhysicAttributes (+0x1c), as
     // updatePlayerFloor's query (the pose's ground triangle follows its selection). Before the first Init it throws.
     float playerPhysicHeight(const CityTerrain& terrain, const std::array<float, 3>& position);

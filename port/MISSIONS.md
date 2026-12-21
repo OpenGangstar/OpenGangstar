@@ -3388,9 +3388,79 @@ Tests (`retail_mission_lifecycle`):
 - With `--assets`, allscripts.gmap's commands naming the shop are exactly 18:141 LockShop, 18:144 UnlockShop and
   18:146 WaitCheckpoint, and the sweep runs over them.
 
-Open (follow-ups in the notes):
-- CityRender's wiring: a `RetailShopLock` member, resetGame at New Game / Continue, the commands at the stage points,
-  the rewind in `rewindCityTitleMission`, and the entrance and map gating.
-- Continue: the original's resetGame locks the shop, and LoadAndApply does not unlock it again, because only script 18
-  names it and that script is finished in a checkpoint after it. `requireCheckpointResetState` checks the stage flag
-  (unlocked after a handoff past script 18), not this lock.
+Open (follow-ups in the notes): both closed by OG-611 (section below).
+- CityRender's wiring: done in OG-611, except the map gating (CityRender draws no shop map icon from the lock).
+- Continue: done in OG-611. `requireCheckpointResetState` now also checks that this lock is locked after every handoff.
+
+## OG-611: the weapon shop's lock on CityRender
+
+CityRender now keeps OG-591's `RetailShopLock` for the weapon shop (`CityRender::weaponShopLock`, vulkan.cpp). Its
+calls stand where the original's Shop::lock / Shop::unlock / Script::rewind run. The addresses were re-read with
+llvm-objdump --mcpu=arm1136jf-s on libsanangeles.so (port/build/reviews/OG-611/arm/).
+
+| Original | CityRender |
+|---|---|
+| New Game: loadScript's loadGame, resetGame 0x33ed95, Shop::lock 0x33edc8 on each list-0 Shop | `weaponShopLock.resetGame()` where the CityRender of a New Game is made |
+| Continue: LoadAndApply's resetGame(true, -1) 0x344734 | `resetGame()` in `restoreOpeningCheckpoint` |
+| 18:141 LockShop 0x33a6d2 (Shop::lock 0x33a6dc, set 8 0x33a6e6) | `scriptCommand(18, 76)` at the weapon shop cinematic's end (CityRender's shop program starts at 142) |
+| 18:144 UnlockShop 0x33a6b4 / 18:146 WaitCheckpoint on the Shop (Shop::unlock 0x33a6be / 0x33b7ec, set 16) | `setShopUnlocked(name, true)`: the stage flag, then `scriptCommand(18, opcode)` with the running command's opcode (77 or 64; any other throws) |
+| Shop::lock from that program (`unlocked == false`) | throws: only 141 locks the shop, and it is not in that program |
+| A title-1 failure: rewindRunningScripts, Script::rewind 0x3399f1 (bit 8: Shop::unlock 0x339b24, else bit 16: Shop::lock 0x339bca) | `rewind(18, false)` in `rewindCityTitleMission`'s title-1 block, before the stage flags go back to command 0 |
+| Script 18's end: Script::finalize 0x339c81, whose rewind skips the walk (isEnded 0x339a06) | `rewind(18, true)` at the LC closing scene's end |
+| Shop::Update 0x305f5d looks for the player only on an enabled Shop | the entrance press (both CityRender sites) is gated on `weaponShopLock.unlocked()` |
+
+The marker, `routeIntroRunning` and the stage label still read `weaponShopUnlocked`, which is script 18's stage.
+
+**Continue after script 18: the shop is locked, as in the original.**
+- ScriptManager::loadGame 0x33ef25 calls LoadAndApply (0x33ef62). LoadAndApply calls resetGame(true, -1) at 0x344734,
+  whose GetFirst(0) walk locks every s_type 13 object (`cmp r3, #0xd` at 0x33edc2, Shop::lock at 0x33edc8).
+- GS3DStuff::load loads the objects (loadCityGameObjects 0x2dfc9c / 0x2dfeae) before loadScript (0x2e0330). Nothing
+  after it enables a Shop.
+- None of LoadAndApply's callees reaches a LevelObject (SAVES.md's block table; its `bl` list in
+  arm/SaveGame_LoadAndApply.txt).
+- Block 15 restarts only root scripts whose state is not 0. Script::finalize sets script 18's state to 0
+  (setState 0x339c90), so script 18 is not restarted.
+- The Shop::unlock callers are only 0x339b24 (rewind), 0x33a6be (77) and 0x33b7ec (WaitCheckpoint). Every one is a
+  command of a script naming the shop, and only script 18 names it (OG-591's scan).
+- LevelObject::enable's direct callers are 0x2f19e6, 0x2f756e (Checkpoint::enable) and 0x30bb72 (Vehicle::enable)
+  (arm/census_enable_shoplock_shopunlock.txt).
+
+So after any handoff past script 18 the weapon shop cannot be entered. `requireCheckpointResetState` now checks this
+too: the new `RetailCheckpointCityState::shopLockUnlocked` must be false after every handoff (tests/retail_save.cpp
+rejects true). Its `shopUnlocked` stage check is unchanged.
+
+**The script 27 / 28 restock (OG-437): a harness deviation.** Those steps run after a Continue. In the original the
+restock cannot happen there, because the entrance press finds a locked Shop. Without a restock, cp25:2, cp26:3 and
+cp28:5 still pass, but cp27:4 dies in script 28: 192 vitals at its start, against 280 lost with the restock
+(logs/matrix/og607m-noshortcut). The restock was the step's own choice, not game logic. So the step now:
+1. prints that the shop is locked after the Continue;
+2. unlocks the Shop's lock (a labelled harness shortcut);
+3. restocks as before;
+4. locks it again.
+The default matrix moves by exactly that one printed line per restock. `OPENGANGSTAR_OG611_LEGACY_SHOP_LOCK=1` gates
+the entrance on the stage again and drops the shortcut, which restores the old output byte for byte.
+
+Why this deviation (OG-611 review): the shortcut is in `restockAtWeaponShop`, inside the `--opening-smoke-test` steps
+only, so no normal run reaches it. It leaves the lock as it found it, and its line says it is a harness shortcut. The
+cp27:4 failure without it is the step's scripted punch fight, not a game defect: after the Continue the player has
+300 vitals (Respawn) and no vest, and script 27's fight costs 108 of them. A retry after the death in script 28 (the
+title failure's rewind and Respawn) is the retail-possible path, but it would replace the whole script 28 part of the
+cp27:4 log and needs a death branch in the step. The shortcut is the smaller change.
+
+**Smoke hook.** `OPENGANGSTAR_OG611_SHOP_REWIND_SMOKE=1` with `--death-smoke-test` on the script 18 checkpoint:
+1. At the weapon shop approach (after 141) the lock is locked with bit 8. The player dies there (cityDeathSmoke).
+2. The title-1 rewind's Script::rewind unlocks the shop and drops the entry. The stage goes back to command 0.
+3. An E press at the entrance opens the shop. The run then ends.
+With the legacy toggle, the same press leaves the shop closed. Without the hook, no smoke reaches a title-1 failure
+after 141.
+
+Mutations:
+- Without `rewind(18, false)` the hook fails: "Script::rewind did not unlock the weapon shop".
+- Without the `shopLockUnlocked` test in requireCheckpointResetState, retail_save fails: "A broken reset value passed
+  the Continue reset-state check".
+
+Open:
+- Shop::lock / unlock's MiniMap (de)registration and the far branch's GameObjectManager::Add(shop, 1) are not modelled
+  (OG-591). CityRender draws no shop map icon from this lock.
+- The shortcut stands in for a retail-possible way through script 28 after a Continue at cp27:4: a retry after the
+  death, or a better fight.

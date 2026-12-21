@@ -472,6 +472,7 @@ struct RetailCheckpointCityState {
     int32_t missionId = -1;        // Mission +4
     int32_t missionConditions = 0; // Mission +228
     bool shopUnlocked = false;     // CityRender::weaponShopUnlocked (script 18's stage, not RetailShopLock: OG-591)
+    bool shopLockUnlocked = false; // OG-611: CityRender::weaponShopLock.unlocked() (the Shop's LevelObject +4 bit 0)
     bool shopTriggered = false;    // the weapon shop's Shop +0x68
     bool shopOpen = false;         // GSWeaponShopMenu shown
     int32_t playerHealth = 0;      // PlayerTest +0xe0 (CityPlayback::playerHealth)
@@ -486,10 +487,10 @@ struct RetailCheckpointCityState {
 // OG-474: the production check after Continue's restoreOpeningCheckpoint. game.cityCalls must be loadGame's
 // calls in the original order (move_idle, then resetGame(true, -1)'s), and the CityRender state must hold each
 // call's reset value, with the restored save's blocks applied on top: no running mission (Mission::idle), the
-// weapon shop locked unless the handoff unlocks it and not entered (Shop::lock), full health, Fists alone and no
-// weapon the save unlocks (switchWeapon(true)), wanted level 0 and no pursuit, stats 24 / 49 and achievements
-// 0..5 as the save leaves them (resetNumMissionStat). Throws std::logic_error naming the call otherwise, and
-// for a recorded call it has no check for.
+// weapon shop's Shop locked after every handoff (Shop::lock; OG-611) and not entered, its script 18 stage passed only
+// after a handoff past script 18, full health, Fists alone and no weapon the save unlocks (switchWeapon(true)),
+// wanted level 0 and no pursuit, stats 24 / 49 and achievements 0..5 as the save leaves them (resetNumMissionStat).
+// Throws std::logic_error naming the call otherwise, and for a recorded call it has no check for.
 void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailCheckpointCityState& city);
 // OG-476: Continue over a Windows checkpoint SaveGame::LoadAndApply refused (game.loaded false). In the original the
 // blocks read before the short read stay applied, and loadGame's resetGame(false, -1) 0x33ef74 resets only what it

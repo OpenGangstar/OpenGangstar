@@ -771,6 +771,7 @@ void verifyCheckpointResetState()
         {[](RetailCheckpointCityState& c) { c.missionId = 1; }, "ScriptManager::missionIdle"},
         {[](RetailCheckpointCityState& c) { c.missionConditions = 1; }, "ScriptManager::missionIdle"},
         {[](RetailCheckpointCityState& c) { c.shopUnlocked = false; }, "GameObjectManager::GetFirst"},
+        {[](RetailCheckpointCityState& c) { c.shopLockUnlocked = true; }, "GameObjectManager::GetFirst"}, // OG-611
         {[](RetailCheckpointCityState& c) { c.shopTriggered = true; }, "GameObjectManager::GetFirst"},
         {[](RetailCheckpointCityState& c) { c.shopOpen = true; }, "GameObjectManager::GetFirst"},
         {[](RetailCheckpointCityState& c) { c.playerHealth = 299; }, "getMaxHealth"},

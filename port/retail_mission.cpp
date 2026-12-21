@@ -1530,11 +1530,16 @@ void requireCheckpointResetState(const RetailCheckpointGame& game, const RetailC
                                 std::to_string(city.missionId) + ", " + std::to_string(city.missionConditions) +
                                 " conditions)");
         } else if (call == objectListCall) {
-            // Shop::lock 0x306341 on every list-0 Shop; the restored handoff unlocks the weapon shop after script 18
-            // (activateRouteScriptEntrance at each handoff), and no Shop is entered (+0x68).
+            // Shop::lock 0x306341 on every list-0 Shop (resetGame 0x33edc8). OG-611: the weapon shop's lock stays
+            // locked after every handoff: SaveGame::LoadAndApply restores no LevelObject flag (no block reaches a
+            // LevelObject), and the only scripts that unlock it are script 18's 144 / 146, which a handoff past
+            // script 18 never runs again (Script::finalize left it state 0, so block 15 does not restart it). The
+            // stage (shopUnlocked) is script 18's progress: passed after any handoff past script 18
+            // (activateRouteScriptEntrance at each handoff). No Shop is entered (+0x68).
             const bool unlocked = handoff != windowsOpeningCheckpointScript;
-            if (city.shopUnlocked != unlocked || city.shopTriggered || city.shopOpen)
-                unmet(call, std::string("the weapon shop is ") + (city.shopUnlocked ? "unlocked" : "locked") +
+            if (city.shopUnlocked != unlocked || city.shopLockUnlocked || city.shopTriggered || city.shopOpen)
+                unmet(call, std::string("the weapon shop stage is ") + (city.shopUnlocked ? "unlocked" : "locked") +
+                                (city.shopLockUnlocked ? ", its Shop unlocked" : "") +
                                 (city.shopTriggered ? ", triggered" : "") + (city.shopOpen ? ", open" : "") +
                                 " after handoff " + std::to_string(handoff));
         } else if (call == maxHealthCall) {
