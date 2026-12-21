@@ -380,6 +380,31 @@ class RetailVehicleDisableHost {
     virtual RetailVehicle *characterVehicle(RetailCharacter &) = 0;
 };
 
+// OG-613: one category-5 object (a Character: an NPC, s_type 5) of GameObjectManager list 0 as Vehicle::cleanTargets
+// 0x30a491 reads and clears it for the despawned / disabled Vehicle. Each row is the original word or call; none has a
+// default. A Character's +0x104 (Character +260) naming the Vehicle is cleared only here in the original (no event or
+// notification of the despawn reaches it: AIManager::onEvent 0x340741's 0x12 / 0x15 remove only AIs), and after the
+// despawn LevelObject::GetPosition 0x31684d of that Vehicle reads +0x10, which Vehicle::dropSceneNode 0x309f0d ->
+// LevelObject::dropSceneNode 0x316e1d set to NULL (a pooled SpawnPoint car): the original never reads a despawned
+// car target. The world session's RetailVehicle::cleanTargets runs it over native RetailCharacters; a renderer whose
+// NPCs are not native RetailCharacters (CityRender's CityMeleeState) answers the rows over its own words.
+class RetailVehicleCleanTargetsCharacter {
+  public:
+    virtual ~RetailVehicleCleanTargetsCharacter() = default;
+    virtual bool targets(const RetailVehicle &) = 0;            // +0x104 (Character +260) == this Vehicle
+    virtual void setTargetNull() = 0;                           // vt+0xdc SetTarget(NULL) (NPC::SetTarget 0x3009d1)
+    virtual RetailCharacterLastHitVehicle &lastHitVehicle() = 0; // +0xc4 (Character +196)
+    virtual RetailVehicle *vehicle() = 0;                       // vt+0xbc getVehicle (NULL: none)
+    virtual void setVehicleNull() = 0;                          // vt+0xb8 setVehicle(NULL)
+};
+// OG-613: Vehicle::cleanTargets 0x30a491's category-5 body (0x30a4c8..0x30a4f2) for `vehicle` on one Character:
+// +0x104 == this: vt+0xdc SetTarget(NULL) (0x30a512); +0xc4 == the Vehicle's Box2DUserInfo owner identity: = NULL
+// (0x30a50c); vt+0xbc getVehicle == this: vt+0xb8 setVehicle(NULL) (0x30a4e8). In that order, each test read after
+// the previous store.
+void retailVehicleCleanCharacterTargets(RetailVehicle &vehicle, RetailVehicleCleanTargetsCharacter &character);
+// OG-613: its category-3 body (0x30a4fe..0x30a508): another Vehicle's +0x8c (aiTarget) == this: = NULL.
+void retailVehicleCleanVehicleTarget(const RetailVehicle &vehicle, RetailVehicle &other);
+
 // OG-606: the door dummies' UIDs. Vehicle::Load's GOT-relative literals 0x310344 / 0x31034c and
 // Vehicle::setupSceneNode's 0x309cec / 0x309cf4 hold the same words (0xfff6f578 / 0xfff6f594), so both
 // read the one pair of strings at 0x41f5c0 / 0x41f5dc. The +316 / +320 words are these nodes.

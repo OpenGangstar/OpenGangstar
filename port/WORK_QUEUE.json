@@ -11371,7 +11371,7 @@
       "id": "OG-613",
       "status": "TODO",
       "description": "OG-487: port GetPosition of a car target that left the vehicle world (a despawned SpawnPoint car), then drop the OG-602 ped-smoke hold that keeps the fight NPC 1500 cm ahead of the run-up car and the expl victim hold.",
-      "notes": "From OG-602 notes.md; the smoke holds exist only to avoid this unported throw. OG-602 review F2: OG-487 is DONE in the queue, so this ticket tracks the remaining despawned-car-target GetPosition gap."
+      "notes": "From OG-602 notes.md; the smoke holds exist only to avoid this unported throw. OG-602 review F2: OG-487 is DONE in the queue, so this ticket tracks the remaining despawned-car-target GetPosition gap. Shared part landed in BATCH223: Vehicle::cleanTargets (0x30a491) has one body (retailVehicleCleanCharacterTargets / retailVehicleCleanVehicleTarget over RetailVehicleCleanTargetsCharacter). CityRender wiring is OG-617."
     },
     {
       "id": "OG-614",
@@ -11390,6 +11390,12 @@
       "status": "DONE",
       "description": "Intermittent Release-only silent exit (rc 127, no message) in --arrest-smoke-test from checkpoint 18: the process dies right after \"OG-561: the rewind after the Continue (entrance rewind 1)...\" before \"Entered aHummer_00\". Debug passes and matches the reference. On BATCH219 Release: 3 of 4 runs died; on the same tree without OG-612 (which adds no executed code, only two non-virtual methods and a free function) 2 of 2 passed, so code layout changes how often it hits: a latent memory or UB bug. Also matrix case 25:2 under OPENGANGSTAR_OG508_LEGACY_480=1 OPENGANGSTAR_OG505_SCENE_BOUNDS=1 ended rc -1 twice mid-script-25. Find the root cause (RelWithDebInfo + crash dump / ASan / page heap), fix it, and add whatever check makes it deterministic.",
       "notes": "Logs: port/build/orch/s219_arrest18.*, b219with_arrest18.*, b219base_arrest18.*, matrix/logs/b219L*/cp25_2.*. Resolved: no game bug. An external process (another project's session) ran Get-Process ...,gangstar-wch | Stop-Process -Force, ending every instance with 0xFFFFFFFF (rc -1 in PowerShell, rc 127 in Git Bash). 41/41 runs outside kill windows passed byte-identical; failures hit all parallel instances at the same moment. Evidence: port/build/reviews/OG-616/notes.md. The BATCH219 commit message wrongly called it a Release-only exit."
+    },
+    {
+      "id": "OG-617",
+      "status": "TODO",
+      "description": "CityRender runs the shared Vehicle::cleanTargets when a SpawnPoint car despawns, so no fight NPC or player keeps a despawned car as its target (OG-613 follow-up).",
+      "notes": "Plan in port/build/reviews/OG-613/notes.md and review/review.md. Add CityPlayback::cleanVehicleTargets (fight opponents, payphone attacker, SpawnPoint pedestrians in list-0 Add order; CityMeleeState::vehicleTarget, NPC::SetTarget(NULL), CityCharacterBody +196, crew seat; a crew NPC seated in the car throws like OG-537). Call it in vulkan.cpp despawnCitySpawnSlot before spawnScheduler->release and spawnPoses[slot].reset() (OnDespawn 0x3165f2 before releaseSpawnObject 0x316618). The playerCar branch keeps its car in playback.vehicle->physics: clear after the driveWell release and before playback.vehicle.reset(), or assert nothing targets it. State or assert the GameObjectManager::despawn +0x1c != 0 disable branch is never taken for SpawnPoint cars. Player-half assert should also cover getVehicle, +0xc8, +0x170, +0x138. Then drop the OG-602 ped-smoke holdAhead; drop expl holdVictim only if expl stays rc 0. OG-489 goneVehicle +196 path becomes unreachable on despawn."
     }
   ],
   "orchestrator_resources": [

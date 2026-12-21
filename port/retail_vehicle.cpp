@@ -1662,21 +1662,43 @@ void RetailVehicle::cleanTargets(RetailVehicleDisableHost &d) {
             if (!character)
                 throw std::logic_error("Vehicle::cleanTargets 0x30a491: a category-5 object is not a native "
                                        "Character (+0x104 / +0xc4 / vt+0xbc have no owner).");
-            if (character->target().refersTo(*this)) // +0x104
-                character->setTarget(nullptr);       // vt+0xdc SetTarget(NULL)
-            if (character->lastHitVehicleIdentity() == &ownerState) // +0xc4 (RetailCharacterLastHitVehicle)
-                character->clearLastHitVehicle();                   // str 0 to +0xc4
-            if (d.characterVehicle(*character) == this) // vt+0xbc getVehicle
-                character->setVehicle(nullptr);          // vt+0xb8 setVehicle(NULL)
+            // OG-613: the one shared category-5 body, over the native Character's words.
+            struct Native final : RetailVehicleCleanTargetsCharacter {
+                RetailCharacter &c;
+                RetailVehicleDisableHost &host;
+                Native(RetailCharacter &character, RetailVehicleDisableHost &h) : c(character), host(h) {}
+                bool targets(const RetailVehicle &v) override { return c.target().refersTo(v); } // +0x104
+                void setTargetNull() override { c.setTarget(nullptr); }                          // vt+0xdc
+                RetailCharacterLastHitVehicle &lastHitVehicle() override { return c; }          // +0xc4
+                RetailVehicle *vehicle() override { return host.characterVehicle(c); }           // vt+0xbc
+                void setVehicleNull() override { c.setVehicle(nullptr); }                        // vt+0xb8
+            } native{*character, d};
+            retailVehicleCleanCharacterTargets(*this, native);
         } else if (category == 3) {
             auto *vehicle = dynamic_cast<RetailVehicle *>(object);
             if (!vehicle)
                 throw std::logic_error("Vehicle::cleanTargets 0x30a491: a category-3 object is not a native Vehicle "
                                        "(+0x8c has no owner).");
-            if (vehicle->target140 == this) // +0x8c
-                vehicle->target140 = nullptr;
+            retailVehicleCleanVehicleTarget(*this, *vehicle);
         }
     }
+}
+
+// OG-613: Vehicle::cleanTargets 0x30a491's category-5 body (0x30a4c8..0x30a4f2).
+void retailVehicleCleanCharacterTargets(RetailVehicle &vehicle, RetailVehicleCleanTargetsCharacter &character) {
+    if (character.targets(vehicle)) // 0x30a4c8..0x30a4d0: +0x104 == this
+        character.setTargetNull();  // 0x30a512..0x30a51c: vt+0xdc SetTarget(NULL)
+    auto &lastHit = character.lastHitVehicle();
+    if (lastHit.lastHitVehicleIdentity() == &vehicle.ownerIdentity()) // 0x30a4d2..0x30a4d8: +0xc4 == this
+        lastHit.clearLastHitVehicle();                                // 0x30a50c: str 0
+    if (character.vehicle() == &vehicle) // 0x30a4da..0x30a4e6: vt+0xbc getVehicle == this
+        character.setVehicleNull();      // 0x30a4e8..0x30a4f2: vt+0xb8 setVehicle(NULL)
+}
+
+// OG-613: Vehicle::cleanTargets 0x30a491's category-3 body (0x30a4fe..0x30a508).
+void retailVehicleCleanVehicleTarget(const RetailVehicle &vehicle, RetailVehicle &other) {
+    if (other.aiTarget() == &vehicle) // +0x8c == this
+        other.setAiTarget(nullptr);
 }
 
 void RetailVehicle::startDriving() {

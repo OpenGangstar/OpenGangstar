@@ -1091,3 +1091,39 @@ OG-605 ports it into CityRender's playback:
 * Counters: `playerTargetReleaseNotifications` and `playerTargetReleaseWithoutCharacter`.
 
 Diagnostic: OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY=1 restores the reset without the notify, byte for byte.
+
+# OG-613
+
+A car that despawns while it is an NPC's target (Character +260).
+
+Original (libsanangeles.so, `llvm-objdump --mcpu=arm1136jf-s`):
+* Vehicle::OnDespawn 0x310e75 runs vt+0xa0 Vehicle::cleanTargets 0x30a491 (0x310ec2). cleanTargets walks
+  GameObjectManager list 0. On each category-5 object (an NPC):
+  * +0x104 == this: vt+0xdc NPC::SetTarget(NULL) (0x30a512).
+  * +0xc4 == this: stores 0 (0x30a50c).
+  * vt+0xbc getVehicle == this: vt+0xb8 setVehicle(NULL) (0x30a4e8).
+  On each category-3 object (a Vehicle): +0x8c == this stores 0. Vehicle::disable 0x310fa9 runs the same call.
+* For the Player, OnDespawn itself clears the target. If +0x108 == this, it calls (Player+4) vt+0xdc SetTarget(NULL)
+  and then PlayerTest::_SetTarget(NULL, true) (0x310f68..0x310f7a). It also clears +0xc8, getVehicle, +0x170 and
+  +0x138.
+* No event clears a target. The despawn's two events reach AIManager::onEvent 0x340741: EvObjectDespawn 0x12 from
+  GameObjectManager::despawn, and EvVehicleDeactivated 0x15 from OnDespawn. Both remove only the AI whose subject is
+  the object. No other onEvent tests 0x12 or 0x15 as an event id.
+* A despawned SpawnPoint car has a node pool, so OnDespawn's vt+0x04 Vehicle::dropSceneNode 0x309f0d calls
+  LevelObject::dropSceneNode 0x316e1d, which sets +0x10 to NULL. LevelObject::GetPosition 0x31684d then reads
+  +0x10 with no test. So the original never asks a despawned car target for its position, because cleanTargets has
+  cleared every target that names the car. It does not read stale memory of the pooled Vehicle.
+
+Port:
+* Vehicle::cleanTargets has one shared body per object:
+  * `retailVehicleCleanCharacterTargets` (category 5), over `RetailVehicleCleanTargetsCharacter`. Its rows are
+    +0x104, SetTarget(NULL), +0xc4, getVehicle and setVehicle(NULL).
+  * `retailVehicleCleanVehicleTarget` (category 3).
+* RetailVehicle::cleanTargets (the world session's native Characters) runs these bodies. A renderer whose NPCs are
+  not native RetailCharacters can answer the same rows over its own words.
+* CityRender does not call them yet. Its SpawnPoint car despawn (vulkan.cpp despawnCitySpawnSlot) does not clear a
+  CityMeleeState::vehicleTarget, so MeleeNpc::objectPosition's OG-487 throw stays reachable there. The follow-up is
+  in port/build/reviews/OG-613/notes.md. Once CityRender clears the targets on despawn, that throw marks a state the
+  original cannot reach: the GetPosition NULL dereference.
+* Test: retail_vehicle_test og613 checks the row order. It checks that only words naming the despawned car are
+  stored, and that category 3's +0x8c is cleared.

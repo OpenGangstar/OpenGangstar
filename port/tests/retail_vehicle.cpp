@@ -2281,6 +2281,77 @@ void og336UnboundDisable() {
     }
 }
 
+// ---- OG-613: Vehicle::cleanTargets 0x30a491's shared per-object bodies (retailVehicleCleanCharacterTargets /
+// retailVehicleCleanVehicleTarget) over a Character that is no native RetailCharacter (a renderer's NPC words): the
+// row order (+0x104, +0xc4, vt+0xbc), each store only for the despawned Vehicle, every test made.
+std::size_t og613() {
+    struct Words final : RetailVehicleCleanTargetsCharacter, RetailCharacterLastHitVehicle {
+        const RetailVehicle *target = nullptr;
+        RetailPhysicsOwnerState *lastHit = nullptr;
+        RetailVehicle *seat = nullptr;
+        std::vector<std::string> log;
+        bool targets(const RetailVehicle &v) override {
+            log.push_back("+0x104");
+            return target == &v;
+        }
+        void setTargetNull() override {
+            log.push_back("SetTarget(NULL)");
+            target = nullptr;
+        }
+        RetailCharacterLastHitVehicle &lastHitVehicle() override { return *this; }
+        RetailPhysicsOwnerState *lastHitVehicleIdentity() override {
+            log.push_back("+0xc4");
+            return lastHit;
+        }
+        void clearLastHitVehicle() override {
+            log.push_back("+0xc4 = NULL");
+            lastHit = nullptr;
+        }
+        RetailVehicle *vehicle() override {
+            log.push_back("getVehicle");
+            return seat;
+        }
+        void setVehicleNull() override {
+            log.push_back("setVehicle(NULL)");
+            seat = nullptr;
+        }
+    };
+    Rig rig;
+    RetailVehicle gone(rig.level, rig.physics.world, rig.host), other(rig.level, rig.physics.world, rig.host);
+    std::size_t checks = 0;
+    {
+        Words npc;
+        npc.target = &gone;
+        npc.lastHit = &gone.ownerIdentity();
+        npc.seat = &gone;
+        retailVehicleCleanCharacterTargets(gone, npc);
+        require(npc.log == std::vector<std::string>{"+0x104", "SetTarget(NULL)", "+0xc4", "+0xc4 = NULL", "getVehicle",
+                                                    "setVehicle(NULL)"},
+                "OG-613 cleanTargets category 5: +0x104 / +0xc4 / vt+0xbc rows in the original order");
+        require(!npc.target && !npc.lastHit && !npc.seat, "OG-613 cleanTargets category 5: every word naming it cleared");
+        ++checks;
+    }
+    {
+        Words npc; // a fight NPC whose target, last hit and seat are another car: only read
+        npc.target = &other;
+        npc.lastHit = &other.ownerIdentity();
+        npc.seat = &other;
+        retailVehicleCleanCharacterTargets(gone, npc);
+        require(npc.log == std::vector<std::string>{"+0x104", "+0xc4", "getVehicle"},
+                "OG-613 cleanTargets category 5: another car's words are read, never stored");
+        require(npc.target == &other && npc.lastHit == &other.ownerIdentity() && npc.seat == &other,
+                "OG-613 cleanTargets category 5: another car's words stay");
+        ++checks;
+    }
+    other.setAiTarget(&gone);
+    retailVehicleCleanVehicleTarget(other, other);
+    require(other.aiTarget() == &gone, "OG-613 cleanTargets category 3: +0x8c of another Vehicle stays");
+    retailVehicleCleanVehicleTarget(gone, other);
+    require(!other.aiTarget(), "OG-613 cleanTargets category 3: +0x8c == this cleared");
+    checks += 2;
+    return checks;
+}
+
 // ---- OG-339: Vehicle::OnSpawn 0x30bbbd / Vehicle::OnDespawn 0x310e75 against the original execution
 // (og339_oracle.py: LevelObject::OnSpawn / OnDespawn and Character::SetTarget run, every other callee is an
 // endpoint there). Natively every callee runs: the RetailVehicleDisableHost rows are compared in the oracle's
@@ -2958,6 +3029,7 @@ int main(int argc, char **argv) {
         const auto og175Counts = og175::run();
         const std::size_t disableRows = og308::run();
         og336UnboundDisable();
+        const std::size_t cleanTargetChecks = og613();
         const std::size_t enableRows = og329::run();
         const std::size_t spawnRows = og339::run();
         const std::size_t bodyNodeRows = og360::run();
@@ -3032,6 +3104,8 @@ int main(int argc, char **argv) {
         std::cout << "OG-360 / OG-370 Vehicle body node read (Box2DUserInfo +4, CastRay detailed): " << bodyNodeRows
                   << " checks.\n";
         std::cout << "OG-606 Vehicle::Load +316 / +320 door words (0x3101d6..0x3101f8): " << doorWordRows
+                  << " checks.\n";
+        std::cout << "OG-613 Vehicle::cleanTargets 0x30a491 shared per-object bodies: " << cleanTargetChecks
                   << " checks.\n";
         return 0;
     } catch (const std::exception &error) {
