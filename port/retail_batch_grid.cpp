@@ -1161,6 +1161,25 @@ std::uint32_t retailBatchCityTextureIdentity(const RetailBatchCityStream& stream
     return at(stream.textures.size() + extension.size() - 1);
 }
 
+std::uint32_t retailBatchCompileTextureIdentity(RetailBatchCityStream& stream, const std::string& name,
+                                                const std::function<std::optional<bool>(const std::string&)>& loaded) {
+    if (name.empty()) return 0;
+    const auto at = [](std::size_t k) { return 0x0A000000u + 0x40u * static_cast<std::uint32_t>(k); };
+    for (std::size_t k = 0; k < stream.textures.size(); ++k)
+        if (stream.textures[k] == name) return at(k);
+    if (std::find(stream.nullTextures.begin(), stream.nullTextures.end(), name) != stream.nullTextures.end()) return 0;
+    if (!retailOg535FirstSortIdentities()) {
+        // The image record's getTexture result: NULL stays NULL and was never added (no slot).
+        const auto result = loaded(name);
+        if (result && !*result) {
+            stream.nullTextures.push_back(name);
+            return 0;
+        }
+    }
+    stream.textures.push_back(name); // addTexture: the next identity
+    return at(stream.textures.size() - 1);
+}
+
 void retailLoadCityPartMaterialFlags(RetailMaterialState& state) {
     // SMaterial::setFlag through the shared RetailMaterialState leaf, in loadCityPart's order.
     state.setFlag(2, true);
@@ -1171,15 +1190,9 @@ void retailLoadCityPartMaterialFlags(RetailMaterialState& state) {
 RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world,
                                             std::int32_t windowWidth) {
     RetailBatchCityStream out;
-    std::map<std::string, std::uint32_t> textureIds;
+    // OG-583: the image records' getTexture results (CTextureManager NULL rule).
     const auto texture = [&](const std::string& name) -> std::uint32_t {
-        if (name.empty()) return 0;
-        const auto found = textureIds.find(name);
-        if (found != textureIds.end()) return found->second;
-        const std::uint32_t id = 0x0A000000u + 0x40u * static_cast<std::uint32_t>(out.textures.size());
-        out.textures.push_back(name);
-        textureIds.emplace(name, id);
-        return id;
+        return retailBatchCompileTextureIdentity(out, name, cityBresTextureLoaded);
     };
     // collectAllNodes 0x219535 from the scene root: the city subtree in preorder, then the
     // billboard roots BuildRootNodes moved under the scene root. Billboard roots are hidden

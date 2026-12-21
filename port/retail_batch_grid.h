@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -365,6 +366,9 @@ struct RetailBatchCityStream {
     std::vector<std::string> nodeNames;          // per draw.node
     std::vector<std::uint32_t> nodeGraph;        // OG-144: world-graph index per draw.node
     std::vector<std::string> textures;           // id-1 -> image name
+    // OG-583: the names the compile bound whose getTexture was NULL at their BRES load (cityBresTextureLoaded false),
+    // in first-use order: their SMaterial words are NULL (0) and they take no slot in `textures`.
+    std::vector<std::string> nullTextures;
     std::uint32_t filteredNodes = 0;             // mesh buffers of 'emty' (database-path filtered) nodes
     // World-graph index of every CColladaMeshSceneNode the compile drawAll registered, in
     // first registration order. drawAll detaches and releases each of them after rendering
@@ -404,6 +408,34 @@ RetailBatchMaterial retailCityMeshMaterialWords(const CityMaterial&,
 // table for a texture the compile never bound (`extension`, the caller's table, grows in first-use order).
 std::uint32_t retailBatchCityTextureIdentity(const RetailBatchCityStream&, std::vector<std::string>& extension,
                                              const std::string& name);
+// OG-535: OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1 (DIAGNOSTIC ONLY, unset in every normal run) restores OG-515's
+// texture numbering: every name has an identity whether or not it opens (RetailTextureIdentities, world_host_boundary.h,
+// and, since OG-583, the compile stream's table), no load order, and the sun glow's raw driver words (HUD.md "OG-535").
+// OG-583 moved it here from world_host_boundary.h so the compile stream reads the same switch.
+inline bool retailOg535FirstSortIdentities() {
+    static const bool on = [] {
+        char *value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES") != 0 || !value)
+            return false;
+        const bool set = std::string(value) == "1";
+        std::free(value);
+        return set;
+    }();
+    return on;
+}
+// OG-583: the compile stream's texture identity for `name`, the ITexture* its SMaterial holds when the load step 4
+// compile renders it. CResFileManager::updateExternalResources 0x2adb90 got that pointer from getTexture when the
+// image's BRES loaded and stored it in the image record, NULL included (0x2adc6e); CMaterial::get 0x2a2625 copies the
+// effect's texture (+0x18) into SMaterial layer 0 only when it differs from the cached one (+0x28), so a NULL texture
+// stays NULL (no dirty bit 1). getTexture 0x2b8665 adds nothing for a NULL result (0x2b8766 no file, 0x2b8758 no
+// image), so a NULL texture takes no ITexture. `loaded` is that getTexture result (cityBresTextureLoaded): false gives
+// 0 and the name joins stream.nullTextures; otherwise the name keeps or takes the next slot of stream.textures
+// (0x0A000000 + 0x40 * k, OG-144's first-use stand-in for the pointer order). std::nullopt (no BRES load named the
+// image: a CityAssets built in memory) is numbered, as before OG-583: no getTexture result exists to apply. Under
+// retailOg535FirstSortIdentities every name is numbered.
+std::uint32_t retailBatchCompileTextureIdentity(RetailBatchCityStream& stream, const std::string& name,
+                                                const std::function<std::optional<bool>(const std::string&)>& loaded);
 
 // windowWidth is sWindowWidth at load step 4 (the GL surface width; OG-508: retail_device_screen.h, 854 at the
 // default).

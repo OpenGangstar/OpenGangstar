@@ -1589,6 +1589,13 @@ std::vector<std::string> cityImageOwners(const std::string& imageName);
 // (world_host_boundary.h). Process-wide, as cityImageOwners.
 void recordCityTextureLoad(const std::string& name);
 std::vector<std::string> cityTextureLoads(std::size_t from);
+// OG-583: the result of getTexture for a BRES image at the load that first named it. updateExternalResources 0x2adb90
+// runs getTexture(getFileDir(bres) + "/" + name), then getTexture(name), when the BRES loads, and stores the result,
+// NULL included (0x2adc6e); a NULL result added nothing (getTexture 0x2b8766 / 0x2b8758). Each decoded BRES
+// (loadCityScene) records loadCityBresTexture's result for every image no earlier BRES named. true: loaded; false:
+// NULL (no file opened, or nothing decoded); std::nullopt: no BRES load named it. The compile stream's table
+// (retailBatchCompileTextureIdentity) and RetailTextureIdentities read it. Process-wide, as cityImageOwners.
+std::optional<bool> cityBresTextureLoaded(const std::string& imageName);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 // OG-389: the ambient pedestrians' clips are cut from libraries.require(retailActorAnimationResource).
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,

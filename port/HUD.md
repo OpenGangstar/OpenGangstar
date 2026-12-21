@@ -1266,9 +1266,8 @@ record's name's identity). The numbering stays retailBatchCityTextureIdentity's 
 <name>: <message>" on stderr) instead of throwing.
 
 **Stand-ins and gaps (documented).** The values still stand for heap addresses. The names are image names, not the
-absolute paths findTexture compares (the renderer's texture map uses the same names). The compile stream's own table
-(retail_batch_grid.cpp; the renderer checks each compiled batch's texture name against it) still numbers its names whether
-or not they open; the NULL rule covers only the names past it (the 12 NULL names of the retail session are all past it). The load order is process-wide, so a second session in one process numbers names in the order the
+absolute paths findTexture compares (the renderer's texture map uses the same names). OG-583 applies the NULL rule to
+the compile stream's own table as well (see "OG-583" below). The load order is process-wide, so a second session in one process numbers names in the order the
 process loaded them (CTextureManager lives as long as the video driver: a texture a first session loaded is the same ITexture in the next unless a driver removeTexture / removeAllTextures, virtual calls not traced here, dropped it).
 updateExternalResources has a third attempt, not ported: when both getTexture calls are NULL and its IReadFile argument is non-NULL, it asks that file for the name's embedded data (vt+0x18) and decodes it from a CMemoryReadFile through driver vt+0x5c (0x2add3a..0x2addc2). CResFileManager::load(const char*) 0x2aec78 (the load loadCityScene stands for) goes through get(const char*) 0x2aea69, which passes NULL there (0x2aec3c), so those loads never make it; get(IReadFile*, bool, bool) 0x2aea25 passes a stack IReadFile word there (0x2aea22) instead.
 
@@ -1291,3 +1290,35 @@ Every other pin (update 37, update 400, natural actor 485, skin 597, the HUD Min
 legacy-480 columns) and every other smoke and matrix log is unchanged. `OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1`
 (DIAGNOSTIC ONLY, `retailOg535FirstSortIdentities`) restores OG-515's numbering byte-identically: no load order, an
 identity for every name, the glow's raw driver words. Tests: tests/world_host_boundary.cpp `textureIdentities`.
+
+### OG-583: the NULL rule in the compile stream's table
+
+**The original** (listings in port/build/reviews/OG-583/arm). Retail keeps no texture table for the compile. The load
+step 4 compile renders each registered city node. CColladaMeshSceneNode::render 0x2a2f5d takes the buffer's CMaterial
+(+0x160[i]), calls it through the GOT (CMaterial::get, BATCH_GRID.md), passes the result to driver vt+0x44 setMaterial
+(0x2a3044..0x2a3034), then calls vt+0xe4 drawMeshBuffer. CMaterial::get 0x2a2625 copies the effect's ITexture (+0x18)
+into SMaterial layer 0 (CMaterial+0x28, which is SMaterial+0x08; get returns this+0x20) only when the two differ, and
+only then sets dirty bit 1 (0x2a2632..0x2a2668). That effect texture is the image record's pointer, which
+updateExternalResources 0x2adb90 stored at the BRES load (0x2adc6e), NULL included. A NULL texture therefore stays NULL
+in the compiled SMaterial. The compile treats a NULL word like any other pointer: SMaterial::matches 0x2b6485 compares
+the texture words +0x08 / +0x10 / +0x18 / +0x20 with a plain cmp (0x2b6540..0x2b6560), and operator< 0x29ef81
+compares them unsigned (0x29efc4..0x29efd2). getTexture 0x2b8665 added no ITexture for the NULL result (0x2b8766,
+0x2b8758). So a NULL texture takes no index.
+
+**The port.** `retailBatchCompileTextureIdentity` (retail_batch_grid.h) numbers the compile stream's table. A name
+whose BRES load got NULL takes no slot: its word is 0 and it goes into `RetailBatchCityStream::nullTextures`. Other
+names take the next slot (0x0A000000 + 0x40 * k, OG-144's first-use stand-in for pointer order). The getTexture
+result comes from `cityBresTextureLoaded` (city_assets.h). Each decoded BRES records it, through `loadCityScene`, for
+each image no earlier BRES named, using loadCityBresTexture over that BRES, the rule the renderer uses.
+`RetailTextureIdentities` reads the same record in `opens`, and `bindCompileStream` takes the compile's
+`nullTextures` as NULL names. Both owners therefore apply one getTexture result per name. A name that no BRES load
+named, such as a CityAssets built in memory in a test, has no result and is numbered as before. Gap (documented): the
+first BRES's result stays for the name. Retail added nothing for a NULL result, so a later getTexture of the name (a
+later BRES load, which also tries its own directory, or a driver load) asks again; the port does not.
+`OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1` also numbers every compile name, and `retailOg535FirstSortIdentities`
+moved to retail_batch_grid.h for that reason.
+
+**What moved.** Nothing, with the retail assets. All 33 compile names load: each is a file at the asset root and
+decodes. The one city image that does not open, light_parking.tga, is not a compile name. The compile table, the
+batch grid, every pin, smoke and matrix log are unchanged. Tests: tests/retail_batch_grid.cpp `compileTextureNullRule`,
+the retail assets run's OG-583 check, and tests/world_host_boundary.cpp `textureIdentities`.

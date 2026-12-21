@@ -147,26 +147,19 @@ class RetailVideoDriverTextures {
 // as the renderer loads it) is NULL. A name nothing loaded through cityTextureLoads (a resource built in memory) is
 // numbered when it is first asked for, its resource's whole image table first (numberImageTable).
 //
-// Port gaps (documented): the compile stream's table numbers its names whether or not they open (the batch grid
-// compile, retail_batch_grid.cpp, owns it and the renderer checks the compiled batches' names against it); the names are
-// the image names, not the absolute paths findTexture compares (as the renderer's texture map).
+// OG-583: the compile stream's table applies the same NULL rule (retailBatchCompileTextureIdentity): a compile name
+// whose BRES load got NULL (cityBresTextureLoaded false) takes no slot and is in the stream's nullTextures, which
+// bindCompileStream takes as NULL names. A BRES image's open-or-decode result is the one its first BRES load recorded
+// (cityBresTextureLoaded); loadCityBresTexture runs only for a name no BRES load named.
+//
+// Port gap (documented): the names are the image names, not the absolute paths findTexture compares (as the renderer's
+// texture map).
 //
 // OG-535: OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1 (DIAGNOSTIC ONLY, unset in every normal run) restores OG-515's
 // numbering (firstSort()): the load order is not read (a resource's image table is numbered when its first material
 // reaches a sort, a name when it is first asked for), every name has an identity whether or not it opens, and the sun
 // glow's billboard words are the raw video driver identities. It exists to show what OG-535 moves (HUD.md "OG-535").
-inline bool retailOg535FirstSortIdentities() {
-    static const bool on = [] {
-        char *value = nullptr;
-        std::size_t length = 0;
-        if (_dupenv_s(&value, &length, "OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES") != 0 || !value)
-            return false;
-        const bool set = std::string(value) == "1";
-        std::free(value);
-        return set;
-    }();
-    return on;
-}
+// retailOg535FirstSortIdentities reads it (retail_batch_grid.h since OG-583, so the compile stream reads it too).
 
 class RetailTextureIdentities {
   public:

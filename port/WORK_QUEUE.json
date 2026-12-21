@@ -11189,9 +11189,9 @@
     },
     {
       "id": "OG-583",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Apply the NULL-load rule (a texture that fails to load takes no slot) to the compile-stream table in retail_batch_grid.cpp.",
-      "notes": "OG-535 review FU-2."
+      "notes": "OG-535 review FU-2. Landed in BATCH207 (reviewed: getTexture NULL gives no identity and no dirty bit; first BRES result kept per name, retail retries a NULL later, documented in HUD.md)."
     },
     {
       "id": "OG-584",

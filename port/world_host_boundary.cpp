@@ -81,6 +81,8 @@ void RetailTextureIdentities::bindCompileStream(const RetailBatchCityStream &com
     if (stream && stream != &compile)
         throw std::logic_error("The session's texture identities already number a compile stream's table first.");
     stream = &compile;
+    // OG-583: the compile's NULL textures (getTexture NULL at their BRES load) took no slot; they stay NULL here.
+    nullNames.insert(compile.nullTextures.begin(), compile.nullTextures.end());
 }
 
 const RetailBatchCityStream &RetailTextureIdentities::compileStream() const {
@@ -103,6 +105,9 @@ bool RetailTextureIdentities::opens(const std::string &name) const {
             return true;
     // A BRES image: getTexture(getFileDir(bres) + "/" + name), then getTexture(name) (updateExternalResources 0x2adce0 /
     // 0x2add2c), from its first owning BRES, as the renderer loads it; an open that does not decode is NULL too.
+    // OG-583: the result its first BRES load recorded (the compile stream's table reads the same one).
+    if (const auto loaded = cityBresTextureLoaded(name))
+        return *loaded;
     const auto owners = cityImageOwners(name);
     return loadCityBresTexture(files, owners.empty() ? std::string_view{} : std::string_view(owners.front()), name, true)
         .stageEnabled();

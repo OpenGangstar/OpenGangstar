@@ -934,7 +934,9 @@ void textureIdentities() {
     require(!ids.bound() && rejection([&] { ids.texture("og535_c.tga"); }).find("step 4") != std::string::npos,
             "OG-535: an identity before load step 4's compile stream is refused");
     RetailBatchCityStream stream;
-    stream.textures = {"og535_c.tga", "og535_compiled_missing.tga"};
+    // OG-583: the compile's table holds only names that loaded; a NULL one is in nullTextures (no slot).
+    stream.textures = {"og535_c.tga", "og535_c2.tga"};
+    stream.nullTextures = {"og583_compiled_missing.tga"};
     ids.bindCompileStream(stream);
     RetailBatchCityStream other;
     require(!rejection([&] { ids.bindCompileStream(other); }).empty(), "OG-535: one compile stream numbers first");
@@ -946,8 +948,13 @@ void textureIdentities() {
             "OG-535: identities follow the load order, not the order they are asked for");
     require(ids.texture("og535_missing.tga") == 0 && ids.texture("og535_bad.tga") == 0 && ids.texture("") == 0,
             "OG-535: a texture that does not open or decode is NULL and takes no identity");
-    require(ids.texture("og535_c.tga") == k(0) && ids.texture("og535_compiled_missing.tga") == k(1),
-            "OG-535: the compile stream's table keeps its numbering (its missing names included: a documented gap)");
+    require(ids.texture("og535_c.tga") == k(0) && ids.texture("og535_c2.tga") == k(1),
+            "OG-535: the compile stream's table keeps its numbering");
+    // Its file opens now, and the load order reports it: the compile's getTexture result (NULL) still decides.
+    files.memory["og583_compiled_missing.tga"] = tga();
+    recordCityTextureLoad("og583_compiled_missing.tga");
+    require(ids.texture("og583_compiled_missing.tga") == 0,
+            "OG-583: a compile name whose getTexture was NULL stays NULL in the session (no identity)");
     // A driver getTexture loads join the order; the glow's and setTexture stores' words are their names' identities.
     const auto handle = driver.getTexture("./og535_driver.tga");
     require(handle && ids.driverTexture(handle) == k(4) && ids.storedTexture(driver.texture(handle)) == k(4) &&

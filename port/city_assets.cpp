@@ -1130,15 +1130,32 @@ std::map<std::string, std::vector<std::string>> cityImageOwnerTable;
 // OG-535: every texture name in the order the process first asked CTextureManager::getTexture for it (cityTextureLoads).
 std::vector<std::string> cityTextureLoadOrder;
 std::set<std::string> cityTextureLoadNames;
+// OG-583: getTexture's result for each BRES image at the load that first named it (cityBresTextureLoaded).
+std::map<std::string, bool> cityBresTextureResults;
 
 void appendCityTextureLoad(const std::string& name)
 {
     if (cityTextureLoadNames.insert(name).second) cityTextureLoadOrder.push_back(name);
 }
 
-void registerCityImageOwners(const CityScene& scene)
+void registerCityImageOwners(FileSystemBase& assets, const CityScene& scene)
 {
+    // OG-583: updateExternalResources 0x2adb90 runs getTexture for each image record when the BRES loads (0x2adce0,
+    // then 0x2add2c); a NULL result is stored and nothing is added (getTexture 0x2b8766 / 0x2b8758). The first BRES to
+    // name an image decides its result, as the renderer and RetailTextureIdentities load it from its first owner.
+    // Decoded outside the lock; the first result recorded stays.
+    std::vector<std::pair<std::string, bool>> results;
+    for (const auto& image : scene.images) {
+        if (image.empty()) continue;
+        {
+            const std::lock_guard lock(cityImageOwnerMutex);
+            if (cityBresTextureResults.count(image)) continue;
+        }
+        if (std::any_of(results.begin(), results.end(), [&](const auto& r) { return r.first == image; })) continue;
+        results.emplace_back(image, loadCityBresTexture(assets, scene.path, image, true).stageEnabled());
+    }
     const std::lock_guard lock(cityImageOwnerMutex);
+    for (const auto& [image, loaded] : results) cityBresTextureResults.emplace(image, loaded);
     for (const auto& image : scene.images) {
         if (image.empty()) continue;
         auto& owners = cityImageOwnerTable[image];
@@ -1798,7 +1815,7 @@ CityScene loadScene(FileSystemBase& assets, const std::string& path, bool includ
     readMaterials(bres, scene);
     readParticleEmitters(bres, scene);
     if (includeNodes) readVisualScenes(bres, scene, includeControllers, splines);
-    registerCityImageOwners(scene);
+    registerCityImageOwners(assets, scene);
     return scene;
 }
 
@@ -2281,6 +2298,14 @@ void recordCityTextureLoad(const std::string& name)
     if (name.empty()) throw std::invalid_argument("CTextureManager::getTexture of an empty name.");
     const std::lock_guard lock(cityImageOwnerMutex);
     appendCityTextureLoad(name);
+}
+
+std::optional<bool> cityBresTextureLoaded(const std::string& imageName)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    const auto found = cityBresTextureResults.find(imageName);
+    if (found == cityBresTextureResults.end()) return std::nullopt;
+    return found->second;
 }
 
 std::vector<std::string> cityTextureLoads(std::size_t from)

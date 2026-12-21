@@ -153,6 +153,46 @@ void cityMeshMaterialWordsRows() {
     std::cout << "OG-399 city mesh material words checked\n";
 }
 
+// OG-583: the compile stream's table under CTextureManager::getTexture's NULL rule (0x2b8665: a NULL result is never
+// added, 0x2b8766 / 0x2b8758), against values written out from the rule: a name whose BRES load got NULL takes no slot
+// and its word is NULL (CMaterial::get 0x2a2625: no copy, no dirty bit 1); a loaded name and a name no BRES load named
+// take the next slots; the session's extension numbering continues after the slots actually taken.
+void compileTextureNullRule() {
+    const std::map<std::string, std::optional<bool>> results = {
+        {"a.tga", true}, {"null.tga", false}, {"mem.tga", std::nullopt}, {"b.tga", true}};
+    std::size_t asked = 0;
+    const auto loaded = [&](const std::string& name) {
+        ++asked;
+        return results.at(name);
+    };
+    RetailBatchCityStream stream;
+    const auto id = [&](const std::string& name) { return retailBatchCompileTextureIdentity(stream, name, loaded); };
+    require(id("") == 0 && asked == 0, "OG-583: the empty name is NULL without a getTexture");
+    require(id("a.tga") == 0x0A000000u, "OG-583: a loaded image takes slot 0");
+    require(id("null.tga") == 0, "OG-583: an image whose getTexture was NULL is NULL");
+    require(id("mem.tga") == 0x0A000040u, "OG-583: a NULL image takes no slot; an unreported name is numbered");
+    require(id("b.tga") == 0x0A000080u && id("null.tga") == 0 && id("a.tga") == 0x0A000000u && asked == 4,
+            "OG-583: one result per name (findTexture), asked once");
+    require(stream.textures == std::vector<std::string>{"a.tga", "mem.tga", "b.tga"} &&
+                stream.nullTextures == std::vector<std::string>{"null.tga"},
+            "OG-583: the table holds the slots taken, nullTextures the NULL names in first-use order");
+    std::vector<std::string> extension;
+    require(retailBatchCityTextureIdentity(stream, extension, "later.tga") == 0x0A0000C0u,
+            "OG-583: the session's numbering continues after the slots the compile took");
+    CityMaterial missing;
+    missing.texture = "null.tga";
+    CityMaterial present;
+    present.texture = "a.tga";
+    auto base = missing.state;
+    retailLoadCityPartMaterialFlags(base);
+    const auto m = retailCityMeshMaterialWords(missing, id);
+    const auto p = retailCityMeshMaterialWords(present, id);
+    require(m.texture[0] == 0 && m.dirty == base.dirtyFlags && p.texture[0] == 0x0A000000u &&
+                p.dirty == (base.dirtyFlags | 2u),
+            "OG-583: a NULL layer-0 texture leaves CMaterial::get's dirty bit 1 clear");
+    std::cout << "OG-583 compile texture NULL rule checked\n";
+}
+
 void synthetic() {
     // Hash and matches.
     RetailBatchMaterial a, b;
@@ -432,6 +472,15 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
     const auto city = loadCityAssets(files);
     const auto world = retailVisibilityCityWorld(city);
     const auto stream = retailBatchCityStream(city, world, width);
+    // OG-583: every compile image's BRES load recorded a getTexture result; with the retail assets all 33 load, so no
+    // compile name is NULL (light_parking.tga, the one city image that does not open, is not a compile name).
+    std::size_t loadedTextures = 0;
+    for (const auto& name : stream.textures) loadedTextures += cityBresTextureLoaded(name) == std::optional<bool>(true);
+    require(stream.textures.size() == 33 && loadedTextures == 33 && stream.nullTextures.empty() &&
+                cityBresTextureLoaded("light_parking.tga") == std::optional<bool>(false),
+            "OG-583: the retail compile textures' getTexture results");
+    std::cout << "OG-583: compile textures " << loadedTextures << " loaded, " << stream.nullTextures.size()
+              << " NULL; light_parking.tga NULL at its BRES load\n";
     RetailBatchGrid grid(stream.draws);
     if (!scene.empty()) writeScene(scene, city, world, stream);
     std::uint32_t segments = 0, vertices = 0, indices = 0, undefinedBytes = 0;
@@ -646,6 +695,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         synthetic();
         cityMeshMaterialWordsRows();
+        compileTextureNullRule();
         std::cout << "Synthetic batch-grid checks passed.\n";
         std::filesystem::path assets, dump, scene;
         std::int32_t width = 480; // sWindowWidth at load step 4 (the production reference surface)
