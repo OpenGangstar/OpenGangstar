@@ -25,12 +25,14 @@
 #include "world_host_spawn.h"
 #include "world_session_strict_hosts.h"
 
+#include <array>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -261,6 +263,9 @@ std::unique_ptr<Rig> rig() { return std::make_unique<Rig>(); }
 struct Host final : RetailControlHost {
     RetailWorldControlsDrive &drive;
     std::vector<std::string> log;
+    // OG-527: the oracle's canGoToPoint answers (left, right) for the car button rows; unset, the rows run
+    // retailDrivingDoorCanExit on the rig's Vehicle (whose doors are NULL).
+    std::optional<std::array<bool, 2>> doors;
     explicit Host(RetailWorldControlsDrive &d) : drive(d) {}
     [[noreturn]] static void notReached(const char *what) { throw std::logic_error(std::string("not reached: ") + what); }
     // ---- K44 / K25 rows the driving handler reads
@@ -289,6 +294,10 @@ struct Host final : RetailControlHost {
     bool vehicleExitBlocked(RetailControlObject v) override { return drive.vehicleExitBlocked(v); }
     bool vehicleCanExit(RetailControlObject v, bool left) override {
         log.push_back(left ? "canGoToPoint left" : "canGoToPoint right");
+        if (doors) {
+            require(v == 1, "the door test asks the handler's +8 Vehicle");
+            return (*doors)[left ? 0 : 1];
+        }
         return drive.vehicleCanExit(v, left);
     }
     void playRadio(std::int32_t station) override {
@@ -329,7 +338,14 @@ struct Host final : RetailControlHost {
     void switchWeapon(bool) override { notReached("switchWeapon"); }
     bool hasClosestShop() override { notReached("hasClosestShop"); }
     void triggerClosestShop() override { notReached("triggerClosestShop"); }
-    void exitVehicleToSidewalk(RetailControlObject) override { notReached("exitVehicleToSidewalk"); }
+    // OG-527: the no-door exit 0x32e20c.. is one K25 row (RetailWorldControlsFoot::exitVehicleToSidewalk, whose
+    // first statement is stopDriving(MovingOut 7, true) 0x32e216; world_host_controls_foot replays the rest).
+    void exitVehicleToSidewalk(RetailControlObject v) override {
+        if (!doors)
+            notReached("exitVehicleToSidewalk");
+        require(v == 1, "the no-door exit takes the handler's +8 Vehicle");
+        log.push_back("exitVehicleToSidewalk");
+    }
     void rotatePlayer(float) override { notReached("rotatePlayer"); }
     void hudWalking() override { notReached("hudWalking"); }
     void hudDriving() override { notReached("hudDriving"); }
@@ -355,8 +371,10 @@ struct HandlerCase {
     std::vector<std::string> rows;
     std::string thrown;
 };
-HandlerCase runHandler(Rig &r, std::uint32_t flags, const RetailEvent &event) {
+HandlerCase runHandler(Rig &r, std::uint32_t flags, const RetailEvent &event,
+                       std::optional<std::array<bool, 2>> doors = std::nullopt) {
     Host host(r.drive);
+    host.doors = doors;
     RetailEventManager events;
     RetailControlManager manager(host, events);
     manager.driving().activate();
@@ -476,6 +494,47 @@ void handlerRows() {
         }
 }
 
+// ------------------------------------------------------------------ OG-527: the car button (button 2)
+// CDrivingControlHandler::onEvent 0x32dce0..0x32dd2e / 0x32e15e..0x32e2f2 through the native handler and the
+// production K26 rows: +510 (retailDrivingExitBlocked, set natively through the OG-336 init-word preset), then the
+// left / right door answers of the oracle, and the rows compared with the original's for every combination. The
+// oracle's no-door tail ("stopDriving 7 1", then its cut) is the one K25 row exitVehicleToSidewalk.
+std::vector<std::string> portCarRows(std::vector<std::string> original) {
+    for (std::size_t i = 0; i + 1 < original.size(); ++i)
+        if (original[i] == "stopDriving 7 1" && original[i + 1] == "cut") {
+            original.erase(original.begin() + static_cast<std::ptrdiff_t>(i), original.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+            original.insert(original.begin() + static_cast<std::ptrdiff_t>(i), "exitVehicleToSidewalk");
+            break;
+        }
+    return original;
+}
+void presetExitByte(Rig &r, std::uint8_t value) { r.car->presetInitWordsForTest(false, {false, false, false, false}, value, false, 0.0f); }
+void carButtonRows() {
+    for (std::uint8_t blocked : {std::uint8_t(0), std::uint8_t(1), std::uint8_t(0x80), std::uint8_t(0xff)})
+        for (int left : {0, 1})
+            for (int right : {0, 1}) {
+                auto r = rig();
+                presetExitByte(*r, blocked);
+                require(retailDrivingExitBlocked(*r->car) == (blocked != 0), "Vehicle +510 is a byte test");
+                const auto c = runHandler(*r, 0x800000u, RetailVirtualButtonEvent(2, RetailButtonType::car),
+                                          std::array<bool, 2>{left != 0, right != 0});
+                require(c.thrown.empty(), "the car button throws nothing: " + c.thrown);
+                const auto sec = fmt("car blocked=%d left=%d right=%d", blocked != 0 ? 1 : 0, left, right);
+                compare(sec + fmt(" (+510 0x%02x)", blocked), portCarRows(section(sec)), c.rows);
+            }
+    // Only the Released action reaches the branch (0x32dce2 `cmp r3, #2`): Pressed / Held / Canceled call nothing.
+    for (std::int32_t action : {0, 1, 3}) {
+        auto r = rig();
+        const auto c = runHandler(*r, 0x800000u, RetailVirtualButtonEvent(action, RetailButtonType::car),
+                                  std::array<bool, 2>{true, true});
+        require(c.thrown.empty() && c.rows.size() == 1, fmt("car button action %d calls nothing", action));
+    }
+    // The free rows over a door-less Vehicle: the NULL door throws naming the original address.
+    auto r = rig();
+    rejects([&] { retailDrivingDoorCanExit(*r->car, true); }, "0x32dcf6: Vehicle +316 leftDoor", "free left door");
+    rejects([&] { retailDrivingDoorCanExit(*r->car, false); }, "0x32e15e: Vehicle +320 rightDoor", "free right door");
+}
+
 // ------------------------------------------------------------------ CControlManager::enterCar radio statements
 void enterCarRows() {
     for (std::uint32_t flags : {0u, 0x800000u, 0xffffffffu, 0xff7fffffu})
@@ -571,6 +630,7 @@ int main() {
     try {
         setterRows();
         handlerRows();
+        carButtonRows();
         enterCarRows();
         radioRows();
         boundaries();

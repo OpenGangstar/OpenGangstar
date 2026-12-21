@@ -432,6 +432,11 @@ bool cityOg524NoCopAi();
 // (no arrest, so +424 stays false), PlayerTest::Respawn's flags240 and +424 stores off the Character clock word and
 // CityPlayback::playerArrested, and the CopBribe dialog's raster (and its descriptor set) unloaded, as before OG-532.
 bool cityOg532NoArrest();
+// OG-596 review diagnostic only: OPENGANGSTAR_OG562_RASTER_BRIBE=1 keeps GSBustedMenu's "CopBribe" on the OG-532 raster
+// stand-in (CityRasterBribeHost in vulkan.cpp: its own depth / message / price / confirmed state, the 0x305f raster panel
+// and its descriptor set, Enter / Esc read as the panel's answer, the push sound through cityMissionAudio) instead of
+// Menus::CopBribe on the in-game MenuFX, and --arrest-smoke-test with it, as before OG-596.
+bool cityOg562RasterBribe();
 // OG-561 review diagnostic only: OPENGANGSTAR_OG561_OPENING_REWIND=1 sends a failure while the route's main script waits
 // at its entrance through rewindCityMissionAttempt's earlier branches (the opening rebuild, script 18's car program), as
 // before OG-561.

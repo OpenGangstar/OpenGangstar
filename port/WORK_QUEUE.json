@@ -10853,9 +10853,9 @@
     },
     {
       "id": "OG-527",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Faithful car button: port CDrivingControlHandler::onEvent button 2 (+510 exit-blocked, canGoToPoint door tests, stopDriving(6, left), exitVehicleToSidewalk) to replace CityPlayback::drive interact stand-in for the button and E (OG-525 review B).",
-      "notes": ""
+      "notes": "Landed in BATCH209."
     },
     {
       "id": "OG-528",
@@ -11069,9 +11069,9 @@
     },
     {
       "id": "OG-563",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Add an Esc (refused bribe) variant of --arrest-smoke-test; refused path currently only covered by RetailGSBustedMenu unit tests.",
-      "notes": "From OG-532 reviewer follow-up 4."
+      "notes": "From OG-532 reviewer follow-up 4. Landed in BATCH209."
     },
     {
       "id": "OG-564",
@@ -11267,9 +11267,9 @@
     },
     {
       "id": "OG-596",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Wire OG-562 into CityRender: CityBustedMenuHost derives RetailGSBustedMenuMenuManagerHost, delete the raster bribe panel, advance MenuManager over the touch screen while GSBustedMenu is up; keep Enter/Esc (and pad A/B) as a labelled Windows adaptation that posts a tap at btnYes/btnNo; btnNo arrest smoke variant; OPENGANGSTAR_OG562_RASTER_BRIBE restores the raster path; move RetailWorldSession::BustedMenuStateHost onto the base.",
-      "notes": "OG-562 notes.md and review.md (reviewer recommends keeping the keys as a tap adaptation)."
+      "notes": "OG-562 notes.md and review.md (reviewer recommends keeping the keys as a tap adaptation). Landed in BATCH209."
     },
     {
       "id": "OG-597",
@@ -11318,6 +11318,12 @@
       "status": "TODO",
       "description": "Wire OG-527 into CityRender: cityDrivingButtonRaise raises button 2 into RetailDrivingControlHandler; bind vehicleExitBlocked / vehicleCanExit to retailDrivingExitBlocked / retailDrivingDoorCanExit, cameraUpdateUpVector, stopDriving, exitVehicleToSidewalk; delete CityPlayback::drive stand-in exit behind OPENGANGSTAR_OG527_LEGACY_EXIT; re-pin leave/drive and matrix 19/20/33+leave.",
       "notes": "From OG-527 notes.md. OG-527 review adds: the stand-in exit also sets car.speed=0, gear=1, updateLights(false) (take from the native path or drop deliberately); keep the !car.airborne && scriptedVehicleExit gate; a drivable car with a NULL door would throw, so check doors at load; add a door-selection test (swapping left/right in retailDrivingDoorCanExit survives today because the rig has NULL doors; needs the scene-pool rig plus PhysicAttributes)."
+    },
+    {
+      "id": "OG-605",
+      "status": "TODO",
+      "description": "CityRender: CityPlayback::clearPlayerTarget (city_view.cpp ~8320) must notify the old fight NPC (notifyTargeted(false): read getCurrentWeapon, raise EvNPC {16,4,npc}, no +312 write) as PlayerTest::_SetTarget 0x301261 does for Stop, Respawn and the arrest; pass opening/terrain from playerTestStop, cityPlayerClearTarget (vulkan.cpp ~10670), the arrest adapter (city_view.cpp ~5001) and FPSCamera::enter (~9611). Toggle OPENGANGSTAR_OG564_NO_RELEASE_NOTIFY, run the matrix.",
+      "notes": "From OG-564 notes.md."
     }
   ],
   "orchestrator_resources": [

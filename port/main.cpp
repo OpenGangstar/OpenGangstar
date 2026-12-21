@@ -345,6 +345,7 @@ int wmain(int argc, wchar_t** argv)
     bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
     bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint; OG-561: or script 18)
     bool deathTest = false;        // OG-565: --death-smoke-test (with a script 18 checkpoint; OG-576: or script 26)
+    bool arrestRefusedTest = false; // OG-596: --arrest-refused-smoke-test (--arrest-smoke-test, CopBribe refused)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -355,7 +356,8 @@ int wmain(int argc, wchar_t** argv)
                      "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
                      "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
                      "--pedestrian-hit-smoke-test | --explosion-victims-smoke-test | --leave-car-smoke-test | "
-                     "--driving-controls-smoke-test | --arrest-smoke-test | --death-smoke-test] "
+                     "--driving-controls-smoke-test | --arrest-smoke-test | --arrest-refused-smoke-test | "
+                     "--death-smoke-test] "
                      "[--retail-session]\n";
         return 2;
     }
@@ -452,6 +454,14 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 arrestTest = true;
+            } else if (std::wcscmp(argv[i], L"--arrest-refused-smoke-test") == 0) {
+                // OG-596 (closes OG-563): --arrest-smoke-test with GSBustedMenu's "CopBribe" refused: Esc, the Windows
+                // adaptation's tap on the dialog's btnNo (WANTED.md "OG-532"), instead of the btnYes tap; GSBustedMenu::
+                // update's refused path (sound 219, WeaponManager::lockAllWeapons, the context armour 0) then runs.
+                smokeTest = true;
+                openingSmokeTest = true;
+                arrestTest = true;
+                arrestRefusedTest = true;
             } else if (std::wcscmp(argv[i], L"--death-smoke-test") == 0) {
                 // OG-565: --arrest-smoke-test's script 18 windows with a death instead of the arrest: right after the
                 // Continue and after Script 18's closing, the player is killed (a labelled harness damage), dies on
@@ -490,7 +500,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
                                          "--pedestrian-hit-smoke-test, --explosion-victims-smoke-test, "
                                          "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
-                                         "--death-smoke-test, --retail-session, or "
+                                         "--arrest-refused-smoke-test, --death-smoke-test, --retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -513,7 +523,7 @@ int wmain(int argc, wchar_t** argv)
                            leaveCarTest || drivingControlsTest || pedestrianHitTest || explosionVictimsTest))
             throw std::runtime_error("--arrest-smoke-test runs the City path's Continue alone.");
         if (deathTest && std::count_if(argv + 1, argv + argc, [](const wchar_t* arg) {
-                return std::wcscmp(arg, L"--arrest-smoke-test") == 0;
+                return std::wcscmp(arg, L"--arrest-smoke-test") == 0 || std::wcscmp(arg, L"--arrest-refused-smoke-test") == 0;
             }) != 0)
             throw std::runtime_error("--death-smoke-test replaces --arrest-smoke-test's arrests; pass one of them.");
         if (continueTest && (openingRetryTest || lostRaceTest))
@@ -618,7 +628,7 @@ int wmain(int argc, wchar_t** argv)
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
-                           drivingControlsTest, arrestTest, deathTest);
+                           drivingControlsTest, arrestTest, deathTest, arrestRefusedTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

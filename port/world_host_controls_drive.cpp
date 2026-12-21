@@ -97,24 +97,33 @@ void RetailWorldControlsDrive::setVehicleControl(RetailControlObject id, std::in
     v.setScriptedControls(controls[0], controls[1], controls[2]);
 }
 
-// CDrivingControlHandler::onEvent 0x32dce8: `ldrb [vehicle, #510]` (RetailVehicleState unknown510).
-bool RetailWorldControlsDrive::vehicleExitBlocked(RetailControlObject id) {
-    return vehicle(id, "CDrivingControlHandler::onEvent 0x32dcee (Vehicle +510)").state().airborneSound != 0;
-}
+// CDrivingControlHandler::onEvent 0x32dce8..0x32dcf2: `movs r3, #0xff; lsls r3, #1; ldrb r3, [vehicle, r3]; cmp r3,
+// #0; beq` (RetailVehicleState unknown510): any nonzero byte returns before the door tests.
+bool retailDrivingExitBlocked(const RetailVehicle &vehicle) { return vehicle.state().airborneSound != 0; }
 
-// CDrivingControlHandler::onEvent 0x32dcf6 (left) / 0x32e15e (right): (vehicle +316 / +320) vt+0xb8
-// getAbsolutePosition (no NULL test), then LevelObject::canGoToPoint(point) 0x318be5 on the Vehicle
-// (RetailVehicle::canGoToPoint: its GetPosition, Box2DUserInfo owner and PhysicAttributes (+24) index over its
-// physics world, PhysicAttributes::s_world; NULL PhysicAttributes throws there).
-bool RetailWorldControlsDrive::vehicleCanExit(RetailControlObject id, bool left) {
+// CDrivingControlHandler::onEvent 0x32dcf6..0x32dd0e (left: `movs r3, #0x9e; lsls #1` +316) / 0x32e15e..0x32e176
+// (right: `movs r3, #0xa0; lsls #1` +320): door vt+0xb8 getAbsolutePosition (no NULL test) into the stack vector,
+// then LevelObject::canGoToPoint(vehicle, point) 0x318be5 (RetailVehicle::canGoToPoint: its GetPosition,
+// Box2DUserInfo owner and PhysicAttributes (+24) index over its physics world, PhysicAttributes::s_world; NULL
+// PhysicAttributes throws there).
+bool retailDrivingDoorCanExit(RetailVehicle &vehicle, bool left) {
     const char *callee = left ? "CDrivingControlHandler::onEvent 0x32dcf6" : "CDrivingControlHandler::onEvent 0x32e15e";
-    auto &v = vehicle(id, callee);
-    const RetailActorSceneNode *door = left ? v.pooledScene().leftDoor : v.pooledScene().rightDoor;
+    const RetailActorSceneNode *door = left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor;
     if (!door)
         throw std::logic_error(std::string(callee) + ": Vehicle " + (left ? "+316 leftDoor" : "+320 rightDoor") +
                                " vt+0xb8 getAbsolutePosition of a NULL door (original NULL call).");
     const auto &m = door->absolute();
-    return v.canGoToPoint({m[12], m[13], m[14]});
+    return vehicle.canGoToPoint({m[12], m[13], m[14]});
+}
+
+bool RetailWorldControlsDrive::vehicleExitBlocked(RetailControlObject id) {
+    return retailDrivingExitBlocked(vehicle(id, "CDrivingControlHandler::onEvent 0x32dcee (Vehicle +510)"));
+}
+
+bool RetailWorldControlsDrive::vehicleCanExit(RetailControlObject id, bool left) {
+    return retailDrivingDoorCanExit(
+        vehicle(id, left ? "CDrivingControlHandler::onEvent 0x32dcf6" : "CDrivingControlHandler::onEvent 0x32e15e"),
+        left);
 }
 
 // ---------------------------------------------------------------- SoundManager

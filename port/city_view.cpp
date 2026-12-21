@@ -2523,6 +2523,15 @@ bool cityOg532NoArrest()
     return off;
 }
 
+bool cityOg562RasterBribe()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG562_RASTER_BRIBE");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
 bool cityOg561OpeningRewind()
 {
     static const bool on = [] {

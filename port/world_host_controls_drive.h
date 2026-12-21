@@ -43,6 +43,16 @@ class RetailWorldHud;
 class RetailSpawnSeatVehicles;
 class RetailVehicle;
 
+// OG-527: the two Vehicle reads of CDrivingControlHandler::onEvent's car button (button 2, Released), over a native
+// Vehicle. RetailWorldControlsDrive's vehicleExitBlocked / vehicleCanExit rows run them on the resolved Vehicle; a
+// host that already holds the driven RetailVehicle (CityRender's CityVehiclePhysics::vehicle()) binds its rows here.
+//   retailDrivingExitBlocked   0x32dce8: `ldrb [vehicle, #510]`; nonzero returns before the door tests.
+//   retailDrivingDoorCanExit   0x32dcf6 (left, +316) / 0x32e15e (right, +320): door vt+0xb8 getAbsolutePosition,
+//                              LevelObject::canGoToPoint(point) 0x318be5. A NULL door throws (the original calls
+//                              vt+0xb8 on it unconditionally).
+bool retailDrivingExitBlocked(const RetailVehicle &vehicle);
+bool retailDrivingDoorCanExit(RetailVehicle &vehicle, bool left);
+
 // The owners the K26 part reads, all outliving it. The session parts that exist only from a world-load step
 // on are resolved at each call.
 struct RetailWorldControlsDriveOwners {

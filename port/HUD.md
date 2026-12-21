@@ -1113,6 +1113,24 @@ CityRender's radio start on entry now honours Vehicle +344 bit 23 (`cityVehicleR
 Smoke evidence: `--driving-controls-smoke-test` (script 19 checkpoint) prints the elements' regions, the pedal, toggle,
 swipe, attack and exit results and the `OG-525:` counter line before and after.
 
+### OG-527: the car button (button 2) rows
+
+CDrivingControlHandler::onEvent's car branch (button 2, Released only: `cmp r3, #2` at 0x32dce2) is
+`RetailDrivingControlHandler`'s, statement for statement (port/build/reviews/OG-527/arm): `ldrb [vehicle, #510]` nonzero
+returns (0x32dcee); else the left door (+316) vt+0xb8 getAbsolutePosition and LevelObject::canGoToPoint 0x318be5
+(0x32dd0e) give CameraManager::updateUpVector(0) and PlayerTest::stopDriving(6, true) (0x32dd2a); else the right door
+(+320, 0x32e176) gives updateUpVector(0) and stopDriving(6, false) (0x32e190); else the no-door exit 0x32e20c..0x32e2f2
+(stopDriving(7, true), the sidewalk GetRandomDestination, no updateUpVector). OG-527 makes the two Vehicle reads
+free functions over a native RetailVehicle (`retailDrivingExitBlocked`, `retailDrivingDoorCanExit`,
+world_host_controls_drive.h) that the world session's K26 rows run and a host holding the driven RetailVehicle can bind
+directly. world_host_controls_drive_test replays every +510 / left / right combination through the native handler
+against the original rows (+510 set natively, any nonzero byte blocking).
+
+CityRender still routes the exit button's Released (and E) to CityPlayback::drive's `interact` exit stand-in (speed
+below 90, a side ground test); its RetailControlHost rows for button 2 (vulkan.cpp CityDrivingControls) stay unbound
+and cityDrivingButtonRaise does not raise button 2 into the handler. Binding them is the open follow-up in
+port/build/reviews/OG-527/notes.md.
+
 ## Limitations
 
 - **Only slots 2, 9 and 11 reach MenuManager.** The failure slots 4-6 and the skip button slot 3

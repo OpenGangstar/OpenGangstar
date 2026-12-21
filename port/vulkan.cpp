@@ -789,6 +789,9 @@ struct CityRender : CityMaterialPipelines {
     CityRender& operator=(const CityRender&) = delete;
     ~CityRender()
     {
+        // OG-596: the in-game MenuRuntime's SoundManager binding (CityReviveHost::pushBustedMenu: `audio`, declared after
+        // `menu`, ends first).
+        if (menu) menu->bindSoundManager(nullptr);
         // OG-162: the world unload's WantedLevelManager::clean 0x342ad5 (detach 22/16/19).
         if (wantedHost) wanted.manager().clean(*wantedHost);
         // OG-431: the combat scenes borrow the animator database and the CGameFactory declared after them.
@@ -826,7 +829,7 @@ struct CityRender : CityMaterialPipelines {
         destroyTexture(hummerTutorial);
         destroyTexture(repairTutorial);
         destroyTexture(repairPaymentPrompt);
-        destroyTexture(bribePrompt);
+        destroyTexture(rasterBribe.prompt);
         destroyTexture(basketballTutorial);
         destroyTexture(weaponShopTutorial);
         destroyTexture(sniperTutorial); // OG-504
@@ -1594,17 +1597,29 @@ struct CityRender : CityMaterialPipelines {
     std::unique_ptr<RetailReviveHost> reviveHost;
     // OG-532: GSBustedMenu on CityRender: Revive::update's StateMachine::pushState<GSBustedMenu> 0x338bc9 (a busted Revive
     // whose keep-weapons cost is positive and affordable) makes `bustedMenu`, the StateMachine top until its update's
-    // popState; CityBustedMenuHost answers its callees. The "CopBribe" Menus::ConfirmPayment (MenuManager::push("CopBribe",
-    // false)) is `bribeMenuShown` until its Menus::Confirm::Notify pop, with +0x6c `bribeConfirmed`, the Dialog::SetMessage
-    // and ConfirmPayment::SetPrice values, and its raster `bribePrompt` (string 0x305f; the price drawn as the repair
-    // prompt's). `touchScreen`: Application +0x2c for the ctor's TouchScreenBase::clear (bindCityArrest).
+    // popState; CityBustedMenuHost answers its callees. OG-596: its six MenuManager callees are RetailGSBustedMenuMenuManagerHost's
+    // over the in-game MenuRuntime (`menu`), so the "CopBribe" state is the MenuFX's Menus::CopBribe (Menus::ConfirmPayment,
+    // widget 0x1c Widgets::ConfirmPayment), drawn with the menu text layer and answered by MenuManager::update over the
+    // touch screen (cityCopBribeMenuFrame). `copBribeMenuLayer`: the frames that run that MenuManager::update and draw the
+    // layer: GSBustedMenu on top, then until MenuManager::updateWidgetVisibility hid widget 0x1c (+0xc4). `copBribeKeyTap`:
+    // the Windows adaptation's posted touch (Enter / Esc, gamepad A / B on btnYes / btnNo; WANTED.md "OG-532"), lifted in
+    // the next frame. `touchScreen`: Application +0x2c for the ctor's TouchScreenBase::clear (bindCityArrest).
     std::unique_ptr<RetailGSBustedMenuHost> bustedMenuHost;
     std::unique_ptr<RetailGSBustedMenu> bustedMenu;
-    bool bribeMenuShown = false;
-    bool bribeConfirmed = false;
-    int32_t bribeMessage = -1;
-    int32_t bribePrice = 0;
-    CityTexture bribePrompt;
+    bool copBribeMenuLayer = false;
+    std::optional<LPARAM> copBribeKeyTap;
+    uint64_t copBribeMenuFrames = 0, copBribeKeyTaps = 0; // smoke evidence
+    // OPENGANGSTAR_OG562_RASTER_BRIBE=1 (city_view.h) only: the OG-532 stand-in CityRasterBribeHost answers instead. Its
+    // "CopBribe" is `shown` until the Enter / Esc answer, with +0x6c `confirmed`, the Dialog::SetMessage and
+    // ConfirmPayment::SetPrice values, and its raster `prompt` (string 0x305f; the price drawn as the repair prompt's).
+    struct RasterBribe {
+        bool shown = false;
+        bool confirmed = false;
+        int32_t message = -1;
+        int32_t price = 0;
+        CityTexture prompt;
+        uint64_t draws = 0;
+    } rasterBribe;
     Win32TouchInput* touchScreen = nullptr;
     uint32_t bustedMenuPushes = 0, bustedMenuPops = 0, bribesPaid = 0, bribesRefused = 0;
     uint32_t entranceRewinds = 0; // OG-561: rewindRunningScripts 0x33ec05 outside a mission attempt
@@ -1637,7 +1652,6 @@ struct CityRender : CityMaterialPipelines {
     const char* missionRewindStage = "";
     std::vector<std::string> missionRewindDisabled, missionRewindKept;
     bool missionRewindWeaponRelease = false;
-    uint64_t bribeMenuDraws = 0;
     std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
     std::map<std::string, uint32_t, std::less<>> missionUnboundCalls;
@@ -3131,7 +3145,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failureBarFrames[2].size() + failureBarFrames[3].size() +
                                              1 /* OG-542: rectangle2D */ +
                                              rewardFrames.size() + cashLabels + 1 + 1 /* OG-504: the sniper tutorial */ +
-                                             (cityOg532NoArrest() ? 0 : 1) /* OG-532: the CopBribe dialog */ +
+                                             (cityOg532NoArrest() || !cityOg562RasterBribe() ? 0 : 1) /* OG-532: the CopBribe dialog */ +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const auto districtTexture = [&](const CitySurface& surface) {
@@ -3266,9 +3280,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             std::copy_n(label.bgra.data() + row * label.width, label.width, image.bgra.data() + row * image.width);
         upload(city.cinematicSkip, image);
     }
-    // OG-532: GSBustedMenu::ctor's "CopBribe" Dialog::SetMessage(0x305f) (CityRender::bribePrompt; the price is drawn).
-    if (const char* text = textPack && !cityOg532NoArrest() ? textStrings.getString(0x305f) : nullptr)
-        upload(city.bribePrompt, rasterCaption({0, 0, {}, std::string(text) + "\n\n\n\nEnter / A: Confirm    Esc / B: Cancel"},
+    // OG-532: GSBustedMenu::ctor's "CopBribe" Dialog::SetMessage(0x305f) (CityRender::RasterBribe::prompt; the price is
+    // drawn). OG-596: only under OPENGANGSTAR_OG562_RASTER_BRIBE=1; otherwise the MenuFX draws Menus::CopBribe.
+    if (const char* text = textPack && !cityOg532NoArrest() && cityOg562RasterBribe() ? textStrings.getString(0x305f) : nullptr)
+        upload(city.rasterBribe.prompt, rasterCaption({0, 0, {}, std::string(text) + "\n\n\n\nEnter / A: Confirm    Esc / B: Cancel"},
                                                false, 320, 256, font.family()));
     // OG-504: the sniper tutorial (MenuManager::setTutorialIds(0x3086, 0x3087): title 12423, text 12422).
     if (const char* title = textPack ? textStrings.getString(0x3087) : nullptr)
@@ -5214,8 +5229,15 @@ private:
 
 int32_t cityScriptMenuDepth(CityRender& city);
 
-// OG-532: GSBustedMenu's callees (ui/GSBustedMenu.cpp, RetailGSBustedMenuHost) on CityRender.
-class CityBustedMenuHost final : public RetailGSBustedMenuHost {
+// OG-532: GSBustedMenu's callees (ui/GSBustedMenu.cpp, RetailGSBustedMenuHost) on CityRender. OG-596: its six MenuManager
+// callees are RetailGSBustedMenuMenuManagerHost's over the in-game MenuRuntime's MenuManager (MenuManager::getInstance
+// 0x2e4895: `CityRender::menu`, the one setText / drawTexts use): getDepth, hideTexts / showTexts of its Texts clip,
+// getState("CopBribe") with Menus::Dialog::SetMessage and Menus::ConfirmPayment::SetPrice on widget 0x1c,
+// MenuManager::push("CopBribe", false) (its SoundManager::playEx 0xdf at depth 0 plays on CityRender's SoundManager, bound
+// by CityReviveHost::pushBustedMenu) and Menus::Confirm::Confirmed (+0x6c, stored by Menus::Confirm::Notify at the tap).
+// The frame loop's GSBustedMenu block runs MenuManager::update. CityRasterBribeHost (OPENGANGSTAR_OG562_RASTER_BRIBE=1)
+// reaches the other callees through this host.
+class CityBustedMenuHost final : public RetailGSBustedMenuMenuManagerHost {
 public:
     explicit CityBustedMenuHost(CityRender& owner) : city(owner) {}
     // Application +0x2c TouchScreenBase::clear 0x34c399 (GSBustedMenu::ctor).
@@ -5229,43 +5251,23 @@ public:
     void resumeScripts() override { city.missionManager.resume(); }
     void hideHud() override { cityHudHide(city); } // CHudManager::hide 0x323d69
     void showHud() override { cityHudShow(city); } // CHudManager::show 0x3235b1
-    // MenuManager::getDepth 0x2e465d: the in-game stack's states (cityScriptMenuDepth: the Tutorial caption) and the
-    // "CopBribe" state while it is pushed.
-    std::int32_t menuDepth() override { return cityScriptMenuDepth(city) + (city.bribeMenuShown ? 1 : 0); }
-    // MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161: the in-game MenuFX's Texts clip (city.menu).
-    void hideMenuTexts() override { retailMenuHideTexts(menu("MenuManager::hideTexts 0x2e4185")); }
-    void showMenuTexts() override { retailMenuShowTexts(menu("MenuManager::showTexts 0x2e4161")); }
-    // MenuManager::getState("CopBribe") 0x2e4229, Menus::Dialog::SetMessage 0x2e75dd, Menus::ConfirmPayment::SetPrice
-    // 0x2e8529: the CityRender stand-in dialog's message and price (drawn by presentCity).
-    void setBribeDialog(std::int32_t message, std::int32_t price) override
-    {
-        if (message != 0x305f)
-            throw std::logic_error("OG-532: the CopBribe dialog's message is not GSBustedMenu::ctor's 0x305f.");
-        city.bribeMessage = message;
-        city.bribePrice = price;
-    }
-    // MenuManager::push 0x2e64bd: not silent, SoundManager::playEx(getDepth > 0 ? 0xde : 0xdf), then the state.
-    void pushMenu(const char* name, bool silent) override
-    {
-        if (std::string_view(name) != "CopBribe")
-            throw std::logic_error(std::string("OG-532: GSBustedMenu pushed the menu ") + name + ", not CopBribe.");
-        if (!silent) playSound(menuDepth() > 0 ? 0xde : 0xdf);
-        city.bribeMenuShown = true;
-        city.bribeConfirmed = false;
-        // The dialog's two buttons take the Windows menu keys (Enter / gamepad A: yes; Esc / gamepad B: no), as the repair
-        // prompt's (the frame loop's GSBustedMenu block).
-        if (!city.touchScreen) throw std::logic_error("OG-532: the CopBribe dialog without the touch screen.");
-        city.touchScreen->startMenuPointer();
-    }
-    // Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c Menus::Confirm::Notify stored at the press.
-    bool bribeConfirmed() override { return city.bribeConfirmed; }
     std::int32_t keepWeaponsWhenBustedCost() override { return city.reviveHost->keepWeaponsCost(); }
-    void lockAllWeapons() override { city.reviveHost->lockAllWeapons(); }
+    // WeaponManager::lockAllWeapons 0x3319a1: GSBustedMenu::update's refused path (`bribesRefused` counts it).
+    void lockAllWeapons() override
+    {
+        city.reviveHost->lockAllWeapons();
+        ++city.bribesRefused;
+    }
     void playSound(std::int32_t id) override
     {
         cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(id), false); });
     }
-    void subPlayerCash(std::int32_t amount) override { city.reviveHost->subCash(amount); } // PlayerTest::subCash 0x30189d
+    // PlayerTest::subCash 0x30189d: GSBustedMenu::update's paid path (`bribesPaid` counts it).
+    void subPlayerCash(std::int32_t amount) override
+    {
+        city.reviveHost->subCash(amount);
+        ++city.bribesPaid;
+    }
     void clearPlayerContextArmor() override { city.reviveHost->clearContextArmor(); }
     // StateMachine::popState 0x2d63f9: GSBustedMenu::dtor, then the state is deleted (the frame loop's GSBustedMenu block frees
     // it after its update returns); GS3DStuff::resume follows as the top.
@@ -5280,6 +5282,64 @@ public:
         clearTouchScreen();
     }
 
+protected:
+    RetailMenuManager& bribeMenuManager(const char* callee) override
+    {
+        if (!city.menu) throw std::logic_error(std::string("OG-596: GSBustedMenu's ") + callee + " without the in-game menu runtime.");
+        return city.menu->menuManager();
+    }
+
+private:
+    CityRender& city;
+};
+
+// OG-532: the raster stand-in, kept only under OPENGANGSTAR_OG562_RASTER_BRIBE=1 (city_view.h; CityRender::RasterBribe):
+// its six MenuManager callees are the stand-in's; the others are CityBustedMenuHost's (`callees`).
+class CityRasterBribeHost final : public RetailGSBustedMenuHost {
+public:
+    explicit CityRasterBribeHost(CityRender& owner) : city(owner), callees(owner) {}
+    void clearTouchScreen() override { callees.clearTouchScreen(); }
+    void pauseScripts() override { callees.pauseScripts(); }
+    void resumeScripts() override { callees.resumeScripts(); }
+    void hideHud() override { callees.hideHud(); }
+    void showHud() override { callees.showHud(); }
+    std::int32_t keepWeaponsWhenBustedCost() override { return callees.keepWeaponsWhenBustedCost(); }
+    void lockAllWeapons() override { callees.lockAllWeapons(); }
+    void playSound(std::int32_t id) override { callees.playSound(id); }
+    void subPlayerCash(std::int32_t amount) override { callees.subPlayerCash(amount); }
+    void clearPlayerContextArmor() override { callees.clearPlayerContextArmor(); }
+    void popApplicationState() override { callees.popApplicationState(); }
+    // MenuManager::getDepth 0x2e465d: the in-game stack's states (cityScriptMenuDepth: the Tutorial caption) and the
+    // "CopBribe" state while it is pushed.
+    std::int32_t menuDepth() override { return cityScriptMenuDepth(city) + (city.rasterBribe.shown ? 1 : 0); }
+    // MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161: the in-game MenuFX's Texts clip (city.menu).
+    void hideMenuTexts() override { retailMenuHideTexts(menu("MenuManager::hideTexts 0x2e4185")); }
+    void showMenuTexts() override { retailMenuShowTexts(menu("MenuManager::showTexts 0x2e4161")); }
+    // MenuManager::getState("CopBribe") 0x2e4229, Menus::Dialog::SetMessage 0x2e75dd, Menus::ConfirmPayment::SetPrice
+    // 0x2e8529: the CityRender stand-in dialog's message and price (drawn by presentCity).
+    void setBribeDialog(std::int32_t message, std::int32_t price) override
+    {
+        if (message != 0x305f)
+            throw std::logic_error("OG-532: the CopBribe dialog's message is not GSBustedMenu::ctor's 0x305f.");
+        city.rasterBribe.message = message;
+        city.rasterBribe.price = price;
+    }
+    // MenuManager::push 0x2e64bd: not silent, SoundManager::playEx(getDepth > 0 ? 0xde : 0xdf), then the state.
+    void pushMenu(const char* name, bool silent) override
+    {
+        if (std::string_view(name) != "CopBribe")
+            throw std::logic_error(std::string("OG-532: GSBustedMenu pushed the menu ") + name + ", not CopBribe.");
+        if (!silent) playSound(menuDepth() > 0 ? 0xde : 0xdf);
+        city.rasterBribe.shown = true;
+        city.rasterBribe.confirmed = false;
+        // The dialog's two buttons take the Windows menu keys (Enter / gamepad A: yes; Esc / gamepad B: no), as the repair
+        // prompt's (the frame loop's GSBustedMenu block).
+        if (!city.touchScreen) throw std::logic_error("OG-532: the CopBribe dialog without the touch screen.");
+        city.touchScreen->startMenuPointer();
+    }
+    // Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c Menus::Confirm::Notify stored at the press.
+    bool bribeConfirmed() override { return city.rasterBribe.confirmed; }
+
 private:
     const RetailMenuManager& menu(const char* callee)
     {
@@ -5287,16 +5347,37 @@ private:
         return city.menu->menuManager();
     }
     CityRender& city;
+    CityBustedMenuHost callees;
 };
 
 void CityReviveHost::pushBustedMenu()
 {
     if (city.bustedMenu) throw std::logic_error("OG-532: pushState<GSBustedMenu> while a GSBustedMenu is on top.");
-    if (!city.bustedMenuHost) city.bustedMenuHost = std::make_unique<CityBustedMenuHost>(city);
+    const bool raster = cityOg562RasterBribe();
+    if (!city.bustedMenuHost) {
+        if (raster) city.bustedMenuHost = std::make_unique<CityRasterBribeHost>(city);
+        else city.bustedMenuHost = std::make_unique<CityBustedMenuHost>(city);
+    }
+    if (!raster) {
+        if (!city.menu || !city.touchScreen)
+            throw std::logic_error("OG-596: pushState<GSBustedMenu> without the in-game menu runtime or the touch screen.");
+        // OG-596: SoundManager::getInstance 0x2d40cd as MenuManager::push's playEx (0xdf) reaches it: CityRender's one
+        // SoundManager (`audio`, where the OG-532 push sound played through cityMissionAudio and GSBustedMenu's 214 / 219
+        // play), not the menu runtime's own second output (MenuRuntime::bindSoundManager).
+        city.menu->bindSoundManager(city.audio.get());
+    }
     city.bustedMenu = std::make_unique<RetailGSBustedMenu>(*city.bustedMenuHost);
     ++city.bustedMenuPushes;
     city.stateMachineTopChanged = true; // _pushState stores the new top at once (OG-460)
     city.bustedMenu->ctor(nullptr);
+    // OG-596: the Windows adaptation's keys (WANTED.md "OG-532"): Enter / Space / gamepad A and Esc / gamepad B reach the
+    // frame loop's GSBustedMenu block as menu navigation, which posts the tap on btnYes / btnNo (no key reaches the
+    // MenuFX: MenuManager navigation is off after enterGame). The left button is a TouchScreenBase touch either way.
+    if (!raster) city.touchScreen->startMenuPointer();
+    // OG-596 review: Application::_Update runs MenuManager::update 0x2d4a42 after the StateMachine::update whose
+    // GS3DStuff::update -> ScriptManager::update -> Revive::update pushed GSBustedMenu, so the push frame's tail runs
+    // cityCopBribeMenuFrame too (the show animation's first MenuFX::Update).
+    if (!raster) city.copBribeMenuLayer = true;
 }
 
 // Checkpoint (LevelObject) callees of one production marker.
@@ -6413,6 +6494,23 @@ CityCaptionSelection selectCityCaptions(const CityRender& city)
     return selected;
 }
 
+// The in-game MenuFX's root movie (MenuRuntime::drawTexts: the Texts clip, the dialog arrow and any shown MenuFX widget)
+// rasterised into the layer presentCity draws after the HUD.
+void uploadCityMenuTextLayer(CityRender& city)
+{
+    auto& vk = city.context;
+    check(VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)");
+    auto& layer = city.menuTextLayer;
+    if (layer.view) VK_CALL(vkDestroyImageView)(vk.device, layer.view, nullptr);
+    if (layer.image) VK_CALL(vkDestroyImage)(vk.device, layer.image, nullptr);
+    if (layer.memory) VK_CALL(vkFreeMemory)(vk.device, layer.memory, nullptr);
+    layer.view = VK_NULL_HANDLE;
+    layer.image = VK_NULL_HANDLE;
+    layer.memory = VK_NULL_HANDLE;
+    uploadCityTexture(vk, layer, city.menu->drawTexts());
+    writeCityTextureDescriptor(city, layer, city.sampler);
+}
+
 // OG-150/OG-146: the Texts slots production presents go to the menu runtime's
 // MenuManager::setText: StringManager, the field's visibility, RenderFX::SetText ->
 // set_text_value(text, html = true) and the original edit_text layout (slot 2 also moves the field
@@ -6474,17 +6572,24 @@ void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
     city.menuTextLayerVisible = city.menu->textVisible(2) || city.menu->textVisible(9) ||
         city.menu->textVisible(11) || city.menu->textVisible(5) || city.menu->dialogArrowVisible();
     if (!city.menuTextLayerVisible) return;
-    auto& vk = city.context;
-    check(VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)");
-    auto& layer = city.menuTextLayer;
-    if (layer.view) VK_CALL(vkDestroyImageView)(vk.device, layer.view, nullptr);
-    if (layer.image) VK_CALL(vkDestroyImage)(vk.device, layer.image, nullptr);
-    if (layer.memory) VK_CALL(vkFreeMemory)(vk.device, layer.memory, nullptr);
-    layer.view = VK_NULL_HANDLE;
-    layer.image = VK_NULL_HANDLE;
-    layer.memory = VK_NULL_HANDLE;
-    uploadCityTexture(vk, layer, city.menu->drawTexts());
-    writeCityTextureDescriptor(city, layer, city.sampler);
+    uploadCityMenuTextLayer(city);
+}
+
+// OG-596: GSBustedMenu's frame of the in-game MenuManager (Application::_Update runs MenuManager::update 0x2e4e7d after
+// StateMachine::update): its touches from the application TouchScreenBase (bound at the hand-off, bindManagerOwners), the
+// RenderFX cursor and MenuFX::Update over the StateMachine timestamp (the CopBribe show / hide animations, the click
+// Widgets::Dialog::OnEvent 0x2ee061 answers, Menus::Confirm::Notify 0x2e7591's +0x6c and MenuManager::pop(true)). The
+// layer is rasterised again each such frame (syncCityMenuTexts re-rasterises only on a text change) and presentCity draws
+// it. The frames last while GSBustedMenu is on top and then until MenuManager::updateWidgetVisibility hid widget 0x1c
+// (+0xc4 allWidgetsHidden); CityRender runs no MenuManager::update outside them, as before (MENUS.md "OG-596").
+void cityCopBribeMenuFrame(CityRender& city)
+{
+    if (!city.menu) throw std::logic_error("OG-596: MenuManager::update 0x2e4e7d without the in-game menu runtime.");
+    auto& manager = city.menu->menuManager();
+    manager.update();
+    city.copBribeMenuLayer = city.bustedMenu != nullptr || !manager.allWidgetsHidden;
+    ++city.copBribeMenuFrames;
+    uploadCityMenuTextLayer(city);
 }
 
 // Opening smoke fixtures: the Mission, HUD and player state a fixture's MissionStart or MissionOver
@@ -9573,8 +9678,30 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
 // s_bCutsceneBusted), Revive's (wanted + 1) * 50 penalty and GSBustedMenu with its "CopBribe" ConfirmPayment, accepted
 // with Enter (sound 214, subCash, the weapons kept). The window's own key messages press Enter; the screen presses are
 // the update's scripted presses. The officer goes at the end (harness cleanup); the caller checks the rewind.
-void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>& update,
-                     const std::function<void(WPARAM, bool)>& key)
+// OG-596: the "CopBribe" is Menus::CopBribe on the in-game MenuFX (widget 0x1c), answered by a left-button tap on its
+// btnYes, the window's own WM_LBUTTONDOWN / WM_LBUTTONUP at the button's centre (MenuManager::update reads the touch).
+// `refused` (--arrest-refused-smoke-test, OG-563): Esc instead, the Windows adaptation's tap on btnNo, and GSBustedMenu::
+// update's refused path (sound 219, WeaponManager::lockAllWeapons, the context armour 0). Under
+// OPENGANGSTAR_OG562_RASTER_BRIBE=1 the OG-532 raster stand-in takes Enter (Esc when refused), as before OG-596.
+struct CitySmokeWindowInput {
+    std::function<void(UINT, WPARAM, LPARAM)> message; // Win32TouchInput::message of the game window
+    std::function<LPARAM(float, float)> at;            // a touch-screen point's client LPARAM (clientPoint)
+};
+
+CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch)
+{
+    return {[window, &touch](UINT type, WPARAM wParam, LPARAM lParam) { touch.message(window, type, wParam, lParam); },
+            [window, &touch](float x, float y) {
+                RECT client{};
+                if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
+                    throw std::runtime_error("OG-596 smoke: the window has no client area.");
+                const POINT at = touch.clientPoint(x, y, client);
+                return LPARAM(MAKELPARAM(int(at.x), int(at.y)));
+            }};
+}
+
+void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>& update, const CitySmokeWindowInput& input,
+                     bool refused)
 {
     auto& playback = render.playback;
     if (!playback.player || playback.playerHealth <= 0 || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
@@ -9672,26 +9799,115 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
     if (menu != (cost > 0 && cashAfterRevive >= cost) || !menu)
         throw std::runtime_error("OG-532 smoke: Revive's GSBustedMenu push does not follow the keep-weapons cost (the "
                                  "Beretta's, with the cash to pay it).");
-    if (menu) {
+    const auto key = [&](WPARAM which, bool down) { input.message(down ? WM_KEYDOWN : WM_KEYUP, which, 0); };
+    if (menu && cityOg562RasterBribe()) {
         update(16, false);
-        if (!render.bustedMenu || !render.bribeMenuShown || render.bribeMessage != 0x305f || render.bribePrice != cost ||
-            cityHudVisible(render) || !render.missionManager.isPaused() || render.bribeMenuDraws == 0)
+        const auto& bribe = render.rasterBribe;
+        if (!render.bustedMenu || !bribe.shown || bribe.message != 0x305f || bribe.price != cost ||
+            cityHudVisible(render) || !render.missionManager.isPaused() || bribe.draws == 0)
             throw std::runtime_error("OG-532 smoke: GSBustedMenu did not pause the scripts, hide the HUD and show the "
                                      "CopBribe dialog (0x305f, the keep-weapons cost).");
-        const auto paid = render.bribesPaid;
-        key(VK_RETURN, true);
+        const auto paid = render.bribesPaid, refusals = render.bribesRefused;
+        const WPARAM answer = refused ? VK_ESCAPE : VK_RETURN;
+        key(answer, true);
         update(16, false);
-        key(VK_RETURN, false);
+        key(answer, false);
         for (int frame = 0; frame < 5 && render.bustedMenu; ++frame) update(16, false);
-        std::cout << "OG-532: Enter on the CopBribe dialog: GSBustedMenu popped " << !render.bustedMenu << ", bribes paid "
-                  << render.bribesPaid - paid << ", cash " << cashAfterRevive << " -> " << playback.playerCash
-                  << ", Beretta locked " << beretta()->isLocked() << ", HUD visible " << cityHudVisible(render)
+        if (refused) {
+            std::cout << "OG-532: Esc on the CopBribe dialog: GSBustedMenu popped " << !render.bustedMenu
+                      << ", bribes refused " << render.bribesRefused - refusals << ", cash " << cashAfterRevive << " -> "
+                      << playback.playerCash << ", Beretta locked " << beretta()->isLocked() << ", armour "
+                      << playback.playerArmor << ", HUD visible " << cityHudVisible(render) << ", scripts paused "
+                      << render.missionManager.isPaused() << ".\n" << std::flush;
+            if (render.bustedMenu || bribe.shown || render.bribesRefused != refusals + 1 || render.bribesPaid != paid ||
+                playback.playerCash != cashAfterRevive || !cityHudVisible(render) || render.missionManager.isPaused() ||
+                !beretta()->isLocked() || playback.playerArmor != 0)
+                throw std::runtime_error("OG-563 smoke: the refused CopBribe did not lock the weapons, clear the armour "
+                                         "and pop GSBustedMenu (HUD shown, scripts resumed) with the cash kept.");
+        } else {
+            std::cout << "OG-532: Enter on the CopBribe dialog: GSBustedMenu popped " << !render.bustedMenu << ", bribes paid "
+                      << render.bribesPaid - paid << ", cash " << cashAfterRevive << " -> " << playback.playerCash
+                      << ", Beretta locked " << beretta()->isLocked() << ", HUD visible " << cityHudVisible(render)
+                      << ", scripts paused " << render.missionManager.isPaused() << ".\n" << std::flush;
+            if (render.bustedMenu || bribe.shown || render.bribesPaid != paid + 1 ||
+                playback.playerCash != cashAfterRevive - cost || !cityHudVisible(render) || render.missionManager.isPaused() ||
+                beretta()->isLocked())
+                throw std::runtime_error("OG-532 smoke: the accepted CopBribe did not take the cost, keep the weapons and pop "
+                                         "GSBustedMenu (HUD shown, scripts resumed).");
+        }
+    } else if (menu) {
+        // OG-596: GSBustedMenu::ctor's push("CopBribe", false): Menus::CopBribe on the in-game MenuFX, widget 0x1c
+        // (Widgets::ConfirmPayment) with Dialog::SetMessage's 0x305f and ConfirmPayment::SetPrice's cost, drawn in the
+        // MenuFX layer (cityCopBribeMenuFrame) for the show animation's frames.
+        if (!render.menu) throw std::runtime_error("OG-596 smoke: no in-game menu runtime.");
+        auto& host = render.menu->menuHost();
+        const RetailMenuWidget* payment = host.menuFXStack().widget(0x1c);
+        const auto shownAt = render.copBribeMenuFrames;
+        for (int frame = 0; frame < 30; ++frame) update(16, false);
+        const auto copBribeShown = [&] {
+            return host.depth() == 1 && host.currentStateName() == "CopBribe" && payment && host.widgetVisible(0x1c) &&
+                   host.widgetCharacterVisible(0x1c) && payment->word(0x14) == 0x305f && payment->word(0x1c) == cost &&
+                   render.menu->centreOf("btnYes") && render.menu->centreOf("btnNo");
+        };
+        std::cout << "OG-596: GSBustedMenu's push(\"CopBribe\", false): MenuFX depth " << host.depth() << " state "
+                  << (host.depth() > 0 ? host.currentStateName() : std::string("-")) << ", widget 0x1c message 0x"
+                  << std::hex << (payment ? payment->word(0x14) : -1) << std::dec << " price "
+                  << (payment ? payment->word(0x1c) : -1) << "; " << render.copBribeMenuFrames - shownAt
+                  << " MenuManager::update frames drawn with the MenuFX layer; HUD visible " << cityHudVisible(render)
                   << ", scripts paused " << render.missionManager.isPaused() << ".\n" << std::flush;
-        if (render.bustedMenu || render.bribeMenuShown || render.bribesPaid != paid + 1 ||
-            playback.playerCash != cashAfterRevive - cost || !cityHudVisible(render) || render.missionManager.isPaused() ||
-            beretta()->isLocked())
-            throw std::runtime_error("OG-532 smoke: the accepted CopBribe did not take the cost, keep the weapons and pop "
-                                     "GSBustedMenu (HUD shown, scripts resumed).");
+        if (!render.bustedMenu || !copBribeShown() || !render.copBribeMenuLayer || render.copBribeMenuFrames - shownAt != 30 ||
+            cityHudVisible(render) || !render.missionManager.isPaused() || render.rasterBribe.shown)
+            throw std::runtime_error("OG-596 smoke: GSBustedMenu did not pause the scripts, hide the HUD and show "
+                                     "Menus::CopBribe (widget 0x1c: 0x305f, the keep-weapons cost) on the in-game MenuFX.");
+        const auto paid = render.bribesPaid, refusals = render.bribesRefused;
+        const auto keyTaps = render.copBribeKeyTaps;
+        if (refused) {
+            // The Windows adaptation: Esc posts the tap on btnNo (lifted in the next frame).
+            key(VK_ESCAPE, true);
+            update(16, false);
+            key(VK_ESCAPE, false);
+        } else {
+            // A left-button tap on btnYes: the window's own messages, three frames held (the retail-session smokes' tap).
+            const auto centre = render.menu->centreOf("btnYes");
+            const auto at = input.at(float(centre->first), float(centre->second));
+            input.message(WM_LBUTTONDOWN, MK_LBUTTON, at);
+            for (int held = 0; held < 3; ++held) update(16, false);
+            input.message(WM_LBUTTONUP, 0, at);
+        }
+        const auto armourBefore = playback.playerArmor;
+        int answerFrames = 0; // after the lift
+        for (; answerFrames < 120 && render.bustedMenu; ++answerFrames) update(16, false);
+        const auto* copBribe = host.menuFXStack().getState("CopBribe");
+        const int hideFrames = [&] {
+            int frames = 0;
+            for (; frames < 120 && render.copBribeMenuLayer; ++frames) update(16, false);
+            return frames;
+        }();
+        std::cout << "OG-596: " << (refused ? "Esc (the Windows adaptation's tap on btnNo)" : "a tap on btnYes")
+                  << ": Widgets::Dialog::OnEvent button 0x" << std::hex << (payment ? payment->word(0x18) : -1)
+                  << std::dec << ", Menus::Confirm +0x6c " << (copBribe ? int(copBribe->byte(0x6c)) : -1)
+                  << ", MenuFX depth " << host.depth() << "; GSBustedMenu popped " << !render.bustedMenu << " after "
+                  << answerFrames << " frames; widget 0x1c hidden " << !host.widgetCharacterVisible(0x1c) << " after "
+                  << hideFrames << " more; key taps " << render.copBribeKeyTaps - keyTaps << "; bribes paid "
+                  << render.bribesPaid - paid << ", refused " << render.bribesRefused - refusals << ", cash "
+                  << cashAfterRevive << " -> " << playback.playerCash << ", Beretta locked " << beretta()->isLocked()
+                  << ", armour " << armourBefore << " -> " << playback.playerArmor << ", HUD visible "
+                  << cityHudVisible(render) << ", scripts paused " << render.missionManager.isPaused() << ".\n" << std::flush;
+        const bool answered = !render.bustedMenu && host.depth() == 0 && payment && copBribe &&
+                              payment->word(0x18) == (refused ? 0xd : 0xb) && copBribe->byte(0x6c) == (refused ? 0 : 1) &&
+                              !render.copBribeMenuLayer && !host.widgetCharacterVisible(0x1c) &&
+                              render.copBribeKeyTaps - keyTaps == (refused ? 1u : 0u) && cityHudVisible(render) &&
+                              !render.missionManager.isPaused();
+        if (refused ? !answered || render.bribesRefused != refusals + 1 || render.bribesPaid != paid ||
+                          playback.playerCash != cashAfterRevive || !beretta()->isLocked() || playback.playerArmor != 0
+                    : !answered || render.bribesPaid != paid + 1 || render.bribesRefused != refusals ||
+                          playback.playerCash != cashAfterRevive - cost || beretta()->isLocked())
+            throw std::runtime_error(refused ? "OG-563 smoke: Esc's tap on btnNo did not refuse Menus::CopBribe (0xd, +0x6c 0), "
+                                               "lock the weapons, clear the armour and pop GSBustedMenu (HUD shown, "
+                                               "scripts resumed) with the cash kept."
+                                             : "OG-596 smoke: the tap on btnYes did not accept Menus::CopBribe (0xb, +0x6c 1), "
+                                               "take the cost, keep the weapons and pop GSBustedMenu (HUD shown, scripts "
+                                               "resumed).");
     }
     // The arresting officer goes and the player's vitals come back (the harness cleanup, labelled above).
     if (render.spawnPoses[officer]) despawnCitySpawnSlot(render, officer, "OG-532 smoke harness");
@@ -15724,12 +15940,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.repairQuote, city.cashLanguage), 196, 152.f);
     }
     // OG-532: the "CopBribe" Menus::ConfirmPayment GSBustedMenu pushed (MenuManager::draw): CityRender's stand-in panel, as
-    // the repair prompt's: Dialog::SetMessage's 0x305f raster and ConfirmPayment::SetPrice's amount.
-    if (city.bribeMenuShown) {
-        if (!city.bribePrompt.descriptor) throw std::logic_error("OG-532: the CopBribe dialog's 0x305f raster was not loaded.");
-        overlay(city.bribePrompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
-        if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.bribePrice, city.cashLanguage), 196, 152.f);
-        ++city.bribeMenuDraws;
+    // the repair prompt's: Dialog::SetMessage's 0x305f raster and ConfirmPayment::SetPrice's amount. OG-596: only under
+    // OPENGANGSTAR_OG562_RASTER_BRIBE=1; otherwise Menus::CopBribe is drawn by the MenuFX layer below.
+    if (city.rasterBribe.shown) {
+        if (!city.rasterBribe.prompt.descriptor)
+            throw std::logic_error("OG-532: the CopBribe dialog's 0x305f raster was not loaded.");
+        overlay(city.rasterBribe.prompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
+        if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.rasterBribe.price, city.cashLanguage), 196, 152.f);
+        ++city.rasterBribe.draws;
     }
     // OG-502: CHudManager +0xa0 Cash (bit 15 of both IHuds; Cash::draw2d 0x327be9 needs a Player and its visible flag),
     // or, while the weapon shop menu is on top (its GSWeaponShopMenu hid the HUD), the shop panel's own amount.
@@ -15774,9 +15992,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             overlay(city.missionRewardCash[city.missionRewardIndex].descriptor,
                     screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     }
-    // OG-150: MenuFX after the HUD: the Texts clip with the fields MenuManager::setText showed.
+    // OG-150: MenuFX after the HUD: the Texts clip with the fields MenuManager::setText showed. OG-596: and, in
+    // cityCopBribeMenuFrame's frames, the whole in-game MenuFX with GSBustedMenu's Menus::CopBribe (widget 0x1c).
     layer = CityDrawLayer::menuManager;
-    if (city.menuTextLayerVisible && city.menuTextLayer.descriptor)
+    if ((city.menuTextLayerVisible || city.copBribeMenuLayer) && city.menuTextLayer.descriptor)
         overlay(city.menuTextLayer.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     submitOverlays();
     VK_CALL(vkCmdEndRenderPass)(vk.command);
@@ -17527,7 +17746,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
-                   bool deathTest = false)
+                   bool deathTest = false, bool arrestRefusedTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -17944,19 +18163,56 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->setWeaponButtonRegion(std::nullopt);
                 touch->setDrivingButtons({});
                 const auto pops = cityRender->bustedMenuPops;
-                const bool confirmed = cityRender->bribeConfirmed;
-                cityRender->bustedMenu->update(nullptr);
-                if (cityRender->bustedMenuPops != pops) {
-                    (confirmed ? cityRender->bribesPaid : cityRender->bribesRefused) += 1;
-                    cityRender->bustedMenu.reset(); // the deleted GSBustedMenu (~GSBustedMenu)
-                } else if (cityRender->bribeMenuShown) {
-                    const auto navigation = touch->takeMenuNavigation();
-                    if (navigation.accept || navigation.back) {
-                        cityRender->bribeConfirmed = navigation.accept && !navigation.back;
-                        cityRender->bribeMenuShown = false; // MenuManager::pop(true): silent
-                        touch->stopMenuPointer();
+                if (cityOg562RasterBribe()) {
+                    // OPENGANGSTAR_OG562_RASTER_BRIBE=1: the OG-532 stand-in (CityRasterBribeHost): Enter / Esc are the
+                    // panel's answer.
+                    cityRender->bustedMenu->update(nullptr);
+                    if (cityRender->bustedMenuPops != pops) {
+                        cityRender->bustedMenu.reset(); // the deleted GSBustedMenu (~GSBustedMenu)
+                    } else if (cityRender->rasterBribe.shown) {
+                        const auto navigation = touch->takeMenuNavigation();
+                        if (navigation.accept || navigation.back) {
+                            cityRender->rasterBribe.confirmed = navigation.accept && !navigation.back;
+                            cityRender->rasterBribe.shown = false; // MenuManager::pop(true): silent
+                            touch->stopMenuPointer();
+                        }
+                    }
+                    presentCity(*cityRender, info.imageExtent);
+                    return false;
+                }
+                // OG-596: the Windows adaptation (WANTED.md "OG-532"). Retail reads no key here: MenuManager navigation is
+                // off after enterGame and Menus::Dialog::GotFocus clears the focus, so the dialog answers a touch alone.
+                // Enter / Space / gamepad A and Esc / gamepad B are a finger on its btnYes / btnNo: a left-button touch
+                // posted through the touch screen at the button's centre (MenuRuntime::centreOf), lifted in the next
+                // frame. Every original step stays: MenuManager::update's cursor, Widgets::Dialog::OnEvent 0x2ee061 (0xb /
+                // 0xd), Menus::Confirm::Notify's +0x6c and pop(true), then GSBustedMenu::update. Nothing here writes +0x6c
+                // or pops a state.
+                if (const auto lifted = std::exchange(cityRender->copBribeKeyTap, std::nullopt))
+                    touch->message(window, WM_LBUTTONUP, 0, *lifted);
+                const auto navigation = touch->takeMenuNavigation();
+                if (navigation.accept != navigation.back) {
+                    auto& host = cityRender->menu->menuHost();
+                    const auto centre = host.depth() > 0 && host.currentStateName() == "CopBribe"
+                                            ? cityRender->menu->centreOf(navigation.accept ? "btnYes" : "btnNo")
+                                            : std::nullopt;
+                    RECT client{};
+                    // A window without a client area takes no left-button touch (Win32TouchInput::message drops it).
+                    if (centre && GetClientRect(window, &client) && client.right > 0 && client.bottom > 0) {
+                        const POINT at = touch->clientPoint(float(centre->first), float(centre->second), client);
+                        cityRender->copBribeKeyTap = MAKELPARAM(int(at.x), int(at.y));
+                        touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, *cityRender->copBribeKeyTap);
+                        ++cityRender->copBribeKeyTaps;
                     }
                 }
+                // Application::_Update's order: StateMachine::update (GSBustedMenu::update), then MenuManager::update.
+                cityRender->bustedMenu->update(nullptr);
+                if (cityRender->bustedMenuPops != pops) {
+                    cityRender->bustedMenu.reset(); // the deleted GSBustedMenu (~GSBustedMenu)
+                    if (const auto lifted = std::exchange(cityRender->copBribeKeyTap, std::nullopt))
+                        touch->message(window, WM_LBUTTONUP, 0, *lifted);
+                    touch->stopMenuPointer();
+                }
+                cityCopBribeMenuFrame(*cityRender);
                 presentCity(*cityRender, info.imageExtent);
                 return false;
             }
@@ -21170,6 +21426,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             updateCityHud(*cityRender, delta);
             // OG-541: the skip button's region for the next event pump, as this frame's states leave it.
             syncCityMissionSkipButtonRegion(*cityRender, *touch);
+            // OG-596: after GSBustedMenu's pop, MenuManager::update (after this frame's GS3DStuff::update) runs on until
+            // the CopBribe widget's hide animation ended (cityCopBribeMenuFrame).
+            if (cityRender->copBribeMenuLayer) cityCopBribeMenuFrame(*cityRender);
             presentCity(*cityRender, info.imageExtent, nullptr, cityPedestrianWalkElapsedMs(delta));
             if (previous < cityRender->opening.handoffMs && playback.elapsedMs >= cityRender->opening.handoffMs)
                 std::cout << "Started the visual track of retail script " << cityRender->opening.nextScript
@@ -21733,6 +21992,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-150: the menu runtime stays for the in-game MenuManager texts.
                     cityRender->menu = std::move(menu);
                     cityRender->menu->enterGame();
+                    // OG-596: MenuManager::update 0x2e4e7d's owners, as the ApplicationWorld binds them: the application
+                    // TouchScreenBase and StateMachine::getTimeStamp 0x2d6195 (the frame's StateMachine::update value).
+                    // CityRender runs it for GSBustedMenu's CopBribe alone (cityCopBribeMenuFrame).
+                    cityRender->menu->bindManagerOwners(*touch, machine);
                     return false;
                 }
                 return std::nullopt;
@@ -23042,9 +23305,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 cityDeathSmoke(render, [&](double ms, bool press) { update(ms, press); }, "after the Continue");
                             else
                                 cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
-                                                [&](WPARAM key, bool down) {
-                                                    touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                                                });
+                                                citySmokeWindowInput(window, *touch), arrestRefusedTest);
                             cityEntranceRewindSmokeCheck(render, windowsOpeningCheckpointScript, 0, 1, "after the Continue");
                         }
                         // OG-404 fixture: mission 1's damage on the opening car, which script 18's Enable repairs.
@@ -23679,9 +23940,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                "after Script 18's closing");
                             else
                                 cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
-                                                [&](WPARAM key, bool down) {
-                                                    touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                                                });
+                                                citySmokeWindowInput(window, *touch), arrestRefusedTest);
                             cityEntranceRewindSmokeCheck(render, windowsPostLcCheckpointScript, 1, 2,
                                                          "after Script 18's closing");
                             placeSmokePlayer(render, mission.marker.position);
@@ -26430,9 +26689,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // entrance WaitCheckpoint (as the lost race's), and the mission is then started again and
                             // played on as without the arrest.
                             cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
-                                            [&](WPARAM key, bool down) {
-                                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
-                                            });
+                                            citySmokeWindowInput(window, *touch), arrestRefusedTest);
                             if (!render.nextMissionMarker || !render.nextMissionScript || render.mission.getState() != 0 ||
                                 playback.missionFailureCount != 1 || playback.openingMissionsPaid[11] ||
                                 !playback.openingMissionsPaid[10] || playback.vehicle || render.missionCarDriveScript)
@@ -28562,12 +28819,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool openingSmokeTest, bool retailSession, bool openingRetryTest, bool lostRaceTest,
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
-                    bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest)
+                    bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
+                    bool arrestRefusedTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
-                  leaveCarTest, drivingControlsTest, arrestTest, deathTest);
+                  leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest);
 }
 
 bool retailSessionRequested()

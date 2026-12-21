@@ -1123,7 +1123,7 @@ struct RetailWorldSession::FailureStateHost final : RetailGSFailureHost {
     void popApplicationState() override { s.o.stateMachine.popState(); } // StateMachine::getInstance ->popState
 };
 
-struct RetailWorldSession::BustedMenuStateHost final : RetailGSBustedMenuHost {
+struct RetailWorldSession::BustedMenuStateHost final : RetailGSBustedMenuMenuManagerHost {
     RetailWorldSession &s;
     explicit BustedMenuStateHost(RetailWorldSession &session) : s(session) {}
     void clearTouchScreen() override { s.o.touchScreen.clear(); }
@@ -1131,23 +1131,19 @@ struct RetailWorldSession::BustedMenuStateHost final : RetailGSBustedMenuHost {
     void resumeScripts() override { s.scriptManager("ScriptManager::resume 0x33cffd").resume(); }
     void hideHud() override { s.worldHud->hide(); }
     void showHud() override { s.worldHud->show(); }
-    std::int32_t menuDepth() override { return s.o.menu.getDepth(); } // MenuManager::getDepth 0x2e465d
-    // OG-351: MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161 and the "CopBribe" calls (getState 0x2e4229,
-    // Menus::Dialog::SetMessage 0x2e75dd, Menus::ConfirmPayment::SetPrice 0x2e8529, Menus::Confirm::Confirmed
-    // 0x2e7385) on the application MenuManager's +0xbc MenuFX (the menu layer's helpers, menu_runtime_fx.h).
-    void hideMenuTexts() override { retailMenuHideTexts(s.o.menu); }
-    void showMenuTexts() override { retailMenuShowTexts(s.o.menu); }
-    void setBribeDialog(std::int32_t message, std::int32_t price) override {
-        retailGSBustedMenuSetBribeDialog(s.o.menu, message, price);
-    }
-    void pushMenu(const char *name, bool silent) override { s.o.menu.push(name, silent); } // MenuManager::push 0x2e64bd
-    bool bribeConfirmed() override { return retailGSBustedMenuBribeConfirmed(s.o.menu); }
     std::int32_t keepWeaponsWhenBustedCost() override { return s.missionFlowSessionPart->keepWeaponsWhenBustedCost(); }
     void lockAllWeapons() override { s.missionFlowSessionPart->lockAllWeapons(); }
     void playSound(std::int32_t id) override { (void)s.soundPart->playBracketed(id, false); } // +0x8c bracket, playEx
     void subPlayerCash(std::int32_t amount) override { retailWorldPlayerSubCash(*s.missionFlowSessionPart, amount); }
     void clearPlayerContextArmor() override { s.missionFlowSessionPart->playerContextArmor() = 0; }
     void popApplicationState() override { s.o.stateMachine.popState(); }
+
+  protected:
+    // OG-596: the six MenuManager callees (getDepth 0x2e465d, hideTexts 0x2e4185 / showTexts 0x2e4161, the "CopBribe"
+    // getState 0x2e4229 + Menus::Dialog::SetMessage 0x2e75dd / Menus::ConfirmPayment::SetPrice 0x2e8529, push 0x2e64bd,
+    // Menus::Confirm::Confirmed 0x2e7385) are RetailGSBustedMenuMenuManagerHost's (OG-562) over the application
+    // MenuManager and its +0xbc MenuFX, the same calls CityRender's CityBustedMenuHost makes.
+    RetailMenuManager &bribeMenuManager(const char *) override { return s.o.menu; }
 };
 
 // OG-351: the GSBlockingTutorial callees (retail_gs_blocking_tutorial.h) over the session's owners.

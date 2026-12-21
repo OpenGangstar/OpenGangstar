@@ -62,8 +62,8 @@ class RetailMenuManager;
 // then the MenuFX's Menus::CopBribe (Menus::ConfirmPayment 0x2ea221, widget 0x1c Widgets::ConfirmPayment), drawn by
 // the MenuFX and answered by Widgets::Dialog::OnEvent 0x2ee061 -> Menus::Confirm::Notify 0x2e7591. The derived host
 // answers the other callees and names the MenuManager it reaches. Cluster K31, as RetailGSBustedMenuHost.
-// Staged: no production host derives from it yet. CityRender's CityBustedMenuHost (vulkan.cpp) and the world session's
-// BustedMenuStateHost (world_session.cpp) move onto it in the follow-up (WANTED.md "OG-532").
+// OG-596: the world session's BustedMenuStateHost (world_session.cpp: the application MenuManager) and CityRender's
+// CityBustedMenuHost (vulkan.cpp: the in-game MenuRuntime's MenuManager) derive from it (WANTED.md "OG-532").
 class RetailGSBustedMenuMenuManagerHost : public RetailGSBustedMenuHost {
   public:
     std::int32_t menuDepth() final;                    // MenuManager::getDepth 0x2e465d

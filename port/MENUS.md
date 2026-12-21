@@ -517,8 +517,17 @@ Confirm, answered with btnNo).
   RetailMenuManager. `world_host_menu_assets` runs the whole state over the in-game MenuRuntime and the retail
   newmenu.swf: push("CopBribe", false) shows the priced dialog in the in-game overlay (drawTexts), and a btnYes or
   btnNo tap through the application TouchScreenBase and MenuManager::update 0x2e4e7d reaches Widgets::Dialog::OnEvent
-  0x2ee061 and Menus::Confirm::Notify 0x2e7591, then GSBustedMenu::update pays or refuses. CityRender still draws its
-  OG-532 raster stand-in until vulkan.cpp's `CityBustedMenuHost` is moved onto that host (WANTED.md "OG-532").
+  0x2ee061 and Menus::Confirm::Notify 0x2e7591, then GSBustedMenu::update pays or refuses.
+- OG-596: CityRender runs the same Menus::CopBribe. vulkan.cpp's `CityBustedMenuHost` derives from
+  `RetailGSBustedMenuMenuManagerHost` over the in-game MenuRuntime (`CityRender::menu`), whose MenuManager::update owners
+  (the application TouchScreenBase, the StateMachine timestamp) are bound at the hand-off. `cityCopBribeMenuFrame` runs
+  MenuManager::update after GSBustedMenu::update (Application::_Update's order) and rasterises the in-game MenuFX into
+  the menu text layer, while GSBustedMenu is up and then until widget 0x1c's hide animation ended. No
+  MenuRuntime::advance runs in game: MenuManager::update's own MenuFX::Update (0x2e501e) is the frame's, as on the
+  ApplicationWorld. CityRender runs MenuManager::update in those frames only; elsewhere its Texts layer is still
+  rasterised on a text change (syncCityMenuTexts). MenuManager::push's sound plays on CityRender's SoundManager. Enter /
+  Esc and gamepad A / B post a tap on btnYes / btnNo (a labelled Windows adaptation, WANTED.md "OG-532").
+  `OPENGANGSTAR_OG562_RASTER_BRIBE=1` keeps the OG-532 raster stand-in.
 - OG-395: the options volume screen. Menus::OptionVolumes::GotFocus 0x2e8cc1 (MenuState::GotFocus, then
   Menus::Options::GotFocus 0x2e8ac9: the IGMenu buttons 0x1011 / 0x100d / 0x1000 / 0x1017, "Show4", BlackBox state
   0; widget 7 Volumes listens to the state, IGMenu button 0 active), LostFocus 0x2e8c95 (Menus::Options::GotFocus, then widget

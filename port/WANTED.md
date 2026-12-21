@@ -565,10 +565,19 @@ The port (CityRender, where the SpawnPoint cops live):
 - `CityReviveHost::keepWeaponsCost` is the Player WeaponManager's `getKeepWeaponsWhenBustedCost`; `richAsCroesus` is
   false (only the debug menu sets it, and CityRender has none); `pushBustedMenu` makes `CityRender::bustedMenu`
   (`RetailGSBustedMenu` over `CityBustedMenuHost`), the StateMachine top: while it is up the frame runs its update
-  alone (no GS3DStuff::update) and presentCity. The "CopBribe" ConfirmPayment is a CityRender stand-in panel like the
-  repair prompt's (Menus::ConfirmPayment is not on the in-game MenuFX): string 0x305f rastered with the price, Enter /
-  gamepad A for the yes button (+0x6c = 1), Esc / B for no; Menus::Confirm::Notify's pop is silent and the state pops in
-  the next update, as GSBlockingTutorial's. GS3DStuff::resume's TouchScreenBase::clear follows the pop.
+  alone (no GS3DStuff::update), then MenuManager::update, and presentCity. OG-596: `CityBustedMenuHost` derives from
+  `RetailGSBustedMenuMenuManagerHost` over the in-game MenuRuntime's MenuManager (`CityRender::menu`), so the "CopBribe"
+  is the MenuFX's Menus::CopBribe (Menus::ConfirmPayment 0x2ea221, widget 0x1c Widgets::ConfirmPayment with message
+  0x305f and the price). `cityCopBribeMenuFrame` runs MenuManager::update 0x2e4e7d after GSBustedMenu::update
+  (Application::_Update 0x2d4a01's order: StateMachine::update 0x2d4a38, then MenuManager::update 0x2d4a42) over the
+  application TouchScreenBase and the StateMachine timestamp (bindManagerOwners at the hand-off), so its MenuFX::Update
+  (0x2e501e) plays the show / hide animations and a left-button touch on btnYes / btnNo is the Android tap:
+  Widgets::Dialog::OnEvent 0x2ee061 stores 0xb / 0xd, Menus::Confirm::Notify 0x2e7591 stores +0x6c and pops silently,
+  and the state pops in the next update, as GSBlockingTutorial's. Each such frame rasterises the in-game MenuFX into the
+  menu text layer (presentCity draws it after the HUD); the frames go on after the pop until
+  MenuManager::updateWidgetVisibility hid widget 0x1c. MenuManager::push's playEx 0xdf plays on CityRender's
+  SoundManager (`CityRender::audio`, bound to the MenuRuntime by `pushBustedMenu`), the output the OG-532 push sound
+  used. GS3DStuff::resume's TouchScreenBase::clear follows the pop.
 
 Evidence: `--arrest-smoke-test` (with the script 33 checkpoint, matrix case 33: `make_checkpoint <assets> <dir> 33`,
 then `--opening-smoke-test --arrest-smoke-test`). On foot at script 33's Lincoln objective, with the harness shortcuts
@@ -576,11 +585,17 @@ labelled in `cityArrestSmoke` (the phase setup, the Beretta unlocked as a shop p
 player, SetWantedLevel 1): the cop's Fists knock the player down (84 / 85 / 86), the 164 get-up sets bit 31, its
 _detect arrests once, GSFailure shows BUSTED, the press (after 1136 ms) records stat 23, takes the 100 penalty at level
 1, respawns at the nearest Respawn object with +240, +424 and the wanted level cleared, starts script 90, and Revive
-pushes GSBustedMenu (cost 25); Enter pays it, keeps the Beretta, shows the HUD and resumes the scripts; the rewind takes
-script 33 back to its entrance WaitCheckpoint and the mission is played on to the end of the case-33 smoke.
+pushes GSBustedMenu (cost 25); a left-button tap on Menus::CopBribe's btnYes pays it (OG-596; before it, Enter on the
+raster stand-in), keeps the Beretta, shows the HUD and resumes the scripts; the rewind takes script 33 back to its
+entrance WaitCheckpoint and the mission is played on to the end of the case-33 smoke. OG-596 / OG-563:
+`--arrest-refused-smoke-test` runs the same with Esc (the adaptation's tap on btnNo): GSBustedMenu::update's refused
+path keeps the cash, locks the Beretta and clears the armour.
 
 Review diagnostic: `OPENGANGSTAR_OG532_NO_ARREST=1` keeps _detect's +240 to the seat bit (no arrest), Respawn's two
 stores off the clock word and `playerArrested`, and the CopBribe raster unloaded, as before OG-532.
+OG-596 review diagnostic: `OPENGANGSTAR_OG562_RASTER_BRIBE=1` keeps the OG-532 raster stand-in (`CityRasterBribeHost`,
+`CityRender::RasterBribe`: the 0x305f panel with the price and English key hints, Enter / Esc as its answer, the push
+sound through cityMissionAudio) and `--arrest-smoke-test`'s Enter line, as before OG-596.
 
 Open:
 - The car arrest: CopController's `NPC::goToVehicle(playerVehicle, true, true, false, true)` (CopController.cpp 143 /
@@ -615,25 +630,22 @@ Open:
   rewind now restarts the waiting route script at its entrance WaitCheckpoint and keeps the rest (MISSIONS.md
   "OG-561"); `--arrest-smoke-test` with the script 18 checkpoint arrests in both windows.
 - GSBustedMenu's refused path (sound 219, lockAllWeapons, armour 0) and the CopBribe's `getDepth` > +8 wait are covered
-  by the RetailGSBustedMenu unit tests, not by the smoke (it accepts). OG-562: `world_host_menu_assets` also runs both
-  over the retail newmenu.swf MenuFX (a btnNo tap refuses).
+  by the RetailGSBustedMenu unit tests. OG-562: `world_host_menu_assets` also runs both over the retail newmenu.swf
+  MenuFX (a btnNo tap refuses). OG-596 (closes OG-563): `--arrest-refused-smoke-test` refuses on CityRender (Esc, the
+  adaptation's tap on btnNo).
 - isRichAsCroesus has no CityRender debug menu.
-- Deviation: the "CopBribe" dialog is a CityRender raster stand-in (string 0x305f, the price, English Enter / Esc key
-  hints), as the repair prompt's, not Menus::ConfirmPayment's MenuFX widgets (the in-game MenuFX has no ConfirmPayment
-  state on CityRender). It goes when the in-game menu stack carries the CopBribe state.
-  OG-562: the GS / Menus side of the replacement is ported and tested; the CityRender wiring is not landed, so the
-  stand-in is still what the arrest smoke shows. `RetailGSBustedMenuMenuManagerHost` (retail_gs_busted_menu.h) answers
-  GSBustedMenu's six MenuManager callees (getDepth, hideTexts, showTexts, getState("CopBribe") + Dialog::SetMessage +
-  ConfirmPayment::SetPrice, push, getState("CopBribe") + Confirm::Confirmed) over any RetailMenuManager. The derived
-  host answers the other callees. `world_host_menu_assets` runs RetailGSBustedMenu over the in-game MenuRuntime
-  (newmenu.swf, after GSMainMenu::dtor): push("CopBribe", false) shows widget 0x1c Widgets::ConfirmPayment with
-  message 0x305f and the cost in the in-game overlay; update waits while getDepth 1 > +8 0; a btnYes / btnNo tap
-  through TouchScreenBase -> MenuManager::update -> RenderFX -> Widgets::Dialog::OnEvent 0x2ee061 -> Menus::Confirm::Notify
-  0x2e7591 stores +0x6c and pops CopBribe; the next update pays (214, subCash) or refuses (219, lockAllWeapons, armour
-  0) and the dtor shows the Texts again. Both paths, the refused one included, now run over the MenuFX, not over a
-  stand-in. Remaining: CityRender's `CityBustedMenuHost` (vulkan.cpp) derives from it over `city.menu->menuManager()`,
-  presentCity draws the in-game MenuFX while CopBribe is up, and the GSBustedMenu frame block feeds the touch screen
-  to MenuManager::update (port/build/reviews/OG-562/notes.md lists the exact wiring).
+- OG-596 (closed the OG-532 raster deviation): the "CopBribe" is Menus::CopBribe on the in-game MenuFX on CityRender too
+  (above). The OG-532 raster stand-in stays only under `OPENGANGSTAR_OG562_RASTER_BRIBE=1`. The world session's
+  `BustedMenuStateHost` derives from the same `RetailGSBustedMenuMenuManagerHost`.
+- Deviation (Windows adaptation, OG-596): Enter / Space / gamepad A and Esc / gamepad B answer the CopBribe dialog.
+  Retail has no key path here: MenuManager navigation is off after enterGame and Menus::Dialog::GotFocus 0x2e8879
+  calls MenuManager::clearFocus (0x2e8892), so only a touch answers it. Without the keys a keyboard or gamepad player
+  could not leave an arrest (the OG-532 stand-in took them). The frame loop's GSBustedMenu block therefore posts a
+  left-button touch through the touch screen (Win32TouchInput::message) at `MenuRuntime::centreOf("btnYes")` /
+  `centreOf("btnNo")` and lifts it in the next frame (`CityRender::copBribeKeyTap`). The tap then takes the original
+  path (MenuManager::update's cursor, Widgets::Dialog::OnEvent 0xb / 0xd, Menus::Confirm::Notify's +0x6c and pop(true),
+  GSBustedMenu::update). The adaptation never writes +0x6c and never pops a state. `--arrest-refused-smoke-test` drives
+  it with Esc; `--arrest-smoke-test` taps btnYes with the left button.
 - `_SetTarget(NULL, true)`'s NPC::notifyTargeted(false) of an old category-5 target (0x301302..0x301308) is not called,
   as in Stop's and Respawn's `_SetTarget` on CityPlayback (`clearPlayerTarget` drops the fight lock only).
 
