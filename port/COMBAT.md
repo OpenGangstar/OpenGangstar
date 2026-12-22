@@ -1265,3 +1265,33 @@ Tests (tests/retail_player.cpp) `testCityControlUpdateBeforeWorldStep` checks:
 - The check is refused with no updatePlayerAnimation in the frame, a second time after one updatePlayerAnimation, after a
   stepCharacterWorld frame, and without updateAnim before the world step.
 - The check passes after updatePlayerAnimation and before the step.
+
+# OG-630: the sniping frames' weapon reload precedes the lock block
+
+ARM (`build/reviews/OG-628/arm/PT_Update.txt`): PlayerTest::Update's on-foot path (0x304f94 `b 0x305104`) calls
+Character::checkForWeaponReload at 0x30510a. Then come the turn and move code, the lock block 0x3051f0..0x305224
+(_SetTarget 0x30523a), the move-to block, the +372 dispatch and updateAnim 0x30539a. updateAnim's block reaches
+CControlManager::update 0x304fc2 through `b 0x304fbe` at 0x30541e. The hidden-mesh branch (0x304f98, FPSCamera::enter's
+hideMesh) runs none of the three.
+
+Port: CityRender's sniping frames (the SniperControlHandler active, OG-504) ran the reload in stepFrameControl, after
+the lock block and updatePlayerAnimation. Since OG-626 the lock block runs in stepFrameVehicles right before
+updatePlayerAnimation, so the reload now runs there too, right before the lock block
+(CityPlayback::sniperReloadBeforeLock). stepFrameControl's sniper branch then skips it.
+- Guard: with sniperReloadBeforeLock set, updatePlayerLock throws std::logic_error unless one checkPlayerWeaponReload
+  ran since the last lock block, and a second reload before the block throws too. stepFrameControl throws if the flag is
+  still set after its branches, which means the reload ran but no sniper branch took it.
+- The on-foot attack paths are not changed: they keep their reload after the presses (punchLocoOpponent /
+  punchPayphoneOpponent, OG-496). That reload also follows the lock block, as before.
+- Toggle: OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 keeps the reload in stepFrameControl, after the lock block and
+  updatePlayerAnimation. cityOg630LegacySniperReload() is that variable or cityOg626LegacyControlOrder(). In the legacy
+  control order the lock block sits inside stepFrameControl, with the reload after it, as before OG-630.
+
+What moved: nothing. Both bodies return at once while the player's mesh is hidden (playerMeshHidden). The reload acts
+only on a sniping frame before FPSCamera::enter's hideMesh, with an empty clip in the current gun and ammunition held.
+No smoke or matrix log moved (build/reviews/OG-628/notes.md).
+
+Test: tests/retail_player.cpp testCitySniperReloadBeforeLock. It checks that nothing is checked without the flag. With
+the flag, it checks that a lock block with no reload is refused, that one reload then the lock block passes, that a
+second lock block is refused, and that a second reload is refused. Mutation: dropping updatePlayerLock's refusal fails
+it.

@@ -2590,6 +2590,17 @@ bool cityOg626LegacyControlOrder()
     return on || cityOg623LegacyDoorOrder();
 }
 
+bool cityOg630LegacySniperReload()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy control order runs the lock block after the world step, inside the control part, with the reload after
+    // it: each toggle implying it keeps its pre-OG-630 output.
+    return on || cityOg626LegacyControlOrder();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -9229,6 +9240,14 @@ bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const Re
            static_cast<bool>(player->vehicle);                 // Character vt+0xbc (0x2e21dc)
 }
 
+bool cityCheckVehicleProximityRuns(const RetailPlayer& player, RetailPlayerHost& host)
+{
+    // 0x2e0a1a..0x2e0a20: flags240 & 0x400 set branches to 0x2e0b90, whose getVehicle (0x2e0b98) non-NULL skips the call
+    // (0x2e0b9e -> 0x2e0a36) and NULL returns to 0x2e0a24.
+    if ((player.flags240 & RetailPlayer::inVehicleFlag) && player.getVehicle(host)) return false;
+    return player.carState == RetailPlayerCarState::none; // 0x2e0a2a..0x2e0a34: +372 == 0 reaches 0x2e0bfa
+}
+
 void CityPlayback::syncScriptControlLock(bool inCinematic, bool fadeRunning)
 {
     if (inCinematic && !scriptLockCinematic) controlLock();   // ScriptManager::setState 0x33f288
@@ -10758,6 +10777,12 @@ static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpenin
 // OG-504: the on-foot weapon reload as its own call (the sniping frames' PlayerTest::Update before FPSCamera::enter).
 void CityPlayback::checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain)
 {
+    // OG-630: 0x30510a precedes the lock block 0x3051f0 once per PlayerTest::Update.
+    if (sniperReloadBeforeLock) {
+        if (sniperReloadMarked)
+            throw std::logic_error("OG-630: a second sniping weapon reload before PlayerTest::Update's lock block.");
+        sniperReloadMarked = true;
+    }
     cityPlayerCheckWeaponReload(*this, opening, terrain);
 }
 
@@ -10823,6 +10848,13 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
 void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
                                     const CityCinematicPlacement* payphoneLock)
 {
+    // OG-630: on the on-foot path (0x305104) Character::checkForWeaponReload 0x30510a precedes this block (0x3051f0).
+    if (sniperReloadBeforeLock) {
+        if (!sniperReloadMarked)
+            throw std::logic_error("OG-630: PlayerTest::Update's lock block with no sniping weapon reload (0x30510a) "
+                                   "before it.");
+        sniperReloadMarked = false;
+    }
     // OG-504: the hidden-mesh branch (0x304f92) is also the sniping one (FPSCamera::enter's hideMesh).
     if (!opening.payphone || !player || (vehicle && vehicle->occupied) || playerMeshHidden()) return;
     if (locoLockTarget) {

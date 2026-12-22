@@ -2750,6 +2750,96 @@ void testCityControlUpdateBeforeWorldStep()
                  "updateAnim; refused after the world step)\n";
 }
 
+// OG-628: GS3DStuff::update's guard of checkVehicleProximity 0x2e0c00 (cityCheckVehicleProximityRuns, which CityRender's
+// checkCityVehicleProximity uses). +372 must be 0 (0x2e0a2a..0x2e0a34); with flags240 0x400 set (0x2e0a1a) the Character
+// getVehicle (vt+0xbc at 0x2e0b98, the thunk 0x30121c to PlayerTest::getVehicle 0x301231) must be NULL: a cinematic
+// with +376 clear and no skipped blocking commands, or no vehicle word. getVehicle is called only with 0x400 set.
+void testCityCheckVehicleProximityGuard()
+{
+    struct Case {
+        bool flag, word;
+        int32_t state;
+        const char* config;
+        bool hidden, runs, getVehicleCalled;
+        const char* what;
+    };
+    const Case cases[] = {
+        {false, false, RetailPlayerCarState::none, "cinematic=0", false, true, false, "on foot"},
+        {false, true, RetailPlayerCarState::none, "cinematic=0", false, true, false, "0x400 clear with a vehicle word"},
+        {true, true, RetailPlayerCarState::none, "cinematic=0", false, false, true, "seated (0x400, getVehicle the car)"},
+        {true, false, RetailPlayerCarState::none, "cinematic=0", false, true, true, "0x400 with a NULL vehicle word"},
+        {true, true, RetailPlayerCarState::none, "cinematic=1", true, true, true,
+         "0x400 with getVehicle NULL in a cinematic (+376 clear)"},
+        {true, true, RetailPlayerCarState::none, "cinematic=1;skipped=1", true, false, true,
+         "0x400 in a cinematic with blocking commands skipped (getVehicle the car)"},
+        {true, true, RetailPlayerCarState::none, "cinematic=1", false, false, true,
+         "0x400 in a cinematic with +376 set (getVehicle the car)"},
+        {false, false, RetailPlayerCarState::openingDoor, "cinematic=0", false, false, false, "+372 != 0 on foot"},
+        {true, false, RetailPlayerCarState::exitDoor, "cinematic=1", true, false, true, "+372 != 0, getVehicle NULL"},
+    };
+    for (const auto& c : cases) {
+        std::map<std::string, std::string> config;
+        std::stringstream in(c.config);
+        std::string item;
+        while (std::getline(in, item, ';')) config[item.substr(0, item.find('='))] = item.substr(item.find('=') + 1);
+        RecordingHost host(config);
+        RetailPlayer player;
+        if (c.flag) player.flags240 |= RetailPlayer::inVehicleFlag;
+        if (c.word) player.vehicle = testWord("car");
+        player.carState = c.state;
+        player.vehicleVisibleInCinematic = !c.hidden;
+        const bool runs = cityCheckVehicleProximityRuns(player, host);
+        const bool called = std::find(host.log.begin(), host.log.end(), "ScriptManager::isInCinematic()") != host.log.end();
+        require(runs == c.runs, std::string("OG-628: checkVehicleProximity guard: ") + c.what +
+                                    (c.runs ? " does not run the call" : " runs the call"));
+        require(called == c.getVehicleCalled,
+                std::string("OG-628: checkVehicleProximity guard: getVehicle ") + (called ? "called" : "not called") +
+                    " for " + c.what);
+    }
+    std::cout << "OG-628: checkVehicleProximity's guard: +372 == 0 and not (0x400 and PlayerTest::getVehicle)\n";
+}
+
+// OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock block
+// 0x3051f0. With CityPlayback::sniperReloadBeforeLock (CityRender's sniping frames) updatePlayerLock refuses a lock block
+// with no reload since the last one, and a second reload before the block is refused; without the flag (the legacy
+// order) nothing is checked. Fixture: the player's mesh hidden (FPSCamera::enter's hideMesh), so neither body acts.
+void testCitySniperReloadBeforeLock()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->playerCombat.movementFlags |= 0x800u;
+    bool locked = false;
+    const auto refused = [&](const std::function<void()>& call, const char* what) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(std::string("OG-630: not refused: ") + what);
+    };
+    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
+    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
+    // The legacy order: the lock block, then the reload; nothing checked.
+    lock();
+    reload();
+    lock();
+    playback->sniperReloadBeforeLock = true;
+    refused(lock, "the lock block with no reload before it");
+    reload();
+    lock(); // 0x30510a, then 0x3051f0
+    refused(lock, "a second lock block after one reload");
+    reload();
+    refused(reload, "a second reload before the lock block");
+    lock();
+    playback->sniperReloadBeforeLock = false;
+    lock();
+    reload();
+    std::cout << "OG-630: the sniping weapon reload (0x30510a) before PlayerTest::Update's lock block (0x3051f0)\n";
+}
+
 int main()
 {
     try {
@@ -2777,6 +2867,8 @@ int main()
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
         testDoorFeedCallerChecksVehicleProximity();
+        testCityCheckVehicleProximityGuard();
+        testCitySniperReloadBeforeLock();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

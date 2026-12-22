@@ -7563,10 +7563,14 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     observed.enterPressed = enterPressed;
     // OG-623: with the feed before the world step (CityPlayback::doorStepBeforeDrive) the frame's last store, GS3DStuff::
     // checkVehicleProximity's +312 (0x2e0c00), belongs after the physics loop (checkCityVehicleProximity, which the
-    // caller runs there). The observation here names the car exactly when +312 already holds it, so that store leaves
-    // +312 as the previous checkVehicleProximity left it (both are the one CityPlayback car or NULL).
-    if (city.playback.doorStepBeforeDrive)
-        observed.vehicleInProximity = observed.vehicle && player.nearVehicle() == observed.vehicle;
+    // caller runs there). OG-628: PlayerTest::Update 0x304ec9 makes no +312 store of its own (the .so's +312 writers are
+    // port/build/reviews/OG-627/review), so the feed makes none either (callerChecksVehicleProximity: +312 stays what
+    // the caller's last checkVehicleProximity left; the feed's mid-frame stores, the onFoot step's seat stand-in and
+    // initDriving's press reset 0x30197c, are unchanged). No proximity observation goes with it (the feed refuses one).
+    if (city.playback.doorStepBeforeDrive) {
+        observed.vehicleInProximity = false;
+        observed.callerChecksVehicleProximity = true;
+    }
     city.scriptPlayerDoorFeed.frame(player, host, observed);
     if (cityOg614LegacyRootMotion()) city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
     CityDoorSounds sounds;
@@ -7576,16 +7580,21 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
 
 // OG-623: GS3DStuff::checkVehicleProximity 0x2dc715 where GS3DStuff::update calls it (0x2e0c00): after the Vehicle
 // updates and the physics loop (0x2e08f0..0x2e0a12), before checkPickableProximity 0x2e0a3c and ScriptManager::update
-// 0x2e0a46, only while PlayerTest flags240 has no 0x400 (0x2e0a1a..0x2e0a22) and +372 is 0 (0x2e0a2a..0x2e0a34). It
-// stores the nearest car into +312, or NULL (the observation's proximity test: CityPlayback's car within 350 cm
-// horizontally and 180 cm vertically, not exploded). With the door feed after the world step
-// (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1, the legacy door feed) the feed's own last store is this call.
+// 0x2e0a46. OG-628: under GS3DStuff::update's own guard (cityCheckVehicleProximityRuns): +372 is 0 (0x2e0a2a..0x2e0a34)
+// and not both flags240 0x400 (0x2e0a1a) and a non-NULL Character getVehicle (vt+0xbc at 0x2e0b98: PlayerTest::
+// getVehicle 0x301231, RetailPlayer::getVehicle). It stores the nearest car into +312, or NULL (the observation's
+// proximity test: CityPlayback's car within 350 cm horizontally and 180 cm vertically, not exploded). It is the frame's
+// only end-of-frame +312 store: the door feed before it runs with callerChecksVehicleProximity (OG-628). With the door
+// feed after the world step (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1, the legacy door feed) the feed's own last store
+// is this call (RetailPlayerDoorFeed::frame's, with its `flags240 & 0x400 && vehicle word` test), and this one is not run.
 void checkCityVehicleProximity(CityRender& city)
 {
     if (!city.playback.doorStepBeforeDrive)
         throw std::logic_error("OG-623: checkCityVehicleProximity with the door feed after the world step.");
     auto& player = city.scriptPlayerCar;
-    if ((player.flags240 & RetailPlayer::inVehicleFlag) || player.carState != RetailPlayerCarState::none) return;
+    if (!city.scriptPlayerCarHost)
+        throw std::logic_error("OG-628: checkCityVehicleProximity before the door feed made the PlayerTest host.");
+    if (!cityCheckVehicleProximityRuns(player, *city.scriptPlayerCarHost)) return;
     const auto observed = observeCityDoorAnimation(city);
     player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
@@ -19424,6 +19433,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // 0x3052c8, the +372 dispatch, then updateAnim). With the control part before the world step it runs here,
                 // before updatePlayerAnimation, and stepFrameControl skips it. It still follows the door feed above, as it
                 // did before OG-626.
+                // OG-630: on that path Character::checkForWeaponReload 0x30510a precedes the lock block. The sniping frames'
+                // reload (the stepFrameControl sniper branch's, OG-504) runs here, right before the block; the on-foot attack
+                // paths keep theirs (punchLocoOpponent / punchPayphoneOpponent). OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1
+                // (and the legacy control order) keeps it in stepFrameControl, after the block and updatePlayerAnimation.
+                playback.sniperReloadBeforeLock = controlBeforeWorldStep && !cityOg630LegacySniperReload() &&
+                                                  !cityGs3dUpdateBlocked(*cityRender) && playback.sniperHandlerActive();
+                if (playback.sniperReloadBeforeLock)
+                    playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
                 if (controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
                                               cityRender->payphoneLockTarget);
@@ -19535,7 +19552,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (!playback.controlUpdateBeforeWorldStep)
                         playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
                                                   cityRender->payphoneLockTarget);
-                    playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
+                    // OG-630: the reload ran before the lock block (stepFrameVehicles) unless
+                    // OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 or the legacy control order.
+                    if (!playback.sniperReloadBeforeLock)
+                        playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
+                    playback.sniperReloadBeforeLock = false;
                     playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
                     CityPlayback::SniperInput sniperInput;
                     sniperInput.attackPressed = framePunchPressed;
@@ -19586,6 +19607,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
                     }
                 }
+                // OG-630: a sniping reload that ran before the lock block belongs to this sniper branch (the sniper state
+                // and the blocked test do not change between stepFrameVehicles and here); the branch took it.
+                if (playback.sniperReloadBeforeLock)
+                    throw std::logic_error("OG-630: the sniping weapon reload ran before the lock block, but this control "
+                                           "part took no SniperControlHandler branch.");
             };
             const auto stepFrameAfterWorld = [&] {
                 if (cityRender->audio)

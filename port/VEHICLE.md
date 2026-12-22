@@ -4557,3 +4557,36 @@ which both of CityRender's feed calls in vulkan.cpp still pass; no other product
 still ends with the store, unchanged. CityRender's switch-over (passing the flag from its door-before-world-step
 order instead of the observation built to leave +312 unchanged) is a follow-up in vulkan.cpp, written in
 `build/reviews/OG-627/notes.md`. Test: tests/retail_player.cpp testDoorFeedCallerChecksVehicleProximity.
+
+# OG-628: CityRender's door feed leaves +312 to checkVehicleProximity
+
+ARM (`build/reviews/OG-628/arm`, llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so, sha256 b322b642...):
+- GS3DStuff::update reaches its one GS3DStuff::checkVehicleProximity call (0x2e0c00) this way. 0x2e0a1a..0x2e0a20 tests
+  PlayerTest flags240 (+0xf0) bit 0x400. Clear: on to 0x2e0a24. Set: 0x2e0b90 calls vt+0xbc on the Character subobject
+  (this + 4) at 0x2e0b98; non-NULL skips the call (0x2e0b9e -> 0x2e0a36), NULL returns to 0x2e0a24. 0x2e0a2a..0x2e0a34
+  then tests +372 (0xba << 1): 0 goes to 0x2e0bfa and the call at 0x2e0c00; anything else skips it.
+- vt+0xbc is PlayerTest::getVehicle: the secondary (Character-in-PlayerTest) vtable of _ZTV10PlayerTest 0x4aaf30 has its
+  address point at 0x4aaf6c (offset-to-top -4 at 0x4aaf64), and 0x4aaf6c + 0xbc = 0x4ab028 holds 0x30121c, the
+  non-virtual thunk (`sub r0, r0, #4`, then PlayerTest::getVehicle 0x301231). That getVehicle returns +0xc0 (the vehicle
+  word) except in a cinematic with +376 clear and no blocking commands skipped, where it returns NULL
+  (RetailPlayer::getVehicle).
+
+Port:
+- vulkan.cpp feedCityPlayerDoorAnimation: with the feed before the world step (CityPlayback::doorStepBeforeDrive) the
+  observation is `vehicleInProximity = false; callerChecksVehicleProximity = true` (OG-627's flag). The feed's frame
+  makes no end-of-frame +312 store; checkCityVehicleProximity after the world step is the frame's only one. The
+  observation OG-623 built to make the feed's store leave +312 unchanged is gone.
+- checkCityVehicleProximity's guard is cityCheckVehicleProximityRuns (city_view.cpp): `!(flags240 & 0x400 &&
+  getVehicle(host)) && +372 == 0`, getVehicle called only with 0x400 set. Before, it tested 0x400 alone. They differ
+  only with 0x400 set and getVehicle NULL (no vehicle word, or a cinematic with +376 clear). stopDriving 0x304701 clears
+  0x400 where it clears +376, and finishedStopDriving sets +376 again, so no smoke or matrix case reaches that state.
+- The legacy door order (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 and the toggles implying it) is unchanged: the feed runs
+  after the world step with the default observation and its own last store; checkCityVehicleProximity is not run.
+
+What moved: nothing. The feed's old store kept +312 when it named the observed car, and wrote NULL otherwise. It could
+only change +312 when +312 named some car other than the observed CityPlayback car. Even then, checkCityVehicleProximity
+overwrites +312 later in the same frame, so the difference lasts only until that call, after the world step. The smokes
+and the three matrices are byte-identical to their references (build/reviews/OG-628/notes.md).
+
+Test: tests/retail_player.cpp testCityCheckVehicleProximityGuard. It covers the guard's nine cases, including whether
+getVehicle is called. Mutation: going back to the 0x400-only test fails it.

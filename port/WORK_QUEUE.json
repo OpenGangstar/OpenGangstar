@@ -11459,9 +11459,9 @@
     },
     {
       "id": "OG-628",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Switch CityRender's door feed onto RetailPlayerDoorObservation::callerChecksVehicleProximity (OG-627) and make checkCityVehicleProximity's guard match GS3DStuff::update: call checkVehicleProximity unless flags240 0x400 is set AND the Character getVehicle (vt+0xbc, 0x2e0b98) is non-NULL, and +372 == 0.",
-      "notes": "From the OG-627 and OG-626 reviews. In vulkan.cpp feedCityPlayerDoorAnimation, under doorStepBeforeDrive: observed.vehicleInProximity = false; observed.callerChecksVehicleProximity = true; update the comments there and at checkCityVehicleProximity. Expect no output change; prove with smokes and the matrix."
+      "notes": "From the OG-627 and OG-626 reviews. In vulkan.cpp feedCityPlayerDoorAnimation, under doorStepBeforeDrive: observed.vehicleInProximity = false; observed.callerChecksVehicleProximity = true; update the comments there and at checkCityVehicleProximity. Expect no output change; prove with smokes and the matrix. Landed in BATCH233 (reviewed unchanged). No output moved; references unchanged (smokes OG-623/review/logs/smokes/new, matrix OG-626/review/logs/matrix/r626m, T b232T, L/X b229L/X). No smoke or matrix case has a sniping frame; the OG-630 placement is covered by unit tests and runtime guards only."
     },
     {
       "id": "OG-629",
@@ -11471,9 +11471,21 @@
     },
     {
       "id": "OG-630",
-      "status": "TODO",
+      "status": "DONE",
       "description": "In the sniper branch of stepFrameControl run the reload (0x30510a) before the lock block, as PlayerTest::Update does.",
-      "notes": "From the OG-626 review; the order dates from OG-504. Needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER and re-pins if anything moves."
+      "notes": "From the OG-626 review; the order dates from OG-504. Needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER and re-pins if anything moves. Landed in BATCH233 (reviewed unchanged). No output moved; references unchanged (smokes OG-623/review/logs/smokes/new, matrix OG-626/review/logs/matrix/r626m, T b232T, L/X b229L/X). No smoke or matrix case has a sniping frame; the OG-630 placement is covered by unit tests and runtime guards only."
+    },
+    {
+      "id": "OG-631",
+      "status": "TODO",
+      "description": "Run the on-foot reload (checkForWeaponReload 0x30510a) before the lock block on every on-foot frame, as PlayerTest::Update does, instead of at the end of punchLocoOpponent / punchPayphoneOpponent inside stepFrameControl.",
+      "notes": "From the OG-628 review. Generalise CityPlayback::sniperReloadBeforeLock to every on-foot frame and remove both trailing reload calls (which also return early in some states). A reload after a shot moves to the next frame, so output can move: needs a legacy toggle implied by OG630_LEGACY_SNIPER_RELOAD / OG626_LEGACY_CONTROL_ORDER, a gun-fight matrix case, and re-pins."
+    },
+    {
+      "id": "OG-632",
+      "status": "TODO",
+      "description": "Use PlayerTest::getVehicle (vt+0xbc, with its cinematic / +376 test) where the original calls it but the port reads the plain vehicle word: cityFailureCameraSeated (GSFailure, blx at 0x2e21dc) and the Script::rewind keep test (blx at 0x339c26); and RetailPlayerDoorFeed::frame's inVehicle guard (legacy door order only).",
+      "notes": "From the OG-628 review and worker notes. Both callers test flags240 0x400 first."
     }
   ],
   "orchestrator_resources": [

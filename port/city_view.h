@@ -469,6 +469,13 @@ bool cityOg623LegacyDoorOrder();
 // OPENGANGSTAR_OG527_LEGACY_EXIT, OPENGANGSTAR_OG508_LEGACY_480, OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION) and under that one:
 // their smokes and matrices stay the pre-OG-626 ones.
 bool cityOg626LegacyControlOrder();
+// OG-630 review diagnostic only: OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 keeps the sniping frames' weapon reload
+// (CityPlayback::checkPlayerWeaponReload) in CityRender's CControlManager::update part, after PlayerTest::Update's lock
+// block and updatePlayerAnimation, as before OG-630. Without it the reload runs where PlayerTest::Update has
+// Character::checkForWeaponReload 0x30510a: right before the lock block 0x3051f0 (CityPlayback::sniperReloadBeforeLock).
+// Also under OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 and every toggle implying it (cityOg626LegacyControlOrder): their
+// smokes and matrices stay the pre-OG-630 ones.
+bool cityOg630LegacySniperReload();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1441,7 +1448,17 @@ struct CityPlayback {
     // FPSCamera::enter's), which skips the on-foot part (the weapon reload, the lock block, updateAnim, the floor).
     bool playerMeshHidden() const { return (playerCombat.movementFlags & 0x800u) != 0; }
     // OG-504: Character::checkForWeaponReload 0x2f207d on the Player (the on-foot part of PlayerTest::Update).
+    // OG-630: with sniperReloadBeforeLock it also marks the reload for this pass's updatePlayerLock; a second reload
+    // before that lock block throws std::logic_error.
     void checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock
+    // block 0x3051f0..0x30523a, both before updateAnim 0x30539a. Set by CityRender for an object pass whose sniping frame
+    // runs the reload (checkPlayerWeaponReload) right before the lock block (updatePlayerLock), ahead of
+    // updatePlayerAnimation; updatePlayerLock then throws std::logic_error unless that reload ran since the last lock
+    // block. False (no sniping, OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 or the legacy control order, or a playback no
+    // CityRender drives): nothing is checked, and the sniping reload runs after the lock block, as before OG-630.
+    bool sniperReloadBeforeLock = false;
+    bool sniperReloadMarked = false;
     // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
     // 0x304c05 on it (the probes' count).
     std::uint64_t playerLockKills = 0;
@@ -2148,6 +2165,12 @@ bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const R
 // Vehicle::isDead nor which car the word names. `player` as for cityRewindKeepsPlayerCar (nullptr without the clips:
 // the CityPlayback car's occupancy).
 bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player);
+// OG-628: GS3DStuff::update's guard of its GS3DStuff::checkVehicleProximity 0x2dc715 call (0x2e0c00). The call is
+// reached when PlayerTest +372 is 0 (0x2e0a2a..0x2e0a34) and either flags240 & 0x400 is clear (0x2e0a1a..0x2e0a20) or
+// it is set and the Character getVehicle (vt+0xbc at 0x2e0b98, through the non-virtual thunk 0x30121c to
+// PlayerTest::getVehicle 0x301231: NULL in a cinematic while +376 is clear and no blocking commands are skipped) is
+// NULL (0x2e0b9c -> 0x2e0a24). The getVehicle call is made only when 0x400 is set, as in the original.
+bool cityCheckVehicleProximityRuns(const RetailPlayer& player, RetailPlayerHost& host);
 
 // OG-495: ScriptManager::setState 0x33f1ed State1's search for the PlayerTest +0x13c car's new place (0x33f2ee..0x33f3c4):
 // the scene octree's root list (every SpawnPoint root: CitySpawnScheduler's points, in district order) is walked for
