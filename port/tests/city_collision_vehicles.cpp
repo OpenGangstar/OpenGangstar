@@ -1800,6 +1800,23 @@ void verifyPedestrianCrew(const CityActor& retailCar)
             "Character::initInVehicle: the body is not at the left door's seat point.");
     require(!playback->pedestrianHasAi(0) && playback->aiManager()->manager().npcControllers().empty(),
             "The crew NPC has a controller before its exitVehicle.");
+    // OG-617: Vehicle::cleanTargets 0x30a491 over the crew's list-0 place: another car's (the playback car's) leaves
+    // its +188; its own car's vt+0xbc getVehicle == this reaches vt+0xb8 setVehicle(NULL), the unmodelled despawn of a
+    // car with a seated crew (OG-537), which stops before any store.
+    playback->cleanVehicleTargets(*world, *terrain, playback->vehicle->physics->vehicle(),
+                                  {{0, CityListZeroObject::Kind::spawnSlot, 0}});
+    require(s.npc.inVehicle && s.npc.vehicle.lock() == police->physics,
+            "OG-617: Vehicle::cleanTargets of another car changed the seated crew's Character +188.");
+    {
+        bool stopped = false;
+        try {
+            playback->cleanVehicleTargets(*world, *terrain, v, {{0, CityListZeroObject::Kind::spawnSlot, 0}});
+        } catch (const std::logic_error& error) {
+            stopped = std::string(error.what()).find("OG-537") != std::string::npos;
+        }
+        require(stopped && s.npc.inVehicle && s.npc.vehicle.lock() == police->physics,
+                "OG-617: Vehicle::cleanTargets of the crew's own car did not stop at its setVehicle(NULL).");
+    }
 
     // CopVehicleController's crew case: getOutOfVehicle(true, false) on the returned NPC.
     npc.getOutOfVehicle(true, false);
@@ -2113,6 +2130,39 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
         playback->updateLocoFight(*world, *terrain, 1000);
         require(runover.health == 42 && runover.melee.vehicleTarget == &vehicle,
                 "One NPC::Update past 999 ms under the car did not apply its 29 damage (notifyAttacked).");
+        // OG-617: Vehicle::cleanTargets 0x30a491 of this car (a despawn's: CityPlayback::cleanVehicleTargets) over list
+        // 0. The run-over NPC (a list-0 fight opponent): +260 NPC::SetTarget(NULL) (no alert line, +356 & 0x2800
+        // cleared, 0x400 kept), +196 cleared. The payphone attacker's words outside list 0 (no ActorAttack issued) stay.
+        // Every Vehicle's +0x8c naming the car is cleared. The harness stores (+356 0x2800, the attacker's +260, the
+        // car's +0x8c) are labelled. The NPC is still down under the car, so the steps below (away from the car: +196
+        // NULL, the 2999 ms count, the get-up) take the same branch as with the word set.
+        {
+            require(runBody->hitByVehicle() && runBody->lastHitVehicle() == &vehicle && !playback->payphoneAttack,
+                    "OG-617: the run-over fight NPC's +196 does not name the car before its cleanTargets.");
+            runover.melee.flags356 |= 0x2800u;               // harness store: NPC::goToVehicle's bits
+            playback->payphoneMelee.vehicleTarget = &vehicle; // harness store: a +260 outside list 0
+            vehicle.setAiTarget(&vehicle);                    // harness store: a +0x8c naming the car
+            const auto og617Sounds = playback->meleeSounds;
+            const auto og617Seed = random48->state();
+            playback->cleanVehicleTargets(*world, *terrain, vehicle, {});
+            require(!runover.melee.vehicleTarget && !runover.melee.target && runover.melee.vehicleTargetMaxHealth == 0 &&
+                        !(runover.melee.flags356 & 0x2800u) && (runover.melee.flags356 & 0x400u) &&
+                        !runBody->hitByVehicle() && playback->payphoneMelee.vehicleTarget == &vehicle &&
+                        !vehicle.aiTarget() && playback->meleeSounds == og617Sounds && random48->state() == og617Seed,
+                    "OG-617: Vehicle::cleanTargets: +260 SetTarget(NULL), +196 NULL, +0x8c NULL; out of list 0 kept.");
+            playback->payphoneMelee.vehicleTarget = nullptr;
+            // OnDespawn's Player rows: +0xc8 not naming the car is left; +0x108 naming it has no CityRender receiver.
+            playback->cleanPlayerVehicleRows(vehicle);
+            playback->playerCombat.vehicleTarget = &vehicle; // harness store
+            bool stopped = false;
+            try {
+                playback->cleanPlayerVehicleRows(vehicle);
+            } catch (const std::logic_error& error) {
+                stopped = std::string(error.what()).find("OG-617") != std::string::npos;
+            }
+            playback->playerCombat.vehicleTarget = nullptr;
+            require(stopped, "OG-617: Vehicle::OnDespawn's +0x108 row of a player naming the car did not stop.");
+        }
         // Away from the car: +196 cleared, the 2999 ms count, the get-up.
         runBody->place({runover.pose.position[0] + 3000, runover.pose.position[1], 0});
         runover.pose.position[0] += 3000;

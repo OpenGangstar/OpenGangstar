@@ -7717,11 +7717,64 @@ bool citySpawnsRun(const CityRender& city)
 // among the SpawnPoint objects (each at its spawn's place); `slots` false (citySpawnsRun false) walks the NPCs alone.
 void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers);
 
+// OG-617: Vehicle::OnDespawn 0x310e75's target rows of a despawned SpawnPoint car `car` (`playerCar`: it is the
+// CityPlayback car), in its order after the repair (0x310ea4), Stop and clean (whose AIManager::removeAI is
+// ~CityVehiclePhysics', at the slot's release: it touches no target word, so it commutes with these rows):
+//  1. vt+0xa0 Vehicle::cleanTargets 0x30a491 (0x310ec2) over list 0 (CityPlayback::cleanVehicleTargets: every NPC whose
+//     +260 / +196 / +188 names the car, and every Vehicle's +0x8c), then +0x8c = 0 (0x310ec4..0x310ec6).
+//  2. The Player rows (GetPlayer() 0x310ec8): +0xc8 (+196) and +0x108 (+260) in CityPlayback::cleanPlayerVehicleRows;
+//     vt+0x1c getVehicle == this (0x310ee0..0x310eea): setVehicle(NULL) (0x310f80..0x310f88); +0x170 (+368) == this:
+//     = 0 (0x310eec..0x310ef4, 0x310f58); +0x138 (+312) == this: = 0 (0x310ef6..0x310efe, 0x310f64).
+// The PlayerTest words +368 / +312 name opening actors (cityPlayerObjectWord); the only actor whose Vehicle is a
+// SpawnPoint car is the bound CityPlayback car's (bindCitySpawnPlaybackCar), so they can name `car` only when
+// `playerCar`. PlayerTest::getVehicle names the CityPlayback car only (cityPlayerVehicleIsPlaybackCar); naming the
+// despawned car it throws (PlayerTest::setVehicle(NULL), vt+0x10, is not modelled on this path), as the occupied car's
+// OG-477 stop does before it.
+// OPENGANGSTAR_OG617_LEGACY_TARGETS=1 (review diagnostic only) skips all of this, as before OG-617.
+bool cityOg617LegacyTargets()
+{
+    static const bool legacy = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG617_LEGACY_TARGETS");
+        return value && std::string_view(value) == "1";
+    }();
+    return legacy;
+}
+
+void cleanCitySpawnCarTargets(CityRender& city, RetailVehicle& car, bool playerCar)
+{
+    std::vector<CityListZeroObject> objects;
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot)
+        if (const auto& pose = city.spawnPoses[slot])
+            objects.push_back({pose->listZeroAdded, CityListZeroObject::Kind::spawnSlot, slot});
+    bindCityPedestrians(city);
+    city.playback.cleanVehicleTargets(city.opening, city.terrain, car, std::move(objects));
+    car.setAiTarget(nullptr); // 0x310ec4..0x310ec6: +0x8c = 0
+    city.playback.cleanPlayerVehicleRows(car);
+    if (!playerCar) return;
+    if (cityPlayerVehicleIsPlaybackCar(city))
+        throw std::logic_error("OG-617: Vehicle::OnDespawn 0x310f80's PlayerTest::setVehicle(NULL) of the despawned "
+                               "SpawnPoint car PlayerTest::getVehicle still names (not modelled on this path).");
+    const auto& name = city.opening.actors.at(*city.opening.vehicleActor).name;
+    const auto names = [&](RetailPlayerObjectWord word, const char* callee) {
+        return word && cityPlayerObjectName(city, word, callee) == name;
+    };
+    if (names(city.scriptPlayer.moveToTarget, "Vehicle::OnDespawn 0x310ef0 (PlayerTest +368)"))
+        city.scriptPlayer.moveToTarget.reset(); // 0x310f58
+    if (names(city.scriptPlayer.nearVehicle, "Vehicle::OnDespawn 0x310efa (PlayerTest +312)"))
+        city.scriptPlayer.nearVehicle.reset(); // 0x310f64
+}
+
 // GameObjectManager::despawn 0x316579 of a SpawnPoint object on CityRender's path (unnamed: OnDespawn, then
 // SpawnPoint::releaseSpawnObject and Remove; a car's OnDespawn 0x310e75 -> clean 0x310dcd removeAI, a pedestrian's
 // NPC::OnDespawn 0x2fee69): its pool slot is free again. Shared by checkForDespawn's and forceDespawn's despawns in the
 // list-0 walk and GSFailure::update's despawn after Respawn (OG-471, despawnCityFailureSpawnedObjects). The Lock target
 // clear and EvNPCDespawn of despawn's head have no CityRender receiver (no SpawnPoint object is a lock target here).
+// OG-617: despawn's name test (+0x1c, 0x3165e6..0x3165ea) is false for every SpawnPoint object: SpawnPoint::spawn()
+// 0x3067d5 and spawn(int) 0x3069f9 delete the name and store +0x1c = 0 after OnSpawn (0x30690a..0x306916,
+// 0x306ae4..0x306af0), and LevelObject::SetName 0x316941's only caller is GameObjectList::GetGameObjectByName 0x314db9's
+// respawn of a dead named car (a CreateGameObjectFromMetatype object, never a pool one). So despawn never takes its
+// vt+0x78 disable branch (0x3165ae) here: it is always vt+0x1c OnDespawn (0x3165f2), then releaseSpawnObject
+// (0x316618). A car's OnDespawn target rows (cleanTargets and the Player's) run first (cleanCitySpawnCarTargets).
 void despawnCitySpawnSlot(CityRender& city, size_t slot, const char* caller)
 {
     const bool playerCar = citySpawnSlotIsPlaybackCar(city, slot);
@@ -7734,8 +7787,15 @@ void despawnCitySpawnSlot(CityRender& city, size_t slot, const char* caller)
         // condition holding it goes on reading.
         if (city.driveWellVehicles && playback.vehicle->physics)
             city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
+        // OG-617: OnDespawn's cleanTargets (0x310ec2) and Player rows after the repair (0x310ea4), while the car's Vehicle
+        // is still the CityPlayback car's.
+        if (!cityOg617LegacyTargets() && playback.vehicle->physics)
+            cleanCitySpawnCarTargets(city, playback.vehicle->physics->vehicle(), true);
         playback.vehicle.reset();
         playback.postLcVehicleActive = false;
+    } else if (const auto& pose = city.spawnPoses[slot];
+               !cityOg617LegacyTargets() && pose && pose->objectType == 3 && pose->body.physics) {
+        cleanCitySpawnCarTargets(city, pose->body.physics->vehicle(), false); // OG-617
     }
     city.spawnScheduler->release(slot);
     // OG-490: a pedestrian's NPC::OnDespawn 0x2fee69 -> NPC::clean 0x2fd869 -> Character::clean's removeBloodPuddle
@@ -9363,8 +9423,10 @@ void cityExplosionVictimSmoke(CityRender& render, const std::function<void(doubl
         victim = livePedestrian(); // one held now (an earlier one may have despawned by distance)
         // OG-602: with the walk to the car door the smoke runs later in the world's time: when no idle one is held, any
         // live pedestrian with its body (the harness holds it at the place each frame below). Without the walk an idle
-        // one is held at once.
-        const bool holdVictim = !cityOg602LegacyDoorFeed();
+        // one is held at once. OG-617: the hold is dropped (kept only under OPENGANGSTAR_OG617_LEGACY_TARGETS=1): the one
+        // placement reaches the second blast (the run stays rc 0), and the pedestrian walks its own path from there
+        // instead of being placed again each frame.
+        const bool holdVictim = !cityOg602LegacyDoorFeed() && cityOg617LegacyTargets();
         const auto anyLivePedestrian = [&]() -> std::optional<size_t> {
             for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
                 if (const auto& pose = render.spawnPoses[slot];
@@ -9584,9 +9646,11 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
     };
     // OG-602: with the walk to the car door the world's time moved, and the got-up fight NPC (AI state 8) walked into the
     // road's SpawnPoint cars during the second run's run-up; ContactListener::Add's NPC::SetTarget of such a car then
-    // reads it after it despawned (the OG-487 unported LevelObject::GetPosition). With the walk, the run-up holds the NPC
-    // 1500 cm ahead of the car's front (the same labelled harness shortcut as the placement below) until the run places
-    // it. The legacy door feed keeps the free run-up.
+    // reads it after it despawned (the OG-487 unported LevelObject::GetPosition). With the walk, the run-up held the NPC
+    // 1500 cm ahead of the car's front (the same labelled harness shortcut as the placement below) until the run placed
+    // it. The legacy door feed keeps the free run-up. OG-617: the despawn now runs Vehicle::OnDespawn's cleanTargets
+    // (cleanCitySpawnCarTargets: NPC::SetTarget(NULL) of every NPC naming the car), so the original never reads that car
+    // and the run-up is free again; the hold stays only under OPENGANGSTAR_OG617_LEGACY_TARGETS=1.
     bool holdRunUp = false, holdAhead = false;
     const auto step = [&](double ms) {
         update(ms);
@@ -9693,7 +9757,7 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
     const bool berettaLocked = weapons.getWeaponInList(1)->isLocked();
     // OG-539: 500 cm ahead (was 900): the scripts' bars spans moved the Continue world's timing, and from the run's
     // start a wall 20 m down the road left a 900 cm placement behind it once the car reached 50 km/h.
-    holdRunUp = !cityOg602LegacyDoorFeed();
+    holdRunUp = cityOg617LegacyTargets() && !cityOg602LegacyDoorFeed();
     runInto(50, 500, false);
     o = opponent();
     if (!o || playback.fightNpcDeaths == deaths || o->health != 0 || !(o->melee.movementFlags & 0x4000u))
@@ -9706,6 +9770,10 @@ void cityFightNpcHitSmoke(CityRender& render, const std::function<void(double)>&
               << std::flush;
     if (o->melee.clock.animation != -1)
         throw std::runtime_error("Fight-NPC-hit smoke: the dead fight NPC's car-hit clip did not end.");
+    if (!cityOg617LegacyTargets())
+        std::cout << "OG-617: Vehicle::cleanTargets of the despawned SpawnPoint cars so far: " << playback.cleanedVehicleTargets
+                  << " NPC +260 cleared (NPC::SetTarget(NULL)), " << playback.cleanedLastHitVehicles
+                  << " Character +196 cleared.\n" << std::flush;
     std::cout << "OG-493: the dead fight NPC's weapon Item: " << render.itemWorld->weaponPickups() - weaponPickups
               << " picked up by the car; weapon 1 " << (berettaLocked ? "locked" : "unlocked") << " -> "
               << (weapons.getWeaponInList(1)->isLocked() ? "locked" : "unlocked") << "; current weapon type "

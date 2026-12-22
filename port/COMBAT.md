@@ -1127,3 +1127,77 @@ Port:
   original cannot reach: the GetPosition NULL dereference.
 * Test: retail_vehicle_test og613 checks the row order. It checks that only words naming the despawned car are
   stored, and that category 3's +0x8c is cleared.
+
+# OG-617
+
+CityRender runs Vehicle::cleanTargets when a SpawnPoint car despawns (the OG-613 follow-up).
+
+Original (libsanangeles.so, `llvm-objdump --mcpu=arm1136jf-s`):
+* GameObjectManager::despawn 0x316579 runs vt+0x1c OnDespawn (0x3165f2) before SpawnPoint::releaseSpawnObject
+  (0x316618), unless the object has a name (+0x1c != 0, 0x3165e6): then it runs vt+0x78 disable (0x3165ae) and returns.
+  A SpawnPoint object never has a name. SpawnPoint::spawn() 0x3067d5 and spawn(int) 0x3069f9 delete it and store
+  +0x1c = 0 after OnSpawn (0x30690a..0x306916, 0x306ae4..0x306af0). LevelObject::SetName 0x316941's only caller is
+  GameObjectList::GetGameObjectByName 0x314db9, on a new CreateGameObjectFromMetatype object, never a pooled one. So a
+  SpawnPoint car always takes OnDespawn.
+* Vehicle::OnDespawn 0x310e75, after the repair (0x310ea4), Stop and clean:
+  1. vt+0xa0 cleanTargets (0x310ec2), then +0x8c = 0 (0x310ec4..0x310ec6).
+  2. The Player rows, on GetPlayer() (0x310ec8): +0xc8 (the player Character's +196) == this: 0 (0x310f54).
+     +0x108 (its +260) == this: Character::SetTarget(NULL), then PlayerTest::_SetTarget(NULL, true) (0x310f68..0x310f7a).
+     getVehicle == this: setVehicle(NULL) (0x310f80..0x310f88). +0x170 (+368) == this: 0 (0x310f58).
+     +0x138 (+312) == this: 0 (0x310f64).
+* Vehicle::disable 0x310fa9 also runs vt+0xa0 cleanTargets (0x311036), after its isEnabled test.
+
+Port:
+* `CityPlayback::cleanVehicleTargets(opening, terrain, car, objects)` is cleanTargets over CityRender's list 0.
+  * Category 5, in list 0's Add order: the SpawnPoint pedestrians with NPC words (`objects`), the payphone attacker
+    while it is in list 0, and the fight opponents not disabled (`fightNpcObjects`). Each runs the shared
+    `retailVehicleCleanCharacterTargets` over a `CityCleanTargetsNpc`:
+    * +0x104 is `CityMeleeState::vehicleTarget`.
+    * SetTarget(NULL) is `cityNpcSetTarget(..., nullptr, nullopt)` with `vehicleTargetMaxHealth = 0`. That is the same
+      as `MeleeNpc::npcSetTargetTo(nullptr, 0, nullopt)`. It plays no alert line, and it clears +356 0x2800.
+    * +0xc4 is the Character's CityCharacterBody +196 (`CityLastHitVehicle`). A word naming a car that already left
+      the world is never equal to a live car.
+    * getVehicle is a crew pedestrian's Character +188 (OG-537). A fight NPC rides none. A crew seated in the
+      despawned car throws at setVehicle(NULL): no despawn of a car with a seated crew is modelled.
+  * Category 3: `retailVehicleCleanVehicleTarget` over every Vehicle of the terrain's vehicle world. Each row reads and
+    stores only its own object's words, so running the two categories one after the other gives the same result as
+    the original's mixed walk.
+  * A disabled fight NPC or a payphone attacker outside list 0 keeps its words, as in the original.
+* `CityPlayback::cleanPlayerVehicleRows(car)`: +0xc8 is the player body's +196, cleared. If +0x108 names the car, it
+  throws: CityRender has no receiver for Character::SetTarget(NULL) / PlayerTest::_SetTarget(NULL, true), and no
+  CityRender path stores a car in the player's +260.
+  * The original reaches this row: a tap on a car locks it. CameraManager::tappedTarget's second getClickedTarget
+    pass (0x33307a) takes s_type 3 objects, and processTouchRelease calls `_SetTarget(hit, true)`. CityRender's
+    tappedTarget offers only the lock Characters, and its +0x108 is `locoLockTarget` / `payphoneTargetLocked`
+    (Character names), so the row cannot fire there. Porting car taps must handle this row, not throw.
+* vulkan.cpp `despawnCitySpawnSlot` calls `cleanCitySpawnCarTargets` for a car before `spawnScheduler->release` and
+  `spawnPoses[slot].reset()`. That covers checkForDespawn, forceDespawn, GSFailure and the smoke harnesses.
+  * The player's car (citySpawnSlotIsPlaybackCar): its Vehicle is the CityPlayback car's. The call runs after the
+    DriveWell release (the repair) and before `playback.vehicle.reset()`.
+    * getVehicle still naming it throws, after OG-477's occupied stop. PlayerTest::setVehicle(NULL) is not modelled
+      on this path.
+    * +368 / +312 naming the bound car's actor are cleared. They name opening actors, and only the bound CityPlayback
+      car's actor is a SpawnPoint car, so for any other car they cannot name it.
+  * Another car: `pose->body.physics`. AIManager::removeAI stays in ~CityVehiclePhysics, at the slot's release. It
+    touches no target word, so it commutes with these rows.
+* Unreachable on a SpawnPoint despawn now, each kept as the marker of the original's NULL dereference:
+  * MeleeNpc::objectPosition's OG-487 throw.
+  * The vehicleDriver / shooted meleeUnported.
+  * The ~CityVehiclePhysics `goneVehicle` store for +196 (OG-489): cleanTargets clears the word first.
+  carObject's holder-only branch and the holder fallbacks stay, because a car can still leave the world without a
+  despawn (see below).
+* The smoke holds that existed only for the OG-487 throw are gone:
+  * The OG-602 ped-smoke `holdAhead` (the fight NPC held 1500 cm ahead during the run-up).
+  * The expl `holdVictim` (a pedestrian re-placed each frame): expl stays rc 0 without it.
+* `OPENGANGSTAR_OG617_LEGACY_TARGETS=1` (review diagnostic only) skips the new rows and keeps both holds. It restores
+  the pre-OG-617 outputs byte for byte.
+* Open:
+  * Vehicle::disable's cleanTargets on CityRender's named cars is not wired. These are the released mission car
+    (despawnCityReleasedCar) and the Cooper (despawnCityCooper). A fight NPC holding one of them as its +260 when it
+    goes still reaches the OG-487 throw.
+  * A crew seated in a despawning car throws (OG-537).
+* Tests (city_collision_vehicles):
+  * In verifyFightNpcCarHits, a fight NPC a car ran over: +260 SetTarget(NULL) (+356 0x2800 cleared, no alert line, no
+    lrand48 draw), +196 NULL. The payphone attacker's words outside list 0 are kept, and +0x8c is cleared. The +0x108
+    row throws.
+  * In verifyPedestrianCrew, another car leaves the seated crew's +188, and its own car stops at setVehicle(NULL).

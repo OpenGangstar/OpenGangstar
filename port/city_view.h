@@ -1192,6 +1192,9 @@ struct CityPlayback {
     // delivered to a CityPlayback Character (the smoke probes' counts).
     std::uint64_t characterWorldSteps = 0;
     std::uint64_t characterCarHits = 0;
+    // OG-617: cleanVehicleTargets' stores: NPC +260 cleared (NPC::SetTarget(NULL)) and Character +196 cleared (the smoke
+    // probes' counts).
+    std::uint64_t cleanedVehicleTargets = 0, cleanedLastHitVehicles = 0;
     // OG-442: the SpawnPoint pedestrians' bodies (VEHICLE.md "OG-442"). The renderer owns each pedestrian's pose and NPC
     // words (its SpawnPoint slot); `pedestrian` resolves a slot to them at each call (NULL pose: the slot is empty).
     struct PedestrianSlot {
@@ -1953,6 +1956,25 @@ struct CityPlayback {
     // their Add sequence; updateFightNpc is one of them's NPC::Update (updateFightNpcs' body for it, with the frame's
     // clock already advanced: advanceMeleeClock).
     void fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const;
+    // OG-617: Vehicle::cleanTargets 0x30a491 (Vehicle::OnDespawn 0x310e75's vt+0xa0, 0x310ec2) of `car` over
+    // CityRender's GameObjectManager list 0 (GetFirst(0), then +0xc). The category-5 objects run the shared body
+    // retailVehicleCleanCharacterTargets in list 0's Add order: `objects` (the SpawnPoint slots with their Add
+    // sequence; a slot without NPC words is no Character of this walk), the payphone attacker and the fight opponents in
+    // list 0 (fightNpcObjects: a disabled one left list 0 and keeps its words, as in the original). Rows: +0x104 is
+    // CityMeleeState::vehicleTarget (NPC::SetTarget(NULL): cityNpcSetTarget, vehicleTargetMaxHealth 0), +0xc4 the
+    // Character's CityCharacterBody +196, vt+0xbc getVehicle a crew pedestrian's Character +188 (OG-537; a fight NPC
+    // rides none). The category-3 objects (every Vehicle of the terrain's vehicle world: retailVehicleCleanVehicleTarget,
+    // +0x8c) follow: each row reads and stores only its own object's words, so the two categories' order does not
+    // change the result. A crew pedestrian seated in `car` throws (vt+0xb8 setVehicle(NULL) of a seated crew: no
+    // despawn of a car with a seated crew is modelled, OG-537).
+    void cleanVehicleTargets(const CityOpening& opening, const CityTerrain& terrain, RetailVehicle& car,
+                             std::vector<CityListZeroObject> objects);
+    // OG-617: Vehicle::OnDespawn 0x310e75's Player rows that CityPlayback holds (after cleanTargets and +0x8c = 0):
+    // GetPlayer() +0xc8 (the player Character's +196, its CityCharacterBody's word) naming `car` = NULL (0x310f54), and
+    // +0x108 (the player Character's +260, CityPlayback::playerCombat) naming `car` throws: its Character::SetTarget(NULL)
+    // and PlayerTest::_SetTarget(NULL, true) 0x301261 (0x310f68..0x310f7a) have no CityRender receiver, and no CityRender
+    // path stores a car in the player's +260.
+    void cleanPlayerVehicleRows(RetailVehicle& car);
     void updateFightNpc(const CityOpening& opening, const CityTerrain& terrain, double deltaMs, const CityListZeroObject& npc);
     // OG-418: GS3DStuff::checkForDespawn 0x2dd0c1 (the ported retailGs3dCheckForDespawn) of one fight NPC (the payphone
     // attacker or a fight opponent) at its list-0 place (0x2e0880), ahead of its NPC::Update (0x2e0b44). Its +4 is

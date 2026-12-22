@@ -8022,7 +8022,137 @@ std::shared_ptr<CityVehiclePhysics> cityCrewVehicle(CityPedestrianNpc& npc, cons
                                "it was Character +188 (no despawn of a car with a seated crew is modelled).");
     return car;
 }
+
+// OG-617: Character +196 (+0xc4) of a CityRender Character as Vehicle::cleanTargets 0x30a491 (0x30a4d2..0x30a50c) and
+// Vehicle::OnDespawn's PlayerTest +0xc8 (0x310ecc..0x310f54) load and clear it: its CityCharacterBody's word (the only
+// store is ContactListener::Add's characterVehicle, on the body; a Character without a body holds NULL). A word that
+// names a car which left the world (~CityVehiclePhysics' gone car, CityCharacterBody::lastHitVehicle NULL while
+// hitByVehicle) names the original's disabled pooled Vehicle: `goneVehicle` stands for that object, which is no live
+// car's Box2DUserInfo owner identity, so the compare with a live car is false as in the original.
+class CityLastHitVehicle final : public RetailCharacterLastHitVehicle {
+  public:
+    explicit CityLastHitVehicle(CityCharacterBody* body, std::uint64_t* cleared = nullptr) : body_(body), cleared_(cleared)
+    {
+    }
+    RetailPhysicsOwnerState* lastHitVehicleIdentity() override
+    {
+        if (!body_ || !body_->hitByVehicle()) return nullptr;
+        if (auto* car = body_->lastHitVehicle()) return &car->ownerIdentity();
+        static RetailPhysicsOwnerState goneVehicle{3, 0, 0, 0};
+        return &goneVehicle;
+    }
+    void clearLastHitVehicle() override
+    {
+        if (!body_) throw std::logic_error("OG-617: Character +196 cleared on a Character without its body.");
+        body_->clearHitByVehicle();
+        if (cleared_) ++*cleared_;
+    }
+
+  private:
+    CityCharacterBody* body_;
+    std::uint64_t* cleared_; // the probe's count (NULL: none)
+};
+
+// OG-617: one CityRender NPC (category 5, s_type 5) as Vehicle::cleanTargets 0x30a491's shared body reads and clears it.
+struct CityCleanTargetsNpc final : RetailVehicleCleanTargetsCharacter {
+    CityPlayback& playback;
+    CityMeleeState& melee;
+    std::int32_t metatype;             // LevelObject::GetMetatype (NPC::SetTarget's NPC::isCop)
+    CityLastHitVehicle lastHit;        // Character +196
+    CityPedestrianNpc* crew = nullptr; // a SpawnPoint pedestrian's Character +188 (NULL: a fight NPC, which rides none)
+    CityCleanTargetsNpc(CityPlayback& p, CityMeleeState& m, std::int32_t type, CityCharacterBody* body,
+                        CityPedestrianNpc* pedestrian)
+        : playback(p), melee(m), metatype(type), lastHit(body, &p.cleanedLastHitVehicles), crew(pedestrian)
+    {
+    }
+    bool targets(const RetailVehicle& car) override { return melee.vehicleTarget == &car; } // +0x104
+    void setTargetNull() override // vt+0xdc NPC::SetTarget(NULL) 0x3009d1 (MeleeNpc::npcSetTargetTo(nullptr, 0, none))
+    {
+        cityNpcSetTarget(playback, melee, metatype, nullptr, std::nullopt);
+        melee.vehicleTargetMaxHealth = 0;
+        ++playback.cleanedVehicleTargets;
+    }
+    RetailCharacterLastHitVehicle& lastHitVehicle() override { return lastHit; } // +0xc4
+    RetailVehicle* vehicle() override // vt+0xbc Character::getVehicle 0x2f1459: Character +188
+    {
+        if (!crew || !crew->inVehicle) return nullptr;
+        return &cityCrewVehicle(*crew, "Vehicle::cleanTargets 0x30a4da's Character::getVehicle")->vehicle();
+    }
+    void setVehicleNull() override // vt+0xb8 Character::setVehicle(NULL)
+    {
+        throw std::logic_error("OG-537: Vehicle::cleanTargets 0x30a4e8's Character::setVehicle(NULL) of a crew pedestrian "
+                               "seated in the despawned car (no despawn of a car with a seated crew is modelled).");
+    }
+};
 } // namespace
+
+void CityPlayback::cleanVehicleTargets(const CityOpening& opening, const CityTerrain& terrain, RetailVehicle& car,
+                                       std::vector<CityListZeroObject> objects)
+{
+    fightNpcObjects(opening, objects);
+    // GameObjectList::Add 0x314b0c appends: list 0 runs in Add order (equal sequences keep the caller's order).
+    std::stable_sort(objects.begin(), objects.end(),
+                     [](const CityListZeroObject& a, const CityListZeroObject& b) { return a.added < b.added; });
+    auto* bodies = characterBodies.get();
+    const auto bodyOf = [&](const std::string& key) -> CityCharacterBody* {
+        auto* e = bodies ? bodies->find(key) : nullptr;
+        return e && e->body && e->body->alive() ? e->body.get() : nullptr;
+    };
+    for (const auto& object : objects) {
+        switch (object.kind) {
+        case CityListZeroObject::Kind::spawnSlot: {
+            if (!pedestrian) throw std::logic_error("OG-617: Vehicle::cleanTargets over SpawnPoint slots without the renderer's slots.");
+            const auto slot = pedestrian(object.index);
+            if (!slot.npc) break; // a car (category 3, below) or a pose without NPC words (no +260 / +196 / +188)
+            CityCharacterBody* body = nullptr;
+            if (bodies)
+                if (const auto found = bodies->pedestrians.find(object.index);
+                    found != bodies->pedestrians.end() && found->second->body && found->second->body->alive())
+                    body = found->second->body.get();
+            CityCleanTargetsNpc npc(*this, slot.npc->melee, slot.npc->metatype, body, slot.npc);
+            retailVehicleCleanCharacterTargets(car, npc);
+            break;
+        }
+        case CityListZeroObject::Kind::payphoneAttacker: {
+            const auto* actor = meleeActorNamed(opening, payphoneAttack->attacker);
+            if (!actor) throw std::logic_error("OG-617: the payphone attacker " + payphoneAttack->attacker + " has no actor.");
+            CityCleanTargetsNpc npc(*this, payphoneMelee, actor->npcMetatype, bodyOf("payphone:" + payphoneAttack->attacker),
+                                    nullptr);
+            retailVehicleCleanCharacterTargets(car, npc);
+            break;
+        }
+        case CityListZeroObject::Kind::fightOpponent: {
+            const auto& actor = opening.actors.at(object.index);
+            CityCleanTargetsNpc npc(*this, locoOpponents.at(actor.name).melee, actor.npcMetatype, bodyOf(actor.name), nullptr);
+            retailVehicleCleanCharacterTargets(car, npc);
+            break;
+        }
+        case CityListZeroObject::Kind::releasedCar:
+            throw std::logic_error("OG-617: Vehicle::cleanTargets got the released car as a list-0 Character.");
+        }
+    }
+    // Category 3: Vehicle::cleanTargets' +0x8c (aiTarget) of every other Vehicle (0x30a4fe..0x30a508).
+    if (terrain.heightmap)
+        for (auto* other : terrain.heightmap->vehicleWorld().vehicleList()) retailVehicleCleanVehicleTarget(car, *other);
+}
+
+void CityPlayback::cleanPlayerVehicleRows(RetailVehicle& car)
+{
+    // 0x310ecc..0x310ed4 / 0x310f54: PlayerTest +0xc8 (the player Character's +196) == this: = NULL.
+    CityCharacterBody* body = nullptr;
+    if (characterBodies && characterBodies->player && characterBodies->player->body &&
+        characterBodies->player->body->alive())
+        body = characterBodies->player->body.get();
+    CityLastHitVehicle lastHit(body);
+    if (lastHit.lastHitVehicleIdentity() == &car.ownerIdentity()) lastHit.clearLastHitVehicle();
+    // 0x310ed6..0x310ede: +0x108 (the player Character's +260) == this. OG-617 review: reachable in the original (a tap
+    // on a car: CameraManager::tappedTarget's second getClickedTarget pass, 0x33307a, takes s_type 3 objects, then
+    // _SetTarget(hit, true)); not on CityRender, whose tappedTarget offers only the lock Characters and whose +0x108 is
+    // locoLockTarget / payphoneTargetLocked (Character names). This throw marks the row for when car taps are ported.
+    if (playerCombat.vehicleTarget == &car)
+        throw std::logic_error("OG-617: Vehicle::OnDespawn 0x310f68's Character::SetTarget(NULL) / PlayerTest::_SetTarget(NULL, "
+                               "true) 0x301261 of the player's +260 naming the despawned car (no CityRender receiver).");
+}
 
 RetailAiNpc& CityPlayback::pedestrianInitInVehicle(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
                                                    const std::shared_ptr<CityVehiclePhysics>& car)

@@ -11393,15 +11393,33 @@
     },
     {
       "id": "OG-617",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender runs the shared Vehicle::cleanTargets when a SpawnPoint car despawns, so no fight NPC or player keeps a despawned car as its target (OG-613 follow-up).",
-      "notes": "Plan in port/build/reviews/OG-613/notes.md and review/review.md. Add CityPlayback::cleanVehicleTargets (fight opponents, payphone attacker, SpawnPoint pedestrians in list-0 Add order; CityMeleeState::vehicleTarget, NPC::SetTarget(NULL), CityCharacterBody +196, crew seat; a crew NPC seated in the car throws like OG-537). Call it in vulkan.cpp despawnCitySpawnSlot before spawnScheduler->release and spawnPoses[slot].reset() (OnDespawn 0x3165f2 before releaseSpawnObject 0x316618). The playerCar branch keeps its car in playback.vehicle->physics: clear after the driveWell release and before playback.vehicle.reset(), or assert nothing targets it. State or assert the GameObjectManager::despawn +0x1c != 0 disable branch is never taken for SpawnPoint cars. Player-half assert should also cover getVehicle, +0xc8, +0x170, +0x138. Then drop the OG-602 ped-smoke holdAhead; drop expl holdVictim only if expl stays rc 0. OG-489 goneVehicle +196 path becomes unreachable on despawn."
+      "notes": "Plan in port/build/reviews/OG-613/notes.md and review/review.md. Add CityPlayback::cleanVehicleTargets (fight opponents, payphone attacker, SpawnPoint pedestrians in list-0 Add order; CityMeleeState::vehicleTarget, NPC::SetTarget(NULL), CityCharacterBody +196, crew seat; a crew NPC seated in the car throws like OG-537). Call it in vulkan.cpp despawnCitySpawnSlot before spawnScheduler->release and spawnPoses[slot].reset() (OnDespawn 0x3165f2 before releaseSpawnObject 0x316618). The playerCar branch keeps its car in playback.vehicle->physics: clear after the driveWell release and before playback.vehicle.reset(), or assert nothing targets it. State or assert the GameObjectManager::despawn +0x1c != 0 disable branch is never taken for SpawnPoint cars. Player-half assert should also cover getVehicle, +0xc8, +0x170, +0x138. Then drop the OG-602 ped-smoke holdAhead; drop expl holdVictim only if expl stays rc 0. OG-489 goneVehicle +196 path becomes unreachable on despawn. Landed in BATCH226. ped and expl references are now port/build/reviews/OG-617/review/logs/smokes/s_ped.log and s_expl.log; OPENGANGSTAR_OG617_LEGACY_TARGETS=1 restores the s224 output. Category 3 walks every registered Vehicle rather than list 0 only (harmless: a named car's despawn destroys its physics)."
     },
     {
       "id": "OG-618",
       "status": "TODO",
       "description": "Character::updateAnimation's +150 directional branch (0x2f374c) needs the stored direction words +56/+60, which nothing in the port owns; it throws today.",
       "notes": "Found in OG-614. Find the writers of Character +56/+60 in the ARM, give them an owner, and port the branch in retailCharacterUpdateAnimation."
+    },
+    {
+      "id": "OG-619",
+      "status": "TODO",
+      "description": "Vehicle::disable (0x310fa9) runs cleanTargets (0x311036); CityRender's named-car removals (despawnCityReleasedCar, despawnCityCooper) do not, so the OG-487 throw is still reachable through them.",
+      "notes": "From the OG-617 review. Read Vehicle::disable statement by statement; may move matrix references (mission-car release)."
+    },
+    {
+      "id": "OG-620",
+      "status": "TODO",
+      "description": "Port car taps: CameraManager::tappedTarget's second getClickedTarget pass (0x33307a) accepts s_type 3 objects and processTouchRelease calls _SetTarget(hit, true). Together with OnDespawn's +0x108 player row, which CityRender throws on today.",
+      "notes": "From the OG-617 review. CityPlayback::tappedTarget offers only lock Characters; cleanPlayerVehicleRows guards on playerCombat.vehicleTarget, which must test whichever word stores the tapped car."
+    },
+    {
+      "id": "OG-621",
+      "status": "TODO",
+      "description": "A crew seated in a despawning car throws (OG-537) at setVehicle(NULL), and a crew whose car already left the world throws at any car's cleanTargets.",
+      "notes": "From OG-617. No smoke or matrix run hits it. Port the original setVehicle(NULL) path for a seated crew NPC."
     }
   ],
   "orchestrator_resources": [
