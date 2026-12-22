@@ -11441,9 +11441,9 @@
     },
     {
       "id": "OG-625",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Fix stale comments: retail_player_object.h:83 calls Character::updateAnimation (0x2f3489) unported and describes the old clock step.",
-      "notes": "From OG-614 / OG-614c reviews."
+      "notes": "From OG-614 / OG-614c reviews. Landed in BATCH229, with the consolidation of production retailPlayerOrientTowards onto retailPlayerOrientTurn (PlayerTest::orientTowards 0x302241 has one body). Nits left: older WORLD_LOAD.md sections (~2434, ~2498) describe CityRender before the shared body; \"returns isAnimationLastFrame\" omits the early true returns."
     }
   ],
   "orchestrator_resources": [

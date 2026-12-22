@@ -11,6 +11,7 @@
 #include "retail_events.h"
 #include "retail_game_object_list.h"
 #include "retail_npc.h"
+#include "retail_player.h" // OG-625: retailPlayerOrientTurn
 #include "retail_random48.h"
 #include "retail_save.h"
 #include "retail_scene.h"
@@ -42,11 +43,10 @@ bool retailPlayerOrientTowards(RetailPlayerObject &player, const RetailActorHead
     // GetRight (vt+0x38) of the Character, then direction.normalize() 0x20a2d1 (the argument copy).
     const auto right = player.getRight();
     const auto n = retailSceneNormalizeVector(direction);
-    float dot = right[0] * n[0] + right[1] * n[1];
-    dot = dot + right[2] * n[2];
-    // dot * (700.0f * unknown336) (0x3022a6..0x3022b0), then * -DEGTORAD (0xbc8efa35).
-    const float turn = dot * (700.0f * player.unknown336);
-    const float angle = turn * -0.0174532924f;
+    // OG-625: the turn arithmetic is the one body retailPlayerOrientTurn (retail_player.cpp, shared with CityRender):
+    // dot = (r.x * n.x + r.y * n.y) + r.z * n.z; angle = dot * (700.0f * unknown336) (0x3022a6..0x3022b0) *
+    // -DEGTORAD (0xbc8efa35); aligned = dot < 0.01f && dot > -0.01f (0x302312..0x302338), the return value.
+    const auto turn = retailPlayerOrientTurn({right[0], right[1], right[2]}, {n[0], n[1], n[2]}, player.unknown336);
     // sceneNode (+16) vt+0xa8 getRotation, quaternion().set(0, 0, angle) 0x2185c9, operator* 0x24eb35,
     // sceneNode vt+0xac setRotation (the node's own rotation; no LevelObject::SetRotation).
     auto *scene = player.sceneNode();
@@ -54,12 +54,12 @@ bool retailPlayerOrientTowards(RetailPlayerObject &player, const RetailActorHead
         nullDereference("PlayerTest::orientTowards 0x3022b4: sceneNode (+16) getRotation");
     auto &node = scene->root();
     const auto rotation = node.rotation();
-    node.setRotation(retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion(angle)));
+    node.setRotation(retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion(turn.angle)));
     // facing (Character +0x38) = GetFront() (vt+0x3c, the cached absolute matrix).
     const auto front = player.getFront();
     player.facing = {front[0], front[1], front[2]};
     // 0x302312..0x302338: dot < 0.01f (0x3c23d70a) && dot > -0.01f (0xbc23d70a).
-    return dot < 0.01f && dot > -0.01f;
+    return turn.aligned;
 }
 
 // ------------------------------------------------------------------ PlayerTest::onObjectKilled 0x304c05
@@ -165,7 +165,8 @@ RetailActorHeadingPoint RetailWorldPlayerFrame::cameraPosition() {
 }
 
 // Character::updateAnimation 0x2f3489 on the Player (PlayerTest::updateAnim 0x303fe9 calls it when the
-// current animation is not -1 and the AnimationInfo is bound).
+// current animation is not -1 and the AnimationInfo is bound). OG-625: the one body, retailCharacterUpdateAnimation
+// (retail_character.h), through world_host_npc.h's RetailCharacterBoundAnimation overload.
 bool RetailWorldPlayerFrame::updateAnimation(float elapsed) {
     auto &p = player("Character::updateAnimation 0x2f3489");
     const auto *bound = p.animationBinding();

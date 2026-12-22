@@ -12,7 +12,9 @@
 //   cameraPosition         CameraManager::getPosition 0x331ff1 (RetailCameraManager::position)
 //   updateAnimation        Character::updateAnimation 0x2f3489 (retailCharacterUpdateAnimation,
 //                          world_host_npc.h) over the Player's AnimationInfo (+164) and the K04
-//                          context scene's animator (its pose evaluator)
+//                          context scene's animator (its pose evaluator); OG-625: that overload is the
+//                          RetailCharacterBoundAnimation host of the one body (retail_character.h
+//                          retailCharacterUpdateAnimation(RetailCharacterAnimationHost &, float))
 //   rootBonePosition       ISceneNode::getPosition 0x272a2d of the AnimationInfo root (+168)
 //   raiseNpcVehicleEvent   EventManager::raise 0x35494d(EvNPCVehicle 19 {type +8, Vehicle +12})
 //   vehicleIsDead          Vehicle vt+0x54 isDead 0x307b71 (RetailVehicle::isDead)

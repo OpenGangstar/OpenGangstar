@@ -588,7 +588,8 @@ void orientTowards() {
         require(got == want, name + ": native\n" + join(got) + "original\n" + join(want));
         // OG-614 (OG-602 review F5): the shared arithmetic retailPlayerOrientTurn (retail_player.cpp, CityRender's
         // orientPlayerTowards) on the same case: GetRight . direction.normalize(), the node rotation * quaternion(0, 0,
-        // angle) and `aligned` reproduce the original's setRotation and return value bit for bit.
+        // angle) and `aligned` reproduce the original's setRotation and return value bit for bit. OG-625: production
+        // retailPlayerOrientTowards (the rig.part->orientTowards check above) runs this same body.
         const auto turn = retailPlayerOrientTurn({right[0], right[1], right[2]},
                                                  retailSceneNormalizeVector({direction[0], direction[1], direction[2]}), dt);
         const auto turned = retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion(turn.angle));

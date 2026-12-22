@@ -2498,3 +2498,39 @@ On-foot `move` in the world session needs held movement keys, which no automated
 are not played by any world-session Character in these runs. CityRender has its own player host
 (port/build/reviews/OG-614/notes.md). Once it implements RetailCharacterAnimationHost, it must answer
 `animationStoredDirection` from the player's facing (playerFacing in city_view.h).
+
+## OG-625: Player animation comments, one orientTowards body
+
+Stale comments. retail_player_object.h still described Character::updateAnimation 0x2f3489 as unported. Since OG-614 it
+is ported, with one body: `retailCharacterUpdateAnimation(RetailCharacterAnimationHost &, float)` in
+retail_character.h. RetailPlayerObjectHost::updateAnimation now says who runs it:
+
+- The world session: RetailWorldPlayerFrame::updateAnimation calls world_host_npc.h's
+  `retailCharacterUpdateAnimation(RetailCharacter &, ...)`, the RetailCharacterBoundAnimation host.
+- CityRender: CityPlayerAnimationHost.
+
+world_host_player_frame.h and .cpp now name the same host. No other comment in these files called 0x2f3489 unported.
+
+One body for PlayerTest::orientTowards 0x302241. Before this change, production `retailPlayerOrientTowards`
+(world_host_player_frame.cpp) kept its own copy of the turn arithmetic. That arithmetic is the dot product, the angle
+and the aligned test. It now calls `retailPlayerOrientTurn` (retail_player.cpp), the body CityRender already used.
+llvm-objdump --mcpu=arm1136jf-s shows both copies come from the same original function
+(port/build/reviews/OG-625/arm/):
+
+- 0x302262: GetRight (vt+0x38 of the Character at PlayerTest +4).
+- 0x30226e: vector3d::normalize.
+- 0x302276..0x30229a: fmul, fmul, fadd, fmul, fadd.
+- 0x3022a6 / 0x3022b0: 700.0f (0x442f0000) * +336, then dot * rate.
+- 0x3022d2: * -DEGTORAD (0xbc8efa35).
+- 0x3022c6..0x3022f6: getRotation (vt+0xa8), quaternion set, operator*, then setRotation (vt+0xac).
+- 0x302300..0x302310: GetFront (vt+0x3c), stored to PlayerTest +0x3c / +0x40 / +0x44 (RetailCharacter::facing,
+  Character +0x38).
+- 0x302312..0x302338: the return value, dot < 0.01f && dot > -0.01f.
+
+The calls around the shared arithmetic did not change, in the same order: the scene-node NULL dereference, getRotation
+and setRotation, the facing store, and the return.
+
+Tests: world_host_player_frame_test still matches all 9 orientTowards oracle cases bit for bit, both through the
+production `orientTowards` and through `retailPlayerOrientTurn` directly. Mutation check: changing 700.0f to 701.0f
+in `retailPlayerOrientTurn` makes the production oracle check fail (port/build/reviews/OG-625/logs/mutation-run.log).
+Runtime output does not change: every run228 smoke matches the OG-614c reference logs, ignoring frame timing lines.

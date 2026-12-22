@@ -80,7 +80,13 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     virtual void hudNearShop() = 0;                        // CHudManager::nearShop
     virtual void hudNotNearShop() = 0;                     // CHudManager::notNearShop
     virtual RetailActorHeadingPoint cameraPosition() = 0;  // CameraManager::getPosition 0x331ff1
-    // Character::updateAnimation 0x2f3489 (unported): advances the bound animator; true at the end.
+    // Character::updateAnimation 0x2f3489 on this Player (PlayerTest::updateAnim 0x303fe9 calls it when the current
+    // animation is not -1 and the AnimationInfo is bound). OG-625: ported; the one body is retailCharacterUpdateAnimation
+    // (retail_character.h) over a RetailCharacterAnimationHost: the world session's RetailWorldPlayerFrame::updateAnimation
+    // runs it through world_host_npc.h's retailCharacterUpdateAnimation(RetailCharacter &, ...) (the
+    // RetailCharacterBoundAnimation host over the Player's AnimationInfo and +180 body), CityRender through its
+    // CityPlayerAnimationHost. Returns isAnimationLastFrame (true: the animation reached its end, so updateAnim
+    // calls switchAnim).
     virtual bool updateAnimation(float elapsed) = 0;
     // ISceneNode::getPosition of the AnimationInfo root node (+168, the actor's root bone).
     virtual RetailActorHeadingPoint rootBonePosition() = 0;
