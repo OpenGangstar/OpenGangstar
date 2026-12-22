@@ -813,6 +813,36 @@ void retail(const std::filesystem::path &directory) {
                   << ", rootHeight " << npc.movementState().animation.rootHeight << "; UpdateSceneNode ok\n";
     }
 
+    // OG-618: the +150 directional branch (0x2f374c) over this NPC: RetailCharacterBoundAnimation reads the stored
+    // direction from the NPC's own Character +0x38 / +0x3c (RetailCharacter::facing) and the body (+180) takes
+    // (length * direction) * (1 / (elapsed * 0.0001f)) (0x2f37dc / 0x2f37e0), length = |scaled root displacement|.
+    {
+        auto *body = npc.characterPhysics()->actor().body();
+        const auto keptVelocity = body->GetLinearVelocity();
+        const auto kept = npc.currentAnimationId();
+        const std::int32_t run = npc.getSpecificAnimation(188);
+        npc.setAnimation(run, 1.f, true, true, true); // the original's (id, speed, loop, +149, +150)
+        auto &clock = npc.movementState().animation;
+        require(clock.animation == run && clock.rootMotion && clock.directionalMotion, "the NPC's clock holds +149 / +150");
+        npc.facing = {0.6f, -0.8f, 0.f};
+        const auto before = clock.cachedRoot;
+        const bool last = host.updateAnimation(npc, 33.f);
+        const auto after = clock.cachedRoot;
+        const float dX = (after[0] - before[0]) * 0.001f, dY = (after[1] - before[1]) * 0.001f,
+                    dZ = (after[2] - before[2]) * 0.001f;
+        const float length = static_cast<float>(std::sqrt(static_cast<double>((dX * dX + dY * dY) + dZ * dZ)));
+        const float inverse = 1.0f / (33.f * 0.0001f);
+        const auto v = body->GetLinearVelocity();
+        require(!last && length > 0.f, "animation 188 moves its root over its first 33 ms");
+        require(v.x == (length * 0.6f) * inverse && v.y == (length * -0.8f) * inverse,
+                "updateAnimation +150: the NPC's body velocity is length times its stored direction (0x2f374c)");
+        std::cout << "updateAnimation +150: animation " << run << " length " << length << " -> body velocity " << v.x
+                  << ", " << v.y << '\n';
+        npc.facing = {0.f, 0.f, 0.f};
+        body->SetLinearVelocity(keptVelocity);
+        npc.setAnimation(kept, 1.f, true, false, false);
+    }
+
     // PhysicAttributes::GetNextRandomPos 0x31cf75 of the NPC's PhysicAttributes (NPC.cpp's (0, 0, pos)).
     {
         const auto p = npc.getPosition();

@@ -2433,3 +2433,68 @@ Tests:
 
 CityRender does not call the shared body yet. Its player still moves with the OG-602 / OG-608 stand-ins. The wiring is
 listed in port/build/reviews/OG-614/notes.md.
+
+## OG-618: the +150 directional branch of Character::updateAnimation
+
+Character::updateAnimation 0x2f3489 jumps to 0x2f374c when byte +150 is set. That branch reads the stored direction,
+the words at Character +0x38 / +0x3c (+56 / +60). Before OG-618 nothing in the port owned those words, so the shared
+body threw there. Every writer and reader was found with `llvm-objdump --mcpu=arm1136jf-s` on libsanangeles.so (listings
+in port/build/reviews/OG-618/arm/).
+
+The words are `RetailCharacter::facing` (+0x38 / +0x3c / +0x40), one owner for every Character. RetailPlayerObject
+used to hold its own copy; that copy is gone, and every existing Player writer now writes the Character's word.
+
+Writers of +0x38 / +0x3c:
+
+- Character(int) 0x2f3231 stores 0.0f into +0x38, +0x3c and +0x40 (0x2f3250, 0x2f3294, 0x2f3296).
+- PlayerTest, through its Character base at PlayerTest +4 (so PlayerTest +0x3c..+0x44). All of these were already
+  ported:
+  - ResetPlayerTest 0x3013d4, switchContext 0x301b9a, orientTowards 0x302308 and moveTo(Vehicle) 0x302508: GetFront.
+  - move 0x30298a / 0x3029be / 0x302e38 / 0x302f08: the move direction built from GetFront and GetRight.
+  - updateCarInteraction 0x30440a / 0x304526: -GetRight of the car.
+- Nothing else. No NPC, controller, script or AI code writes them, so an NPC's stored direction is always 0, 0.
+
+The only reader is the +150 branch itself (0x2f3784 / 0x2f378c).
+
+Byte +150 has one writer, Character::setAnimation 0x2f1d91. It stores the `directional` argument at 0x2f1e32, or 0 for
+animation -1 at 0x2f1e98. The callers that pass true:
+
+- PlayerTest::move, through PlayerTest::setAnim's `mirror` argument (0x3018d1 passes it as `directional`), for the
+  on-foot move clips (188, 148, 149, 150, 154, 155, 180, 200, 202).
+- The Character vehicle bodies (retail_character_vehicle.cpp) when the door is on the left, or the driver is the
+  Player: the door, enter, eject, throw and exit clips.
+
+The shared body (retailCharacterUpdateAnimation) now runs the branch. RetailCharacterAnimationHost has a new method,
+`animationStoredDirection`, and RetailCharacterBoundAnimation answers it from `character.facing`. The arithmetic is
+advanceRetailAnimation's, now given the direction:
+
+- 0x2f374c..0x2f3782: length = (float)sqrt((double)((dX * dX + dY * dY) + dZ * dZ)).
+- 0x2f3788..0x2f37a0: vx = (length * +0x38) * (1.0f / (elapsed * 0.0001f)).
+- 0x2f37a6: with +180 NULL, nothing is written. The direction is read before this test.
+- 0x2f37b0..0x2f37ba: vy = (length * +0x3c) * inverse.
+- 0x2f37c4 / 0x2f37e8: if vx or vy is not zero, WakeUp runs inline (0x2f37cc..0x2f37d6). This tests the result,
+  where the ordinary path tests the local dX / dY.
+- 0x2f37dc / 0x2f37e0: +0x44 = vy, +0x40 = vx. Then the shared tail runs: the cache, +156 and the root reset.
+- The scene node is not read on this branch.
+
+Tests:
+
+- `updateAnimationSharedBody` (tests/retail_character.cpp) has these hand-checked cases:
+  - The fixture's 100 ms along (0.6, -0.8) gives 13.41976 / -17.89302 m/s, with WakeUp and no scene read. It checks
+    the host call order.
+  - A Z-only root along (1, 0) gives 0.5 m/s and wakes the body.
+  - A zero direction writes +0 / +0 without WakeUp.
+  - With +180 NULL, the direction is read and no velocity is written.
+  - With rate 0, or +149 clear, the branch is not reached.
+  - A nonlooping last frame gives 10.9595 m/s.
+- `constructorDefaults` checks the ctor's 0, 0, 0.
+- tests/world_host_npc.cpp runs the branch over a real NPC (asset run). Its body velocity is length times the NPC's
+  `facing`.
+- Mutation check: swapping X and Y in `animationStoredDirection` makes world_host_npc_assets fail.
+
+No current runtime path reaches the branch. A probe build printed every RetailCharacter::setAnimation with
+`directional` set, and every arrival at the branch. Across all run226 smokes and the 18-case matrix it printed nothing.
+On-foot `move` in the world session needs held movement keys, which no automated run sends. The left-door vehicle clips
+are not played by any world-session Character in these runs. CityRender has its own player host
+(port/build/reviews/OG-614/notes.md). Once it implements RetailCharacterAnimationHost, it must answer
+`animationStoredDirection` from the player's facing (playerFacing in city_view.h).

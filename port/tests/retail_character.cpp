@@ -22,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -1863,6 +1864,8 @@ void constructorDefaults() {
                 !m.turning && m.animation.animation == -1 && m.animation.nextAnimation == -1 &&
                 m.animation.speedMultiplier == 1,
             "Character(int)0x2f3231 defaults");
+    require(c.facing == std::array<float, 3>{0.f, 0.f, 0.f},
+            "Character(int) 0x2f3231 stores 0.0f into the stored direction +0x38 / +0x3c / +0x40 (OG-618)");
     require(c.flags() == 0 && c.target().knownNull() && !c.followTarget() && !c.hasVehicleField() &&
                 !c.exitPendingFlag() && c.animationContext() == 0,
             "ctor clears target/follow/vehicle/exit and keeps LevelObject flags 0");
@@ -2037,6 +2040,7 @@ struct AnimationHostLog final : RetailCharacterAnimationHost {
     float height = -1.f;
     std::optional<std::array<float, 3>> rootPosition;
     bool woken = false;
+    std::array<float, 2> direction{9.f, 9.f}; // Character +0x38 / +0x3c (OG-618)
     AnimationHostLog() {
         clock.animation = 188;
         clock.startMs = 0;
@@ -2059,6 +2063,7 @@ struct AnimationHostLog final : RetailCharacterAnimationHost {
             throw std::logic_error("sceneNode (+16) getAbsoluteTransformation (original NULL dereference)");
         return matrix;
     }
+    std::array<float, 2> animationStoredDirection() override { calls.push_back("direction"); return direction; }
     void wakeAnimationBody() override { calls.push_back("wake"); woken = true; }
     void setAnimationBodyVelocity(float x, float y) override { calls.push_back("velocity"); velocity = {{x, y}}; }
     void setAnimationRootHeight(float z) override { calls.push_back("height"); height = z; }
@@ -2164,17 +2169,104 @@ void updateAnimationSharedBody() {
                     (*h.velocity)[0] == ((dX * 1.f + ((1998.f - 1900.f) * 0.001f) * 0.f) + 0.f) / den,
                 "updateAnimation: a nonlooping clip's last frame samples end - 1 and returns true");
     }
-    // +150 directional (0x2f374c) reads the stored direction +56 / +60, which has no native owner: rejected.
+    // OG-618: +150 directional (0x2f359a -> 0x2f374c) over the stored direction Character +0x38 / +0x3c
+    // (port/build/reviews/OG-618/arm/). Same 100 ms of the fixture: dX/dY/dZ = 0.1f / 0.2f / 0.005f and
+    // den = 100 * 0.0001f = 0.01f, so length = sqrt(0.01 + 0.04 + 0.000025) = sqrt(0.050025) = 0.2236627 and
+    // inverse = 1.0f / 0.01f = 100. Direction (0.6, -0.8): +0x40 = (0.2236627 * 0.6) * 100 = 13.41976,
+    // +0x44 = (0.2236627 * -0.8) * 100 = -17.89302 m/s. The scene node is not read (h.scene = false would throw).
+    const auto directionalVelocity = [](float dX, float dY, float dZ, float component, float elapsed) {
+        const float length = static_cast<float>(std::sqrt(static_cast<double>((dX * dX + dY * dY) + dZ * dZ)));
+        return (length * component) * (1.0f / (elapsed * 0.0001f)); // 0x2f3788, 0x2f3796, 0x2f37a0 / 0x2f37ba
+    };
     {
         AnimationHostLog h;
         h.clock.directionalMotion = true;
-        bool threw = false;
-        try {
-            retailCharacterUpdateAnimation(h, 100.f);
-        } catch (const std::exception &) {
-            threw = true;
-        }
-        require(threw && !h.velocity, "updateAnimation: +150 directional root motion is rejected, not guessed");
+        h.scene = false;
+        h.direction = {0.6f, -0.8f};
+        h.matrix = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 70, 80, 90, 1}; // never read on this branch
+        const bool last = retailCharacterUpdateAnimation(h, 100.f);
+        const float dX = 100.f * 0.001f, dY = 200.f * 0.001f, dZ = 5.f * 0.001f;
+        const float vx = directionalVelocity(dX, dY, dZ, 0.6f, 100.f), vy = directionalVelocity(dX, dY, dZ, -0.8f, 100.f);
+        require(!last && h.velocity && (*h.velocity)[0] == vx && (*h.velocity)[1] == vy &&
+                    std::fabs(vx - 13.41976f) < 1e-3f && std::fabs(vy + 17.89302f) < 1e-3f,
+                "updateAnimation +150: velocity = (length * stored direction) * (1 / (elapsed * 0.0001f)) "
+                "(0x2f374c..0x2f37ba, 0x2f37dc / 0x2f37e0)");
+        require(h.woken && h.height == 5.f && h.rootPosition == std::array<float, 3>{0.f, 0.f, 0.f} &&
+                    h.clock.cachedRoot == std::array<float, 3>{100.f, 200.f, 5.f},
+                "updateAnimation +150: WakeUp (0x2f37cc), then the shared tail (cache, +156, root reset)");
+        const std::vector<std::string> order{"rootBound",       "clock", "bodyPresent", "direction", "rootChannel 188",
+                                             "pose",            "wake",  "velocity",    "height",    "rootPosition"};
+        std::string got;
+        for (const auto &c : h.calls)
+            got += c + "; ";
+        require(h.calls == order, "updateAnimation +150: the host call order (no scene node): " + got);
+    }
+    // 0x2f37c4 / 0x2f37e8: the WakeUp test is on the resulting vx / vy, not on the local dX / dY. A Z-only root
+    // (dX = dY = 0) along direction (1, 0): length = 0.005f, +0x40 = 0.005f * 1 * 100 = 0.5 m/s, and it wakes (the
+    // ordinary path does not wake on the same root, above).
+    {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        h.channel.keys = CityAnimationKeys{{0, {0.f, 0.f, 0.f, 0.f}}, {1000, {0.f, 0.f, 50.f, 0.f}}};
+        h.direction = {1.f, 0.f};
+        retailCharacterUpdateAnimation(h, 100.f);
+        const float vx = directionalVelocity(0.f, 0.f, 5.f * 0.001f, 1.f, 100.f);
+        require(h.woken && h.velocity && (*h.velocity)[0] == vx && (*h.velocity)[1] == 0.f &&
+                    std::fabs(vx - 0.5f) < 1e-5f,
+                "updateAnimation +150: a Z-only root along the stored direction wakes the body (vx != 0, 0x2f37c4)");
+    }
+    // An NPC's stored direction is the ctor's 0, 0 (no NPC writer): the velocity is written as 0, 0, no WakeUp
+    // (0x2f37c4 and 0x2f37e8 both equal: 0x2f37dc stores without 0x2f37cc).
+    {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        h.direction = {0.f, 0.f};
+        retailCharacterUpdateAnimation(h, 100.f);
+        require(!h.woken && h.velocity && (*h.velocity)[0] == 0.f && (*h.velocity)[1] == 0.f &&
+                    !std::signbit((*h.velocity)[0]) && !std::signbit((*h.velocity)[1]),
+                "updateAnimation +150: a zero stored direction writes +0x40 = +0x44 = +0 without WakeUp");
+    }
+    // +180 NULL (0x2f37a6 -> 0x2f365a): the stored direction is read (0x2f3784 / 0x2f378c come first), nothing is
+    // written, no WakeUp; the tail still runs.
+    {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        h.body = false;
+        h.scene = false;
+        h.direction = {0.6f, -0.8f};
+        retailCharacterUpdateAnimation(h, 100.f);
+        require(has(h.calls, "direction") && !h.velocity && !h.woken && h.height == 5.f &&
+                    h.rootPosition == std::array<float, 3>{0.f, 0.f, 0.f},
+                "updateAnimation +150 with +180 NULL reads +0x38 / +0x3c and writes no velocity (0x2f37ae)");
+    }
+    // Before 0x2f359a: advance 0 (0x2f357a) or +149 clear (0x2f3584) never reach the +150 branch.
+    for (const auto &[what, rate, rootMotion] :
+         std::vector<std::tuple<const char *, float, bool>>{{"rate 0", 0.f, true}, {"+149 clear", 1.f, false}}) {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        h.clock.rate = rate;
+        h.clock.rootMotion = rootMotion;
+        h.scene = false;
+        retailCharacterUpdateAnimation(h, 100.f);
+        require(!has(h.calls, "direction") && !h.velocity && !h.woken,
+                std::string("updateAnimation +150 not reached: ") + what);
+    }
+    // A nonlooping last frame (0x2f369c) feeds the +150 branch the end - 1 displacement: 950 + 100 samples 999,
+    // dX = 0.049f, dY = 0.098f, dZ = 0.00245f (49.95 - 47.5), direction (0, 1): +0x44 = sqrt(0.0120110025) * 100 = 10.9595.
+    {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        h.clock.loop = false;
+        h.clock.cursor = 950.f;
+        h.clock.cachedRoot = {950.f, 1900.f, 47.5f};
+        h.direction = {0.f, 1.f};
+        const bool last = retailCharacterUpdateAnimation(h, 100.f);
+        const float dX = (999.f - 950.f) * 0.001f, dY = (1998.f - 1900.f) * 0.001f;
+        const float dZ = (h.clock.cachedRoot[2] - 47.5f) * 0.001f;
+        require(last && h.velocity && (*h.velocity)[0] == 0.f &&
+                    (*h.velocity)[1] == directionalVelocity(dX, dY, dZ, 1.f, 100.f) &&
+                    std::fabs((*h.velocity)[1] - 10.9595f) < 1e-3f,
+                "updateAnimation +150: a nonlooping last frame uses the end - 1 displacement");
     }
     std::cout << "updateAnimation (OG-614 shared body): hand-checked ARM cases passed\n";
 }

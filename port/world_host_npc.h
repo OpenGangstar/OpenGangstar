@@ -101,8 +101,10 @@ class RetailWorldSession;
 // evaluator takes no node.) The application is 0x2f35d2..0x2f368a: WakeUp (flags &= ~8, sleepTime = 0), linear velocity
 // (+0x40 / +0x44), +156 = the sampled root Z (RetailAnimationClock::rootHeight and the Character's
 // combat copy of the same word), then the root node's local translation set to the step's
-// visualRootTranslation (vt+0xb4). The byte +150 directional branch (0x2f374c) reads the stored
-// direction +56 / +60, which has no native owner: advance rejects it. Returns isAnimationLastFrame.
+// visualRootTranslation (vt+0xb4). The byte +150 directional branch (0x2f374c, OG-618) reads the stored
+// direction +56 / +60 from `character`.facing (RetailCharacterBoundAnimation::animationStoredDirection) and writes
+// (length * direction) * (1.0f / (elapsed * 0.0001f)) with its own WakeUp test (0x2f37cc). Returns
+// isAnimationLastFrame.
 bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnimationBinding &binding,
                                     float elapsed, RetailAnimationPoseEvaluator *pose, b2Body *body);
 

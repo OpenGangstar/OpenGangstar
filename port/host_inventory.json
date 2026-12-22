@@ -2,7 +2,7 @@
  "generated_from": "port/tools/host_inventory.py (OG-287; successor of the OG-184 scripts)",
  "totals": {
   "interfaces": 244,
-  "pure_virtual_methods": 2721,
+  "pure_virtual_methods": 2722,
   "seam_interfaces": [
    "CityItemDrops",
    "CityPlayerArmory",
@@ -90,7 +90,7 @@
    "RetailWeaponSelf",
    "gameloft_blend_mode_handler"
   ],
-  "seam_methods": 656,
+  "seam_methods": 657,
   "seam_non_native_methods": 59,
   "host_interfaces": 159,
   "host_interfaces_og184_baseline": 70,
@@ -196,7 +196,7 @@
    "unbound": 17
   },
   "all_by_status": {
-   "routed": 2334,
+   "routed": 2335,
    "documented-noop": 5,
    "partial": 348,
    "strict": 16,
@@ -615,7 +615,7 @@
       "city_assets.h:720 CityMeleeClipName::?",
       "city_view.cpp:6541 ?",
       "retail_character.h:200 RetailCharacter::hitByCar",
-      "retail_character.h:618 RetailCharacterShootedVictim::~RetailHitByCarVictim",
+      "retail_character.h:627 RetailCharacterShootedVictim::~RetailHitByCarVictim",
       "world_host_contacts.cpp:233 characterOf",
       "world_host_contacts.cpp:243 hitByCar",
       "world_host_contacts.h:154 RetailWorldContactHost::lockPlayerControls"
@@ -20948,10 +20948,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::weaponType@350",
+   "id": "RetailCombatWeapon::weaponType@359",
    "interface": "RetailCombatWeapon",
    "method": "weaponType",
-   "header": "retail_character.h:350",
+   "header": "retail_character.h:359",
    "signature": "std::int32_t weaponType()",
    "role": "seam",
    "open": false,
@@ -20997,7 +20997,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:391",
+     "at": "retail_character.h:400",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21016,10 +21016,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::clip@351",
+   "id": "RetailCombatWeapon::clip@360",
    "interface": "RetailCombatWeapon",
    "method": "clip",
-   "header": "retail_character.h:351",
+   "header": "retail_character.h:360",
    "signature": "std::int32_t clip()",
    "role": "seam",
    "open": false,
@@ -21061,7 +21061,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:392",
+     "at": "retail_character.h:401",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21080,10 +21080,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::range@352",
+   "id": "RetailCombatWeapon::range@361",
    "interface": "RetailCombatWeapon",
    "method": "range",
-   "header": "retail_character.h:352",
+   "header": "retail_character.h:361",
    "signature": "std::int32_t range()",
    "role": "seam",
    "open": false,
@@ -21123,7 +21123,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:393",
+     "at": "retail_character.h:402",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21142,10 +21142,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::cone@353",
+   "id": "RetailCombatWeapon::cone@362",
    "interface": "RetailCombatWeapon",
    "method": "cone",
-   "header": "retail_character.h:353",
+   "header": "retail_character.h:362",
    "signature": "std::int32_t cone()",
    "role": "seam",
    "open": false,
@@ -21182,7 +21182,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:394",
+     "at": "retail_character.h:403",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21201,10 +21201,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::damage@354",
+   "id": "RetailCombatWeapon::damage@363",
    "interface": "RetailCombatWeapon",
    "method": "damage",
-   "header": "retail_character.h:354",
+   "header": "retail_character.h:363",
    "signature": "std::int32_t damage()",
    "role": "seam",
    "open": false,
@@ -21241,7 +21241,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:395",
+     "at": "retail_character.h:404",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21260,10 +21260,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::isDouble@355",
+   "id": "RetailCombatWeapon::isDouble@364",
    "interface": "RetailCombatWeapon",
    "method": "isDouble",
-   "header": "retail_character.h:355",
+   "header": "retail_character.h:364",
    "signature": "bool isDouble()",
    "role": "seam",
    "open": false,
@@ -21302,7 +21302,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:396",
+     "at": "retail_character.h:405",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21321,10 +21321,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::isReady@358",
+   "id": "RetailCombatWeapon::isReady@367",
    "interface": "RetailCombatWeapon",
    "method": "isReady",
-   "header": "retail_character.h:358",
+   "header": "retail_character.h:367",
    "signature": "bool isReady(bool npc)",
    "role": "seam",
    "open": false,
@@ -21376,7 +21376,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:397",
+     "at": "retail_character.h:406",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21395,10 +21395,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::position@359",
+   "id": "RetailCombatWeapon::position@368",
    "interface": "RetailCombatWeapon",
    "method": "position",
-   "header": "retail_character.h:359",
+   "header": "retail_character.h:368",
    "signature": "RetailCombatPoint position()",
    "role": "seam",
    "open": false,
@@ -21446,7 +21446,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:398",
+     "at": "retail_character.h:407",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21465,10 +21465,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::shoot@361",
+   "id": "RetailCombatWeapon::shoot@370",
    "interface": "RetailCombatWeapon",
    "method": "shoot",
-   "header": "retail_character.h:361",
+   "header": "retail_character.h:370",
    "signature": "void shoot(bool blocked, const RetailCombatPoint &target, RetailCombatPoint &normal)",
    "role": "seam",
    "open": false,
@@ -21521,7 +21521,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:399",
+     "at": "retail_character.h:408",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21540,10 +21540,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::shootProjectile@362",
+   "id": "RetailCombatWeapon::shootProjectile@371",
    "interface": "RetailCombatWeapon",
    "method": "shootProjectile",
-   "header": "retail_character.h:362",
+   "header": "retail_character.h:371",
    "signature": "void shootProjectile(const RetailCombatPoint &direction)",
    "role": "seam",
    "open": false,
@@ -21584,7 +21584,7 @@
      "kind": "throw"
     },
     {
-     "at": "retail_character.h:400",
+     "at": "retail_character.h:409",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21603,10 +21603,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::reloadRocket@363",
+   "id": "RetailCombatWeapon::reloadRocket@372",
    "interface": "RetailCombatWeapon",
    "method": "reloadRocket",
-   "header": "retail_character.h:363",
+   "header": "retail_character.h:372",
    "signature": "void reloadRocket()",
    "role": "seam",
    "open": false,
@@ -21650,7 +21650,7 @@
      "kind": "throw"
     },
     {
-     "at": "retail_character.h:401",
+     "at": "retail_character.h:410",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21669,10 +21669,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::sceneNode@365",
+   "id": "RetailCombatWeapon::sceneNode@374",
    "interface": "RetailCombatWeapon",
    "method": "sceneNode",
-   "header": "retail_character.h:365",
+   "header": "retail_character.h:374",
    "signature": "void * sceneNode()",
    "role": "seam",
    "open": false,
@@ -21740,7 +21740,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:402",
+     "at": "retail_character.h:411",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21759,10 +21759,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::secondaryNode@366",
+   "id": "RetailCombatWeapon::secondaryNode@375",
    "interface": "RetailCombatWeapon",
    "method": "secondaryNode",
-   "header": "retail_character.h:366",
+   "header": "retail_character.h:375",
    "signature": "void * secondaryNode()",
    "role": "seam",
    "open": false,
@@ -21789,7 +21789,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:403",
+     "at": "retail_character.h:412",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21808,10 +21808,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::flags4@367",
+   "id": "RetailCombatWeapon::flags4@376",
    "interface": "RetailCombatWeapon",
    "method": "flags4",
-   "header": "retail_character.h:367",
+   "header": "retail_character.h:376",
    "signature": "std::uint32_t flags4()",
    "role": "seam",
    "open": false,
@@ -21838,7 +21838,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:404",
+     "at": "retail_character.h:413",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21857,10 +21857,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatWeapon::metatype@368",
+   "id": "RetailCombatWeapon::metatype@377",
    "interface": "RetailCombatWeapon",
    "method": "metatype",
-   "header": "retail_character.h:368",
+   "header": "retail_character.h:377",
    "signature": "std::int32_t metatype()",
    "role": "seam",
    "open": false,
@@ -21915,7 +21915,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_character.h:405",
+     "at": "retail_character.h:414",
      "cls": "RetailCombatWeaponBinding",
      "kind": "real"
     }
@@ -21934,10 +21934,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::isReady@375",
+   "id": "RetailWeaponCombatHost::isReady@384",
    "interface": "RetailWeaponCombatHost",
    "method": "isReady",
-   "header": "retail_character.h:375",
+   "header": "retail_character.h:384",
    "signature": "bool isReady(RetailWeapon &, bool npc)",
    "role": "seam",
    "open": false,
@@ -21994,10 +21994,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::position@376",
+   "id": "RetailWeaponCombatHost::position@385",
    "interface": "RetailWeaponCombatHost",
    "method": "position",
-   "header": "retail_character.h:376",
+   "header": "retail_character.h:385",
    "signature": "RetailCombatPoint position(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22050,10 +22050,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::shoot@377",
+   "id": "RetailWeaponCombatHost::shoot@386",
    "interface": "RetailWeaponCombatHost",
    "method": "shoot",
-   "header": "retail_character.h:377",
+   "header": "retail_character.h:386",
    "signature": "void shoot(RetailWeapon &, bool blocked, const RetailCombatPoint &, RetailCombatPoint &)",
    "role": "seam",
    "open": false,
@@ -22102,10 +22102,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::shootProjectile@378",
+   "id": "RetailWeaponCombatHost::shootProjectile@387",
    "interface": "RetailWeaponCombatHost",
    "method": "shootProjectile",
-   "header": "retail_character.h:378",
+   "header": "retail_character.h:387",
    "signature": "void shootProjectile(RetailWeapon &, const RetailCombatPoint &)",
    "role": "seam",
    "open": false,
@@ -22151,10 +22151,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::reloadRocket@379",
+   "id": "RetailWeaponCombatHost::reloadRocket@388",
    "interface": "RetailWeaponCombatHost",
    "method": "reloadRocket",
-   "header": "retail_character.h:379",
+   "header": "retail_character.h:388",
    "signature": "void reloadRocket(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22203,10 +22203,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::sceneNode@380",
+   "id": "RetailWeaponCombatHost::sceneNode@389",
    "interface": "RetailWeaponCombatHost",
    "method": "sceneNode",
-   "header": "retail_character.h:380",
+   "header": "retail_character.h:389",
    "signature": "void * sceneNode(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22238,10 +22238,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::secondaryNode@381",
+   "id": "RetailWeaponCombatHost::secondaryNode@390",
    "interface": "RetailWeaponCombatHost",
    "method": "secondaryNode",
-   "header": "retail_character.h:381",
+   "header": "retail_character.h:390",
    "signature": "void * secondaryNode(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22273,10 +22273,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::flags4@382",
+   "id": "RetailWeaponCombatHost::flags4@391",
    "interface": "RetailWeaponCombatHost",
    "method": "flags4",
-   "header": "retail_character.h:382",
+   "header": "retail_character.h:391",
    "signature": "std::uint32_t flags4(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22308,10 +22308,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailWeaponCombatHost::metatype@383",
+   "id": "RetailWeaponCombatHost::metatype@392",
    "interface": "RetailWeaponCombatHost",
    "method": "metatype",
-   "header": "retail_character.h:383",
+   "header": "retail_character.h:392",
    "signature": "std::int32_t metatype(RetailWeapon &)",
    "role": "seam",
    "open": false,
@@ -22362,10 +22362,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCombatSeatVehicle::seatedAnimation@417",
+   "id": "RetailCombatSeatVehicle::seatedAnimation@426",
    "interface": "RetailCombatSeatVehicle",
    "method": "seatedAnimation",
-   "header": "retail_character.h:417",
+   "header": "retail_character.h:426",
    "signature": "std::int32_t seatedAnimation()",
    "role": "host",
    "open": false,
@@ -22430,10 +22430,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::immobilized@418",
+   "id": "RetailCombatSeatVehicle::immobilized@427",
    "interface": "RetailCombatSeatVehicle",
    "method": "immobilized",
-   "header": "retail_character.h:418",
+   "header": "retail_character.h:427",
    "signature": "bool immobilized()",
    "role": "host",
    "open": false,
@@ -22470,10 +22470,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::mobilize@419",
+   "id": "RetailCombatSeatVehicle::mobilize@428",
    "interface": "RetailCombatSeatVehicle",
    "method": "mobilize",
-   "header": "retail_character.h:419",
+   "header": "retail_character.h:428",
    "signature": "void mobilize()",
    "role": "host",
    "open": true,
@@ -22546,10 +22546,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::driver@420",
+   "id": "RetailCombatSeatVehicle::driver@429",
    "interface": "RetailCombatSeatVehicle",
    "method": "driver",
-   "header": "retail_character.h:420",
+   "header": "retail_character.h:429",
    "signature": "RetailCombatObject driver()",
    "role": "host",
    "open": false,
@@ -22605,10 +22605,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::named@421",
+   "id": "RetailCombatSeatVehicle::named@430",
    "interface": "RetailCombatSeatVehicle",
    "method": "named",
-   "header": "retail_character.h:421",
+   "header": "retail_character.h:430",
    "signature": "bool named()",
    "role": "host",
    "open": false,
@@ -22645,10 +22645,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::setFlags4Bit80@422",
+   "id": "RetailCombatSeatVehicle::setFlags4Bit80@431",
    "interface": "RetailCombatSeatVehicle",
    "method": "setFlags4Bit80",
-   "header": "retail_character.h:422",
+   "header": "retail_character.h:431",
    "signature": "void setFlags4Bit80()",
    "role": "host",
    "open": false,
@@ -22685,10 +22685,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::setAiTarget@423",
+   "id": "RetailCombatSeatVehicle::setAiTarget@432",
    "interface": "RetailCombatSeatVehicle",
    "method": "setAiTarget",
-   "header": "retail_character.h:423",
+   "header": "retail_character.h:432",
    "signature": "void setAiTarget(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -22725,10 +22725,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::aiTarget@424",
+   "id": "RetailCombatSeatVehicle::aiTarget@433",
    "interface": "RetailCombatSeatVehicle",
    "method": "aiTarget",
-   "header": "retail_character.h:424",
+   "header": "retail_character.h:433",
    "signature": "RetailCombatObject aiTarget()",
    "role": "host",
    "open": false,
@@ -22765,10 +22765,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::flags344@425",
+   "id": "RetailCombatSeatVehicle::flags344@434",
    "interface": "RetailCombatSeatVehicle",
    "method": "flags344",
-   "header": "retail_character.h:425",
+   "header": "retail_character.h:434",
    "signature": "std::uint32_t & flags344()",
    "role": "host",
    "open": false,
@@ -22805,10 +22805,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::copy188To776@426",
+   "id": "RetailCombatSeatVehicle::copy188To776@435",
    "interface": "RetailCombatSeatVehicle",
    "method": "copy188To776",
-   "header": "retail_character.h:426",
+   "header": "retail_character.h:435",
    "signature": "void copy188To776()",
    "role": "host",
    "open": false,
@@ -22845,10 +22845,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCombatSeatVehicle::object@427",
+   "id": "RetailCombatSeatVehicle::object@436",
    "interface": "RetailCombatSeatVehicle",
    "method": "object",
-   "header": "retail_character.h:427",
+   "header": "retail_character.h:436",
    "signature": "RetailCombatObject object()",
    "role": "host",
    "open": false,
@@ -22885,10 +22885,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombat::combatFlags240@435",
+   "id": "RetailCharacterCombat::combatFlags240@444",
    "interface": "RetailCharacterCombat",
    "method": "combatFlags240",
-   "header": "retail_character.h:435",
+   "header": "retail_character.h:444",
    "signature": "std::uint32_t & combatFlags240()",
    "role": "seam",
    "open": false,
@@ -22937,10 +22937,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatAnimation@436",
+   "id": "RetailCharacterCombat::combatAnimation@445",
    "interface": "RetailCharacterCombat",
    "method": "combatAnimation",
-   "header": "retail_character.h:436",
+   "header": "retail_character.h:445",
    "signature": "std::int32_t combatAnimation()",
    "role": "seam",
    "open": false,
@@ -22989,10 +22989,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatNextAnimation@437",
+   "id": "RetailCharacterCombat::combatNextAnimation@446",
    "interface": "RetailCharacterCombat",
    "method": "combatNextAnimation",
-   "header": "retail_character.h:437",
+   "header": "retail_character.h:446",
    "signature": "std::int32_t & combatNextAnimation()",
    "role": "seam",
    "open": false,
@@ -23041,10 +23041,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatPunchIndex@438",
+   "id": "RetailCharacterCombat::combatPunchIndex@447",
    "interface": "RetailCharacterCombat",
    "method": "combatPunchIndex",
-   "header": "retail_character.h:438",
+   "header": "retail_character.h:447",
    "signature": "std::int32_t & combatPunchIndex()",
    "role": "seam",
    "open": false,
@@ -23093,10 +23093,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatPunchLast@439",
+   "id": "RetailCharacterCombat::combatPunchLast@448",
    "interface": "RetailCharacterCombat",
    "method": "combatPunchLast",
-   "header": "retail_character.h:439",
+   "header": "retail_character.h:448",
    "signature": "std::int32_t & combatPunchLast()",
    "role": "seam",
    "open": false,
@@ -23145,10 +23145,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatKickIndex@440",
+   "id": "RetailCharacterCombat::combatKickIndex@449",
    "interface": "RetailCharacterCombat",
    "method": "combatKickIndex",
-   "header": "retail_character.h:440",
+   "header": "retail_character.h:449",
    "signature": "std::int32_t & combatKickIndex()",
    "role": "seam",
    "open": false,
@@ -23197,10 +23197,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatAccuracy@441",
+   "id": "RetailCharacterCombat::combatAccuracy@450",
    "interface": "RetailCharacterCombat",
    "method": "combatAccuracy",
-   "header": "retail_character.h:441",
+   "header": "retail_character.h:450",
    "signature": "std::int32_t & combatAccuracy()",
    "role": "seam",
    "open": false,
@@ -23249,10 +23249,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatHeight156@442",
+   "id": "RetailCharacterCombat::combatHeight156@451",
    "interface": "RetailCharacterCombat",
    "method": "combatHeight156",
-   "header": "retail_character.h:442",
+   "header": "retail_character.h:451",
    "signature": "float combatHeight156()",
    "role": "seam",
    "open": false,
@@ -23301,10 +23301,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatSelf@443",
+   "id": "RetailCharacterCombat::combatSelf@452",
    "interface": "RetailCharacterCombat",
    "method": "combatSelf",
-   "header": "retail_character.h:443",
+   "header": "retail_character.h:452",
    "signature": "RetailCombatObject combatSelf()",
    "role": "seam",
    "open": false,
@@ -23353,10 +23353,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatTarget@444",
+   "id": "RetailCharacterCombat::combatTarget@453",
    "interface": "RetailCharacterCombat",
    "method": "combatTarget",
-   "header": "retail_character.h:444",
+   "header": "retail_character.h:453",
    "signature": "RetailCombatObject combatTarget()",
    "role": "seam",
    "open": false,
@@ -23405,10 +23405,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatCategory@445",
+   "id": "RetailCharacterCombat::combatCategory@454",
    "interface": "RetailCharacterCombat",
    "method": "combatCategory",
-   "header": "retail_character.h:445",
+   "header": "retail_character.h:454",
    "signature": "std::int32_t combatCategory()",
    "role": "seam",
    "open": false,
@@ -23476,10 +23476,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatCategory428@446",
+   "id": "RetailCharacterCombat::combatCategory428@455",
    "interface": "RetailCharacterCombat",
    "method": "combatCategory428",
-   "header": "retail_character.h:446",
+   "header": "retail_character.h:455",
    "signature": "std::int32_t combatCategory428()",
    "role": "seam",
    "open": false,
@@ -23531,10 +23531,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatFaction@447",
+   "id": "RetailCharacterCombat::combatFaction@456",
    "interface": "RetailCharacterCombat",
    "method": "combatFaction",
-   "header": "retail_character.h:447",
+   "header": "retail_character.h:456",
    "signature": "std::int32_t combatFaction()",
    "role": "seam",
    "open": false,
@@ -23583,10 +23583,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatFlags356@448",
+   "id": "RetailCharacterCombat::combatFlags356@457",
    "interface": "RetailCharacterCombat",
    "method": "combatFlags356",
-   "header": "retail_character.h:448",
+   "header": "retail_character.h:457",
    "signature": "std::uint32_t combatFlags356()",
    "role": "seam",
    "open": false,
@@ -23635,10 +23635,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatSetAnimation@450",
+   "id": "RetailCharacterCombat::combatSetAnimation@459",
    "interface": "RetailCharacterCombat",
    "method": "combatSetAnimation",
-   "header": "retail_character.h:450",
+   "header": "retail_character.h:459",
    "signature": "bool combatSetAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional)",
    "role": "seam",
    "open": false,
@@ -23689,10 +23689,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatShoot@453",
+   "id": "RetailCharacterCombat::combatShoot@462",
    "interface": "RetailCharacterCombat",
    "method": "combatShoot",
-   "header": "retail_character.h:453",
+   "header": "retail_character.h:462",
    "signature": "bool combatShoot(float speed, bool pressed)",
    "role": "seam",
    "open": false,
@@ -23718,7 +23718,7 @@
       "city_view.cpp:9928 cityPlayerWeaponType",
       "city_view.h:891 CityPlayerArmory::cityPlayerGunCarried",
       "city_view.h:1129 CityPlayback::?",
-      "retail_character.h:323 RetailCharacter::?"
+      "retail_character.h:332 RetailCharacter::?"
      ]
     },
     {
@@ -23771,10 +23771,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatWeaponOrNull@454",
+   "id": "RetailCharacterCombat::combatWeaponOrNull@463",
    "interface": "RetailCharacterCombat",
    "method": "combatWeaponOrNull",
-   "header": "retail_character.h:454",
+   "header": "retail_character.h:463",
    "signature": "RetailCombatWeapon * combatWeaponOrNull()",
    "role": "seam",
    "open": false,
@@ -23823,10 +23823,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatPosition@456",
+   "id": "RetailCharacterCombat::combatPosition@465",
    "interface": "RetailCharacterCombat",
    "method": "combatPosition",
-   "header": "retail_character.h:456",
+   "header": "retail_character.h:465",
    "signature": "RetailCombatPoint combatPosition()",
    "role": "seam",
    "open": false,
@@ -23875,10 +23875,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatFront@457",
+   "id": "RetailCharacterCombat::combatFront@466",
    "interface": "RetailCharacterCombat",
    "method": "combatFront",
-   "header": "retail_character.h:457",
+   "header": "retail_character.h:466",
    "signature": "RetailCombatPoint combatFront()",
    "role": "seam",
    "open": false,
@@ -23927,10 +23927,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatRight@458",
+   "id": "RetailCharacterCombat::combatRight@467",
    "interface": "RetailCharacterCombat",
    "method": "combatRight",
-   "header": "retail_character.h:458",
+   "header": "retail_character.h:467",
    "signature": "RetailCombatPoint combatRight()",
    "role": "seam",
    "open": false,
@@ -23979,10 +23979,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatRotation@459",
+   "id": "RetailCharacterCombat::combatRotation@468",
    "interface": "RetailCharacterCombat",
    "method": "combatRotation",
-   "header": "retail_character.h:459",
+   "header": "retail_character.h:468",
    "signature": "RetailActorHeadingQuaternion combatRotation()",
    "role": "seam",
    "open": false,
@@ -24031,10 +24031,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatSetRotation@460",
+   "id": "RetailCharacterCombat::combatSetRotation@469",
    "interface": "RetailCharacterCombat",
    "method": "combatSetRotation",
-   "header": "retail_character.h:460",
+   "header": "retail_character.h:469",
    "signature": "void combatSetRotation(const RetailActorHeadingQuaternion &)",
    "role": "seam",
    "open": false,
@@ -24085,10 +24085,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatSpecificAnimation@461",
+   "id": "RetailCharacterCombat::combatSpecificAnimation@470",
    "interface": "RetailCharacterCombat",
    "method": "combatSpecificAnimation",
-   "header": "retail_character.h:461",
+   "header": "retail_character.h:470",
    "signature": "std::int32_t combatSpecificAnimation(std::int32_t)",
    "role": "seam",
    "open": false,
@@ -24156,10 +24156,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatIsPlayer@462",
+   "id": "RetailCharacterCombat::combatIsPlayer@471",
    "interface": "RetailCharacterCombat",
    "method": "combatIsPlayer",
-   "header": "retail_character.h:462",
+   "header": "retail_character.h:471",
    "signature": "bool combatIsPlayer()",
    "role": "seam",
    "open": false,
@@ -24227,10 +24227,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatIsDead@463",
+   "id": "RetailCharacterCombat::combatIsDead@472",
    "interface": "RetailCharacterCombat",
    "method": "combatIsDead",
-   "header": "retail_character.h:463",
+   "header": "retail_character.h:472",
    "signature": "bool combatIsDead()",
    "role": "seam",
    "open": false,
@@ -24279,10 +24279,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatGoToIdle@464",
+   "id": "RetailCharacterCombat::combatGoToIdle@473",
    "interface": "RetailCharacterCombat",
    "method": "combatGoToIdle",
-   "header": "retail_character.h:464",
+   "header": "retail_character.h:473",
    "signature": "void combatGoToIdle()",
    "role": "seam",
    "open": false,
@@ -24352,10 +24352,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatRunToLocation@465",
+   "id": "RetailCharacterCombat::combatRunToLocation@474",
    "interface": "RetailCharacterCombat",
    "method": "combatRunToLocation",
-   "header": "retail_character.h:465",
+   "header": "retail_character.h:474",
    "signature": "void combatRunToLocation(const RetailCombatPoint &)",
    "role": "seam",
    "open": false,
@@ -24406,10 +24406,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatRemoveCollisions@466",
+   "id": "RetailCharacterCombat::combatRemoveCollisions@475",
    "interface": "RetailCharacterCombat",
    "method": "combatRemoveCollisions",
-   "header": "retail_character.h:466",
+   "header": "retail_character.h:475",
    "signature": "void combatRemoveCollisions()",
    "role": "seam",
    "open": false,
@@ -24479,10 +24479,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatResetCollisions@467",
+   "id": "RetailCharacterCombat::combatResetCollisions@476",
    "interface": "RetailCharacterCombat",
    "method": "combatResetCollisions",
-   "header": "retail_character.h:467",
+   "header": "retail_character.h:476",
    "signature": "void combatResetCollisions()",
    "role": "seam",
    "open": false,
@@ -24552,10 +24552,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatHide@468",
+   "id": "RetailCharacterCombat::combatHide@477",
    "interface": "RetailCharacterCombat",
    "method": "combatHide",
-   "header": "retail_character.h:468",
+   "header": "retail_character.h:477",
    "signature": "void combatHide()",
    "role": "seam",
    "open": false,
@@ -24625,10 +24625,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatSetNpcHitByCar@469",
+   "id": "RetailCharacterCombat::combatSetNpcHitByCar@478",
    "interface": "RetailCharacterCombat",
    "method": "combatSetNpcHitByCar",
-   "header": "retail_character.h:469",
+   "header": "retail_character.h:478",
    "signature": "void combatSetNpcHitByCar(bool)",
    "role": "seam",
    "open": false,
@@ -24708,10 +24708,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatShadowSetVisible@470",
+   "id": "RetailCharacterCombat::combatShadowSetVisible@479",
    "interface": "RetailCharacterCombat",
    "method": "combatShadowSetVisible",
-   "header": "retail_character.h:470",
+   "header": "retail_character.h:479",
    "signature": "void combatShadowSetVisible(bool)",
    "role": "seam",
    "open": false,
@@ -24762,10 +24762,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatHijacked@472",
+   "id": "RetailCharacterCombat::combatHijacked@481",
    "interface": "RetailCharacterCombat",
    "method": "combatHijacked",
-   "header": "retail_character.h:472",
+   "header": "retail_character.h:481",
    "signature": "void combatHijacked()",
    "role": "seam",
    "open": false,
@@ -24838,10 +24838,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatPositionInVehicle@473",
+   "id": "RetailCharacterCombat::combatPositionInVehicle@482",
    "interface": "RetailCharacterCombat",
    "method": "combatPositionInVehicle",
-   "header": "retail_character.h:473",
+   "header": "retail_character.h:482",
    "signature": "void combatPositionInVehicle(bool left)",
    "role": "seam",
    "open": false,
@@ -24865,7 +24865,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -24930,10 +24930,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatExitVehicle@474",
+   "id": "RetailCharacterCombat::combatExitVehicle@483",
    "interface": "RetailCharacterCombat",
    "method": "combatExitVehicle",
-   "header": "retail_character.h:474",
+   "header": "retail_character.h:483",
    "signature": "void combatExitVehicle(bool left)",
    "role": "seam",
    "open": false,
@@ -25006,10 +25006,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatGetInVehicle@475",
+   "id": "RetailCharacterCombat::combatGetInVehicle@484",
    "interface": "RetailCharacterCombat",
    "method": "combatGetInVehicle",
-   "header": "retail_character.h:475",
+   "header": "retail_character.h:484",
    "signature": "void combatGetInVehicle(bool left)",
    "role": "seam",
    "open": false,
@@ -25082,10 +25082,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatCloseVehicleDoorFromInside@476",
+   "id": "RetailCharacterCombat::combatCloseVehicleDoorFromInside@485",
    "interface": "RetailCharacterCombat",
    "method": "combatCloseVehicleDoorFromInside",
-   "header": "retail_character.h:476",
+   "header": "retail_character.h:485",
    "signature": "void combatCloseVehicleDoorFromInside(bool)",
    "role": "seam",
    "open": false,
@@ -25158,10 +25158,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatThrowOutDriver@477",
+   "id": "RetailCharacterCombat::combatThrowOutDriver@486",
    "interface": "RetailCharacterCombat",
    "method": "combatThrowOutDriver",
-   "header": "retail_character.h:477",
+   "header": "retail_character.h:486",
    "signature": "void combatThrowOutDriver(bool left)",
    "role": "seam",
    "open": false,
@@ -25234,10 +25234,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombat::combatVehicle@478",
+   "id": "RetailCharacterCombat::combatVehicle@487",
    "interface": "RetailCharacterCombat",
    "method": "combatVehicle",
-   "header": "retail_character.h:478",
+   "header": "retail_character.h:487",
    "signature": "RetailCombatSeatVehicle & combatVehicle()",
    "role": "seam",
    "open": false,
@@ -25291,10 +25291,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterCombatHost::combatRand48@485",
+   "id": "RetailCharacterCombatHost::combatRand48@494",
    "interface": "RetailCharacterCombatHost",
    "method": "combatRand48",
-   "header": "retail_character.h:485",
+   "header": "retail_character.h:494",
    "signature": "std::int32_t combatRand48()",
    "role": "host",
    "open": false,
@@ -25351,10 +25351,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::combatPlaySound@487",
+   "id": "RetailCharacterCombatHost::combatPlaySound@496",
    "interface": "RetailCharacterCombatHost",
    "method": "combatPlaySound",
-   "header": "retail_character.h:487",
+   "header": "retail_character.h:496",
    "signature": "void combatPlaySound(std::int32_t id)",
    "role": "host",
    "open": false,
@@ -25411,10 +25411,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::combatRealTime@488",
+   "id": "RetailCharacterCombatHost::combatRealTime@497",
    "interface": "RetailCharacterCombatHost",
    "method": "combatRealTime",
-   "header": "retail_character.h:488",
+   "header": "retail_character.h:497",
    "signature": "std::uint32_t combatRealTime()",
    "role": "host",
    "open": false,
@@ -25474,10 +25474,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectCategory@490",
+   "id": "RetailCharacterCombatHost::objectCategory@499",
    "interface": "RetailCharacterCombatHost",
    "method": "objectCategory",
-   "header": "retail_character.h:490",
+   "header": "retail_character.h:499",
    "signature": "std::int32_t objectCategory(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -25532,10 +25532,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectPosition@491",
+   "id": "RetailCharacterCombatHost::objectPosition@500",
    "interface": "RetailCharacterCombatHost",
    "method": "objectPosition",
-   "header": "retail_character.h:491",
+   "header": "retail_character.h:500",
    "signature": "RetailCombatPoint objectPosition(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -25590,10 +25590,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectAnimation@492",
+   "id": "RetailCharacterCombatHost::objectAnimation@501",
    "interface": "RetailCharacterCombatHost",
    "method": "objectAnimation",
-   "header": "retail_character.h:492",
+   "header": "retail_character.h:501",
    "signature": "std::int32_t objectAnimation(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -25648,10 +25648,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectIsDead@493",
+   "id": "RetailCharacterCombatHost::objectIsDead@502",
    "interface": "RetailCharacterCombatHost",
    "method": "objectIsDead",
-   "header": "retail_character.h:493",
+   "header": "retail_character.h:502",
    "signature": "bool objectIsDead(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -25706,10 +25706,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectFlags4@494",
+   "id": "RetailCharacterCombatHost::objectFlags4@503",
    "interface": "RetailCharacterCombatHost",
    "method": "objectFlags4",
-   "header": "retail_character.h:494",
+   "header": "retail_character.h:503",
    "signature": "std::uint32_t objectFlags4(RetailCombatObject)",
    "role": "host",
    "open": false,
@@ -25764,10 +25764,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectFaction@495",
+   "id": "RetailCharacterCombatHost::objectFaction@504",
    "interface": "RetailCharacterCombatHost",
    "method": "objectFaction",
-   "header": "retail_character.h:495",
+   "header": "retail_character.h:504",
    "signature": "std::int32_t objectFaction(RetailCombatObject)",
    "role": "host",
    "open": true,
@@ -25825,10 +25825,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectPunched@496",
+   "id": "RetailCharacterCombatHost::objectPunched@505",
    "interface": "RetailCharacterCombatHost",
    "method": "objectPunched",
-   "header": "retail_character.h:496",
+   "header": "retail_character.h:505",
    "signature": "void objectPunched(RetailCombatObject, std::int32_t animation, std::int32_t damage, RetailCombatObject attacker)",
    "role": "host",
    "open": false,
@@ -25851,7 +25851,7 @@
       "city_view.cpp:5229 meleePunched",
       "retail_character.cpp:728 Victim",
       "retail_character.h:199 RetailCharacter::punched",
-      "retail_character.h:573 RetailCharacterCombatContext::~RetailCharacterPunchedVictim",
+      "retail_character.h:582 RetailCharacterCombatContext::~RetailCharacterPunchedVictim",
       "world_host_npc_combat.cpp:133 requireCharacter",
       "world_host_npc_combat.h:19 ?"
      ]
@@ -25912,10 +25912,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectApplyDamage@498",
+   "id": "RetailCharacterCombatHost::objectApplyDamage@507",
    "interface": "RetailCharacterCombatHost",
    "method": "objectApplyDamage",
-   "header": "retail_character.h:498",
+   "header": "retail_character.h:507",
    "signature": "void objectApplyDamage(RetailCombatObject, std::int32_t amount, RetailCombatObject source, bool flag)",
    "role": "host",
    "open": false,
@@ -25972,10 +25972,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::objectShooted@500",
+   "id": "RetailCharacterCombatHost::objectShooted@509",
    "interface": "RetailCharacterCombatHost",
    "method": "objectShooted",
-   "header": "retail_character.h:500",
+   "header": "retail_character.h:509",
    "signature": "void objectShooted(RetailCombatObject, std::int32_t damage, RetailCombatObject source)",
    "role": "host",
    "open": false,
@@ -26032,10 +26032,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::castRay@502",
+   "id": "RetailCharacterCombatHost::castRay@511",
    "interface": "RetailCharacterCombatHost",
    "method": "castRay",
-   "header": "retail_character.h:502",
+   "header": "retail_character.h:511",
    "signature": "bool castRay(RetailCombatObject self, const RetailCombatPoint &source, const RetailCombatPoint &ray, RetailCombatPoint &point, RetailCombatPoint &normal, RetailCombatObject &hit)",
    "role": "host",
    "open": false,
@@ -26120,10 +26120,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::playerObject@505",
+   "id": "RetailCharacterCombatHost::playerObject@514",
    "interface": "RetailCharacterCombatHost",
    "method": "playerObject",
-   "header": "retail_character.h:505",
+   "header": "retail_character.h:514",
    "signature": "RetailCombatObject playerObject()",
    "role": "host",
    "open": false,
@@ -26206,10 +26206,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::playerVehicle@506",
+   "id": "RetailCharacterCombatHost::playerVehicle@515",
    "interface": "RetailCharacterCombatHost",
    "method": "playerVehicle",
-   "header": "retail_character.h:506",
+   "header": "retail_character.h:515",
    "signature": "RetailCombatObject playerVehicle()",
    "role": "host",
    "open": false,
@@ -26266,10 +26266,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::playerUnknown372@507",
+   "id": "RetailCharacterCombatHost::playerUnknown372@516",
    "interface": "RetailCharacterCombatHost",
    "method": "playerUnknown372",
-   "header": "retail_character.h:507",
+   "header": "retail_character.h:516",
    "signature": "std::int32_t playerUnknown372()",
    "role": "host",
    "open": false,
@@ -26324,10 +26324,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::playerFlags240@508",
+   "id": "RetailCharacterCombatHost::playerFlags240@517",
    "interface": "RetailCharacterCombatHost",
    "method": "playerFlags240",
-   "header": "retail_character.h:508",
+   "header": "retail_character.h:517",
    "signature": "std::uint32_t playerFlags240()",
    "role": "host",
    "open": false,
@@ -26382,10 +26382,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::playerClearHitByCar@509",
+   "id": "RetailCharacterCombatHost::playerClearHitByCar@518",
    "interface": "RetailCharacterCombatHost",
    "method": "playerClearHitByCar",
-   "header": "retail_character.h:509",
+   "header": "retail_character.h:518",
    "signature": "void playerClearHitByCar()",
    "role": "host",
    "open": false,
@@ -26442,10 +26442,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::factions@513",
+   "id": "RetailCharacterCombatHost::factions@522",
    "interface": "RetailCharacterCombatHost",
    "method": "factions",
-   "header": "retail_character.h:513",
+   "header": "retail_character.h:522",
    "signature": "const RetailFactions & factions()",
    "role": "host",
    "open": false,
@@ -26553,10 +26553,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::cameraPosition@514",
+   "id": "RetailCharacterCombatHost::cameraPosition@523",
    "interface": "RetailCharacterCombatHost",
    "method": "cameraPosition",
-   "header": "retail_character.h:514",
+   "header": "retail_character.h:523",
    "signature": "RetailCombatPoint cameraPosition()",
    "role": "host",
    "open": false,
@@ -26637,10 +26637,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::cameraLookAt@515",
+   "id": "RetailCharacterCombatHost::cameraLookAt@524",
    "interface": "RetailCharacterCombatHost",
    "method": "cameraLookAt",
-   "header": "retail_character.h:515",
+   "header": "retail_character.h:524",
    "signature": "RetailCombatPoint cameraLookAt()",
    "role": "host",
    "open": false,
@@ -26719,10 +26719,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::hitWarning@516",
+   "id": "RetailCharacterCombatHost::hitWarning@525",
    "interface": "RetailCharacterCombatHost",
    "method": "hitWarning",
-   "header": "retail_character.h:516",
+   "header": "retail_character.h:525",
    "signature": "void hitWarning(std::int32_t index)",
    "role": "host",
    "open": false,
@@ -26779,10 +26779,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::controlUnlock@517",
+   "id": "RetailCharacterCombatHost::controlUnlock@526",
    "interface": "RetailCharacterCombatHost",
    "method": "controlUnlock",
-   "header": "retail_character.h:517",
+   "header": "retail_character.h:526",
    "signature": "void controlUnlock()",
    "role": "host",
    "open": false,
@@ -26851,10 +26851,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::addNpcAi@518",
+   "id": "RetailCharacterCombatHost::addNpcAi@527",
    "interface": "RetailCharacterCombatHost",
    "method": "addNpcAi",
-   "header": "retail_character.h:518",
+   "header": "retail_character.h:527",
    "signature": "void addNpcAi(RetailCombatObject npc, std::int32_t state)",
    "role": "host",
    "open": false,
@@ -26930,10 +26930,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::addVehicleAi@519",
+   "id": "RetailCharacterCombatHost::addVehicleAi@528",
    "interface": "RetailCharacterCombatHost",
    "method": "addVehicleAi",
-   "header": "retail_character.h:519",
+   "header": "retail_character.h:528",
    "signature": "void addVehicleAi(RetailCombatObject vehicle, std::int32_t state)",
    "role": "host",
    "open": false,
@@ -27009,10 +27009,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::raiseNpcEvent@520",
+   "id": "RetailCharacterCombatHost::raiseNpcEvent@529",
    "interface": "RetailCharacterCombatHost",
    "method": "raiseNpcEvent",
-   "header": "retail_character.h:520",
+   "header": "retail_character.h:529",
    "signature": "void raiseNpcEvent(std::int32_t state, RetailCombatObject npc)",
    "role": "host",
    "open": false,
@@ -27069,10 +27069,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::raiseNpcDespawn@521",
+   "id": "RetailCharacterCombatHost::raiseNpcDespawn@530",
    "interface": "RetailCharacterCombatHost",
    "method": "raiseNpcDespawn",
-   "header": "retail_character.h:521",
+   "header": "retail_character.h:530",
    "signature": "void raiseNpcDespawn(RetailCombatObject npc)",
    "role": "host",
    "open": false,
@@ -27129,10 +27129,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::grabBloodSplash@523",
+   "id": "RetailCharacterCombatHost::grabBloodSplash@532",
    "interface": "RetailCharacterCombatHost",
    "method": "grabBloodSplash",
-   "header": "retail_character.h:523",
+   "header": "retail_character.h:532",
    "signature": "void * grabBloodSplash(std::int32_t pool)",
    "role": "host",
    "open": false,
@@ -27209,10 +27209,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::setMaterialFlag@524",
+   "id": "RetailCharacterCombatHost::setMaterialFlag@533",
    "interface": "RetailCharacterCombatHost",
    "method": "setMaterialFlag",
-   "header": "retail_character.h:524",
+   "header": "retail_character.h:533",
    "signature": "void setMaterialFlag(void *node, std::uint32_t flag, bool value)",
    "role": "host",
    "open": false,
@@ -27291,10 +27291,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::addToRoot@525",
+   "id": "RetailCharacterCombatHost::addToRoot@534",
    "interface": "RetailCharacterCombatHost",
    "method": "addToRoot",
-   "header": "retail_character.h:525",
+   "header": "retail_character.h:534",
    "signature": "void addToRoot(void *node)",
    "role": "host",
    "open": false,
@@ -27352,10 +27352,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::setNodeVisible@526",
+   "id": "RetailCharacterCombatHost::setNodeVisible@535",
    "interface": "RetailCharacterCombatHost",
    "method": "setNodeVisible",
-   "header": "retail_character.h:526",
+   "header": "retail_character.h:535",
    "signature": "void setNodeVisible(void *node, bool)",
    "role": "host",
    "open": false,
@@ -27414,10 +27414,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::setNodePosition@527",
+   "id": "RetailCharacterCombatHost::setNodePosition@536",
    "interface": "RetailCharacterCombatHost",
    "method": "setNodePosition",
-   "header": "retail_character.h:527",
+   "header": "retail_character.h:536",
    "signature": "void setNodePosition(void *node, const RetailCombatPoint &)",
    "role": "host",
    "open": false,
@@ -27475,10 +27475,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::updateNodeAbsolutePosition@528",
+   "id": "RetailCharacterCombatHost::updateNodeAbsolutePosition@537",
    "interface": "RetailCharacterCombatHost",
    "method": "updateNodeAbsolutePosition",
-   "header": "retail_character.h:528",
+   "header": "retail_character.h:537",
    "signature": "void updateNodeAbsolutePosition(void *node, bool)",
    "role": "host",
    "open": false,
@@ -27536,10 +27536,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterCombatHost::restartBloodSplashTimeline@532",
+   "id": "RetailCharacterCombatHost::restartBloodSplashTimeline@541",
    "interface": "RetailCharacterCombatHost",
    "method": "restartBloodSplashTimeline",
-   "header": "retail_character.h:532",
+   "header": "retail_character.h:541",
    "signature": "bool restartBloodSplashTimeline(void *node)",
    "role": "host",
    "open": true,
@@ -27600,10 +27600,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailCharacterPunchedVictim::movementFlags@578",
+   "id": "RetailCharacterPunchedVictim::movementFlags@587",
    "interface": "RetailCharacterPunchedVictim",
    "method": "movementFlags",
-   "header": "retail_character.h:578",
+   "header": "retail_character.h:587",
    "signature": "std::uint32_t movementFlags()",
    "role": "seam",
    "open": false,
@@ -27640,10 +27640,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::applyDamage@579",
+   "id": "RetailCharacterPunchedVictim::applyDamage@588",
    "interface": "RetailCharacterPunchedVictim",
    "method": "applyDamage",
-   "header": "retail_character.h:579",
+   "header": "retail_character.h:588",
    "signature": "void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag)",
    "role": "seam",
    "open": false,
@@ -27680,10 +27680,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::isPlayer@580",
+   "id": "RetailCharacterPunchedVictim::isPlayer@589",
    "interface": "RetailCharacterPunchedVictim",
    "method": "isPlayer",
-   "header": "retail_character.h:580",
+   "header": "retail_character.h:589",
    "signature": "bool isPlayer()",
    "role": "seam",
    "open": false,
@@ -27739,10 +27739,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::lrand48@581",
+   "id": "RetailCharacterPunchedVictim::lrand48@590",
    "interface": "RetailCharacterPunchedVictim",
    "method": "lrand48",
-   "header": "retail_character.h:581",
+   "header": "retail_character.h:590",
    "signature": "std::int32_t lrand48()",
    "role": "seam",
    "open": false,
@@ -27782,10 +27782,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::driverBehavior@582",
+   "id": "RetailCharacterPunchedVictim::driverBehavior@591",
    "interface": "RetailCharacterPunchedVictim",
    "method": "driverBehavior",
-   "header": "retail_character.h:582",
+   "header": "retail_character.h:591",
    "signature": "std::int32_t driverBehavior()",
    "role": "seam",
    "open": false,
@@ -27823,10 +27823,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::setAnimation@583",
+   "id": "RetailCharacterPunchedVictim::setAnimation@592",
    "interface": "RetailCharacterPunchedVictim",
    "method": "setAnimation",
-   "header": "retail_character.h:583",
+   "header": "retail_character.h:592",
    "signature": "void setAnimation(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -27863,10 +27863,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::playSound@584",
+   "id": "RetailCharacterPunchedVictim::playSound@593",
    "interface": "RetailCharacterPunchedVictim",
    "method": "playSound",
-   "header": "retail_character.h:584",
+   "header": "retail_character.h:593",
    "signature": "void playSound(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -27903,10 +27903,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::tableCategory@585",
+   "id": "RetailCharacterPunchedVictim::tableCategory@594",
    "interface": "RetailCharacterPunchedVictim",
    "method": "tableCategory",
-   "header": "retail_character.h:585",
+   "header": "retail_character.h:594",
    "signature": "std::int32_t tableCategory()",
    "role": "seam",
    "open": false,
@@ -27962,10 +27962,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::raiseNpcEvent8@586",
+   "id": "RetailCharacterPunchedVictim::raiseNpcEvent8@595",
    "interface": "RetailCharacterPunchedVictim",
    "method": "raiseNpcEvent8",
-   "header": "retail_character.h:586",
+   "header": "retail_character.h:595",
    "signature": "void raiseNpcEvent8()",
    "role": "seam",
    "open": false,
@@ -28002,10 +28002,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::npcCategory428@587",
+   "id": "RetailCharacterPunchedVictim::npcCategory428@596",
    "interface": "RetailCharacterPunchedVictim",
    "method": "npcCategory428",
-   "header": "retail_character.h:587",
+   "header": "retail_character.h:596",
    "signature": "std::int32_t npcCategory428()",
    "role": "seam",
    "open": false,
@@ -28042,10 +28042,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::raisePlayerEvent@588",
+   "id": "RetailCharacterPunchedVictim::raisePlayerEvent@597",
    "interface": "RetailCharacterPunchedVictim",
    "method": "raisePlayerEvent",
-   "header": "retail_character.h:588",
+   "header": "retail_character.h:597",
    "signature": "void raisePlayerEvent(std::int32_t category)",
    "role": "seam",
    "open": false,
@@ -28082,10 +28082,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::lockTargetsSelf@589",
+   "id": "RetailCharacterPunchedVictim::lockTargetsSelf@598",
    "interface": "RetailCharacterPunchedVictim",
    "method": "lockTargetsSelf",
-   "header": "retail_character.h:589",
+   "header": "retail_character.h:598",
    "signature": "bool lockTargetsSelf()",
    "role": "seam",
    "open": false,
@@ -28125,10 +28125,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterPunchedVictim::activateLockBillboard@590",
+   "id": "RetailCharacterPunchedVictim::activateLockBillboard@599",
    "interface": "RetailCharacterPunchedVictim",
    "method": "activateLockBillboard",
-   "header": "retail_character.h:590",
+   "header": "retail_character.h:599",
    "signature": "void activateLockBillboard()",
    "role": "seam",
    "open": false,
@@ -28165,10 +28165,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::isDying@603",
+   "id": "RetailCharacterShootedVictim::isDying@612",
    "interface": "RetailCharacterShootedVictim",
    "method": "isDying",
-   "header": "retail_character.h:603",
+   "header": "retail_character.h:612",
    "signature": "bool isDying()",
    "role": "seam",
    "open": false,
@@ -28191,7 +28191,7 @@
       "city_view.cpp:6520 cityPedestrianNeed",
       "retail_character.cpp:853 objectIsDying",
       "retail_character.h:203 RetailCharacter::isDying",
-      "retail_character.h:597 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
+      "retail_character.h:606 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
       "world_host_contacts.h:146 RetailWorldContactHost::dying",
       "world_host_player_attack.h:30 ?"
      ]
@@ -28223,10 +28223,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::currentAnimation@604",
+   "id": "RetailCharacterShootedVictim::currentAnimation@613",
    "interface": "RetailCharacterShootedVictim",
    "method": "currentAnimation",
-   "header": "retail_character.h:604",
+   "header": "retail_character.h:613",
    "signature": "std::int32_t currentAnimation()",
    "role": "seam",
    "open": false,
@@ -28263,10 +28263,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::isDead@605",
+   "id": "RetailCharacterShootedVictim::isDead@614",
    "interface": "RetailCharacterShootedVictim",
    "method": "isDead",
-   "header": "retail_character.h:605",
+   "header": "retail_character.h:614",
    "signature": "bool isDead()",
    "role": "seam",
    "open": false,
@@ -28303,10 +28303,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::movementFlags@606",
+   "id": "RetailCharacterShootedVictim::movementFlags@615",
    "interface": "RetailCharacterShootedVictim",
    "method": "movementFlags",
-   "header": "retail_character.h:606",
+   "header": "retail_character.h:615",
    "signature": "std::uint32_t movementFlags()",
    "role": "seam",
    "open": false,
@@ -28343,10 +28343,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::applyDamage@607",
+   "id": "RetailCharacterShootedVictim::applyDamage@616",
    "interface": "RetailCharacterShootedVictim",
    "method": "applyDamage",
-   "header": "retail_character.h:607",
+   "header": "retail_character.h:616",
    "signature": "void applyDamage(std::int32_t amount, RetailLevelObject *source, bool flag)",
    "role": "seam",
    "open": false,
@@ -28383,10 +28383,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::isPlayer@608",
+   "id": "RetailCharacterShootedVictim::isPlayer@617",
    "interface": "RetailCharacterShootedVictim",
    "method": "isPlayer",
-   "header": "retail_character.h:608",
+   "header": "retail_character.h:617",
    "signature": "bool isPlayer()",
    "role": "seam",
    "open": false,
@@ -28442,10 +28442,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::isDown@609",
+   "id": "RetailCharacterShootedVictim::isDown@618",
    "interface": "RetailCharacterShootedVictim",
    "method": "isDown",
-   "header": "retail_character.h:609",
+   "header": "retail_character.h:618",
    "signature": "bool isDown()",
    "role": "seam",
    "open": false,
@@ -28501,10 +28501,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::lrand48@610",
+   "id": "RetailCharacterShootedVictim::lrand48@619",
    "interface": "RetailCharacterShootedVictim",
    "method": "lrand48",
-   "header": "retail_character.h:610",
+   "header": "retail_character.h:619",
    "signature": "std::int32_t lrand48()",
    "role": "seam",
    "open": false,
@@ -28544,10 +28544,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::setAnimation@611",
+   "id": "RetailCharacterShootedVictim::setAnimation@620",
    "interface": "RetailCharacterShootedVictim",
    "method": "setAnimation",
-   "header": "retail_character.h:611",
+   "header": "retail_character.h:620",
    "signature": "void setAnimation(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -28584,10 +28584,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::playSound@612",
+   "id": "RetailCharacterShootedVictim::playSound@621",
    "interface": "RetailCharacterShootedVictim",
    "method": "playSound",
-   "header": "retail_character.h:612",
+   "header": "retail_character.h:621",
    "signature": "void playSound(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -28624,10 +28624,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::lockTargetsSelf@613",
+   "id": "RetailCharacterShootedVictim::lockTargetsSelf@622",
    "interface": "RetailCharacterShootedVictim",
    "method": "lockTargetsSelf",
-   "header": "retail_character.h:613",
+   "header": "retail_character.h:622",
    "signature": "bool lockTargetsSelf()",
    "role": "seam",
    "open": false,
@@ -28688,10 +28688,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterShootedVictim::activateLockBillboard@614",
+   "id": "RetailCharacterShootedVictim::activateLockBillboard@623",
    "interface": "RetailCharacterShootedVictim",
    "method": "activateLockBillboard",
-   "header": "retail_character.h:614",
+   "header": "retail_character.h:623",
    "signature": "void activateLockBillboard()",
    "role": "seam",
    "open": false,
@@ -28728,10 +28728,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::movementFlags@623",
+   "id": "RetailHitByCarVictim::movementFlags@632",
    "interface": "RetailHitByCarVictim",
    "method": "movementFlags",
-   "header": "retail_character.h:623",
+   "header": "retail_character.h:632",
    "signature": "std::uint32_t movementFlags()",
    "role": "seam",
    "open": false,
@@ -28777,10 +28777,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::isPlayer@624",
+   "id": "RetailHitByCarVictim::isPlayer@633",
    "interface": "RetailHitByCarVictim",
    "method": "isPlayer",
-   "header": "retail_character.h:624",
+   "header": "retail_character.h:633",
    "signature": "bool isPlayer()",
    "role": "seam",
    "open": false,
@@ -28845,10 +28845,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::maxHealth@625",
+   "id": "RetailHitByCarVictim::maxHealth@634",
    "interface": "RetailHitByCarVictim",
    "method": "maxHealth",
-   "header": "retail_character.h:625",
+   "header": "retail_character.h:634",
    "signature": "std::int32_t maxHealth()",
    "role": "seam",
    "open": false,
@@ -28894,10 +28894,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::applyDamage@626",
+   "id": "RetailHitByCarVictim::applyDamage@635",
    "interface": "RetailHitByCarVictim",
    "method": "applyDamage",
-   "header": "retail_character.h:626",
+   "header": "retail_character.h:635",
    "signature": "void applyDamage(std::int32_t amount, bool bypass)",
    "role": "seam",
    "open": false,
@@ -28943,10 +28943,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::health@627",
+   "id": "RetailHitByCarVictim::health@636",
    "interface": "RetailHitByCarVictim",
    "method": "health",
-   "header": "retail_character.h:627",
+   "header": "retail_character.h:636",
    "signature": "std::int32_t health()",
    "role": "seam",
    "open": false,
@@ -28992,10 +28992,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::setAnimation@628",
+   "id": "RetailHitByCarVictim::setAnimation@637",
    "interface": "RetailHitByCarVictim",
    "method": "setAnimation",
-   "header": "retail_character.h:628",
+   "header": "retail_character.h:637",
    "signature": "void setAnimation(std::int32_t id, float speed)",
    "role": "seam",
    "open": false,
@@ -29041,10 +29041,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::die@629",
+   "id": "RetailHitByCarVictim::die@638",
    "interface": "RetailHitByCarVictim",
    "method": "die",
-   "header": "retail_character.h:629",
+   "header": "retail_character.h:638",
    "signature": "void die()",
    "role": "seam",
    "open": false,
@@ -29090,10 +29090,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::setNpcHitByCar@630",
+   "id": "RetailHitByCarVictim::setNpcHitByCar@639",
    "interface": "RetailHitByCarVictim",
    "method": "setNpcHitByCar",
-   "header": "retail_character.h:630",
+   "header": "retail_character.h:639",
    "signature": "void setNpcHitByCar()",
    "role": "seam",
    "open": false,
@@ -29156,10 +29156,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::setPlayerHitByCar@631",
+   "id": "RetailHitByCarVictim::setPlayerHitByCar@640",
    "interface": "RetailHitByCarVictim",
    "method": "setPlayerHitByCar",
-   "header": "retail_character.h:631",
+   "header": "retail_character.h:640",
    "signature": "void setPlayerHitByCar()",
    "role": "seam",
    "open": false,
@@ -29206,10 +29206,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::playSound@632",
+   "id": "RetailHitByCarVictim::playSound@641",
    "interface": "RetailHitByCarVictim",
    "method": "playSound",
-   "header": "retail_character.h:632",
+   "header": "retail_character.h:641",
    "signature": "void playSound(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -29276,10 +29276,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailHitByCarVictim::lrand48@633",
+   "id": "RetailHitByCarVictim::lrand48@642",
    "interface": "RetailHitByCarVictim",
    "method": "lrand48",
-   "header": "retail_character.h:633",
+   "header": "retail_character.h:642",
    "signature": "std::int32_t lrand48()",
    "role": "seam",
    "open": false,
@@ -29325,10 +29325,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::clearFollow@644",
+   "id": "RetailCharacterDieVictim::clearFollow@653",
    "interface": "RetailCharacterDieVictim",
    "method": "clearFollow",
-   "header": "retail_character.h:644",
+   "header": "retail_character.h:653",
    "signature": "void clearFollow()",
    "role": "seam",
    "open": false,
@@ -29365,10 +29365,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::isPlayer@645",
+   "id": "RetailCharacterDieVictim::isPlayer@654",
    "interface": "RetailCharacterDieVictim",
    "method": "isPlayer",
-   "header": "retail_character.h:645",
+   "header": "retail_character.h:654",
    "signature": "bool isPlayer()",
    "role": "seam",
    "open": false,
@@ -29424,10 +29424,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::lockTargetsSelf@646",
+   "id": "RetailCharacterDieVictim::lockTargetsSelf@655",
    "interface": "RetailCharacterDieVictim",
    "method": "lockTargetsSelf",
-   "header": "retail_character.h:646",
+   "header": "retail_character.h:655",
    "signature": "bool lockTargetsSelf()",
    "role": "seam",
    "open": false,
@@ -29488,10 +29488,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::clearLockTarget@647",
+   "id": "RetailCharacterDieVictim::clearLockTarget@656",
    "interface": "RetailCharacterDieVictim",
    "method": "clearLockTarget",
-   "header": "retail_character.h:647",
+   "header": "retail_character.h:656",
    "signature": "void clearLockTarget()",
    "role": "seam",
    "open": false,
@@ -29545,10 +29545,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::currentAnimation@648",
+   "id": "RetailCharacterDieVictim::currentAnimation@657",
    "interface": "RetailCharacterDieVictim",
    "method": "currentAnimation",
-   "header": "retail_character.h:648",
+   "header": "retail_character.h:657",
    "signature": "std::int32_t currentAnimation()",
    "role": "seam",
    "open": false,
@@ -29585,10 +29585,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::movementFlags@649",
+   "id": "RetailCharacterDieVictim::movementFlags@658",
    "interface": "RetailCharacterDieVictim",
    "method": "movementFlags",
-   "header": "retail_character.h:649",
+   "header": "retail_character.h:658",
    "signature": "std::uint32_t & movementFlags()",
    "role": "seam",
    "open": false,
@@ -29625,10 +29625,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::setAnimation@650",
+   "id": "RetailCharacterDieVictim::setAnimation@659",
    "interface": "RetailCharacterDieVictim",
    "method": "setAnimation",
-   "header": "retail_character.h:650",
+   "header": "retail_character.h:659",
    "signature": "void setAnimation(std::int32_t id)",
    "role": "seam",
    "open": false,
@@ -29665,10 +29665,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::shadowAbsolutePosition@651",
+   "id": "RetailCharacterDieVictim::shadowAbsolutePosition@660",
    "interface": "RetailCharacterDieVictim",
    "method": "shadowAbsolutePosition",
-   "header": "retail_character.h:651",
+   "header": "retail_character.h:660",
    "signature": "RetailActorHeadingPoint shadowAbsolutePosition()",
    "role": "seam",
    "open": false,
@@ -29705,10 +29705,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::showBloodPuddle@652",
+   "id": "RetailCharacterDieVictim::showBloodPuddle@661",
    "interface": "RetailCharacterDieVictim",
    "method": "showBloodPuddle",
-   "header": "retail_character.h:652",
+   "header": "retail_character.h:661",
    "signature": "void showBloodPuddle(const RetailActorHeadingPoint &)",
    "role": "seam",
    "open": false,
@@ -29761,10 +29761,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::removeBloodPuddle@653",
+   "id": "RetailCharacterDieVictim::removeBloodPuddle@662",
    "interface": "RetailCharacterDieVictim",
    "method": "removeBloodPuddle",
-   "header": "retail_character.h:653",
+   "header": "retail_character.h:662",
    "signature": "void removeBloodPuddle()",
    "role": "seam",
    "open": false,
@@ -29817,10 +29817,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterDieVictim::recordDeath@654",
+   "id": "RetailCharacterDieVictim::recordDeath@663",
    "interface": "RetailCharacterDieVictim",
    "method": "recordDeath",
-   "header": "retail_character.h:654",
+   "header": "retail_character.h:663",
    "signature": "void recordDeath()",
    "role": "seam",
    "open": false,
@@ -29876,10 +29876,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationClock@679",
+   "id": "RetailCharacterAnimationHost::animationClock@688",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationClock",
-   "header": "retail_character.h:679",
+   "header": "retail_character.h:688",
    "signature": "RetailAnimationClock & animationClock()",
    "role": "seam",
    "open": false,
@@ -29896,7 +29896,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1519",
+     "at": "retail_character.cpp:1532",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -29915,10 +29915,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationRootBound@681",
+   "id": "RetailCharacterAnimationHost::animationRootBound@690",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationRootBound",
-   "header": "retail_character.h:681",
+   "header": "retail_character.h:690",
    "signature": "bool animationRootBound()",
    "role": "seam",
    "open": false,
@@ -29938,7 +29938,7 @@
      "source": "above",
      "native_citations": [
       "retail_character.cpp:1473 animationClock",
-      "retail_character.h:705 RetailCharacterAnimationHost::?",
+      "retail_character.h:717 RetailCharacterAnimationHost::?",
       "world_host_npc.cpp:174 animationBinding",
       "world_host_npc.h:93 ?",
       "world_host_player_frame.cpp:172 pose"
@@ -29951,7 +29951,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1520",
+     "at": "retail_character.cpp:1533",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -29970,10 +29970,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationRootChannel@684",
+   "id": "RetailCharacterAnimationHost::animationRootChannel@693",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationRootChannel",
-   "header": "retail_character.h:684",
+   "header": "retail_character.h:693",
    "signature": "const CityAnimationChannel & animationRootChannel(std::int32_t animation)",
    "role": "seam",
    "open": false,
@@ -29990,7 +29990,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1521",
+     "at": "retail_character.cpp:1534",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "mixed",
      "forwards_to": [
@@ -30008,15 +30008,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "Multiple actor root translation writers require original dispatch.",
-   "strict_at": "retail_character.cpp:1521",
+   "strict_at": "retail_character.cpp:1534",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationPose@687",
+   "id": "RetailCharacterAnimationHost::animationPose@696",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationPose",
-   "header": "retail_character.h:687",
+   "header": "retail_character.h:696",
    "signature": "RetailAnimationPoseEvaluator * animationPose()",
    "role": "seam",
    "open": false,
@@ -30063,7 +30063,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1524",
+     "at": "retail_character.cpp:1537",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -30082,10 +30082,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationBodyPresent@689",
+   "id": "RetailCharacterAnimationHost::animationBodyPresent@698",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationBodyPresent",
-   "header": "retail_character.h:689",
+   "header": "retail_character.h:698",
    "signature": "bool animationBodyPresent()",
    "role": "seam",
    "open": false,
@@ -30105,6 +30105,7 @@
      "source": "above",
      "native_citations": [
       "retail_character.cpp:1482 animationBodyPresent",
+      "retail_character.h:722 RetailCharacterAnimationHost::?",
       "world_host_npc.h:99 ?"
      ]
     }
@@ -30115,7 +30116,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1525",
+     "at": "retail_character.cpp:1538",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -30134,10 +30135,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::animationAbsoluteTransformation@692",
+   "id": "RetailCharacterAnimationHost::animationAbsoluteTransformation@701",
    "interface": "RetailCharacterAnimationHost",
    "method": "animationAbsoluteTransformation",
-   "header": "retail_character.h:692",
+   "header": "retail_character.h:701",
    "signature": "std::array<float, 16> animationAbsoluteTransformation()",
    "role": "seam",
    "open": false,
@@ -30157,7 +30158,7 @@
      "source": "above",
      "native_citations": [
       "retail_character.cpp:1480 animationBodyPresent",
-      "retail_character.h:713 RetailCharacterAnimationHost::retailCharacterUpdateAnimation",
+      "retail_character.h:725 RetailCharacterAnimationHost::?",
       "world_host_npc.h:97 ?"
      ]
     }
@@ -30168,7 +30169,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1526",
+     "at": "retail_character.cpp:1539",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "mixed"
     }
@@ -30185,15 +30186,81 @@
     "0x2f35de"
    ],
    "strict_message": "Character::updateAnimation 0x2f35de: sceneNode (+16) getAbsoluteTransformation ",
-   "strict_at": "retail_character.cpp:1526",
+   "strict_at": "retail_character.cpp:1539",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::wakeAnimationBody@694",
+   "id": "RetailCharacterAnimationHost::animationStoredDirection@704",
+   "interface": "RetailCharacterAnimationHost",
+   "method": "animationStoredDirection",
+   "header": "retail_character.h:704",
+   "signature": "std::array<float, 2> animationStoredDirection()",
+   "role": "seam",
+   "open": false,
+   "backing": "native",
+   "status": "routed",
+   "status_detail": null,
+   "phase": "frame",
+   "reached_by_retail_load_rig": [],
+   "load_evidence": null,
+   "original_callees": [
+    {
+     "name": null,
+     "address": "0x2f3784",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "retail_character.cpp:1487 animationAbsoluteTransformation",
+      "retail_character.cpp:1546 RetailCharacterBoundAnimation::animationStoredDirection",
+      "retail_character.h:281 RetailCharacter::movementState"
+     ]
+    },
+    {
+     "name": null,
+     "address": "0x2f378c",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "retail_character.cpp:1487 animationAbsoluteTransformation",
+      "retail_character.cpp:1546 RetailCharacterBoundAnimation::animationStoredDirection",
+      "retail_character.h:281 RetailCharacter::movementState"
+     ]
+    }
+   ],
+   "callee_comment": "OG-618: Character +0x38 / +0x3c (RetailCharacter::facing X / Y), the stored direction the +150 directional branch reads at 0x2f3784 / 0x2f378c. Read only on that branch (advance > 0, +149, +150), whether +180 is there or not.",
+   "owner_class": "Character",
+   "native_owner": "retail_character.h RetailCharacter / RetailCharacterCombat",
+   "callee_native_status": "cited",
+   "production_implementations": [
+    {
+     "at": "retail_character.cpp:1547",
+     "cls": "RetailCharacterBoundAnimation",
+     "kind": "real"
+    }
+   ],
+   "test_implementations": {
+    "recorded": [
+     "tests/retail_character.cpp:AnimationHostLog"
+    ]
+   },
+   "cluster": null,
+   "cluster_rule": null,
+   "routed_to": [
+    "RetailCharacterBoundAnimation"
+   ],
+   "consolidation_target": null,
+   "session_reachable": false
+  },
+  {
+   "id": "RetailCharacterAnimationHost::wakeAnimationBody@706",
    "interface": "RetailCharacterAnimationHost",
    "method": "wakeAnimationBody",
-   "header": "retail_character.h:694",
+   "header": "retail_character.h:706",
    "signature": "void wakeAnimationBody()",
    "role": "seam",
    "open": false,
@@ -30212,7 +30279,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "world_host_npc.h:101 retailCharacterUpdateAnimation"
+      "world_host_npc.h:101 ?"
      ]
     },
     {
@@ -30223,18 +30290,45 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1499 wakeAnimationBody",
-      "retail_character.h:712 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+      "retail_character.cpp:1510 wakeAnimationBody",
+      "retail_character.h:724 RetailCharacterAnimationHost::?"
+     ]
+    },
+    {
+     "name": null,
+     "address": "0x2f37cc",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "city_vehicle_physics.h:340 CharacterBodyHost::setRootVelocity",
+      "retail_character.cpp:1512 wakeAnimationBody",
+      "retail_character.h:730 RetailCharacterAnimationHost::retailCharacterUpdateAnimation",
+      "world_host_npc.h:106 retailCharacterUpdateAnimation"
+     ]
+    },
+    {
+     "name": null,
+     "address": "0x2f37d6",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "city_vehicle_physics.h:340 CharacterBodyHost::setRootVelocity",
+      "retail_character.cpp:1512 wakeAnimationBody",
+      "retail_character.h:730 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
      ]
     }
    ],
-   "callee_comment": "0x2f35d2..0x2f35dc: b2Body::WakeUp (flags &= ~8, sleepTime +0x8c = 0).",
+   "callee_comment": "0x2f35d2..0x2f35dc / 0x2f37cc..0x2f37d6: b2Body::WakeUp (flags &= ~8, sleepTime +0x8c = 0).",
    "owner_class": "b2World",
    "native_owner": "Box2D (third party)",
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1533",
+     "at": "retail_character.cpp:1550",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -30253,10 +30347,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::setAnimationBodyVelocity@696",
+   "id": "RetailCharacterAnimationHost::setAnimationBodyVelocity@708",
    "interface": "RetailCharacterAnimationHost",
    "method": "setAnimationBodyVelocity",
-   "header": "retail_character.h:696",
+   "header": "retail_character.h:708",
    "signature": "void setAnimationBodyVelocity(float x, float y)",
    "role": "seam",
    "open": false,
@@ -30275,7 +30369,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1500 wakeAnimationBody"
+      "retail_character.cpp:1511 wakeAnimationBody"
      ]
     },
     {
@@ -30287,18 +30381,42 @@
      "source": "above",
      "native_citations": [
       "city_view.cpp:6059 ?",
-      "retail_character.cpp:1500 wakeAnimationBody",
-      "retail_character.h:713 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+      "retail_character.cpp:1511 wakeAnimationBody",
+      "retail_character.h:725 RetailCharacterAnimationHost::?"
+     ]
+    },
+    {
+     "name": null,
+     "address": "0x2f37e0",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "retail_character.cpp:1512 wakeAnimationBody",
+      "retail_character.h:730 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+     ]
+    },
+    {
+     "name": null,
+     "address": "0x2f37dc",
+     "symbol": null,
+     "verified_in_functions_tsv": false,
+     "candidates": null,
+     "source": "above",
+     "native_citations": [
+      "retail_character.cpp:1512 wakeAnimationBody",
+      "retail_character.h:730 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
      ]
     }
    ],
-   "callee_comment": "0x2f3656 / 0x2f3658: b2Body linearVelocity +0x40 / +0x44 (m/s).",
+   "callee_comment": "0x2f3656 / 0x2f3658 (0x2f37e0 / 0x2f37dc on the +150 branch): b2Body linearVelocity +0x40 / +0x44 (m/s).",
    "owner_class": "b2World",
    "native_owner": "Box2D (third party)",
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1534",
+     "at": "retail_character.cpp:1551",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -30317,10 +30435,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::setAnimationRootHeight@698",
+   "id": "RetailCharacterAnimationHost::setAnimationRootHeight@710",
    "interface": "RetailCharacterAnimationHost",
    "method": "setAnimationRootHeight",
-   "header": "retail_character.h:698",
+   "header": "retail_character.h:710",
    "signature": "void setAnimationRootHeight(float z)",
    "role": "seam",
    "open": false,
@@ -30339,8 +30457,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1505 setAnimationRootHeight",
-      "retail_character.h:715 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+      "retail_character.cpp:1518 setAnimationRootHeight",
+      "retail_character.h:732 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
      ]
     },
     {
@@ -30351,8 +30469,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1505 setAnimationRootHeight",
-      "retail_character.h:715 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+      "retail_character.cpp:1518 setAnimationRootHeight",
+      "retail_character.h:732 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
      ]
     }
    ],
@@ -30362,7 +30480,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1536",
+     "at": "retail_character.cpp:1553",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -30381,10 +30499,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailCharacterAnimationHost::setAnimationRootPosition@700",
+   "id": "RetailCharacterAnimationHost::setAnimationRootPosition@712",
    "interface": "RetailCharacterAnimationHost",
    "method": "setAnimationRootPosition",
-   "header": "retail_character.h:700",
+   "header": "retail_character.h:712",
    "signature": "void setAnimationRootPosition(const std::array<float, 3> &position)",
    "role": "seam",
    "open": false,
@@ -30403,8 +30521,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1507 setAnimationRootPosition",
-      "retail_character.h:716 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
+      "retail_character.cpp:1520 setAnimationRootPosition",
+      "retail_character.h:733 RetailCharacterAnimationHost::retailCharacterUpdateAnimation"
      ]
     },
     {
@@ -30415,9 +30533,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_character.cpp:1507 setAnimationRootPosition",
-      "retail_character.h:716 RetailCharacterAnimationHost::retailCharacterUpdateAnimation",
-      "world_host_npc.h:101 retailCharacterUpdateAnimation"
+      "retail_character.cpp:1520 setAnimationRootPosition",
+      "retail_character.h:733 RetailCharacterAnimationHost::retailCharacterUpdateAnimation",
+      "world_host_npc.h:101 ?"
      ]
     }
    ],
@@ -30427,7 +30545,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_character.cpp:1537",
+     "at": "retail_character.cpp:1554",
      "cls": "RetailCharacterBoundAnimation",
      "kind": "real"
     }
@@ -31335,7 +31453,8 @@
       "retail_character.h:237 RetailCharacter::lastHitVehicleIdentity",
       "retail_character.h:258 RetailCharacter::punchIndexWord",
       "retail_character.h:263 RetailCharacter::nextAnimationWord",
-      "retail_character.h:319 RetailCharacter::?",
+      "retail_character.h:275 RetailCharacter::?",
+      "retail_character.h:328 RetailCharacter::?",
       "retail_npc.h:369 LoadedWords::?",
       "retail_player_object.h:355 RetailPlayerObject::skinMeshNode"
      ]
@@ -32852,7 +32971,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -36910,7 +37029,7 @@
       "city_view.h:1599 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
       "retail_ai.h:559 RetailAiBoundNpcHost::goToCombatIdle",
-      "retail_character.h:325 RetailCharacter::?"
+      "retail_character.h:334 RetailCharacter::?"
      ]
     }
    ],
@@ -72001,8 +72120,8 @@
       "city_view.cpp:9394 retailCharacterIsTargetInRange",
       "retail_ai.h:539 RetailAiNpcBinding::?",
       "retail_ai.h:557 RetailAiBoundNpcHost::isTargetInRange",
-      "retail_character.h:328 RetailCharacter::?",
-      "retail_character.h:570 RetailCharacterCombatContext::retailCharacterIsTargetInRange"
+      "retail_character.h:337 RetailCharacter::?",
+      "retail_character.h:579 RetailCharacterCombatContext::retailCharacterIsTargetInRange"
      ]
     }
    ],
@@ -72138,8 +72257,8 @@
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
       "retail_ai.h:558 RetailAiBoundNpcHost::switchAnimation",
       "retail_character.h:265 RetailCharacter::nextAnimationWord",
-      "retail_character.h:325 RetailCharacter::?",
-      "retail_character.h:563 RetailCharacterCombatContext::retailCharacterSwitchAnimation"
+      "retail_character.h:334 RetailCharacter::?",
+      "retail_character.h:572 RetailCharacterCombatContext::retailCharacterSwitchAnimation"
      ]
     }
    ],
@@ -72205,7 +72324,7 @@
       "city_view.h:1599 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
       "retail_ai.h:559 RetailAiBoundNpcHost::goToCombatIdle",
-      "retail_character.h:325 RetailCharacter::?"
+      "retail_character.h:334 RetailCharacter::?"
      ]
     }
    ],
@@ -72529,7 +72648,7 @@
       "city_view.cpp:4940 npcCharacterDie",
       "city_view.h:793 Weapon::?",
       "city_view.h:1326 ExplosionShape::void",
-      "retail_character.h:637 RetailHitByCarVictim::~RetailCharacterDieVictim",
+      "retail_character.h:646 RetailHitByCarVictim::~RetailCharacterDieVictim",
       "vulkan.cpp:11524 cityPlayerHoldsVehicleWord"
      ]
     }
@@ -72950,7 +73069,7 @@
       "vulkan.cpp:7923 despawnCitySpawnSlot",
       "world_host_npc.cpp:296 RetailWorldNpcHost::forceDespawn",
       "world_host_npc.h:32 ?",
-      "world_host_npc.h:109 ?"
+      "world_host_npc.h:111 ?"
      ]
     }
    ],
@@ -74721,7 +74840,7 @@
       "city_view.cpp:4940 npcCharacterDie",
       "city_view.h:793 Weapon::?",
       "city_view.h:1326 ExplosionShape::void",
-      "retail_character.h:637 RetailHitByCarVictim::~RetailCharacterDieVictim",
+      "retail_character.h:646 RetailHitByCarVictim::~RetailCharacterDieVictim",
       "vulkan.cpp:11524 cityPlayerHoldsVehicleWord"
      ]
     },
@@ -76112,7 +76231,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -78447,8 +78566,8 @@
      "native_citations": [
       "city_view.cpp:5065 playerClearHitByCar",
       "city_view.cpp:6038 ?",
-      "retail_character.h:326 RetailCharacter::?",
-      "retail_character.h:565 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
+      "retail_character.h:335 RetailCharacter::?",
+      "retail_character.h:574 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
       "world_host_npc_combat.h:6 ?",
       "world_host_player_frame.cpp:344 playerCombat",
       "world_host_player_frame.h:49 ?"
@@ -79016,7 +79135,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -83842,7 +83961,7 @@
       "city_view.h:1599 AiScope::playerGoToCombatIdle",
       "retail_ai.h:540 RetailAiNpcBinding::RetailAiBoundNpcHost",
       "retail_ai.h:559 RetailAiBoundNpcHost::goToCombatIdle",
-      "retail_character.h:325 RetailCharacter::?"
+      "retail_character.h:334 RetailCharacter::?"
      ]
     },
     {
@@ -85809,8 +85928,8 @@
      "native_citations": [
       "city_view.cpp:5065 playerClearHitByCar",
       "city_view.cpp:6038 ?",
-      "retail_character.h:326 RetailCharacter::?",
-      "retail_character.h:565 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
+      "retail_character.h:335 RetailCharacter::?",
+      "retail_character.h:574 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
       "world_host_npc_combat.h:6 ?",
       "world_host_player_frame.cpp:344 playerCombat",
       "world_host_player_frame.h:49 ?"
@@ -96524,7 +96643,7 @@
       "city_view.h:840 RandomEdge::?",
       "city_view.h:1224 PedestrianSlot::pedestrianInitInVehicle",
       "retail_character.cpp:539 RetailCharacter::vehicleField",
-      "retail_character.h:662 RetailCharacterDieVictim::retailCharacterSeatRotation",
+      "retail_character.h:671 RetailCharacterDieVictim::retailCharacterSeatRotation",
       "vulkan.cpp:4746 cityCrewSpawn",
       "vulkan.cpp:11364 ?"
      ]
@@ -118401,7 +118520,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:183 stats",
       "city_vehicle_physics.cpp:191 stats",
-      "retail_player_object.h:393 RetailPlayerObject::context",
+      "retail_player_object.h:392 RetailPlayerObject::context",
       "world_host_vehicle_world.cpp:44 requirePlayer",
       "world_host_vehicle_world.h:14 ?",
       "world_host_vehicle_world.h:75 RetailWorldVehicleWorld::driftFinished"
@@ -118482,7 +118601,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:183 stats",
       "city_vehicle_physics.cpp:198 stats",
-      "retail_player_object.h:393 RetailPlayerObject::context",
+      "retail_player_object.h:392 RetailPlayerObject::context",
       "world_host_vehicle_world.cpp:52 requirePlayer",
       "world_host_vehicle_world.h:15 ?",
       "world_host_vehicle_world.h:77 RetailWorldVehicleWorld::jumpFinished"
@@ -118563,7 +118682,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:183 stats",
       "city_vehicle_physics.cpp:205 stats",
-      "retail_player_object.h:392 RetailPlayerObject::?",
+      "retail_player_object.h:391 RetailPlayerObject::?",
       "world_host_vehicle_world.cpp:19 addDistance",
       "world_host_vehicle_world.cpp:60 requirePlayer",
       "world_host_vehicle_world.h:16 ?",
@@ -118634,7 +118753,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:184 stats",
       "city_vehicle_physics.cpp:213 stats",
-      "retail_player_object.h:392 RetailPlayerObject::?",
+      "retail_player_object.h:391 RetailPlayerObject::?",
       "world_host_vehicle_world.cpp:19 addDistance",
       "world_host_vehicle_world.cpp:69 requirePlayer",
       "world_host_vehicle_world.h:17 ?",
@@ -118705,7 +118824,7 @@
      "native_citations": [
       "city_vehicle_physics.cpp:184 stats",
       "city_vehicle_physics.cpp:217 stats",
-      "retail_player_object.h:393 RetailPlayerObject::context",
+      "retail_player_object.h:392 RetailPlayerObject::context",
       "world_host_vehicle_world.cpp:19 addDistance",
       "world_host_vehicle_world.cpp:74 requirePlayer",
       "world_host_vehicle_world.h:18 ?",
@@ -136366,7 +136485,7 @@
      "native_citations": [
       "city_items.cpp:82 ?",
       "city_items.h:10 ?",
-      "retail_character.h:538 RetailCharacterCombatGlobals::?",
+      "retail_character.h:547 RetailCharacterCombatGlobals::?",
       "retail_session.h:254 RetailSessionHost::loadBloodObjects",
       "retail_world_resources.h:10 ?",
       "retail_world_resources.h:37 RetailLevelObjectHighlights::retailLoadBloodObjects"
@@ -138480,7 +138599,7 @@
       "city_assets.h:720 CityMeleeClipName::?",
       "city_view.cpp:6541 ?",
       "retail_character.h:200 RetailCharacter::hitByCar",
-      "retail_character.h:618 RetailCharacterShootedVictim::~RetailHitByCarVictim",
+      "retail_character.h:627 RetailCharacterShootedVictim::~RetailHitByCarVictim",
       "world_host_contacts.cpp:233 characterOf",
       "world_host_contacts.cpp:243 hitByCar",
       "world_host_contacts.h:154 RetailWorldContactHost::lockPlayerControls"
@@ -143734,7 +143853,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -148762,10 +148881,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::graph@139",
+   "id": "RetailWorldNpcSession::graph@141",
    "interface": "RetailWorldNpcSession",
    "method": "graph",
-   "header": "world_host_npc.h:139",
+   "header": "world_host_npc.h:141",
    "signature": "RetailActorGraph & graph()",
    "role": "host",
    "open": false,
@@ -148801,10 +148920,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::animation@140",
+   "id": "RetailWorldNpcSession::animation@142",
    "interface": "RetailWorldNpcSession",
    "method": "animation",
-   "header": "world_host_npc.h:140",
+   "header": "world_host_npc.h:142",
    "signature": "RetailActorAnimationGlobals & animation()",
    "role": "host",
    "open": false,
@@ -148840,10 +148959,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::sceneOwner@142",
+   "id": "RetailWorldNpcSession::sceneOwner@144",
    "interface": "RetailWorldNpcSession",
    "method": "sceneOwner",
-   "header": "world_host_npc.h:142",
+   "header": "world_host_npc.h:144",
    "signature": "std::shared_ptr<RetailActorScene> sceneOwner(RetailActorScene &scene)",
    "role": "host",
    "open": false,
@@ -148879,10 +148998,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::pools@143",
+   "id": "RetailWorldNpcSession::pools@145",
    "interface": "RetailWorldNpcSession",
    "method": "pools",
-   "header": "world_host_npc.h:143",
+   "header": "world_host_npc.h:145",
    "signature": "RetailScenePoolManager & pools()",
    "role": "host",
    "open": false,
@@ -148933,10 +149052,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::tables@144",
+   "id": "RetailWorldNpcSession::tables@146",
    "interface": "RetailWorldNpcSession",
    "method": "tables",
-   "header": "world_host_npc.h:144",
+   "header": "world_host_npc.h:146",
    "signature": "RetailLevelObjectTables & tables()",
    "role": "host",
    "open": false,
@@ -148991,10 +149110,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::characterGlobals@145",
+   "id": "RetailWorldNpcSession::characterGlobals@147",
    "interface": "RetailWorldNpcSession",
    "method": "characterGlobals",
-   "header": "world_host_npc.h:145",
+   "header": "world_host_npc.h:147",
    "signature": "RetailCharacterGlobals & characterGlobals()",
    "role": "host",
    "open": false,
@@ -149030,10 +149149,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::combatGlobals@146",
+   "id": "RetailWorldNpcSession::combatGlobals@148",
    "interface": "RetailWorldNpcSession",
    "method": "combatGlobals",
-   "header": "world_host_npc.h:146",
+   "header": "world_host_npc.h:148",
    "signature": "RetailCharacterCombatGlobals & combatGlobals()",
    "role": "host",
    "open": false,
@@ -149069,10 +149188,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::manager@147",
+   "id": "RetailWorldNpcSession::manager@149",
    "interface": "RetailWorldNpcSession",
    "method": "manager",
-   "header": "world_host_npc.h:147",
+   "header": "world_host_npc.h:149",
    "signature": "RetailGameObjectManager * manager()",
    "role": "host",
    "open": false,
@@ -149127,10 +149246,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::spawnPoints@148",
+   "id": "RetailWorldNpcSession::spawnPoints@150",
    "interface": "RetailWorldNpcSession",
    "method": "spawnPoints",
-   "header": "world_host_npc.h:148",
+   "header": "world_host_npc.h:150",
    "signature": "RetailSpawnPointSystem * spawnPoints()",
    "role": "host",
    "open": false,
@@ -149166,10 +149285,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::terrain@149",
+   "id": "RetailWorldNpcSession::terrain@151",
    "interface": "RetailWorldNpcSession",
    "method": "terrain",
-   "header": "world_host_npc.h:149",
+   "header": "world_host_npc.h:151",
    "signature": "RetailHeightTerrain * terrain()",
    "role": "host",
    "open": false,
@@ -149205,10 +149324,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::physicsWorld@150",
+   "id": "RetailWorldNpcSession::physicsWorld@152",
    "interface": "RetailWorldNpcSession",
    "method": "physicsWorld",
-   "header": "world_host_npc.h:150",
+   "header": "world_host_npc.h:152",
    "signature": "b2World & physicsWorld()",
    "role": "host",
    "open": false,
@@ -149263,10 +149382,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::weaponManager@151",
+   "id": "RetailWorldNpcSession::weaponManager@153",
    "interface": "RetailWorldNpcSession",
    "method": "weaponManager",
-   "header": "world_host_npc.h:151",
+   "header": "world_host_npc.h:153",
    "signature": "RetailWeaponManager * weaponManager()",
    "role": "host",
    "open": false,
@@ -149302,10 +149421,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::player@152",
+   "id": "RetailWorldNpcSession::player@154",
    "interface": "RetailWorldNpcSession",
    "method": "player",
-   "header": "world_host_npc.h:152",
+   "header": "world_host_npc.h:154",
    "signature": "RetailPlayerObject * player()",
    "role": "host",
    "open": false,
@@ -149360,10 +149479,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::sessionHost@153",
+   "id": "RetailWorldNpcSession::sessionHost@155",
    "interface": "RetailWorldNpcSession",
    "method": "sessionHost",
-   "header": "world_host_npc.h:153",
+   "header": "world_host_npc.h:155",
    "signature": "RetailSessionHost & sessionHost()",
    "role": "host",
    "open": false,
@@ -149399,10 +149518,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::events@154",
+   "id": "RetailWorldNpcSession::events@156",
    "interface": "RetailWorldNpcSession",
    "method": "events",
-   "header": "world_host_npc.h:154",
+   "header": "world_host_npc.h:156",
    "signature": "RetailEventManager & events()",
    "role": "host",
    "open": false,
@@ -149438,10 +149557,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::lock@155",
+   "id": "RetailWorldNpcSession::lock@157",
    "interface": "RetailWorldNpcSession",
    "method": "lock",
-   "header": "world_host_npc.h:155",
+   "header": "world_host_npc.h:157",
    "signature": "RetailLockInstance & lock()",
    "role": "host",
    "open": false,
@@ -149496,10 +149615,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::minimap@156",
+   "id": "RetailWorldNpcSession::minimap@158",
    "interface": "RetailWorldNpcSession",
    "method": "minimap",
-   "header": "world_host_npc.h:156",
+   "header": "world_host_npc.h:158",
    "signature": "RetailMiniMap * minimap()",
    "role": "host",
    "open": false,
@@ -149516,7 +149635,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_npc.h:183",
+     "at": "world_host_npc.h:185",
      "cls": "RetailWorldSessionNpcView",
      "kind": "real"
     }
@@ -149535,10 +149654,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailWorldNpcSession::random@157",
+   "id": "RetailWorldNpcSession::random@159",
    "interface": "RetailWorldNpcSession",
    "method": "random",
-   "header": "world_host_npc.h:157",
+   "header": "world_host_npc.h:159",
    "signature": "RetailRandomPositionSource & random()",
    "role": "host",
    "open": false,
@@ -149555,7 +149674,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_npc.h:184",
+     "at": "world_host_npc.h:186",
      "cls": "RetailWorldSessionNpcView",
      "kind": "real"
     }
@@ -149574,10 +149693,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailNpcSeatPart::enterVehicle@198",
+   "id": "RetailNpcSeatPart::enterVehicle@200",
    "interface": "RetailNpcSeatPart",
    "method": "enterVehicle",
-   "header": "world_host_npc.h:198",
+   "header": "world_host_npc.h:200",
    "signature": "void enterVehicle(RetailNpc &, bool left, bool getIn, bool waitForDoor)",
    "role": "host",
    "open": false,
@@ -149632,10 +149751,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailNpcSeatPart::getOutOfVehicle@199",
+   "id": "RetailNpcSeatPart::getOutOfVehicle@201",
    "interface": "RetailNpcSeatPart",
    "method": "getOutOfVehicle",
-   "header": "world_host_npc.h:199",
+   "header": "world_host_npc.h:201",
    "signature": "void getOutOfVehicle(RetailNpc &, bool left, bool markExit)",
    "role": "host",
    "open": false,
@@ -149690,10 +149809,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailNpcSeatPart::copyVehiclePhysicInfo@202",
+   "id": "RetailNpcSeatPart::copyVehiclePhysicInfo@204",
    "interface": "RetailNpcSeatPart",
    "method": "copyVehiclePhysicInfo",
-   "header": "world_host_npc.h:202",
+   "header": "world_host_npc.h:204",
    "signature": "void copyVehiclePhysicInfo(RetailNpc &, RetailCharacterVehicle &, RetailCharacterPhysics &)",
    "role": "host",
    "open": true,
@@ -149775,10 +149894,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailNpcScriptPart::taggedKilled@208",
+   "id": "RetailNpcScriptPart::taggedKilled@210",
    "interface": "RetailNpcScriptPart",
    "method": "taggedKilled",
-   "header": "world_host_npc.h:208",
+   "header": "world_host_npc.h:210",
    "signature": "void taggedKilled()",
    "role": "host",
    "open": true,
@@ -149839,10 +149958,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailNpcSoundPart::playSound@214",
+   "id": "RetailNpcSoundPart::playSound@216",
    "interface": "RetailNpcSoundPart",
    "method": "playSound",
-   "header": "world_host_npc.h:214",
+   "header": "world_host_npc.h:216",
    "signature": "void playSound(std::int32_t id)",
    "role": "host",
    "open": false,
@@ -151824,8 +151943,8 @@
      "native_citations": [
       "city_view.cpp:5065 playerClearHitByCar",
       "city_view.cpp:6038 ?",
-      "retail_character.h:326 RetailCharacter::?",
-      "retail_character.h:565 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
+      "retail_character.h:335 RetailCharacter::?",
+      "retail_character.h:574 RetailCharacterCombatContext::retailCharacterSwitchCombatAnimation",
       "world_host_npc_combat.h:6 ?",
       "world_host_player_frame.cpp:344 playerCombat",
       "world_host_player_frame.h:49 ?"
@@ -153483,7 +153602,7 @@
       "city_view.cpp:7996 cityCrewPlace",
       "city_view.cpp:8297 positionInVehicle",
       "retail_character.cpp:515 retailCharacterSeatRotation",
-      "retail_character.h:658 RetailCharacterDieVictim::?",
+      "retail_character.h:667 RetailCharacterDieVictim::?",
       "vulkan.cpp:18573 part",
       "world_host_controls_ui.cpp:67 target"
      ]
@@ -154423,7 +154542,7 @@
       "city_view.cpp:6520 cityPedestrianNeed",
       "retail_character.cpp:853 objectIsDying",
       "retail_character.h:203 RetailCharacter::isDying",
-      "retail_character.h:597 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
+      "retail_character.h:606 RetailCharacterPunchedVictim::~RetailCharacterShootedVictim",
       "world_host_contacts.h:146 RetailWorldContactHost::dying",
       "world_host_player_attack.h:30 ?"
      ]
@@ -156358,8 +156477,8 @@
       "city_view.cpp:9390 kick",
       "city_view.h:1596 AiScope::playerPunching",
       "retail_character.cpp:859 victimHittable",
-      "retail_character.h:324 RetailCharacter::?",
-      "retail_character.h:552 RetailCharacterCombatContext::retailCharacterKick",
+      "retail_character.h:333 RetailCharacter::?",
+      "retail_character.h:561 RetailCharacterCombatContext::retailCharacterKick",
       "world_host_player_attack.h:156 retailPlayerAttackMelee"
      ]
     }
@@ -156421,9 +156540,9 @@
       "city_view.h:1596 AiScope::playerPunching",
       "retail_character.cpp:859 victimHittable",
       "retail_character.cpp:1164 retailCharacterPunchTarget",
-      "retail_character.h:324 RetailCharacter::?",
-      "retail_character.h:553 RetailCharacterCombatContext::retailCharacterPunch",
-      "retail_character.h:554 RetailCharacterCombatContext::retailCharacterPunchTarget"
+      "retail_character.h:333 RetailCharacter::?",
+      "retail_character.h:562 RetailCharacterCombatContext::retailCharacterPunch",
+      "retail_character.h:563 RetailCharacterCombatContext::retailCharacterPunchTarget"
      ]
     }
    ],
@@ -156483,8 +156602,8 @@
       "city_view.cpp:9394 retailCharacterIsTargetInRange",
       "retail_ai.h:539 RetailAiNpcBinding::?",
       "retail_ai.h:557 RetailAiBoundNpcHost::isTargetInRange",
-      "retail_character.h:328 RetailCharacter::?",
-      "retail_character.h:570 RetailCharacterCombatContext::retailCharacterIsTargetInRange"
+      "retail_character.h:337 RetailCharacter::?",
+      "retail_character.h:579 RetailCharacterCombatContext::retailCharacterIsTargetInRange"
      ]
     }
    ],
@@ -156542,8 +156661,8 @@
      "native_citations": [
       "city_view.cpp:5104 grabBloodSplash",
       "city_view.cpp:9396 showBloodSplash",
-      "retail_character.h:327 RetailCharacter::?",
-      "retail_character.h:566 RetailCharacterCombatContext::retailCharacterShowBloodSplash",
+      "retail_character.h:336 RetailCharacter::?",
+      "retail_character.h:575 RetailCharacterCombatContext::retailCharacterShowBloodSplash",
       "world_host_npc_combat.h:6 ?",
       "world_host_visibility.cpp:336 RetailWorldVisibilityNodes::bloodSplashNode",
       "world_host_visibility.cpp:341 bloodSplashScene",
@@ -167000,7 +167119,7 @@
    "size": 43,
    "open_methods": 3,
    "methods": [
-    "RetailCharacterCombatHost::hitWarning@516",
+    "RetailCharacterCombatHost::hitWarning@525",
     "RetailHudInput::touchInitiatedIn@112",
     "RetailHudInput::touchIn@113",
     "RetailHudInput::swipeDirection@114",
@@ -167111,7 +167230,7 @@
     "CarSoundCallbacks::setVolume@172",
     "RetailCameraHost::setListener@126",
     "RetailCharacterHost::playSound@81",
-    "RetailCharacterCombatHost::combatPlaySound@487",
+    "RetailCharacterCombatHost::combatPlaySound@496",
     "RetailPlayerHost::playSound@113",
     "RetailPlayerHost::stopSound@114",
     "RetailVehicleRadioHost::hudHide@95",
@@ -167128,7 +167247,7 @@
     "RetailWorldMissionSound::playPriorityAudio@87",
     "RetailWorldMissionSound::play@89",
     "RetailWorldMissionSound::unloadAllSounds@90",
-    "RetailNpcSoundPart::playSound@214",
+    "RetailNpcSoundPart::playSound@216",
     "RetailPlayerSoundPart::playSound@153",
     "RetailPlayerSoundPart::stopSound@154",
     "RetailVehicleSceneSound::carSoundCallbacks@65",
@@ -167494,24 +167613,24 @@
     "RetailWorldAiCharacterCallees::combat@76",
     "RetailWorldAiCharacterCallees::show@77",
     "RetailWorldAiCharacterCallees::getOutOfVehicle@78",
-    "RetailWorldNpcSession::graph@139",
-    "RetailWorldNpcSession::animation@140",
-    "RetailWorldNpcSession::sceneOwner@142",
-    "RetailWorldNpcSession::pools@143",
-    "RetailWorldNpcSession::tables@144",
-    "RetailWorldNpcSession::characterGlobals@145",
-    "RetailWorldNpcSession::combatGlobals@146",
-    "RetailWorldNpcSession::manager@147",
-    "RetailWorldNpcSession::spawnPoints@148",
-    "RetailWorldNpcSession::terrain@149",
-    "RetailWorldNpcSession::physicsWorld@150",
-    "RetailWorldNpcSession::weaponManager@151",
-    "RetailWorldNpcSession::player@152",
-    "RetailWorldNpcSession::sessionHost@153",
-    "RetailWorldNpcSession::events@154",
-    "RetailWorldNpcSession::lock@155",
-    "RetailWorldNpcSession::minimap@156",
-    "RetailWorldNpcSession::random@157"
+    "RetailWorldNpcSession::graph@141",
+    "RetailWorldNpcSession::animation@142",
+    "RetailWorldNpcSession::sceneOwner@144",
+    "RetailWorldNpcSession::pools@145",
+    "RetailWorldNpcSession::tables@146",
+    "RetailWorldNpcSession::characterGlobals@147",
+    "RetailWorldNpcSession::combatGlobals@148",
+    "RetailWorldNpcSession::manager@149",
+    "RetailWorldNpcSession::spawnPoints@150",
+    "RetailWorldNpcSession::terrain@151",
+    "RetailWorldNpcSession::physicsWorld@152",
+    "RetailWorldNpcSession::weaponManager@153",
+    "RetailWorldNpcSession::player@154",
+    "RetailWorldNpcSession::sessionHost@155",
+    "RetailWorldNpcSession::events@156",
+    "RetailWorldNpcSession::lock@157",
+    "RetailWorldNpcSession::minimap@158",
+    "RetailWorldNpcSession::random@159"
    ],
    "by_status": {
     "routed": 50,
@@ -167560,38 +167679,38 @@
    "size": 32,
    "open_methods": 2,
    "methods": [
-    "RetailCharacterCombatHost::combatRand48@485",
-    "RetailCharacterCombatHost::combatRealTime@488",
-    "RetailCharacterCombatHost::objectCategory@490",
-    "RetailCharacterCombatHost::objectPosition@491",
-    "RetailCharacterCombatHost::objectAnimation@492",
-    "RetailCharacterCombatHost::objectIsDead@493",
-    "RetailCharacterCombatHost::objectFlags4@494",
-    "RetailCharacterCombatHost::objectFaction@495",
-    "RetailCharacterCombatHost::objectPunched@496",
-    "RetailCharacterCombatHost::objectApplyDamage@498",
-    "RetailCharacterCombatHost::objectShooted@500",
-    "RetailCharacterCombatHost::castRay@502",
-    "RetailCharacterCombatHost::playerObject@505",
-    "RetailCharacterCombatHost::playerVehicle@506",
-    "RetailCharacterCombatHost::playerUnknown372@507",
-    "RetailCharacterCombatHost::playerFlags240@508",
-    "RetailCharacterCombatHost::playerClearHitByCar@509",
-    "RetailCharacterCombatHost::factions@513",
-    "RetailCharacterCombatHost::cameraPosition@514",
-    "RetailCharacterCombatHost::cameraLookAt@515",
-    "RetailCharacterCombatHost::controlUnlock@517",
-    "RetailCharacterCombatHost::addNpcAi@518",
-    "RetailCharacterCombatHost::addVehicleAi@519",
-    "RetailCharacterCombatHost::raiseNpcEvent@520",
-    "RetailCharacterCombatHost::raiseNpcDespawn@521",
-    "RetailCharacterCombatHost::grabBloodSplash@523",
-    "RetailCharacterCombatHost::setMaterialFlag@524",
-    "RetailCharacterCombatHost::addToRoot@525",
-    "RetailCharacterCombatHost::setNodeVisible@526",
-    "RetailCharacterCombatHost::setNodePosition@527",
-    "RetailCharacterCombatHost::updateNodeAbsolutePosition@528",
-    "RetailCharacterCombatHost::restartBloodSplashTimeline@532"
+    "RetailCharacterCombatHost::combatRand48@494",
+    "RetailCharacterCombatHost::combatRealTime@497",
+    "RetailCharacterCombatHost::objectCategory@499",
+    "RetailCharacterCombatHost::objectPosition@500",
+    "RetailCharacterCombatHost::objectAnimation@501",
+    "RetailCharacterCombatHost::objectIsDead@502",
+    "RetailCharacterCombatHost::objectFlags4@503",
+    "RetailCharacterCombatHost::objectFaction@504",
+    "RetailCharacterCombatHost::objectPunched@505",
+    "RetailCharacterCombatHost::objectApplyDamage@507",
+    "RetailCharacterCombatHost::objectShooted@509",
+    "RetailCharacterCombatHost::castRay@511",
+    "RetailCharacterCombatHost::playerObject@514",
+    "RetailCharacterCombatHost::playerVehicle@515",
+    "RetailCharacterCombatHost::playerUnknown372@516",
+    "RetailCharacterCombatHost::playerFlags240@517",
+    "RetailCharacterCombatHost::playerClearHitByCar@518",
+    "RetailCharacterCombatHost::factions@522",
+    "RetailCharacterCombatHost::cameraPosition@523",
+    "RetailCharacterCombatHost::cameraLookAt@524",
+    "RetailCharacterCombatHost::controlUnlock@526",
+    "RetailCharacterCombatHost::addNpcAi@527",
+    "RetailCharacterCombatHost::addVehicleAi@528",
+    "RetailCharacterCombatHost::raiseNpcEvent@529",
+    "RetailCharacterCombatHost::raiseNpcDespawn@530",
+    "RetailCharacterCombatHost::grabBloodSplash@532",
+    "RetailCharacterCombatHost::setMaterialFlag@533",
+    "RetailCharacterCombatHost::addToRoot@534",
+    "RetailCharacterCombatHost::setNodeVisible@535",
+    "RetailCharacterCombatHost::setNodePosition@536",
+    "RetailCharacterCombatHost::updateNodeAbsolutePosition@537",
+    "RetailCharacterCombatHost::restartBloodSplashTimeline@541"
    ],
    "by_status": {
     "routed": 30,
@@ -167781,17 +167900,17 @@
     "RetailCharacterVehicle::leftDoorAbsolutePosition@63",
     "RetailCharacterVehicle::rightDoorAbsolutePosition@66",
     "RetailCharacterVehicle::driver@67",
-    "RetailCombatSeatVehicle::seatedAnimation@417",
-    "RetailCombatSeatVehicle::immobilized@418",
-    "RetailCombatSeatVehicle::mobilize@419",
-    "RetailCombatSeatVehicle::driver@420",
-    "RetailCombatSeatVehicle::named@421",
-    "RetailCombatSeatVehicle::setFlags4Bit80@422",
-    "RetailCombatSeatVehicle::setAiTarget@423",
-    "RetailCombatSeatVehicle::aiTarget@424",
-    "RetailCombatSeatVehicle::flags344@425",
-    "RetailCombatSeatVehicle::copy188To776@426",
-    "RetailCombatSeatVehicle::object@427",
+    "RetailCombatSeatVehicle::seatedAnimation@426",
+    "RetailCombatSeatVehicle::immobilized@427",
+    "RetailCombatSeatVehicle::mobilize@428",
+    "RetailCombatSeatVehicle::driver@429",
+    "RetailCombatSeatVehicle::named@430",
+    "RetailCombatSeatVehicle::setFlags4Bit80@431",
+    "RetailCombatSeatVehicle::setAiTarget@432",
+    "RetailCombatSeatVehicle::aiTarget@433",
+    "RetailCombatSeatVehicle::flags344@434",
+    "RetailCombatSeatVehicle::copy188To776@435",
+    "RetailCombatSeatVehicle::object@436",
     "RetailNpcVehicle::isEnabled@63",
     "RetailNpcVehicle::explosionFlag@64",
     "RetailNpcVehicle::explosionFinished@65",
@@ -167816,9 +167935,9 @@
     "RetailVehicleDriverCallees::setDriver@145",
     "RetailVehicleDriverCallees::positionInVehicle@146",
     "RetailVehicleDriverCallees::show@147",
-    "RetailNpcSeatPart::enterVehicle@198",
-    "RetailNpcSeatPart::getOutOfVehicle@199",
-    "RetailNpcSeatPart::copyVehiclePhysicInfo@202",
+    "RetailNpcSeatPart::enterVehicle@200",
+    "RetailNpcSeatPart::getOutOfVehicle@201",
+    "RetailNpcSeatPart::copyVehiclePhysicInfo@204",
     "RetailSpawnSeatVehicles::vehicle@78"
    ],
    "by_status": {
@@ -168560,7 +168679,7 @@
     "RetailScriptManagerHost::introAnimationOver@545",
     "RetailScriptManagerHost::updateIntroAnimation@546",
     "RetailScriptManagerHost::updateRevive@547",
-    "RetailNpcScriptPart::taggedKilled@208"
+    "RetailNpcScriptPart::taggedKilled@210"
    ],
    "by_status": {
     "routed": 31,

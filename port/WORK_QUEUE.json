@@ -11399,9 +11399,9 @@
     },
     {
       "id": "OG-618",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Character::updateAnimation's +150 directional branch (0x2f374c) needs the stored direction words +56/+60, which nothing in the port owns; it throws today.",
-      "notes": "Found in OG-614. Find the writers of Character +56/+60 in the ARM, give them an owner, and port the branch in retailCharacterUpdateAnimation."
+      "notes": "Found in OG-614. Find the writers of Character +56/+60 in the ARM, give them an owner, and port the branch in retailCharacterUpdateAnimation. Landed in BATCH227. The stored direction lives once on RetailCharacter::facing (Character +0x38..+0x40; PlayerTest +0x3c via its Character base at +4); RetailCharacterAnimationHost::animationStoredDirection answers it. No current runtime path reaches +150. CityRender must answer it from the player facing (done in OG-614c review)."
     },
     {
       "id": "OG-619",

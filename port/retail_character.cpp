@@ -1478,26 +1478,39 @@ bool retailCharacterUpdateAnimation(RetailCharacterAnimationHost &host, float el
     if (clock.animation == -1)
         return true;
     // The scene node (+16) is read only on the velocity path (0x2f35de vt+0x38 getAbsoluteTransformation):
-    // elapsed * rate > 0 (0x2f357a), root motion +149 (0x2f3584), not directional +150 (0x2f359a; that branch reads
-    // the stored direction +56 / +60, which advanceRetailAnimation rejects) and the body +180 (0x2f35b4).
+    // elapsed * rate > 0 (0x2f357a), root motion +149 (0x2f3584), not directional +150 (0x2f359a) and the body +180
+    // (0x2f35b4).
     const bool body = host.animationBodyPresent();
-    const bool velocityPath = elapsed * clock.rate > 0 && clock.rootMotion && !clock.directionalMotion && body;
+    const bool rootMotionPath = elapsed * clock.rate > 0 && clock.rootMotion;
+    const bool velocityPath = rootMotionPath && !clock.directionalMotion && body;
+    // OG-618: 0x2f359a +150 set goes to 0x2f374c, which reads the stored direction Character +0x38 / +0x3c
+    // (0x2f3784 / 0x2f378c) before it tests +180 (0x2f37a6); the scene node is not read there.
+    const bool directionalPath = rootMotionPath && clock.directionalMotion;
     std::array<float, 16> absolute{};
     if (velocityPath)
         absolute = host.animationAbsoluteTransformation();
+    std::optional<std::array<float, 2>> direction;
+    if (directionalPath)
+        direction = host.animationStoredDirection();
     // 0x2f34b4..0x2f3572 / 0x2f369c..0x2f3746 (the clock, the animator's samples, the scaled displacement) and
     // 0x2f35a0..0x2f3652 (the velocity arithmetic) are advanceRetailAnimation (ROOT_MOTION.md, ARM-oracle checked).
+    // OG-618: so is the +150 branch's: 0x2f374c..0x2f3782 length = (float)sqrt((double)((dX * dX + dY * dY) +
+    // dZ * dZ)); 0x2f3788 length * +0x38; 0x2f3792..0x2f3796 inverse = 1.0f / (elapsed * 0.0001f); 0x2f37a0
+    // vx = (length * +0x38) * inverse; 0x2f37a6..0x2f37ae +180 NULL -> 0x2f365a (no velocity: `body` false);
+    // 0x2f37b0..0x2f37ba vy = (length * +0x3c) * inverse; 0x2f37c4 / 0x2f37e8 wake = vx != 0 || vy != 0.
     const auto &channel = host.animationRootChannel(clock.animation);
     auto *pose = host.animationPose(); // the animator +164 holds (0x2f34e2)
-    const auto step = advanceRetailAnimation(clock, elapsed, &channel, absolute, body, std::nullopt,
+    const auto step = advanceRetailAnimation(clock, elapsed, &channel, absolute, body, direction,
                                              RetailAnimationInterpolation::linear, pose);
-    if (step.bodyVelocity && !velocityPath)
-        throw std::logic_error("Character::updateAnimation: a body velocity outside the 0x2f35de velocity path.");
+    if (step.bodyVelocity && !velocityPath && !(directionalPath && body))
+        throw std::logic_error("Character::updateAnimation: a body velocity outside the 0x2f35de / 0x2f37b0 paths.");
     if (!step.evaluated)
         throw std::logic_error("Character::updateAnimation 0x2f3489: a bound root and an animation, but no evaluation.");
     if (step.bodyVelocity) {
         // 0x2f35b6..0x2f35dc: WakeUp (flags &= ~8, sleepTime = 0) when dX or dY over the frame is not zero, then
         // 0x2f3656 / 0x2f3658: linearVelocity (+0x40 / +0x44).
+        // OG-618, +150: 0x2f37cc..0x2f37d6 the same inline WakeUp when vx or vy is not zero, then 0x2f37dc / 0x2f37e0
+        // +0x44 = vy, +0x40 = vx.
         if (step.wakeBody)
             host.wakeAnimationBody();
         host.setAnimationBodyVelocity((*step.bodyVelocity)[0], (*step.bodyVelocity)[1]);
@@ -1529,6 +1542,10 @@ std::array<float, 16> RetailCharacterBoundAnimation::animationAbsoluteTransforma
         throw std::logic_error("Character::updateAnimation 0x2f35de: sceneNode (+16) getAbsoluteTransformation "
                                "(original NULL dereference).");
     return scene->root().absolute();
+}
+// OG-618: Character +0x38 / +0x3c (0x2f3784 / 0x2f378c), the Character's one stored direction.
+std::array<float, 2> RetailCharacterBoundAnimation::animationStoredDirection() {
+    return {character.facing[0], character.facing[1]};
 }
 void RetailCharacterBoundAnimation::wakeAnimationBody() { body->WakeUp(); }
 void RetailCharacterBoundAnimation::setAnimationBodyVelocity(float x, float y) { body->SetLinearVelocity(b2Vec2(x, y)); }

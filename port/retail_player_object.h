@@ -363,7 +363,6 @@ class RetailPlayerObject : public RetailCharacter {
     void setObserver(RetailPlayerObserver value) { observer = std::move(value); }
 
     // ---- PlayerTest words (PlayerTest.h names; Character words are Character offsets)
-    std::array<float, 3> facing{};          // Character +0x38 (SaveVector3 facing)
     std::array<float, 3> cameraOffset{};    // Character +0x50 (get/setCameraOffset)
     float root68 = 0, root72 = 0;           // Character +0x44 / +0x48 (setAnim's root bone X/Y)
     RetailActorFloorState floor;            // Character +0xa0 shadowBaseHeight

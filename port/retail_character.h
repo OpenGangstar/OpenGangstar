@@ -271,6 +271,15 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     std::int32_t currentAnimationId() const { return movement.animation.animation; } // +124
 
     // ---- State.
+    // OG-618: Character +0x38 / +0x3c / +0x40, the stored direction (PlayerTest.h's "facing"), one owner for every
+    // Character. Character(int) 0x2f3231 stores 0.0f into all three (0x2f3250, 0x2f3294, 0x2f3296). The only other
+    // writers are PlayerTest's, through its Character base at PlayerTest +4 (PlayerTest +0x3c..+0x44):
+    // ResetPlayerTest 0x3013d4 (GetFront), switchContext 0x301b9a (GetFront), orientTowards 0x302308 (GetFront),
+    // moveTo(Vehicle) 0x302508 (GetFront),
+    // move 0x30298a / 0x3029be / 0x302e38 / 0x302f08 (the move direction from GetFront /
+    // GetRight) and updateCarInteraction 0x30440a / 0x304526 (-GetRight of the car). No NPC, controller or script
+    // writes it. Its only reader is Character::updateAnimation's +150 directional branch (0x2f3784 / 0x2f378c: X, Y).
+    std::array<float, 3> facing{};
     RetailDirectPlayerState &movementState() { return movement; } // flags240, turn, clock.
     std::uint32_t flags240() const { return movement.movementFlags; }
     RetailCharacterTarget &target() { return commonTarget; }
@@ -690,9 +699,12 @@ class RetailCharacterAnimationHost {
     // sceneNode (+16) vt+0x38 getAbsoluteTransformation (0x2f35de), column-major. Read only on the velocity path;
     // a host without a scene node throws the original NULL dereference.
     virtual std::array<float, 16> animationAbsoluteTransformation() = 0;
-    // 0x2f35d2..0x2f35dc: b2Body::WakeUp (flags &= ~8, sleepTime +0x8c = 0).
+    // OG-618: Character +0x38 / +0x3c (RetailCharacter::facing X / Y), the stored direction the +150 directional branch
+    // reads at 0x2f3784 / 0x2f378c. Read only on that branch (advance > 0, +149, +150), whether +180 is there or not.
+    virtual std::array<float, 2> animationStoredDirection() = 0;
+    // 0x2f35d2..0x2f35dc / 0x2f37cc..0x2f37d6: b2Body::WakeUp (flags &= ~8, sleepTime +0x8c = 0).
     virtual void wakeAnimationBody() = 0;
-    // 0x2f3656 / 0x2f3658: b2Body linearVelocity +0x40 / +0x44 (m/s).
+    // 0x2f3656 / 0x2f3658 (0x2f37e0 / 0x2f37dc on the +150 branch): b2Body linearVelocity +0x40 / +0x44 (m/s).
     virtual void setAnimationBodyVelocity(float x, float y) = 0;
     // 0x2f3670..0x2f3678: Character +156 = the root's local Z after the evaluation.
     virtual void setAnimationRootHeight(float z) = 0;
@@ -707,11 +719,16 @@ class RetailCharacterAnimationHost {
 //   0x2f34b4..0x2f34ce: advance = elapsed * rate (+0x90); last = isAnimationLastFrame(advance); cursor += advance.
 //   0x2f34d8..0x2f3572 (not last) / 0x2f369c..0x2f3746 (last: end - 1, a loop's start and head): the animator samples
 //   the root, displacement += (root - cache) * 0.001f per segment (advanceRetailAnimation, ROOT_MOTION.md).
-//   0x2f357a: advance > 0, 0x2f3584 +149 root motion, 0x2f359a +150 directional (0x2f374c, the stored direction
-//   +56 / +60: no native owner, advanceRetailAnimation rejects it), 0x2f35b4 +180 body: the velocity path.
+//   0x2f357a: advance > 0, 0x2f3584 +149 root motion, 0x2f359a +150 directional (below), 0x2f35b4 +180 body: the
+//   velocity path.
 //   0x2f35b6..0x2f35dc: inverse = 1 / (elapsed * 0.0001f); dX * inverse != 0 or dY * inverse != 0 -> WakeUp.
 //   0x2f35de..0x2f3658: m = sceneNode vt+0x38; velocity = ((dX m0 + dY m4 + dZ m8) / (elapsed * 0.0001f),
 //   (dX m1 + dY m5 + dZ m9) / (elapsed * 0.0001f)) into +0x40 / +0x44.
+//   OG-618, 0x2f374c..0x2f37f0 (+150 set): length = (float)sqrt((double)((dX dX + dY dY) + dZ dZ)); vx = (length *
+//   +0x38) * inverse, vy = (length * +0x3c) * inverse, inverse = 1.0f / (elapsed * 0.0001f) (the stored direction,
+//   host.animationStoredDirection, read before the +180 test at 0x2f37a6). +180 NULL: nothing written. vx != 0 or
+//   vy != 0 (0x2f37c4 / 0x2f37e8): WakeUp (0x2f37cc..0x2f37d6); then +0x44 = vy, +0x40 = vx (0x2f37dc / 0x2f37e0).
+//   No scene-node read on this branch.
 //   0x2f365a..0x2f3668: cache = the sampled root; 0x2f3670..0x2f3678: +156 = the root's Z;
 //   0x2f367a..0x2f368a: root->setPosition(0, 0, 0). Returns `last`.
 // Every call is through `host`; the body keeps no state of its own.
@@ -730,6 +747,7 @@ class RetailCharacterBoundAnimation final : public RetailCharacterAnimationHost 
     RetailAnimationPoseEvaluator *animationPose() override;
     bool animationBodyPresent() override;
     std::array<float, 16> animationAbsoluteTransformation() override;
+    std::array<float, 2> animationStoredDirection() override; // character.facing X / Y
     void wakeAnimationBody() override;
     void setAnimationBodyVelocity(float x, float y) override;
     void setAnimationRootHeight(float z) override;
