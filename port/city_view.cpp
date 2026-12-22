@@ -1061,8 +1061,8 @@ std::pair<const CityAnimationClip*, double> vehicleDoorFrame(const CityActor& ac
     return {};
 }
 
-std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimationClip& clip,
-                                       double time, bool removeRootMotion)
+std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimationClip& clip, double time,
+                                       bool removeRootMotion, const std::array<float, 3>* rootPosition = nullptr)
 {
     std::vector<Transform> transforms;
     transforms.reserve(model.nodes.size());
@@ -1088,6 +1088,8 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
                     pose.translation[j] -= (last[j] - first[j]) * fraction;
             }
         }
+        // OG-614: Character::updateAnimation's root->setPosition (0x2f367a..0x2f368a) after the clip's evaluation.
+        if (rootPosition && source.name == "Bip01-node") pose.translation = *rootPosition;
         const auto& parent = source.parent < 0 ? identity : transforms[source.parent];
         transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
     }
@@ -2561,6 +2563,15 @@ bool cityOg602LegacyDoorFeed()
     // OPENGANGSTAR_OG527_LEGACY_EXIT (which OPENGANGSTAR_OG508_LEGACY_480 implies) brings back the car button's pre-OG-604
     // stand-ins; the instant entry is the same era's stand-in for the press, so it keeps the pre-OG-602 door feed too.
     return on || cityOg527LegacyExit();
+}
+
+bool cityOg614LegacyRootMotion()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
 }
 
 bool cityOg562RasterBribe()
@@ -4219,6 +4230,23 @@ private:
     const CityPayphoneRoute& route;
 };
 
+// OG-614: whether the player's skeleton of a clip on its Character clock is the one Character::updateAnimation 0x2f3489
+// left (a first evaluation ran; not with OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1).
+bool cityPlayerClockRoot(const CityMeleeState& melee)
+{
+    return !cityOg614LegacyRootMotion() && melee.rootPosition.has_value();
+}
+
+// OG-614: that skeleton: the clip at the clock's time with the Bip01-node at its setPosition (0x2f367a..0x2f368a: the
+// root's translation never reaches the draw, the body moved by it), and `world` (the scene node's placement on the
+// ground) raised by +156, as PlayerTest::Update's setPosition(X, Y, shadowBaseHeight + +156) (0x3053bc..0x3053e2).
+std::vector<Transform> cityPlayerClockSkeleton(const CityActor& actor, const CityMeleeState& melee,
+                                               const CityAnimationClip& clip, double time, Transform& world)
+{
+    world[3][2] += melee.rootHeight156;
+    return animatedSkeleton(actor.model, clip, time, false, &*melee.rootPosition);
+}
+
 // OG-422: the skeleton a melee body shows (CityRender's clip for it: the melee clock's, held while down, else the
 // rest pose; the player's clock carries only its punched reactions) and its world placement (actorTransform).
 struct MeleePose {
@@ -4231,6 +4259,12 @@ MeleePose meleeBodyPose(const MeleeBody& body)
     MeleePose pose;
     pose.world = actorTransform(actor, body.pose);
     const auto [clip, time] = cityMeleeClip(actor, *body.melee);
+    // OG-614: the player's clip is its Character clock's, evaluated by Character::updateAnimation 0x2f3489: the root at
+    // its setPosition and the scene node raised by +156 (cityPlayerClockSkeleton).
+    if (body.player && clip && cityPlayerClockRoot(*body.melee)) {
+        pose.joints = cityPlayerClockSkeleton(actor, *body.melee, *clip, time, pose.world);
+        return pose;
+    }
     pose.joints = clip ? animatedSkeleton(actor.model, *clip, time, clip->name == "move_walk") : restSkeleton(actor.model);
     return pose;
 }
@@ -6054,7 +6088,8 @@ bool cityPlayerSwitchAnimOwnCase(int32_t animation)
     return std::find(ownCases.begin(), ownCases.end(), animation) != ownCases.end();
 }
 
-// OG-608 STAND-IN (partial) for Character::updateAnimation 0x2f3489's root motion of the jump-out clips 7 / 8 (+149 set,
+// OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 only (OG-614 replaced it with CityPlayerAnimationHost and the shared body):
+// the OG-608 STAND-IN (partial) for Character::updateAnimation 0x2f3489's root motion of the jump-out clips 7 / 8 (+149 set,
 // +150 clear: each frame the root node's position delta, rotated by the scene node's absolute transformation, divided by
 // the frame time into the collision body's velocity, 0x2f3582..0x2f3658; the root then goes back to 0, 0, 0 with its Z
 // kept in +156). The body's collisions are removed until the clip ends (PlayerTest::stopDriving's +260, reset by
@@ -6094,20 +6129,157 @@ void cityPlayerJumpOutRootMotion(CityPlayback& playback, const CityOpening& open
     pose.groundTriangle = hit->triangle;
 }
 
+// OG-614: CityRender's player as the host of Character::updateAnimation 0x2f3489's one body
+// (retailCharacterUpdateAnimation, port/retail_character.h; ARM in port/build/reviews/OG-614/arm/):
+// * the clock (Character +0x7c..+0x9c) is CityPlayback::playerCombat.clock, the one Character clock CityRender keeps for
+//   the player (its -1 also stands for PlayerTest's own idle 165, which updateAnim never reaches: 0x303ffa);
+// * AnimationInfo +168 (0x2f349a) is the Player model's Bip01-node (PlayerTest::switchContext's bindAnimation("Bip01"));
+// * the root channel is the Bip01-node translation track of the clip CityRender plays for the animation
+//   (CityActor::combatClips: the whole library track with its clipStartMs, OG-379);
+// * the animator +164 is not evaluated (animationPose NULL): the root track is sampled at the clock's absolute time
+//   start + cursor % length. The animator's detached evaluation (0x2af422) would take that time modulo its period, the
+//   library's length; every clip CityRender binds lies inside its library (CityAnimationSource start..end), so
+//   start + cursor % length < end <= the period and the modulo never applies (pinned in tests/retail_player.cpp);
+// * +180 collisionBody is PlayerTest +184, the player's CityCharacterBody while its world lives, with or without its
+//   collisions (PlayerTest::stopDriving's +260 removes them for the jump-out clips 7 / 8, the body stays: the velocity is
+//   still written then);
+// * sceneNode vt+0x38 is the pose's placement (actorTransform), column-major as Irrlicht's CMatrix4;
+// * +156 and the root's setPosition(0, 0, 0) (0x2f367a..0x2f368a) are playerCombat's rootHeight156 / rootPosition, which
+//   the player's skeleton of a clip on its clock takes (cityPlayerClockSkeleton).
+class CityPlayerAnimationHost final : public RetailCharacterAnimationHost {
+public:
+    CityPlayerAnimationHost(CityPlayback& p, const CityOpening& opening) : playback(p), actor(openingPlayer(opening))
+    {
+        const auto root = std::find_if(actor.model.nodes.begin(), actor.model.nodes.end(),
+                                       [](const CityNode& node) { return node.name == "Bip01-node"; });
+        if (root != actor.model.nodes.end()) rootNode = static_cast<size_t>(root - actor.model.nodes.begin());
+    }
+    RetailAnimationClock& animationClock() override { return playback.playerCombat.clock; }
+    bool animationRootBound() override { return rootNode.has_value(); }
+    const CityAnimationChannel& animationRootChannel(std::int32_t animation) override
+    {
+        const auto clip = actor.combatClips.find(animation);
+        if (clip != actor.combatClips.end())
+            for (const auto& channel : clip->second.channels)
+                if (channel.transform == CityAnimationTransform::translation &&
+                    (channel.node ? *channel.node == *rootNode : channel.target == "Bip01-node"))
+                    return channel;
+        // A clip keeps every library track of the model (readClipIndexed, OG-379), so no Bip01-node track means the
+        // library has none: the animator's evaluation leaves the node, and vt+0xb0 reads its translation as it stands
+        // (the previous setPosition, 0x2f367a..0x2f368a; the model's bind translation before the first). An animation
+        // with no clip at all never reaches this clock through Character::setAnimation (meleeSetAnimation refuses it);
+        // only a clock set by hand (unit fixtures) holds one, and it has no track either.
+        const auto standing = playback.playerCombat.rootPosition
+            ? *playback.playerCombat.rootPosition
+            : std::array<float, 3>{actor.model.nodes[*rootNode].translation[0], actor.model.nodes[*rootNode].translation[1],
+                                   actor.model.nodes[*rootNode].translation[2]};
+        untracked.node = rootNode;
+        untracked.transform = CityAnimationTransform::translation;
+        untracked.target = "Bip01-node";
+        untracked.clipStartMs = playback.playerCombat.clock.startMs;
+        untracked.keys = CityAnimationKeys{{0, {standing[0], standing[1], standing[2], 0}}};
+        return untracked;
+    }
+    RetailAnimationPoseEvaluator* animationPose() override { return nullptr; }
+    bool animationBodyPresent() override { return body() != nullptr; }
+    std::array<float, 16> animationAbsoluteTransformation() override
+    {
+        // sceneNode (+16) vt+0x38: m[4 * column + row]; m0 / m4 / m8 are the world X of the node's X, Y and Z axes.
+        const auto placement = actorTransform(actor, &*playback.player);
+        std::array<float, 16> m{};
+        for (size_t column = 0; column < 3; ++column)
+            for (size_t row = 0; row < 3; ++row) m[4 * column + row] = placement[column][row];
+        for (size_t row = 0; row < 3; ++row) m[12 + row] = placement[3][row];
+        m[15] = 1;
+        return m;
+    }
+    // OG-618: Character +0x38 / +0x3c (PlayerTest +0x3c / +0x40), the stored direction the +150 branch reads
+    // (0x2f3784 / 0x2f378c): CityPlayback::playerFacing, which ResetPlayerTest, orientTowards and the car exit store.
+    std::array<float, 2> animationStoredDirection() override
+    {
+        return {playback.playerFacing[0], playback.playerFacing[1]};
+    }
+    void wakeAnimationBody() override { body()->wakeUp(); }
+    void setAnimationBodyVelocity(float x, float y) override { body()->setLinearVelocity(x, y); }
+    void setAnimationRootHeight(float z) override { playback.playerCombat.rootHeight156 = z; }
+    void setAnimationRootPosition(const std::array<float, 3>& position) override
+    {
+        playback.playerCombat.rootPosition = position;
+    }
+
+private:
+    CityCharacterBody* body() const
+    {
+        auto* bodies = playback.characterBodies.get();
+        auto* e = bodies && bodies->player ? bodies->player->body.get() : nullptr;
+        return e && e->alive() ? e : nullptr;
+    }
+    CityPlayback& playback;
+    const CityActor& actor;
+    std::optional<size_t> rootNode;
+    CityAnimationChannel untracked{}; // the root a library without a Bip01-node track leaves standing
+};
+
+// OG-614: the root cache (Character +0x44..+0x4c) while CityRender's player clock holds -1. Character::setAnimation
+// 0x2f1d91 leaves the cache alone (it stores +0x7c, +0x80..+0x88, +0x8c, +0x90 and +0x94..+0x96 only), so a clip's first
+// updateAnimation measures its root from the previous clip's last sample (0x2f34d8..0x2f3572). In the original that
+// previous clip is PlayerTest's idle 165 or run 188 / 189, which play on the clock and run updateAnimation each frame.
+// CityRender plays them off the clock (the -1, drawn from the pose's walk and clipTimeMs), so the cache is set here to
+// what their updateAnimation leaves: the Bip01-node root of the clip the pose draws at the clock's integer time (start +
+// cursor % length). Without it a clip started from -1 would measure from a stale sample and jump on its first frame.
+void cityPlayerOffClockRootCache(CityPlayback& playback, const CityOpening& opening)
+{
+    const auto& actor = openingPlayer(opening);
+    const auto root = std::find_if(actor.model.nodes.begin(), actor.model.nodes.end(),
+                                   [](const CityNode& node) { return node.name == "Bip01-node"; });
+    if (root == actor.model.nodes.end()) return; // no +168 (unit fixtures only)
+    const auto rootNode = static_cast<size_t>(root - actor.model.nodes.begin());
+    const auto& pose = *playback.player;
+    // The clip poseCityActors draws for the clock's -1 (getSpecificAnimation(188 / 165), OG-498).
+    const auto* own = cityPlayerOwnClip(playback, actor, pose.walking);
+    const auto* clip = own ? own : pose.walking ? &opening.run :
+        actor.animations.empty() ? nullptr : &actor.animations.back().loop;
+    if (!clip || clip->durationMs <= 0) return;
+    for (const auto& channel : clip->channels)
+        if (channel.transform == CityAnimationTransform::translation &&
+            (channel.node ? *channel.node == rootNode : channel.target == "Bip01-node")) {
+            const auto time = static_cast<int32_t>(std::fmod(pose.clipTimeMs, double(clip->durationMs)));
+            playback.playerCombat.clock.cachedRoot =
+                sampleRetailAnimationRoot(channel, time, RetailAnimationInterpolation::linear);
+            return;
+        }
+}
+
 void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
                           int32_t elapsed)
 {
     auto& clock = playback.playerCombat.clock;
+    // PlayerTest::updateAnim 0x303fe9: Character::updateAnimation only with +0x7c != -1 (0x303ffa; the animator +164 at
+    // 0x304000 is the Player model's, always there), then switchAnim on its true (0x30400e).
+    if (playback.player && clock.animation == -1 && !cityOg614LegacyRootMotion())
+        cityPlayerOffClockRootCache(playback, opening);
     if (!playback.player || clock.animation == -1) return;
     MeleeBody player{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening),
                      nullptr, "Player", true};
-    const float advance = float(elapsed) * clock.rate;
-    const bool last = retailAnimationLastFrame(clock, advance);
-    const float cursorBefore = clock.cursor;
-    clock.cursor += advance;
-    // OG-608: the jump-out clips' root motion (Character::updateAnimation 0x2f3489 with +149, case 9's setAnimation).
-    if (clock.rootMotion && (clock.animation == 7 || clock.animation == 8))
-        cityPlayerJumpOutRootMotion(playback, opening, terrain, cursorBefore, clock.cursor);
+    bool last = false;
+    if (cityOg614LegacyRootMotion() || player.actor->model.nodes.empty()) {
+        // OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1, or a Player actor with no scene at all (CityActor::model without a node:
+        // unit fixtures only; CityRender always loads the Player's model, and PlayerTest::switchContext always constructs
+        // its scene and binds Bip01, so the original has no such Character): the clock steps alone (0x2f34b4..0x2f34ce:
+        // isAnimationLastFrame, cursor += elapsed * rate) with nothing to sample.
+        const float advance = float(elapsed) * clock.rate;
+        last = retailAnimationLastFrame(clock, advance);
+        const float cursorBefore = clock.cursor;
+        clock.cursor += advance;
+        // OG-608: the jump-out clips' root motion (Character::updateAnimation 0x2f3489 with +149, case 9's setAnimation).
+        if (cityOg614LegacyRootMotion() && clock.rootMotion && (clock.animation == 7 || clock.animation == 8))
+            cityPlayerJumpOutRootMotion(playback, opening, terrain, cursorBefore, clock.cursor);
+    } else {
+        // OG-614: 0x30400a, the one body: the clock, isAnimationLastFrame, the root sample, the +149 velocity into the
+        // player's body (integrated by this frame's world step, which follows), +156 and the root's setPosition.
+        CityPlayerAnimationHost host(playback, opening);
+        last = retailCharacterUpdateAnimation(host, float(elapsed));
+    }
     if (!last) return;
     MeleeNpc self(playback, opening, terrain, player);
     if (clock.nextAnimation != -1) {
@@ -6765,9 +6937,19 @@ void CityCharacterBodies::Entry::beforePhysics(CityCharacterBody& b)
 void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
 {
     // PlayerTest::UpdateSceneNode 0x302684 (0x2e0ad2), unless the player sits in a car (+240 & 0x400 and getVehicle).
-    if (!player || b.collisionsRemoved()) return;
-    if (owner->playback->vehicle && owner->playback->vehicle->occupied) return;
+    // OG-614: the jump-out clips 7 / 8 keep PlayerTest::stopDriving's removed collisions (+260) while their root velocity
+    // (Character::updateAnimation 0x2f3489) drives the body, which UpdateSceneNode reads as on any other frame; the other
+    // frames without collisions are CityRender's door action and seat, which place the pose themselves.
+    auto& playback = *owner->playback;
+    const auto clock = playback.playerCombat.clock.animation;
+    const bool jumpOut = !cityOg614LegacyRootMotion() && playback.player && (clock == 7 || clock == 8);
+    if (!player || (b.collisionsRemoved() && !jumpOut)) return;
+    if (playback.vehicle && playback.vehicle->occupied) return;
+    const auto before = playback.player ? std::optional(playback.player->position) : std::nullopt;
     readBack();
+    if (jumpOut && before)
+        playback.jumpOutRootTravelCm += std::hypot(playback.player->position[0] - (*before)[0],
+                                                   playback.player->position[1] - (*before)[1]);
 }
 
 static CityCharacterBody* cityPlayerWalkBody(CityPlayback& playback)
@@ -8723,6 +8905,33 @@ bool CityPlayback::beginPlayerCarEntry(const CityOpening& opening, size_t side)
 
 void CityPlayback::playerRunReplacesClip() { cityPlayerRunReplacesClip(*this); }
 
+void CityPlayback::playerMoveToRunAnimation(const CityOpening& opening, bool run, bool loop, bool rootMotion,
+                                            bool directional, float speed)
+{
+    if (!run && !playerMoveToRun) return;
+    // The clock CityRender advances on the player is updatePlayerAnimation's (PlayerTest::Update's updateAnim), which runs
+    // with the opening's player Character (CityOpening::payphone); without it the run would never move or end.
+    if (!player || !opening.payphone)
+        throw std::logic_error("OG-614: PlayerTest::moveTo's setAnim(188) without the player's Character clock "
+                               "(pose / CityOpening::payphone).");
+    const auto& actor = openingPlayer(opening);
+    const auto id = cityPlayerSpecificAnimation(*this, actor, 188);
+    auto& clock = playerCombat.clock;
+    if (run) {
+        MeleeBody self{&playerCombat, &*player, &playerHealth, &actor, nullptr, "Player", true};
+        // Character::setAnimation 0x2f1d91: the same animation returns at 0x2f1dc0; an unfinished clip it may not
+        // interrupt keeps the clock (CityPlayback's selectRetailAnimation, as for every other clip on it).
+        meleeSetAnimation(self, id, speed, loop, rootMotion, directional);
+        playerMoveToRun = clock.animation == id;
+        if (playerMoveToRun) player->walking = false; // the clock's clip is drawn (cityPlayerCombatClip)
+        return;
+    }
+    playerMoveToRun = false;
+    if (clock.animation != id) return;
+    playerCombat.lastAnimation = clock.animation;
+    guardRetailAnimationSelection(clock, {-1, 1.f, false, false, false}, playerCombat.movementFlags, false);
+}
+
 bool CityPlayback::orientPlayerTowards(const std::array<float, 3>& direction, float unknown336)
 {
     if (!player) throw std::logic_error("OG-602: PlayerTest::orientTowards 0x302241 without the player pose.");
@@ -9675,10 +9884,19 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
 void CityPlayback::updatePlayerFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)
 {
     if (!player || !opening.payphone) return;
-    // OG-504: updateAnim (0x30539a) is on the on-foot branch only, not on the hidden-mesh one (sniping).
-    if (!playerMeshHidden())
+    // OG-504: updateAnim (0x30539a) is on the on-foot branch only, not on the hidden-mesh one (sniping). OG-614: CityRender
+    // ran it before this frame's world step (updatePlayerAnimation).
+    if (!playerMeshHidden() && !playerAnimationBeforeWorldStep)
         updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
     animateCityBulletTraces(*this);
+}
+
+void CityPlayback::updatePlayerAnimation(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)
+{
+    if (!playerAnimationBeforeWorldStep)
+        throw std::logic_error("OG-614: updatePlayerAnimation without CityRender's updateAnim before the world step.");
+    if (!player || !opening.payphone || playerMeshHidden()) return;
+    updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
 }
 
 bool CityPlayback::updatePlayerDeath(const CityOpening& opening, const CityTerrain& terrain, bool seated)
@@ -11444,13 +11662,22 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             clipTime = player ? std::fmod(player->clipTimeMs, clip->durationMs)
                               : (loop ? std::fmod(loopTime, clip->durationMs) : time);
         }
+        // OG-614: a clip on the player's Character clock is drawn as Character::updateAnimation 0x2f3489 left it, for
+        // every clip (0x2f367a..0x2f368a run whatever +149): the root at its setPosition, the node raised by +156
+        // (cityPlayerClockSkeleton). PlayerTest's own idle and run (this clock's -1: the pose's walk and clipTimeMs) are
+        // not on this clock and keep the stick run's root removal.
+        const bool clockSkeleton = player && clip == cityPlayerCombatClip(actor, playback).first &&
+                                   cityPlayerClockRoot(playback.playerCombat);
         const bool removeRootMotion = (player && player->walking &&
                                        (clip == &opening.run || clip == cityPlayerOwnClip(playback, actor, true))) ||
             ((walk || pursuer || loco) && clip->name == "move_walk") || (motion && clip == &motion->clip) ||
             // OG-608: the jump-out clips' root motion moves the pose (cityPlayerJumpOutRootMotion's linear split).
-            (player && (playback.playerCombat.clock.animation == 7 || playback.playerCombat.clock.animation == 8) &&
+            (cityOg614LegacyRootMotion() && player &&
+             (playback.playerCombat.clock.animation == 7 || playback.playerCombat.clock.animation == 8) &&
              clip == cityPlayerCombatClip(actor, playback).first);
-        const auto transforms = animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
+        const auto transforms = clockSkeleton
+            ? cityPlayerClockSkeleton(actor, playback.playerCombat, *clip, clipTime, world)
+            : animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
         if (range.node) range.node->origin = point(world, transforms.at(range.nodeIndex)[3]);
         // OG-431: an armed melee body's gun hangs from its hand weapon nodes on the skeleton drawn here (NPC::equipWeapon
         // 0x2fe269 / attachWeaponToHand 0x2fd4bd). A defeated body shows none (NPC::die's weapon drop is not ported).

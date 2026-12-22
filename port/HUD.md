@@ -1627,3 +1627,112 @@ Diagnostics:
   counters, clip 7 and the get-up, the unlock and the car moving on. Then it re-seats the player.
 - The driving-controls smoke summary now ends "OG-608: N jump-outs above 18 km/h, M refused without the player car clips"
   in place of "N refused above 18 km/h".
+
+# OG-614 (CityRender part): the player's PlayerTest::updateAnim runs Character::updateAnimation's shared body
+
+Original (ARM in `build/reviews/OG-614c/arm`, `llvm-objdump --mcpu=arm1136jf-s`):
+- GS3DStuff::update 0x2e078d calls PlayerTest::Update at 0x2e08a4. That is after the GameObjectManager list walk and
+  before Vehicle::UpdatePhysic / b2World::Step (0x2e093c / 0x2e095a). After the fixed loop it zeroes the player's
+  linear velocity (0x2e09b8). PlayerTest::UpdateSceneNode reads the body back at 0x2e0ad2.
+- PlayerTest::Update 0x304ec9 calls PlayerTest::updateAnim at 0x30539a. Then come the GetHeight + +156 (+0xa0) height
+  and the scene node's setPosition (0x3053bc..0x3053e2), and isCurrentAnimation(-1) (0x3053f6). Then `b 0x304fbe`
+  (0x30541e) reaches CControlManager::update at 0x304fc2. So the animation step comes before the frame's presses.
+- PlayerTest::updateAnim 0x303fe9 returns at once when +0x80 (Character +0x7c, the animation) is -1 (0x303ffa) or the
+  +164 animator is NULL. Otherwise it calls Character::updateAnimation(this + 4) (0x304008). When that returns true,
+  it calls switchAnim.
+- Character::updateAnimation 0x2f3489 is the one body `retailCharacterUpdateAnimation` (retail_character.cpp, OG-614
+  shared part, WORLD_LOAD.md). On the velocity path (advance > 0, +149 set, +150 clear, +180 present) it writes the
+  body's linear velocity from the root's local displacement through the scene node's absolute matrix. It always sets
+  +156 to the root's Z and the root's position to 0, 0, 0.
+- PlayerTest::moveTo 0x302361 starts the run to a point with setAnim(getSpecificAnimation(188), loop true, force
+  (+149) true, false, 1.0). So the walk to the car door moves by the run clip's root motion, not at a constant speed.
+
+Port:
+- `CityPlayerAnimationHost` (city_view.cpp) is CityRender's player as a `RetailCharacterAnimationHost`:
+  - clock: `playerCombat.clock`.
+  - +168 bound: the Player model has a `Bip01-node`.
+  - root channel: the `Bip01-node` translation track of the clip CityRender plays for the animation
+    (`combatClips`, which hold whole library tracks, OG-379). A clip without that track, or an animation without a
+    clip, samples a constant channel at the standing root (see Partial).
+  - animator: none (NULL; see below).
+  - +180 present: the player's CityCharacterBody exists and is alive. Its collisions may be removed: stopDriving's
+    +260 removes them and leaves +180.
+  - absolute matrix: `actorTransform(actor, &pose)` in Irrlicht column-major order.
+  - WakeUp: `wakeUp()`. Velocity: `setLinearVelocity`.
+  - +156: `CityMeleeState::rootHeight156`. The root's setPosition: `CityMeleeState::rootPosition`.
+- `CityPlayback::updatePlayerAnimation` is PlayerTest::updateAnim. vulkan.cpp's stepFrameVehicles runs it once per
+  object pass, after prepareCharacterBodies and before the drive / world step. So, as in the original, the root
+  velocity it writes is integrated by the same frame's physics, and PlayerTest::UpdateSceneNode
+  (CityCharacterBodies::Entry::afterPhysics) moves the pose. `playerAnimationBeforeWorldStep` tells updatePlayerFight
+  not to step the clock a second time. Unit tests leave it false and keep the old place.
+- OG-614 review: in PlayerTest::Update the move-to block (CheckDestination 0x304f5a) and updateCarInteraction (0x3054b2,
+  then `b 0x30536c` to the updateAnim block) come BEFORE updateAnim (0x30539a), not after it. CityRender's door feed
+  (both of them) runs after the world step (the OG-140 / OG-297 placement), so it follows updatePlayerAnimation. Relative
+  to the world steps the order is still the original's (door feed, updateAnim, world step); only the frame boundary sits
+  elsewhere. That is why the jump-out's +372 reads "0 10 0": switchAnim's 11 is consumed by the same frame's door feed,
+  where the original's next PlayerTest::Update consumes it. Moving the door feed before the world step is a separate
+  ticket.
+- OG-618: `CityPlayerAnimationHost::animationStoredDirection` answers Character +0x38 / +0x3c from
+  `CityPlayback::playerFacing` (ResetPlayerTest, orientTowards and the car exit store it). No CityRender run reaches the
+  +150 branch today (moveTo's run passes mirror false; PlayerTest::move is not ported). `testCityPlayerAnimationHost`
+  pins it: clip 7 with +150 and facing (0.6, -0.8) gives 6.00749 / -8.00999 m/s at yaw 90 (the length counts dZ).
+- updatePlayerReaction keeps updateAnim's `animation == -1` return (0x303ffa). It then runs the shared body. Its
+  `true` result is the switchAnim of the clip's end, as before.
+- No animator period. animationPose is NULL, so advanceRetailAnimation samples the root track at the clock's absolute
+  time start + cursor % length. The animator's `time % period` (0x2af422) is never applied. Every bound clip lies
+  inside its library track, so both give the same sample. `testCityPlayerAnimationHost` pins a looped clip past its end.
+- The draw: a clip on the player's clock is drawn with the root as the last updateAnimation left it (0, 0, 0), and the
+  scene node is raised by +156 (`cityPlayerClockSkeleton`). OG-608's clip-7 / 8 root removal and its linear stand-in
+  `cityPlayerJumpOutRootMotion` now run only under the toggle. The jump-out moves by root velocity through the body
+  (afterPhysics reads it back while 7 / 8 play with the collisions removed; `jumpOutRootTravelCm` counts it).
+  The idle and the stick run (-1 on CityRender's clock, see Partial) are drawn as before.
+- The moveTo run (OG-602): CityPlayerCarHost::setAnim(188, ...) on the door walk now puts the run clip on the
+  player's clock with the moveTo's flags (`CityPlayback::playerMoveToRunAnimation`). The run moves by root motion
+  through the body. The next setAnimation ends it: 165 at the door, the door clips, or PlayerTest::Stop's 212 when
+  onTargetCancelled 0x301569 ends the walk (CityPlayerCarHost::stop). `runPlayerMoveTo`, the constant-speed step toward
+  the target, runs only under the toggle.
+- The root cache (Character +0x44..+0x4c). Character::setAnimation 0x2f1d91 does not write it, so a clip's first
+  updateAnimation measures from the previous clip's last root sample. In the original that previous clip is the idle 165
+  or the run, which play on the clock. CityRender plays them off the clock (its -1), so while the clock holds -1
+  `cityPlayerOffClockRootCache` sets the cache to the root of the clip the pose draws, at the clock's integer time.
+  Without it, the door walk's first frame measured from a stale sample: an 87 cm jump that took the player out of
+  +312's range, so onTargetCancelled ended the walk (matrix cp31).
+- Checkpoint 31's random-stream pin moved to Randomizer 0x32ac5d60, lrand48 0x11ab331e44d8 (from 0x35e92530 /
+  0xb91d86800b0d, which the toggle brings back). The door walks reach their doors at other frames, so the spawns and AI
+  traffic after them run at other frames.
+- Frame order moved: the press frame's punch clip now starts one frame earlier, relative to the frame's presses. The
+  OG-465 retry smoke check expects that: no frame with unknown12 clear after the punch clip (the toggle keeps the old
+  check).
+- The +16 sync (vulkan.cpp syncCityMissionCinematicState) now treats GSFailure's press frame up to the rewinding
+  ScriptManager::update as GSFailure's. The scene's 15 / 16 are script commands, and that update rewinds before it
+  runs any command, so the held scene cannot store +16 in that window. Before, a frame of the window with no retail
+  update restarted the scene's section (0, 1, 2). The rewind then found +16 at 2 and skipped its bars-up span. death18
+  reached that window once the door walk ran on root motion.
+
+Partial:
+- PlayerTest::move 0x3026b9, the stick run, is not ported. walk() keeps the constant-speed stick run, with the idle
+  and run drawn from pose.walking / clipTimeMs while CityRender's clock holds -1. Porting it needs the start clips 179 / 0,
+  the 188 loop, the per-move +0x90 speed and the 0x204 / 0x200 flags. city_collision_fight.cpp and city_items.cpp also
+  pin walk()'s 3 m/s.
+- A clip without a `Bip01-node` translation track samples the standing root (the clock's rootPosition, else the bind
+  translation). This gives zero displacement, so there is no velocity, and +156 is the standing root's Z. Production
+  library clips all have the track. Hand-built fixture clips need the fallback.
+- A Player actor with no scene nodes (the unit fixtures' meleeTestOpening) has +168 unbound. The original would return
+  true every frame. CityRender steps the clock alone there (labelled in updatePlayerReaction): unit fixtures only.
+
+Toggle: `OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1` restores the earlier behaviour: the clock-only step in
+updatePlayerFight, OG-608's linear jump-out stand-in, the constant-speed moveTo run and the old OG-465 check. Every
+smoke of run226.sh and the matrix are byte-identical with it.
+
+`OPENGANGSTAR_OG602_LEGACY_DOOR_FEED` stays. It is not redundant: it restores the door feed's frame position
+(OG-602), which this toggle does not touch. OPENGANGSTAR_OG527_LEGACY_EXIT and OPENGANGSTAR_OG508_LEGACY_480 imply it,
+and the explX smoke and the mL matrix depend on that.
+
+Tests: tests/retail_player.cpp `testCityPlayerAnimationHost`. It uses a flat heightmap, a Player with a `Bip01-node`,
+and clips 7 / 8 with linear root tracks. Clip 7 at rate 1 for 100 ms gives a 10 m/s velocity along the node's X; at
+yaw 90 the velocity turns by 90 degrees. It also checks +156 = 5 and the root at 0, 0, 0. The world step then moves the
+pose 100 cm with the collisions removed (jumpOutRootTravelCm). Clip 8, looped, gives switchAnim at its end, and its
+root is sampled at start + cursor % length. Clip 7 started after a -1 frame measures from the idle's root (15 m/s).
+Mutations: with afterPhysics' collisions-removed return back, the test fails with "the world step did not carry the
+jump-out's root velocity into the pose (moved 0 cm)". Without the off-clock cache it fails with "the clock's -1 did
+not keep the root cache at the idle's root".

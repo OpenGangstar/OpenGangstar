@@ -2415,6 +2415,129 @@ void testCityJumpOutPlayback()
     std::cout << "CityPlayback: the jump-out's door placement, SetXForm, facing and door clip\n";
 }
 
+// OG-614: CityRender's player as the host of Character::updateAnimation 0x2f3489's one body (CityPlayerAnimationHost,
+// updatePlayerAnimation before the world step). The Player's model has a Bip01-node; clip 7 (car_eject_low_left's place)
+// carries a Bip01-node translation track, linear from (0, 0, 5) at its library start 70000 to (1000, 0, 5) at 71000, and
+// clip 8 one from (0, 0, 0) at 80000 to (0, 0, 50) at 81000, the library track's last key. Hand-checked:
+// * 100 ms of clip 7 at rate 1: root (100, 0, 5) minus the constructor's zero cache, * 0.001f = (0.1, 0, 0.005); den =
+//   100 * 0.0001f = 0.01: a 10 m/s velocity along the placement's local X (the node's yaw), +156 = 5, the root at 0, 0, 0;
+//   yaw 90 turns it by 90 degrees (dot 0, same length);
+// * the world step that follows integrates it (6 fixed 1/60 s steps of 100 ms: 100 cm) with the collisions removed for 7
+//   (PlayerTest::stopDriving's +260), and PlayerTest::UpdateSceneNode reads it into the pose (jumpOutRootTravelCm);
+// * animationPose NULL: clip 8 looped past its end (950 + 100 ms) samples its root at start + cursor % length = 80050
+//   (+156 = 2.5): every bound clip lies inside its library track, so the animator period (0x2af422) never applies.
+// * the root cache Character::setAnimation 0x2f1d91 leaves alone: the idle (the actor's last loop, root (-50, 0, 5))
+//   plays off CityRender's clock (-1), so updatePlayerAnimation keeps the cache at its root. Clip 7 started from it
+//   measures its first 100 ms from (-50, 0, 5): (150, 0, 0) * 0.001f / 0.01f = 15 m/s (10 m/s from a stale zero cache).
+void testCityPlayerAnimationHost()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    const auto makeOpening = [] {
+        auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+        opening->payphone.emplace(); // the opening's player Character (updatePlayerAnimation's clock owner)
+        auto& self = opening->actors.emplace_back();
+        self.name = "Player";
+        self.rotationDegrees = {0, 0, 0};
+        self.scale = {1, 1, 1}; // the scene node's placement: yaw only
+        CityNode root{};
+        root.name = "Bip01-node";
+        root.parent = -1;
+        root.translation = {0, 0, 0};
+        root.rotation = {0, 0, 0, 1};
+        root.scale = {1, 1, 1};
+        self.model.nodes.push_back(root);
+        const auto clip = [](const char* name, int32_t start, std::array<float, 3> from, std::array<float, 3> to) {
+            CityAnimationChannel channel{};
+            channel.node = 0;
+            channel.transform = CityAnimationTransform::translation;
+            channel.target = "Bip01-node";
+            channel.clipStartMs = start;
+            channel.keys = CityAnimationKeys{{start, {from[0], from[1], from[2], 0}}, {start + 1000, {to[0], to[1], to[2], 0}}};
+            return CityAnimationClip{name, 1000, {channel}, CityAnimationSource{0, start, start + 1000}};
+        };
+        self.combatClips.emplace(7, clip("car_eject_low_left", 70000, {0, 0, 5}, {1000, 0, 5}));
+        self.combatClips.emplace(8, clip("car_eject_low_right", 80000, {0, 0, 0}, {0, 0, 50}));
+        const auto idle = clip("idle", 90000, {-50, 0, 5}, {-50, 0, 5});
+        self.animations.push_back(CityActorAnimation{0, idle, idle}); // PlayerTest's idle off the clock
+        return opening;
+    };
+    const auto start = [&](CityOpening& opening, float yaw, int32_t id, bool loop, bool idleFirst = false,
+                           bool directional = false) {
+        auto playback = std::make_unique<CityPlayback>();
+        playback->player = CityPlayerPose{{0, 0, 0}, yaw};
+        playback->playerAnimationBeforeWorldStep = true;
+        if (idleFirst) playback->updatePlayerAnimation(opening, *terrain, 16); // the clock's -1: the idle's root cache
+        require(playback->playerJumpOutAnimation(opening, *terrain, id, 1.f, loop, true, directional),
+                "the jump-out clip did not go on the player's clock");
+        playback->prepareCharacterBodies(opening, *terrain); // 7 / 8 on the clock: the collisions removed
+        return playback;
+    };
+    auto opening = makeOpening();
+    std::array<std::array<float, 2>, 2> velocity{};
+    for (size_t i = 0; i < 2; ++i) {
+        auto playback = start(*opening, i ? 90.f : 0.f, 7, false);
+        auto* body = playback->characterBody("Player");
+        require(body && body->collisionsRemoved(), "clip 7 did not remove the player's collisions");
+        playback->updatePlayerAnimation(*opening, *terrain, 100);
+        const auto& combat = playback->playerCombat;
+        require(combat.clock.cursor == 100.f && combat.clock.animation == 7, "updateAnimation's clock step (100 ms)");
+        require(combat.rootHeight156 == 5.f && combat.rootPosition == std::array<float, 3>{0, 0, 0},
+                "+156 = the root's Z (5) and the root's setPosition(0, 0, 0)");
+        velocity[i] = body->linearVelocity();
+        const float speed = std::hypot(velocity[i][0], velocity[i][1]);
+        require(std::abs(speed - 10.f) < 1e-4f, "root velocity (0.1 / 0.01 = 10 m/s), got " + num(speed));
+        const auto before = playback->player->position;
+        const auto frames = playback->characterWorldFrames(*terrain);
+        require(playback->stepCharacterWorld(*opening, *terrain, 100, frames), "no Character world frame");
+        const auto& after = playback->player->position;
+        const float moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+        require(std::abs(moved - 100.f) < 0.5f && std::abs(playback->jumpOutRootTravelCm - moved) < 1e-3f,
+                "the world step did not carry the jump-out's root velocity into the pose (moved " + num(moved) + " cm)");
+        require(std::abs((after[0] - before[0]) / moved - velocity[i][0] / speed) < 1e-3f &&
+                    std::abs((after[1] - before[1]) / moved - velocity[i][1] / speed) < 1e-3f,
+                "the pose did not move along the body's velocity");
+    }
+    const float dot = velocity[0][0] * velocity[1][0] + velocity[0][1] * velocity[1][1];
+    require(std::abs(dot) < 1e-3f, "yaw 90 did not turn the root velocity by 90 degrees (dot " + num(dot) + ")");
+    {
+        auto playback = start(*opening, 0.f, 8, true);
+        int ends = 0;
+        playback->playerCarSwitchAnim = [&] { ++ends; };
+        playback->updatePlayerAnimation(*opening, *terrain, 950);
+        require(ends == 0 && std::abs(playback->playerCombat.rootHeight156 - 47.5f) < 1e-3f, "clip 8 at 950 ms");
+        playback->updatePlayerAnimation(*opening, *terrain, 100);
+        require(ends == 1 && playback->playerCombat.clock.cursor == 1050.f &&
+                    std::abs(playback->playerCombat.rootHeight156 - 2.5f) < 1e-3f,
+                "a looped clip's root at start + cursor % length (80050: +156 2.5), got " +
+                    num(playback->playerCombat.rootHeight156));
+    }
+    {
+        auto playback = start(*opening, 0.f, 7, false, true);
+        require(playback->playerCombat.clock.cachedRoot == std::array<float, 3>{-50, 0, 5},
+                "the clock's -1 did not keep the root cache at the idle's root");
+        playback->updatePlayerAnimation(*opening, *terrain, 100);
+        const auto v = playback->characterBody("Player")->linearVelocity();
+        require(std::abs(v[0] - 15.f) < 1e-3f && std::abs(v[1]) < 1e-3f,
+                "clip 7 from the idle did not measure its root from the idle's (15 m/s), got " + num(v[0]));
+    }
+    {
+        // OG-618: +150 set (0x2f359a -> 0x2f374c): the stored direction Character +0x38 / +0x3c (playerFacing), not the
+        // scene node. 100 ms of clip 7 from the zero cache: (0.1, 0, 0.005), length sqrt(0.01 + 0.000025) = 0.1001249
+        // (0x2f374c..0x2f3782 counts dZ); vx = 0.1001249 * 0.6 / 0.01 = 6.00749, vy = 0.1001249 * -0.8 / 0.01 = -8.00999,
+        // whatever the yaw (90 here).
+        auto playback = start(*opening, 90.f, 7, false, false, true);
+        playback->playerFacing = {0.6f, -0.8f, 0.f};
+        playback->updatePlayerAnimation(*opening, *terrain, 100);
+        const auto v = playback->characterBody("Player")->linearVelocity();
+        require(std::abs(v[0] - 6.00749f) < 1e-3f && std::abs(v[1] + 8.00999f) < 1e-3f,
+                "the +150 branch did not take the player's facing (6.00749, -8.00999 m/s), got " + num(v[0]) + ", " +
+                    num(v[1]));
+    }
+    std::cout << "OG-614: CityPlayerAnimationHost: Character::updateAnimation's root velocity into the player's body "
+                 "(10 m/s, yaw-turned), the world step's 100 cm with the jump-out's collisions removed, +156, the root's "
+                 "setPosition, a looped clip's absolute sample, the idle's root cache, the +150 branch's facing\n";
+}
+
 int main()
 {
     try {
@@ -2433,6 +2556,7 @@ int main()
         testDoorFeedCarRemovedDuringExit();
         testDoorFeedJumpOut();
         testCityJumpOutPlayback();
+        testCityPlayerAnimationHost();
         testVehicleDisabled();
         testMoveTargetWriters();
         testRewindAfterObjectPass();

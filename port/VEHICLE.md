@@ -4501,3 +4501,20 @@ The car's part:
 - Partial: the door clip is not RetailVehicle::openDoorFromInside on the Vehicle's door animators (+760 / +764).
   CityRender draws the player car's doors from the actor's door clips. Vehicle::toggleInterior, enableSkinning and
   enableBackfaceCulling have no counterpart.
+
+# OG-614 (CityRender part): the player's root motion moves the body (the car's side)
+
+HUD.md "OG-614 (CityRender part)" covers the player. The car's side:
+- The walk to the car door (PlayerTest::moveTo's run, OG-602) now moves the player body by the run clip's root velocity
+  (Character::updateAnimation through CityPlayerAnimationHost), not by runPlayerMoveTo's constant-speed step. The
+  door is reached a few frames later or earlier than before, so every scripted car entry after it shifts by those
+  frames (arrest18 / death18: the pier cinematic starts 1 frame later).
+- A cancelled walk (PlayerTest::onTargetCancelled 0x301569) ends the run through PlayerTest::Stop's setAnimation(212)
+  (CityPlayerCarHost::stop). The first frame of the run measures its root from the idle's root, as the original's idle
+  165 on the clock leaves it (HUD.md "OG-614", the root cache).
+- The jump-out above 18 km/h (OG-608): clips 7 / 8 move the player body by root velocity with the collisions removed.
+  CityCharacterBodies::Entry::afterPhysics reads the body back during 7 / 8 even though the collisions are removed,
+  because the original's +180 stays. `cityPlayerJumpOutRootMotion`, the linear stand-in, runs only under
+  `OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1`.
+- No car code changed. CityPlayerCarHost::setAnim / setAnimation hand the moveTo run to
+  `CityPlayback::playerMoveToRunAnimation`, which starts it and ends it.

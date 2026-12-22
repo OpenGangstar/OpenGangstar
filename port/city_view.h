@@ -446,6 +446,12 @@ bool cityOg527LegacyExit();
 // (RetailPlayer::updateMoveTo) does not run. Also under OPENGANGSTAR_OG527_LEGACY_EXIT=1 and so OPENGANGSTAR_OG508_LEGACY_480=1
 // (their matrices stay the pre-OG-602 ones).
 bool cityOg602LegacyDoorFeed();
+// OG-614 review diagnostic only: OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 keeps CityRender's player animation as before
+// OG-614: updatePlayerReaction's own clock step after the world step (in updatePlayerFight) with OG-608's linear jump-out
+// stand-in (cityPlayerJumpOutRootMotion), OG-602's constant-speed moveTo run (runPlayerMoveTo, gated on anim 188 with
+// +368) and the clip-specific root removal of the player's draw. Without it: Character::updateAnimation 0x2f3489's one
+// body (retailCharacterUpdateAnimation over CityRender's CityPlayerAnimationHost) before the world step.
+bool cityOg614LegacyRootMotion();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -737,6 +743,12 @@ class RetailRandom48;
 // retail_npc.cpp / retail_character.cpp). The fields are the original words; COMBAT.md OG-415 lists them.
 struct CityMeleeState {
     RetailAnimationClock clock;        // Character +124.. (currentAnimation is clock.animation; -1 when none)
+    // OG-614: the player's Character::updateAnimation 0x2f3489 words (CityPlayerAnimationHost): +156 (0x2f3670..0x2f3678,
+    // the Bip01-node's Z after the root sample, which PlayerTest::Update adds to the scene node's height at
+    // 0x3053bc..0x3053e2) and the Bip01-node's translation after its setPosition (0x2f367a..0x2f368a: 0, 0, 0; none
+    // before the first evaluation). The player's skeleton of a clip on its clock uses both (cityPlayerClockSkeleton).
+    float rootHeight156 = 0;
+    std::optional<std::array<float, 3>> rootPosition;
     uint32_t movementFlags = 0;        // Character +236
     uint32_t flags356 = 0;             // NPC +356 (0x40: attacking)
     int32_t punchIndex = 0, punchLast = 0, kickIndex = 5; // Character +224 / +228 / +232
@@ -1067,7 +1079,8 @@ struct CityPlayback {
     // PlayerTest::ResetPlayerTest sets (0,1,0); FollowCamera init, resync and drag rewrite it.
     std::array<float, 3> playerCameraOffset{0, 1, 0};
     // OG-179: PlayerTest facing (Character +0x38). ResetPlayerTest stores GetFront() into it
-    // (storeTeleportedPlayerFacing); no production reader yet (the pose yaw drives the walk).
+    // (storeTeleportedPlayerFacing). OG-618: Character::updateAnimation's +150 directional branch reads its X / Y
+    // (CityPlayerAnimationHost::animationStoredDirection); the pose yaw still drives the walk.
     std::array<float, 3> playerFacing{0, 0, 0};
     // Explosion::s_cameraShakeTimer (ms). drawExplosion sets 1000; CameraManager::update decays it.
     float cameraShakeTimer = 0;
@@ -1097,7 +1110,8 @@ struct CityPlayback {
     // yet: PlayerTest::moveTo reads adjustedDestination only).
     bool playerDestinationReachable = false;
     // OG-602: moveTo's run (anim 188, setAnim's force = Character +149) moves the player this frame (runPlayerMoveTo):
-    // walk() leaves the pose's run clip to it.
+    // walk() leaves the pose's run clip to it. OG-614: the run is on the player's Character clock
+    // (playerMoveToRunAnimation).
     bool playerMoveToRun = false;
     std::optional<CityActorAttack> payphoneAttack;
     std::optional<CityPlayerPose> payphonePursuer;
@@ -1780,10 +1794,20 @@ struct CityPlayback {
     bool beginPlayerCarEntry(const CityOpening& opening, size_t side);
     // OG-602: PlayerTest::setAnim(188)'s Character::setAnimation 0x2f1d91 over the playback's clock (cityPlayerRunReplacesClip).
     void playerRunReplacesClip();
+    // OG-614: PlayerTest::setAnim 0x305661's Character::setAnimation 0x2f1d91 on the player's one Character clock while the
+    // walk to the car door is PlayerTest's (doorWalkOnPlayerTest): `run` (the native PlayerTest now plays 188, moveTo's
+    // setAnim(getSpecificAnimation(188), true, true, false, 1.0f) at 0x3024a2) selects getSpecificAnimation(188) on
+    // playerCombat with its loop, +149 and +150, whose root motion Character::updateAnimation 0x2f3489 then drives
+    // (updatePlayerAnimation: any clip with +149); the native PlayerTest's next animation (moveTo's 165 at the door, the
+    // door clips, Stop) replaces it, and this clock goes back to PlayerTest's own animations (-1), as
+    // cityPlayerRunReplacesClip leaves it. playerMoveToRun: the run is on the clock.
+    void playerMoveToRunAnimation(const CityOpening& opening, bool run, bool loop, bool rootMotion, bool directional,
+                                  float speed);
     // OG-602: PlayerTest::orientTowards 0x302241 on the player pose: retailPlayerOrientTurn over LevelObject::GetRight and
     // direction.normalize(), the node rotation * quaternion(0, 0, angle), then facing = GetFront. Returns aligned.
     bool orientPlayerTowards(const std::array<float, 3>& direction, float unknown336);
-    // OG-602 STAND-IN (partial; OG-602 review follow-up): replaces Character::updateAnimation 0x2f3489's root motion
+    // OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 only (OG-614 put the run on the Character clock: playerMoveToRunAnimation):
+    // the OG-602 STAND-IN (partial; OG-602 review follow-up): replaces Character::updateAnimation 0x2f3489's root motion
     // of moveTo's run (+149 set, +150 clear: the sampled root delta in the node's frame, ROOT_MOTION.md), not ported
     // for the player. It moves the pose at the run clip's root speed (cityPlayerRunSpeed, a constant, not the sampled
     // per-frame delta) along the pose's front, through the body as walk()'s run (the same stand-in), with walk()'s
@@ -1840,9 +1864,19 @@ struct CityPlayback {
     // (CityPlayerCarHost). Empty: the clip end throws (no PlayerTest to answer it).
     std::function<void()> playerCarSwitchAnim;
     // The jump-out's counters: case 9's door placements, the clip ends switchAnim took, and the root displacement the
-    // clip moved the pose by (cm, summed; Character::updateAnimation's +149 root motion, see updatePlayerReaction).
+    // clip moved the pose by (cm, summed; Character::updateAnimation's +149 root motion, see updatePlayerReaction). OG-614:
+    // the distance PlayerTest::UpdateSceneNode's read of the body moved the pose by after each world step with 7 / 8 on
+    // the player's clock (the body the root velocity drives).
     uint64_t jumpOutPlacements = 0, jumpOutClipEnds = 0;
     float jumpOutRootTravelCm = 0;
+    // OG-614: PlayerTest::Update's updateAnim 0x30539a runs before GS3DStuff::update's physics loop: CityRender runs it in
+    // its object pass's Vehicle part before drive() and the world step (updatePlayerAnimation), and updatePlayerFight
+    // leaves it. False (a playback no CityRender drives, or OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1): updatePlayerFight
+    // runs it after the world step, as before OG-614.
+    bool playerAnimationBeforeWorldStep = false;
+    // OG-614: PlayerTest::updateAnim 0x303fe9 on the on-foot branch (not with hideMesh's +0xec 0x800, OG-504), with the
+    // opening's player Character (CityOpening::payphone): updatePlayerReaction.
+    void updatePlayerAnimation(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     // OG-425: one game frame of the car's original Vehicle (CityVehiclePhysics) with the drive input (throttle
     // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
     void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,

@@ -7089,18 +7089,30 @@ public:
                                     cityPlayerObjectName(city, actor, "Character::setAnimation") +
                                     " (no production driver Character)");
         characterSetAnimation(id); // the clip the door animation plays
+        // OG-614: another animation of the native PlayerTest ends moveTo's run on the Character clock.
+        if (!cityOg614LegacyRootMotion() && city.playback.doorWalkOnPlayerTest)
+            city.playback.playerMoveToRunAnimation(city.opening, false, false, false, false, 1.f);
         // OG-608: the jump-out's clips 7 / 8 (case 9's 0x304550) and switchAnim's -1 after them (0x303eea) are the
         // Character clock's too (playerCombat), which draws and moves the player and whose end runs switchAnim.
         if (city.playback.playerJumpOutAnimation(city.opening, city.terrain, id, speed, loop, rootMotion, directional))
             ++jumpOutAnimations;
     }
-    void setAnim(int32_t id, bool, bool, bool, float) override
+    void setAnim(int32_t id, bool loop, bool force, bool mirror, float speed) override
     {
         characterSetAnimation(id);
-        // OG-602: PlayerTest::moveTo's run (setAnim(getSpecificAnimation(188)) 0x3024a2, RetailPlayer's one setAnim of
-        // 188) is Character::setAnimation 0x2f1d91 on the Character clock too, which CityPlayback keeps for the
-        // punch and combat clips (playerCombat): the run replaces an interruptible one (cityPlayerRunReplacesClip).
-        if (id == 188 && city.playback.doorWalkOnPlayerTest) city.playback.playerRunReplacesClip();
+        if (cityOg614LegacyRootMotion()) {
+            // OG-602: PlayerTest::moveTo's run (setAnim(getSpecificAnimation(188)) 0x3024a2, RetailPlayer's one setAnim of
+            // 188) is Character::setAnimation 0x2f1d91 on the Character clock too, which CityPlayback keeps for the
+            // punch and combat clips (playerCombat): the run replaces an interruptible one (cityPlayerRunReplacesClip).
+            if (id == 188 && city.playback.doorWalkOnPlayerTest) city.playback.playerRunReplacesClip();
+            return;
+        }
+        // OG-614: PlayerTest::setAnim 0x305661 is Character::setAnimation(id, speed, loop, force (+149), mirror (+150)) on
+        // the one Character clock: moveTo's run 188 goes on playerCombat (its root motion is updateAnim's), any other
+        // animation ends it there (playerMoveToRunAnimation).
+        if (city.playback.doorWalkOnPlayerTest)
+            city.playback.playerMoveToRunAnimation(city.opening, id == 188 && city.scriptPlayerCar.currentAnimation == 188,
+                                                   loop, force, mirror, speed);
     }
     // Character::removeCollisions / resetCollisions: the production player has no collision body; the
     // pose follows the door animation and the seat (vehicleCharacterTransform).
@@ -7358,6 +7370,10 @@ public:
         auto& player = city.scriptPlayerCar;
         player.flags240 = (static_cast<uint32_t>(static_cast<int32_t>(player.flags240) >> 8) << 8) | 1u;
         characterSetAnimation(specificAnimation(212));
+        // OG-614: PlayerTest::Stop's setAnimation(212) is Character::setAnimation on the one Character clock, so it also
+        // ends moveTo's run there (onTargetCancelled 0x301570 reaches it while the run 188 plays).
+        if (!cityOg614LegacyRootMotion())
+            city.playback.playerMoveToRunAnimation(city.opening, false, false, false, false, 1.f);
         city.playback.playerTestStop(city.opening, city.terrain, cityPlayerHoldsVehicleWord(city),
                                      city.payphoneTargetLocked);
         cityPlayerClearTargetScene(city);
@@ -7538,13 +7554,15 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
         city.playback.playerAdjustedDestination = city.playback.playerDestination;
     player.updateMoveTo(host);
     // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
-    // target set (CityRender's other run, walk(), is not on this Character word).
+    // target set (CityRender's other run, walk(), is not on this Character word). OG-614: the run is on the player's
+    // Character clock (CityPlayerCarHost::setAnim), whose updateAnim moves the player by its root motion before the next
+    // world step; only OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 keeps OG-602's constant-speed stand-in (runPlayerMoveTo).
     const bool run = player.currentAnimation == host.specificAnimation(188) && player.moveToTarget();
     auto observed = observeCityDoorAnimation(city);
     observed.walkToDoor = true;
     observed.enterPressed = enterPressed;
     city.scriptPlayerDoorFeed.frame(player, host, observed);
-    city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
+    if (cityOg614LegacyRootMotion()) city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
     CityDoorSounds sounds;
     sounds.opening = city.scriptPlayerDoorOpened;
     return sounds;
@@ -12331,7 +12349,18 @@ void syncCityMissionCinematicState(CityRender& city)
     // smokes and matrices stay byte-identical).
     const bool gsFailurePending = city.playback.missionFailure && !city.playback.failureAcknowledged &&
                                   !city.failureStateEntered;
-    const bool failureOnTop = cityFailureStateOnTop(city) && !gsFailurePending;
+    // OG-614: after GSFailure's press (popState 0x2e2206) the failed attempt waits for the rewinding
+    // ScriptManager::update (CityPlayback::rewindPending; GS3DStuff::update 0x2e0a46, after the object pass). The scene's
+    // 15 / 16 are script commands, which only ScriptManager::update runs, and that update rewinds first
+    // (rewindRunningScripts 0x33ec05 at 0x33f6a2, which drops the scene: rewindCityCinematicAction). So no +16 store of
+    // the scene is possible between the press and the rewind: enterFailure's setState(0) stays the word's value. A frame
+    // of that window with no retail update (the rewind deferred one more frame) restarted the held scene's section here
+    // (0 -> 1 -> 2), and the rewind then found +16 at 2 and skipped its bars-up span. The death smokes' frames move
+    // with the player's root motion; during OG-614 one such shift put death18's press on that window. No
+    // OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 run meets the window with a scene playing: its smokes and matrix stay
+    // byte-identical.
+    const bool pressedAwaitingRewind = city.playback.rewindPending();
+    const bool failureOnTop = (cityFailureStateOnTop(city) && !gsFailurePending) || pressedAwaitingRewind;
     if (!failureOnTop) {
         if (city.payphoneCinematic) {
             playing = &*city.payphoneCinematic;
@@ -19307,6 +19336,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-485: the Characters' bodies for this frame's world frame, and its count before drive().
                 playback.prepareCharacterBodies(cityRender->opening, cityRender->terrain);
                 const auto characterWorldFrames = playback.characterWorldFrames(cityRender->terrain);
+                // OG-614: PlayerTest::Update's updateAnim 0x30539a (Character::updateAnimation 0x2f3489's root velocity
+                // into PlayerTest +184) precedes GS3DStuff::update's physics loop (0x2e08f0..0x2e0a12), which integrates it
+                // and then zeroes it (0x2e09b8..0x2e09c6). The frame's stick move (walk(), PlayerTest::move from the event
+                // pump) ran before. CControlManager::update's presses (0x304fc2, after updateAnim's `b 0x304fbe` at
+                // 0x30541e; stepFrameFight here) follow, so their clips first advance at the next frame's updateAnim.
+                // OG-614 review: in the original the move-to block (CheckDestination 0x304f5a) and updateCarInteraction
+                // (0x3054b2, `b 0x30536c` back to the updateAnim block) PRECEDE updateAnim in the same Update. CityRender's
+                // door feed (both of them) runs after the world step (OG-140 / OG-297 placement, below), so here they
+                // follow updateAnim: relative to the world steps the order is the original's (door feed, updateAnim,
+                // world step), but the frame boundary sits between the door feed and updateAnim (a +372 11 that switchAnim
+                // stores is consumed by the same frame's door feed, the original's next PlayerTest::Update).
+                // updatePlayerFight leaves the clock alone.
+                playback.playerAnimationBeforeWorldStep = !cityOg614LegacyRootMotion();
+                if (playback.playerAnimationBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
+                    playback.updatePlayerAnimation(cityRender->opening, cityRender->terrain, delta);
                 // OG-484: PlayerTest::getVehicle 0x301231 as this pass's Vehicle updates read it: NULL in a cinematic
                 // while the native PlayerTest's +0x178 is clear (RetailPlayer::vehicleVisibleInCinematic: from
                 // stopDriving to finishedStopDriving, the exit's door sequence), no blocking commands being skipped
@@ -27200,14 +27244,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // the player to the car door (PlayerTest::moveTo) before the door animation, so the scenes,
                         // spawns and AI traffic after each entry run at later frames. Deterministic across runs.
                         const bool og602Walk = !cityOg602LegacyDoorFeed();
+                        // OG-614 re-pin (was Randomizer 0x35e92530, lrand48 0xb91d86800b0d, which
+                        // OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 brings back): the walks to the car doors move by the run
+                        // clip's root motion (Character::updateAnimation), not at the stand-in's constant speed, so each
+                        // entry reaches its door at another frame and the spawns and AI traffic after it run at other
+                        // frames. Deterministic across runs.
+                        const bool og614Root = og602Walk && !cityOg614LegacyRootMotion();
                         const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu
+                                                                       : og614Root         ? 0x32ac5d60u
                                                                        : og602Walk         ? 0x35e92530u
                                                                                            : 0x3c9da71au)
                                                           : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? (og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
+                        const uint64_t pinnedLrand48 = og539Span ? (og614Root ? 0x11ab331e44d8ull
+                                                                    : og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
                                                        : og508Legacy        ? 0x0da4bcdd6003ull
                                                                             : 0xc9195f0d1548ull;
@@ -29342,9 +29394,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         SendMessageW(window, WM_KEYUP, 'W', 0);
                         update(16);
-                        if (!disabledIdleFrames || resumedFrame < 0)
-                            throw std::runtime_error("OG-465 smoke: no frame had unknown12 clear after the punch clip, or the "
-                                                     "walk did not come back once it was set again.");
+                        // OG-614: PlayerTest::Update runs updateAnim (0x30539a, whose switchAnim ends the punch clip) and
+                        // then CControlManager::update (0x30541e -> 0x304fc2, whose 0x32d856 sets unknown12 again) in one
+                        // frame, so the stick is back the frame after the clip's end with no idle frame refused. Before
+                        // OG-614 (OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1) the clip ended after the frame's presses, one
+                        // frame late, and that frame was the one this smoke counted.
+                        const bool idleFramesExpected = cityOg614LegacyRootMotion();
+                        if ((idleFramesExpected ? !disabledIdleFrames : disabledIdleFrames != 0) || resumedFrame < 0)
+                            throw std::runtime_error(idleFramesExpected
+                                ? "OG-465 smoke: no frame had unknown12 clear after the punch clip, or the walk did not "
+                                  "come back once it was set again."
+                                : "OG-614 smoke: a frame refused the stick with unknown12 clear after the punch clip "
+                                  "(updateAnim's clip end precedes CControlManager::update's 0x32d856), or the walk did "
+                                  "not come back once it was set again.");
                         std::cout << "OG-465: script 17's FadeIn locked the controls for " << lockedFrames
                                   << " frames: the held W did not walk and " << lockedPresses
                                   << " F presses did not punch; after its unlock W walked " << int(walked)
