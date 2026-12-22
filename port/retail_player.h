@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -338,6 +339,13 @@ struct RetailPlayerDoorObservation {
     // checkVehicleProximity's (0x2dc8a4 NULL, 0x2dc928 the car). vehicleInProximity must then be false (frame throws).
     // False (the default): the feed's frame ends with that store, as before.
     bool callerChecksVehicleProximity = false;
+    // OG-636: PlayerTest::Update 0x304f92's test of +0xf0 bit 0x800 (hideMesh: sniping, or seated) as the caller models it
+    // (CityPlayback::playerTestMeshHidden). Set, the hidden-mesh path goes on to CControlManager::update 0x304fc2 without
+    // the +372 dispatch 0x305354 (updateCarInteraction 0x3054b2 / finishedStopDriving 0x30549e). The frame asks it at
+    // each dispatch it runs, its in-frame catch-up dispatches included: the bit flips inside the frame (case 5's
+    // enterCar -> startDriving -> hideMesh; the exit step's stopDriving -> showMesh). Empty (the default): every dispatch
+    // runs, as before OG-636.
+    std::function<bool()> meshHidden;
 };
 
 // OG-602: PlayerTest::orientTowards 0x302241's arithmetic, shared by the hosts that own the player's scene node (each

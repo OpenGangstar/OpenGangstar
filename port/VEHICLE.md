@@ -4656,3 +4656,88 @@ COMBAT.md "OG-633" has the ARM order and the player's side. The car's side:
   no output moves.
 - Toggle OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 (implied by OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 and
   OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1) keeps the whole feed in the first place.
+
+# OG-636: no move-to block or +372 dispatch on PlayerTest::Update's hidden-mesh path (the car's side)
+
+ARM (port/build/reviews/OG-636/arm; llvm-objdump --mcpu=arm1136jf-s, libsanangeles.so sha256 b322b642...ea8a):
+- 0x304f92 tests PlayerTest +0xf0 bit 0x800 (`lsls r1, r3, #0x14`). Set, 0x304f98..0x304fbe (the scene / shadow
+  node hiding behind +0xc0) and then CControlManager::update 0x304fc2. The +336 store 0x3051c2, the move-to block
+  0x3052c8 and the +372 dispatch 0x305354 are on the on-foot path 0x305104 only.
+- The bit's only writers are PlayerTest::hideMesh 0x300d85 (`orrs` 0x800) and showMesh 0x301595 (`ands` 0xfffff7ff).
+  Their only callers in the .so are startDriving 0x303b26, stopDriving 0x3047cc, FPSCamera::enter 0x333fa6 / exit
+  0x3340de and SniperControlHandler::onKeyboardEvent's debug keys 0x32f29c / 0x32f290. Neither address is stored
+  anywhere else (only .dynsym / .symtab hold it), so nothing calls them indirectly.
+  OG-636 review: two more stores reach the bit, and both zero the whole word, so 0x800 and 0x400 go together:
+  PlayerTest::Respawn 0x304a2e (+0xf0 = 0; the port's cityRespawnPlayer flags240 = 0 and movementFlags = 0) and
+  Character::init 0x2f1728 (Character +0xec = PlayerTest +0xf0 = 0; vt+0x7c, which PlayerTest does not override).
+  Every other store to PlayerTest +0xf0 / Character +0xec in the .so keeps bit 0x800.
+- startDriving is called only by CControlManager::enterCar (0x32d3ac). enterCar runs only in updateCarInteraction
+  case 5 (0x304282). In that case, after enterCar: CControlManager::unlock 0x304288, setAnimation(-1) (vt+0xa0
+  0x3042a4), +372 = 0 (0x3042ac), +0xf0 |= 0x400 (0x3042b4), setVehicle, setDriver.
+- stopDriving: Vehicle::stopDriving 0x3047ba, CControlManager::lock 0x3047c6, showMesh 0x3047cc, SetPhysicInfo, +0xf0
+  &= 0xfffffbff (0x3047ee), then +372 = the state (6; 9 above 18 speed; 7 or 14 from the scripts / Character) at
+  0x30480e. finishedStopDriving 0x301df9 writes neither bit (it reads 0x400 at 0x301e2c for exitCar).
+
+So, frame by frame (each PlayerTest::Update one test at 0x304f92):
+- Entering: the move-to block's onTargetReached (+372 = 1), then dispatches 1 (Vehicle::openDoor, the open-door clip),
+  3 (the enter clip), and the switchAnim states 2 / 4, all with the bit clear. The close-door clip's switchAnim leaves
+  5. The next Update dispatches 5 with the bit still clear. Its enterCar sets 0x800 (and the case 0x400). Every later
+  Update while seated takes 0x304f98: no dispatch, no move-to block.
+- Leaving: the exit press (CDrivingControlHandler, its own touch entry) calls stopDriving, which clears 0x800 and 0x400
+  and stores 6 (or 9). The next Update is on foot: dispatch 6 (openDoorFromInside, the exit clip), 8 until the clip
+  ends, 7 (finishedStopDriving). The jump-out (9 / 10 / 11) and the thrown-out (14 / 15 / 16) are the same. So every
+  seat-in and exit door clip is dispatched with the bit clear. Only the seated frames between case 5 and stopDriving
+  skip the dispatch. There +372 is 0 and +376 set (finishedStopDriving left it, stopDriving clears it with 0x400), so
+  the skipped dispatch would have done nothing. The move-to block has no target either (onTargetReached cleared +368).
+
+The port's model of the bit:
+- The sniping half: CityPlayback::playerMeshHidden (playerCombat.movementFlags 0x800, set by fpsEnter / fpsExit).
+- The driving half: CityPlayerCarHost::hideMesh / showMesh store nothing (playbackPlayer only checks the pose). But
+  RetailPlayer::startDriving / stopDriving call them exactly where the original does, and RetailPlayer's flags240 0x400
+  flips in the same call: updateCarInteraction case 5 sets it after enterCar, and stopDriving clears it after showMesh.
+  So at every 0x304f92 test the driving half equals the native PlayerTest's flags240 & 0x400.
+- CityPlayback::playerTestMeshHidden is that test, in one body: playerMeshHidden() or playerTestSeatFlag (bound by the
+  renderer to scriptPlayerCar.flags240 & inVehicleFlag; the car's occupancy without the player car clips, as CarBar's
+  seatFlag does).
+- playerTestOnFootPath (OG-631: the weapon reload and the lock block) now uses it. Before, its driving half was
+  CityVehiclePose::occupied, which is set at case 1 (beginPlayerCarEntry) and cleared at the end of the exit clip.
+  That wrongly took the hidden-mesh path for the whole entry and exit.
+
+The change (vulkan.cpp feedCityPlayerDoorAnimation's shared rest, the split's second part and the whole feed alike):
+- With playerTestMeshHidden() set, the feed skips the +336 store and RetailPlayer::updateMoveTo.
+- RetailPlayerDoorFeed::frame gets the same test (RetailPlayerDoorObservation::meshHidden) and asks it before each
+  +372 dispatch it runs: the frame's first one and its in-frame catch-up dispatches. It must ask each time because
+  the bit flips inside the frame: case 5's enterCar sets 0x400, and the exit step's stopDriving clears it.
+- The feed's other parts still run on both paths. The exit step's stopDriving (the CDrivingControlHandler press), the
+  enter press (CControlManager::update 0x304fc2, which both paths reach) and the proximity store (GS3DStuff::update's
+  checkVehicleProximity) are outside the skipped code. The phase steps' switchAnim at a clip's end is not: its only
+  caller is updateAnim 0x30405a, called only at 0x30539a on the on-foot path (OG-636 review). It runs only at the end
+  of a door clip, and no door clip plays with 0x800 set (the entry's end before case 5, the exit's after
+  stopDriving), so running it on both paths changes nothing.
+- Toggle OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 (cityOg636LegacyHiddenMeshFeed: the variable or
+  cityOg633LegacyDoorBeforeLock(), so every older legacy toggle implies it) restores the old behaviour: no gate in the
+  feed, and the occupancy as playerTestMeshHidden's driving half.
+
+What moved: nothing. All 34 smoke logs (frame timing lines ignored) and all matrix cases are byte-identical to the
+references. They are also identical with the toggle. Reasons:
+- Seated, the skipped dispatch and move-to block were no-ops (above). No case seats the player with +372 non-zero or
+  +376 clear.
+- The reload and the lock block now also run during the door clips (occupied, 0x400 clear). No case reaches a reload
+  (an empty clip) or a held lock target there: initDriving's _SetTarget(0) precedes the entry, and case 6's
+  _SetTarget(0) precedes the exit clip.
+
+Open items (not changed here):
+- RetailPlayer::flags240 never holds 0x800. In the original, Character::setAnimation (0x2f1d91,
+  isAnimationLocked(movementFlags)) refuses every clip while the bit is set. That includes case 5's own
+  setAnimation(-1) at 0x3042a4, which runs after enterCar's hideMesh. The port's characterSetAnimation tests
+  scriptPlayerCar.flags240 & 0x800, which only the sniping path could set, so it applies that -1.
+- updateAnim 0x30539a is on the on-foot path too. CityPlayback's updatePlayerAnimation / updatePlayerReaction still
+  test only playerMeshHidden() (sniping), not the driving half.
+- +336 = (realTime - +332) / 1000 and +332 is stored only on the on-foot path (0x30541c). So the first on-foot Update
+  after a seated or sniping stretch sees the whole stretch. The port stores this pass's delta. Nothing that the port
+  runs reads +336 in that pass: updateCarInteraction calls no orientTowards, and the lock block's is OG-637.
+
+Tests: tests/retail_player.cpp testDoorFeedHiddenMeshDispatch (the gated entry's callees equal the ungated one's; a
+seated dispatch that would act is skipped; the exit press re-enables the next frame's case 6; an exit observed in one
+frame runs its catch-up dispatches; sniping skips the dispatch) and testCityPlayerTestMeshHidden. Mutation: reading
+meshHidden once per frame instead of at each dispatch fails the one-frame exit case.

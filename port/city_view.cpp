@@ -2624,6 +2624,17 @@ bool cityOg633LegacyDoorBeforeLock()
     return on || cityOg631LegacyOnFootReload() || cityOg623LegacyDoorOrder();
 }
 
+bool cityOg636LegacyHiddenMeshFeed()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy door-before-lock order (and every toggle implying it) keeps the door feed running on the hidden-mesh
+    // path: each toggle implying it keeps its pre-OG-636 output.
+    return on || cityOg633LegacyDoorBeforeLock();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -10806,7 +10817,18 @@ static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpenin
 
 bool CityPlayback::playerTestOnFootPath(const CityOpening& opening) const
 {
-    return opening.payphone && player && !(vehicle && vehicle->occupied) && !playerMeshHidden();
+    return opening.payphone && player && !playerTestMeshHidden();
+}
+
+bool CityPlayback::playerTestMeshHidden() const
+{
+    if (playerMeshHidden()) return true; // FPSCamera::enter's hideMesh (sniping)
+    // OG-636: the driving half: +0xf0 0x400, set right after startDriving's hideMesh and cleared right after stopDriving's
+    // showMesh. The occupancy (the legacy toggle, or no native PlayerTest bound) is set from case 1's door clip
+    // (beginPlayerCarEntry) to the end of the exit clip, so it also covers the entry before case 5 and the exit after
+    // stopDriving, which the original runs on the on-foot path.
+    if (cityOg636LegacyHiddenMeshFeed() || !playerTestSeatFlag) return vehicle && vehicle->occupied;
+    return playerTestSeatFlag();
 }
 
 // OG-504: the on-foot weapon reload as its own call (the sniping frames' PlayerTest::Update before FPSCamera::enter).

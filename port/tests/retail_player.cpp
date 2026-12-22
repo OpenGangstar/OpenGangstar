@@ -3132,6 +3132,117 @@ void testCityLockBeforeDoorFeed()
     std::cout << "OG-633: the lock block (0x3051f0) before PlayerTest::Update's move-to block (0x3052c8)\n";
 }
 
+// OG-636: PlayerTest::Update 0x304f92 tests PlayerTest +0xf0 bit 0x800 (hideMesh's) and, set, goes from 0x304f98 to
+// CControlManager::update 0x304fc2 without the +372 dispatch 0x305354. The bit is set by startDriving's hideMesh
+// (0x303b26), inside updateCarInteraction case 5's enterCar (0x304282), and cleared by stopDriving's showMesh (0x3047cc);
+// so every entry dispatch (cases 1..5) and every exit dispatch (6 / 8 / 7, 9 / 10 / 11, 14 / 15 / 16) runs with it
+// clear, and only the seated frames between case 5 and the exit press skip it. RetailPlayerDoorFeed::frame asks the
+// caller's test (meshHidden) at each dispatch, its in-frame catch-up dispatches included. Here the test is the one
+// CityPlayback::playerTestMeshHidden makes with the native PlayerTest bound: sniping, or +0xf0 0x400.
+// - The entry: the gated feed's callees equal the ungated feed's (case 5 runs, then hideMesh's frame has passed).
+// - Seated, a dispatch that would act (+376 clear: finishedStopDriving) is skipped by the gated feed only.
+// - The exit press (stopDriving -> showMesh) clears the bit inside the frame: the next frame's case 6 runs, and an exit
+//   observed in one frame (seated -> onFoot) runs its catch-up dispatches as the ungated feed does.
+// - Sniping on foot skips the dispatch too.
+void testDoorFeedHiddenMeshDispatch()
+{
+    bool sniping = false;
+    const auto frame = [&sniping](DoorWorld& w, Phase phase, bool gated) {
+        w.seatedNatively = phase != Phase::onFoot;
+        RetailPlayerDoorObservation seen{phase, testWord("car"), RetailPlayerDoor::left, true};
+        if (gated)
+            seen.meshHidden = [&w, &sniping] {
+                return sniping || (w.player.flags240 & RetailPlayer::inVehicleFlag) != 0;
+            };
+        w.feed.frame(w.player, w.host, seen);
+    };
+    const auto count = [](const DoorWorld& w, const std::string& call) {
+        return std::count(w.host.log.begin(), w.host.log.end(), call);
+    };
+    const auto enter = [&](DoorWorld& w, bool gated) {
+        frame(w, Phase::onFoot, gated);
+        for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) frame(w, p, gated);
+    };
+    DoorWorld gated, ungated;
+    enter(gated, true);
+    enter(ungated, false);
+    require(gated.host.log == ungated.host.log, "OG-636: the entry's dispatches differ with the hidden-mesh gate.");
+    require(gated.player.carState == 0 && (gated.player.flags240 & RetailPlayer::inVehicleFlag) && gated.player.vehicle &&
+                count(gated, "PlayerTest::hideMesh()") == 1,
+            "OG-636: case 5 did not seat the player (startDriving's hideMesh).");
+    // Seated: the 0x304f92 branch skips the dispatch, here finishedStopDriving 0x30549e (+372 0, +376 clear).
+    gated.player.vehicleVisibleInCinematic = false;
+    ungated.player.vehicleVisibleInCinematic = false;
+    frame(gated, Phase::seated, true);
+    frame(ungated, Phase::seated, false);
+    require(!ungated.player.vehicle && count(ungated, "CControlManager::exitCar(0)") == 1,
+            "OG-636: the ungated feed did not dispatch finishedStopDriving.");
+    require(gated.player.vehicle && count(gated, "CControlManager::exitCar(0)") == 0,
+            "OG-636: the +372 dispatch ran on the hidden-mesh path (0x304f92).");
+    gated.player.vehicleVisibleInCinematic = true;
+    // The exit press: stopDriving's showMesh in the frame, case 6 at the next frame's dispatch.
+    frame(gated, Phase::exiting, true);
+    require(gated.player.carState == RetailPlayerCarState::exitDoor && count(gated, "PlayerTest::showMesh()") == 1 &&
+                !(gated.player.flags240 & RetailPlayer::inVehicleFlag),
+            "OG-636: the exit press did not run stopDriving (showMesh).");
+    frame(gated, Phase::exiting, true);
+    require(gated.player.carState == RetailPlayerCarState::exiting, "OG-636: case 6 did not run after the exit press.");
+    // An exit observed in one frame: stopDriving clears the bit before the frame's catch-up dispatches.
+    DoorWorld oneGated, oneUngated;
+    enter(oneGated, true);
+    enter(oneUngated, false);
+    frame(oneGated, Phase::onFoot, true);
+    frame(oneUngated, Phase::onFoot, false);
+    require(oneGated.host.log == oneUngated.host.log && oneGated.player.carState == oneUngated.player.carState &&
+                oneGated.player.carState == RetailPlayerCarState::movingOut,
+            "OG-636: the catch-up dispatches after the exit press were skipped.");
+    // Sniping on foot (FPSCamera::enter's hideMesh): no dispatch until FPSCamera::exit's showMesh.
+    DoorWorld sniper;
+    frame(sniper, Phase::onFoot, true);
+    sniper.player.vehicleVisibleInCinematic = false;
+    sniping = true;
+    frame(sniper, Phase::onFoot, true);
+    require(count(sniper, "CControlManager::exitCar(1)") == 0, "OG-636: the dispatch ran while sniping.");
+    sniping = false;
+    frame(sniper, Phase::onFoot, true);
+    require(count(sniper, "CControlManager::exitCar(1)") == 1, "OG-636: the dispatch did not run after the sniping.");
+    std::cout << "OG-636: no +372 dispatch (0x305354) on PlayerTest::Update's hidden-mesh path (0x304f92)\n";
+}
+
+// OG-636: CityPlayback::playerTestMeshHidden, the 0x304f92 test the weapon reload, the lock block and the door feed
+// share: sniping (playerCombat.movementFlags 0x800), or the driving half. With the native PlayerTest bound
+// (playerTestSeatFlag: +0xf0 0x400, set right after startDriving's hideMesh and cleared right after stopDriving's
+// showMesh) the car's occupancy no longer decides it: a player in the entry's door clips (occupied, 0x400 clear) or the
+// exit's (after stopDriving) is on the on-foot path. Without the binding: the occupancy, as before.
+void testCityPlayerTestMeshHidden()
+{
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    playback->vehicle->occupied = true;
+    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
+            "OG-636: without the native PlayerTest the occupied car is not the hidden-mesh path.");
+    bool seat = false;
+    playback->playerTestSeatFlag = [&seat] { return seat; };
+    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
+            "OG-636: the door clips (occupied, +0xf0 0x400 clear) took the hidden-mesh path.");
+    seat = true;
+    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
+            "OG-636: the seated player (+0xf0 0x400) took the on-foot path.");
+    playback->vehicle->occupied = false;
+    require(playback->playerTestMeshHidden(), "OG-636: +0xf0 0x400 without the occupancy took the on-foot path.");
+    seat = false;
+    playback->playerCombat.movementFlags |= 0x800u;
+    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
+            "OG-636: the sniping player took the on-foot path.");
+    playback->playerCombat.movementFlags &= ~0x800u;
+    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
+            "OG-636: the player on foot took the hidden-mesh path.");
+    std::cout << "OG-636: PlayerTest::Update's 0x304f92 test from +0xf0 0x400 (startDriving / stopDriving) and the sniping\n";
+}
+
 int main()
 {
     try {
@@ -3165,6 +3276,8 @@ int main()
         testDoorFeedProximityGuardGetVehicle();
         testCityOnFootReloadBeforeLock();
         testCityLockBeforeDoorFeed();
+        testDoorFeedHiddenMeshDispatch();
+        testCityPlayerTestMeshHidden();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

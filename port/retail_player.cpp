@@ -708,11 +708,14 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     if (!observed.vehicle && fed != Phase::onFoot && player.carState != RetailPlayerCarState::none &&
         dispatchReadsRemovedCar())
         carRemoved();
-    // PlayerTest::Update: the +372 dispatch precedes updateAnim.
-    player.update(host);
+    // PlayerTest::Update: the +372 dispatch precedes updateAnim. OG-636: on the on-foot path only (0x304f92 clear).
+    const auto dispatch = [&] {
+        if (!observed.meshHidden || !observed.meshHidden()) player.update(host);
+    };
+    dispatch();
     if (!observed.vehicle && fed != Phase::onFoot) carRemoved();
     for (bool first = true; fed != observed.phase; first = false) {
-        if (!first) player.update(host); // the next original frame
+        if (!first) dispatch(); // the next original frame
         step(player, host, observed);
     }
     const bool inVehicle = (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle;

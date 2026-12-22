@@ -1443,3 +1443,20 @@ and a door clip in the same pass).
 
 Test: tests/retail_player.cpp testCityLockBeforeDoorFeed covers the lock block / move-to marker, alone and with the
 reload marker, and the legacy order without checks. Mutation: updatePlayerLock not marking the block fails it.
+
+# OG-636: the reload and the lock block on PlayerTest::Update's hidden-mesh path
+
+VEHICLE.md "OG-636" has the ARM and the car's side. The player's side:
+- CityPlayback::playerTestOnFootPath (OG-631; it gates Character::checkForWeaponReload 0x30510a and the lock block
+  0x3051f0) now asks CityPlayback::playerTestMeshHidden, the one body for the 0x304f92 test. That test is the sniping
+  half (playerMeshHidden: FPSCamera::enter's hideMesh) or the driving half. The driving half is +0xf0 0x400 of the
+  native PlayerTest (playerTestSeatFlag), which flips in the same call as startDriving's hideMesh and stopDriving's
+  showMesh.
+- Before, the driving half was the car's occupancy. That kept the reload and the lock block off during the entry's
+  door clips (occupied from case 1) and the exit clip (occupied until its end). The original runs both there: the bit
+  is set only at case 5 and is cleared at the exit press.
+- The door feed's move-to block and +372 dispatch (OG-633's second part) take the same test (VEHICLE.md "OG-636").
+- Toggle OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 (implied by OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1)
+  restores the occupancy.
+- What moved: nothing. No smoke or matrix case has an empty clip or a held lock target during a door clip. initDriving
+  clears the target before the entry, and case 6 clears it before the exit clip.

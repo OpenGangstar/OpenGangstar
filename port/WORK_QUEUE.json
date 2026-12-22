@@ -11507,9 +11507,9 @@
     },
     {
       "id": "OG-636",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Skip the door feed's move-to block and +372 dispatch (and the whole legacy feed) on PlayerTest::Update's hidden-mesh path: when +0xf0 bit 0x800 is set (sniping or driving, set by hideMesh) the original goes from 0x304f92 straight to CControlManager::update 0x304fc2.",
-      "notes": "From the OG-633 worker and review. About 10-30 lines: gate part 2 and the whole feed on RetailPlayer's hideMesh/showMesh state. The gate flips at startDriving/stopDriving, so the leave and drive smokes and the 19/20/33+leave matrix cases will likely move and need re-pinning; needs a legacy toggle implied by OG633_LEGACY_DOOR_BEFORE_LOCK."
+      "notes": "From the OG-633 worker and review. About 10-30 lines: gate part 2 and the whole feed on RetailPlayer's hideMesh/showMesh state. The gate flips at startDriving/stopDriving, so the leave and drive smokes and the 19/20/33+leave matrix cases will likely move and need re-pinning; needs a legacy toggle implied by OG633_LEGACY_DOOR_BEFORE_LOCK. Landed in BATCH239 (reviewed; doc/comment fixes only). No output moved. PlayerTest::Respawn 0x304a2e and Character::init 0x2f1728 also zero +0xf0 (both halves), which keeps 0x800-driving == 0x400."
     },
     {
       "id": "OG-637",
@@ -11522,6 +11522,12 @@
       "status": "TODO",
       "description": "Model PlayerTest::Update's on-foot 0x8000 turn toward the destination (test 0x305112, turnToward 0x305126, arrival 0x305656 / startTurn 0x30566c) and the keyboard-key moves (+0x17a..+0x17d, PlayerTest::move) in CityRender's per-pass loop, between the reload and the lock block.",
       "notes": "From the OG-633 review; today only the cinematic walk code and the standalone fixture model the turn. Related to OG-622 (PlayerTest::move)."
+    },
+    {
+      "id": "OG-639",
+      "status": "TODO",
+      "description": "Model PlayerTest +0xf0 bit 0x800 (hideMesh/showMesh) in RetailPlayer: Character::setAnimation refuses while it is set (0x2f1dba), which also blocks updateCarInteraction case 5's setAnimation(-1) at 0x3042a4; and make updatePlayerAnimation / updatePlayerReaction (updateAnim) skip the driving half as PlayerTest::Update's hidden-mesh path does.",
+      "notes": "From the OG-636 worker and review. Today the port applies case 5's setAnimation(-1) (currentAnimation -1 while seated instead of the close-door clip); nothing reads it before the exit clip, jump-out or Respawn overwrites it, so no visible change. Needs a legacy toggle implied by OG636_LEGACY_HIDDEN_MESH_FEED if output moves."
     }
   ],
   "orchestrator_resources": [

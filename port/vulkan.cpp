@@ -4888,6 +4888,13 @@ void bindCityAiManager(CityRender& city)
     city.playback.playerCarState372 = [render = &city] {
         return render->opening.vehicleCharacterClips ? render->scriptPlayerCar.carState : 0;
     };
+    // OG-636: PlayerTest +0xf0 0x400 for playerTestMeshHidden's driving half: the native PlayerTest's, as CarBar's seatFlag
+    // reads it (the car's occupancy without the player car clips: no native PlayerTest).
+    city.playback.playerTestSeatFlag = [render = &city] {
+        if (render->opening.vehicleCharacterClips)
+            return (render->scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0;
+        return render->playback.vehicle && render->playback.vehicle->occupied;
+    };
     // OG-531: PlayerTest +312 / +368 as the AIManager reads them (CopVehicleController::onEvent's EvNPCVehicle 23 guard,
     // Vehicle::isDrivenByPlayer). The native PlayerTest's words name opening actors (cityPlayerObjectWord): the
     // CityPlayback car's actor is its Vehicle; an actor without a Car record (no Vehicle) is an object no AI side holds
@@ -7593,12 +7600,24 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     }
     auto& player = city.scriptPlayerCar;
     auto& host = *city.scriptPlayerCarHost;
+    // OG-636: everything below the 0x304f92 test that the feed runs is on the on-foot path (0x305104): the +336 store
+    // 0x3051c2, the move-to block 0x3052c8 and the +372 dispatch 0x305354. With +0xf0 0x800 set (sniping, or seated from
+    // case 5's startDriving to stopDriving) PlayerTest::Update goes from 0x304f98 to CControlManager::update 0x304fc2
+    // without them. The exit press's stopDriving, the enter press and the proximity store stand for code outside the
+    // skipped part (CDrivingControlHandler, CControlManager::update 0x304fc2, checkVehicleProximity) and run as before.
+    // The phase steps' switchAnim is updateAnim's (0x30539a, on the on-foot path too: OG-636 review), but it runs only at
+    // a door clip's end, and no door clip plays with 0x800 set. OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 (and the
+    // toggles implying it) runs them on both paths.
+    const bool hiddenMeshGate = !cityOg636LegacyHiddenMeshFeed();
+    const bool meshHidden = hiddenMeshGate && city.playback.playerTestMeshHidden();
     // PlayerTest::Update 0x30519c..0x3051c2 (on the on-foot path, after the reload 0x30510a and before the lock block):
     // +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame). Only the move-to block and
     // the dispatch below read it here (PlayerTest::orientTowards); neither CheckDestination nor the port's reload or lock
     // block does.
-    city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
-    player.updateMoveTo(host);
+    if (!meshHidden) {
+        city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
+        player.updateMoveTo(host);
+    }
     // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
     // target set (CityRender's other run, walk(), is not on this Character word). OG-614: the run is on the player's
     // Character clock (CityPlayerCarHost::setAnim), whose updateAnim moves the player by its root motion before the next
@@ -7617,6 +7636,8 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
         observed.vehicleInProximity = false;
         observed.callerChecksVehicleProximity = true;
     }
+    // OG-636: the dispatch asks the same test (the frame flips the bit at case 5 and at the exit step's stopDriving).
+    if (hiddenMeshGate) observed.meshHidden = [&city] { return city.playback.playerTestMeshHidden(); };
     city.scriptPlayerDoorFeed.frame(player, host, observed);
     if (cityOg614LegacyRootMotion()) city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
     CityDoorSounds sounds;
@@ -19593,6 +19614,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // nor the dispatch; the port's reload and lock block test that path themselves (playerTestOnFootPath), so
                 // there the order changes nothing. OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 (implied by the OG-631 and
                 // OG-623 toggles) keeps the whole feed here, before the reload and the lock block.
+                // OG-636: the feed's move-to block and dispatch test that path too (CityPlayback::playerTestMeshHidden, the
+                // reload's and the lock block's test): seated (+0xf0 0x400, from case 5's startDriving to stopDriving) or
+                // sniping, the second part runs neither (OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1: both, as before).
                 const bool doorFeedSplit = doorStepBeforeDrive && !cityOg633LegacyDoorBeforeLock();
                 CityDoorSounds feedDoorSounds;
                 if (doorStepBeforeDrive) {
