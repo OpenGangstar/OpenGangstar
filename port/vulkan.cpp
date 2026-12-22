@@ -1702,11 +1702,14 @@ struct CityRender : CityMaterialPipelines {
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
-    // OG-602: PlayerTest +336 (unknown336, PlayerTest::Update 0x304fa8: the seconds since the last Update) as this
+    // OG-602: PlayerTest +336 (unknown336, PlayerTest::Update 0x3051c2: the seconds since the last Update) as this
     // frame's door feed reads it (PlayerTest::orientTowards' turn rate), and whether this feed's Vehicle::openDoor started
     // the car_open_door clip (its sound, CityDoorSounds::opening).
     float scriptPlayerUnknown336 = 0;
     bool scriptPlayerDoorOpened = false;
+    // OG-633: the door feed's CheckDestination part (checkCityPlayerDestination) ran for this pass and its move-to and
+    // dispatch part (feedCityPlayerDoorAnimation with destinationChecked) has not yet.
+    bool scriptPlayerDestinationChecked = false;
     // OG-175: RetailTravelHooks::driveWellVehicle's adapters (one RetailDriveWellVehicleOf per RetailVehicle,
     // world_host_wanted.h) over cityScriptRetailVehicle. Declared before `playback`: the DriveWell slots of
     // playback.missionConditions read them until they are destroyed. OG-472: shared with the vehicle world's
@@ -7527,9 +7530,15 @@ RetailPlayerDoorObservation observeCityDoorAnimation(CityRender& city)
 // 0x302361 walks to the door, onTargetReached at the arrival), then the door feed (the +372 dispatch, the door phases,
 // CControlManager::update's enter press `enterPressed` and checkVehicleProximity), then updateAnim's root motion of
 // moveTo's run. Returns the door sounds the feed's Vehicle::openDoor started.
-CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, bool enterPressed, double deltaMs)
+// OG-633: the feed's start (the PlayerTest host, the frame's cinematic state, CheckDestination) is
+// beginCityPlayerDoorFeed. With the door feed split (CityRender's door feed before the world step, without
+// OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1) the caller runs it (checkCityPlayerDestination) before the pass's weapon
+// reload and lock block, and this feed (`destinationChecked`) runs only the rest after them: PlayerTest::Update's on-foot
+// path 0x305104 has Character::checkForWeaponReload 0x30510a and the lock block 0x3051f0..0x30523a between
+// CheckDestination 0x304f5a and the move-to block 0x3052c8 (port/build/reviews/OG-633/arm).
+static bool beginCityPlayerDoorFeed(CityRender& city, bool cinematic)
 {
-    if (!city.opening.vehicleCharacterClips) return {}; // the state machine is not bound (bindRetailScriptWorld)
+    if (!city.opening.vehicleCharacterClips) return false; // the state machine is not bound (bindRetailScriptWorld)
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
     // OG-608: PlayerTest::switchAnim 0x303bb9 at the end of the jump-out clip on the player's Character clock.
     if (!city.playback.playerCarSwitchAnim)
@@ -7537,21 +7546,58 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
     city.scriptPlayerDoorOpened = false;
-    if (!city.playback.doorWalkOnPlayerTest) {
-        city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
-        return {};
-    }
-    auto& player = city.scriptPlayerCar;
-    auto& host = *city.scriptPlayerCarHost;
-    // PlayerTest::Update 0x304fa8: +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame).
-    city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
+    if (!city.playback.doorWalkOnPlayerTest) return true;
     // 0x304f46..0x304f5a: CheckDestination (Character::CheckDestination 0x2f2135 over LevelObject::canGoToPoint
     // 0x317fb5) outside a cinematic or with flags240 0x1000; else 0x305050 copies the destination to adjustedDestination
-    // (+0x78 untouched).
-    if (!cinematic || (player.flags240 & RetailPlayer::moveToTargetFlag))
+    // (+0x78 untouched). Both paths of 0x304f92 (on foot and the hidden mesh) pass here first.
+    if (!cinematic || (city.scriptPlayerCar.flags240 & RetailPlayer::moveToTargetFlag))
         city.playback.checkPlayerDestination();
     else
         city.playback.playerAdjustedDestination = city.playback.playerDestination;
+    return true;
+}
+
+// OG-633: the split door feed's first part, CheckDestination 0x304f5a, ahead of the pass's weapon reload 0x30510a and
+// lock block 0x3051f0 (feedCityPlayerDoorAnimation with destinationChecked runs the rest after them).
+static void checkCityPlayerDestination(CityRender& city, bool cinematic)
+{
+    if (city.scriptPlayerDestinationChecked)
+        throw std::logic_error("OG-633: a second CheckDestination (0x304f5a) before PlayerTest::Update's move-to block.");
+    if (!city.playback.doorStepBeforeDrive || !city.playback.doorWalkOnPlayerTest)
+        throw std::logic_error("OG-633: the split door feed without the walk on PlayerTest before the world step.");
+    if (!beginCityPlayerDoorFeed(city, cinematic))
+        throw std::logic_error("OG-633: the split door feed without the player car clips.");
+    city.scriptPlayerDestinationChecked = true;
+}
+
+CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, bool enterPressed, double deltaMs,
+                                           bool destinationChecked = false)
+{
+    if (destinationChecked) {
+        // OG-633: checkCityPlayerDestination ran this pass's start, then the reload and the lock block ran.
+        if (!city.scriptPlayerDestinationChecked)
+            throw std::logic_error("OG-633: PlayerTest::Update's move-to block (0x3052c8) with no CheckDestination "
+                                   "(0x304f5a) before it.");
+        if (city.scriptPlayerCinematic != cinematic)
+            throw std::logic_error("OG-633: the split door feed's two parts saw different cinematic states.");
+        city.scriptPlayerDestinationChecked = false;
+        city.playback.requirePlayerLockBeforeDoorFeed();
+    } else {
+        if (city.scriptPlayerDestinationChecked)
+            throw std::logic_error("OG-633: the whole door feed after the split door feed's CheckDestination part.");
+        if (!beginCityPlayerDoorFeed(city, cinematic)) return {};
+        if (!city.playback.doorWalkOnPlayerTest) {
+            city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+            return {};
+        }
+    }
+    auto& player = city.scriptPlayerCar;
+    auto& host = *city.scriptPlayerCarHost;
+    // PlayerTest::Update 0x30519c..0x3051c2 (on the on-foot path, after the reload 0x30510a and before the lock block):
+    // +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame). Only the move-to block and
+    // the dispatch below read it here (PlayerTest::orientTowards); neither CheckDestination nor the port's reload or lock
+    // block does.
+    city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
     player.updateMoveTo(host);
     // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
     // target set (CityRender's other run, walk(), is not on this Character word). OG-614: the run is on the player's
@@ -19538,6 +19584,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool doorStepBeforeDrive = !cityOg602LegacyDoorFeed() && cityRender->opening.vehicleCharacterClips &&
                                                  !cityOg623LegacyDoorOrder();
                 playback.doorStepBeforeDrive = doorStepBeforeDrive;
+                // OG-633: on the on-foot path (0x305104) Character::checkForWeaponReload 0x30510a and the lock block
+                // 0x3051f0..0x30523a sit between CheckDestination 0x304f5a and the move-to block 0x3052c8 (then the +372
+                // dispatch 0x305354, updateAnim 0x30539a, CControlManager::update 0x304fc2; port/build/reviews/OG-633/arm).
+                // So the feed runs split: its CheckDestination part here (checkCityPlayerDestination), its move-to block and
+                // +372 dispatch after the reload and the lock block below. The hidden-mesh path (sniping, driving: +0xec &
+                // 0x800 at 0x304f92) runs CheckDestination and then neither the reload, the lock block, the move-to block
+                // nor the dispatch; the port's reload and lock block test that path themselves (playerTestOnFootPath), so
+                // there the order changes nothing. OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 (implied by the OG-631 and
+                // OG-623 toggles) keeps the whole feed here, before the reload and the lock block.
+                const bool doorFeedSplit = doorStepBeforeDrive && !cityOg633LegacyDoorBeforeLock();
                 CityDoorSounds feedDoorSounds;
                 if (doorStepBeforeDrive) {
                     takePlayerVehicleHidden();
@@ -19552,7 +19608,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         feedDoorSounds = playback.stepPlayerDoorBeforeFeed(cityRender->opening, cityRender->terrain, delta,
                                                                            driveInteract);
                     // OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.
-                    if (feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta).opening)
+                    if (doorFeedSplit) checkCityPlayerDestination(*cityRender, inCinematic);
+                    else if (feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta).opening)
                         feedDoorSounds.opening = true;
                 }
                 // OG-485: the Characters' bodies for this frame's world frame, and its count before drive().
@@ -19578,7 +19635,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // 0x30539a on the on-foot path (0x305104: checkForWeaponReload 0x30510a, the lock block, the move-to block
                 // 0x3052c8, the +372 dispatch, then updateAnim). With the control part before the world step it runs here,
                 // before updatePlayerAnimation, and stepFrameControl skips it. It still follows the door feed above, as it
-                // did before OG-626.
+                // did before OG-626 (OG-633: only the feed's CheckDestination part; its move-to block and +372 dispatch
+                // follow the block, unless OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1).
                 // OG-630: on that path Character::checkForWeaponReload 0x30510a precedes the lock block. The sniping frames'
                 // reload (the stepFrameControl sniper branch's, OG-504) runs here, right before the block.
                 // OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 (and the legacy control order) keeps it in stepFrameControl,
@@ -19595,9 +19653,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                                   : !cityOg631LegacyOnFootReload());
                 if (playback.weaponReloadBeforeLock)
                     playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
+                // OG-633: with the door feed split, this lock block precedes the feed's move-to block and +372 dispatch.
+                playback.doorFeedAfterLock = doorFeedSplit && reloadPass;
                 if (controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
                                               cityRender->payphoneLockTarget);
+                // OG-633: the split door feed's rest, the move-to block 0x3052c8 and the +372 dispatch 0x305354
+                // (updateCarInteraction 0x3054b2 / finishedStopDriving 0x30549e, both `b 0x30536c`), before updateAnim
+                // 0x30539a. OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.
+                if (doorFeedSplit &&
+                    feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta, true).opening)
+                    feedDoorSounds.opening = true;
+                playback.doorFeedAfterLock = false;
                 if (playback.playerAnimationBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerAnimation(cityRender->opening, cityRender->terrain, delta);
                 // OG-626: CControlManager::update 0x304fc2 is PlayerTest::Update's last call (updateAnim 0x30539a reaches it

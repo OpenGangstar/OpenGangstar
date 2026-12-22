@@ -2612,6 +2612,18 @@ bool cityOg631LegacyOnFootReload()
     return on || cityOg630LegacySniperReload();
 }
 
+bool cityOg633LegacyDoorBeforeLock()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy on-foot reload (and the legacy sniping reload and control order it covers) runs the reload after the
+    // lock block, and the legacy door order runs the door feed after the world step: each toggle implying either keeps
+    // its pre-OG-633 output.
+    return on || cityOg631LegacyOnFootReload() || cityOg623LegacyDoorOrder();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -10810,6 +10822,16 @@ void CityPlayback::checkPlayerWeaponReload(const CityOpening& opening, const Cit
     cityPlayerCheckWeaponReload(*this, opening, terrain);
 }
 
+// OG-633: the door feed's move-to part (the move-to block 0x3052c8, the +372 dispatch 0x305354) follows the lock block
+// 0x3051f0..0x30523a once per PlayerTest::Update (doorFeedAfterLock).
+void CityPlayback::requirePlayerLockBeforeDoorFeed()
+{
+    if (!doorFeedAfterLock) return;
+    if (!playerLockMarked)
+        throw std::logic_error("OG-633: PlayerTest::Update's move-to block (0x3052c8) with no lock block (0x3051f0) before it.");
+    playerLockMarked = false;
+}
+
 // OG-461: PlayerTest::attack 0x305a1d's acquireTarget 0x3035d1 with no target (Character +260): the first fight
 // Character getAttackableTarget 0x303315 returns becomes the lock (_SetTarget(target, true): Character::goToCombatIdle
 // at 0x3012c4), the city Loco fights' lock (locoLockTarget).
@@ -10878,6 +10900,13 @@ void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTa
         if (!weaponReloadMarked)
             throw std::logic_error("OG-631: PlayerTest::Update's lock block with no weapon reload (0x30510a) before it.");
         weaponReloadMarked = false;
+    }
+    // OG-633: and this block precedes the move-to block 0x3052c8 and the +372 dispatch 0x305354 (the door feed's
+    // move-to part, requirePlayerLockBeforeDoorFeed).
+    if (doorFeedAfterLock) {
+        if (playerLockMarked)
+            throw std::logic_error("OG-633: a second lock block (0x3051f0) before PlayerTest::Update's move-to block.");
+        playerLockMarked = true;
     }
     // OG-504: the hidden-mesh branch (0x304f92) is also the sniping one (FPSCamera::enter's hideMesh).
     if (!playerTestOnFootPath(opening)) return;

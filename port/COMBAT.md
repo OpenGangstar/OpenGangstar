@@ -1380,3 +1380,66 @@ What the cases catch:
   slot before the lock block is a no-op behind hideMesh. So the order OG-630 moved changes nothing that this run can
   observe. The case does run the sniping passes through that slot and its marker guards
   (weaponReloadBeforeLock / weaponReloadMarked and the stepFrameControl logic_error).
+
+## OG-633: the weapon reload and the lock block precede the door feed's move-to block
+
+ARM (`build/reviews/OG-633/arm`, llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so, PlayerTest::Update 0x304ec9):
+- CheckDestination 0x304f5a (or, in a cinematic with +0xf0 0x1000 clear, 0x305050's copy into adjustedDestination)
+  runs before the 0x304f92 test, so on both paths.
+- Hidden mesh (+0xec & 0x800: sniping, driving): 0x304f98..0x304fbe (the vt+0x48 / vt+0x50 calls on +0x14 and +0xb4),
+  then CControlManager::update 0x304fc2. No reload, lock block, move-to block, +372 dispatch or updateAnim.
+- On foot (`b 0x305104`), in this order:
+  - Character::checkForWeaponReload 0x30510a;
+  - the +0xf0 0x8000 turn toward adjustedDestination (0x305116..0x305198, startTurn 0x30566c);
+  - +336 = (getRealTime() - +332) / 1000 (0x30519c..0x3051c2);
+  - the stick moves (+0x17a..+0x17d, PlayerTest::move), all rejoining 0x3051f0;
+  - the lock block 0x3051f0..0x30523a (onObjectKilled 0x305700, _SetTarget 0x30523a, orientTowards 0x3056d0; its exits
+    rejoin 0x30523e / 0x3052c8);
+  - the move-to block 0x3052c8 (+368: EvNPCVehicle 0x30531e, moveTo 0x3056ea, onTargetReached 0x3056f6,
+    onTargetCancelled 0x305350; every exit rejoins 0x305354);
+  - the +372 dispatch 0x305354 (updateCarInteraction 0x3054b2, else finishedStopDriving 0x30549e with +376 clear;
+    both `b 0x30536c`);
+  - updateAnim 0x30539a, +332 = getRealTime (0x30541c), then `b 0x304fbe` to CControlManager::update 0x304fc2.
+
+Port before: stepFrameVehicles ran the whole door feed (feedCityPlayerDoorAnimation: CheckDestination, +336, the move-to
+block, the +372 dispatch) before checkPlayerWeaponReload and updatePlayerLock.
+
+Port now:
+- The feed is split. checkCityPlayerDestination (the feed's start and CheckDestination, beginCityPlayerDoorFeed) runs
+  where the whole feed ran. Then come the reload and the lock block. Then feedCityPlayerDoorAnimation(destinationChecked)
+  runs +336, the move-to block and the dispatch, before updatePlayerAnimation and the control part.
+- +336 now sits with the move-to part, after the reload, as at 0x3051c2. Its other readers are the move-to block and the
+  dispatch (PlayerTest::orientTowards). CheckDestination, the reload and the port's lock block do not read it.
+  OG-633 review: in the port it also follows the lock block, while 0x3051c2 precedes it. The original's lock block does
+  read it (orientTowards 0x3056d0 at the locked target), but the port's updatePlayerLock does not port that call
+  (city_view.cpp, "PlayerTest::Update's orientTowards is not ported"). Porting it needs the store moved ahead of the
+  lock block (into checkCityPlayerDestination's side of the split).
+- The hidden-mesh path: the port still runs its feed there (an existing approximation, VEHICLE.md "OG-633"). Its
+  reload and lock block return at once (playerTestOnFootPath), so the split changes nothing there.
+- One body: beginCityPlayerDoorFeed is the only body of the feed's start; the whole feed (the legacy order and the feed
+  after the world step) and the split run the same statements.
+- Guards (each a std::logic_error):
+  - a second CheckDestination part before the move-to part;
+  - a move-to part with no CheckDestination part, or with a different cinematic state;
+  - the whole feed between the two parts.
+  - CityPlayback::doorFeedAfterLock (an unblocked pass with the split feed): updatePlayerLock marks the block; a second
+    block before the move-to part is refused; requirePlayerLockBeforeDoorFeed refuses a move-to part with no block
+    since the last one.
+  - The OG-623 door step (stepPlayerDoorBeforeFeed before the feed), OG-626 (requireControlUpdateBeforeWorldStep) and
+    OG-630 / OG-631 (weaponReloadBeforeLock / weaponReloadMarked) guards are unchanged and still hold: the split keeps
+    the door step first and the reload before the lock block, and both before updatePlayerAnimation and the control
+    part.
+- Toggle: OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 keeps the whole feed before the reload and the lock block.
+  cityOg633LegacyDoorBeforeLock() is that variable, cityOg631LegacyOnFootReload() or cityOg623LegacyDoorOrder(). So
+  every older legacy toggle implies it.
+
+What moved: nothing. The 34 smoke logs and the 20 matrix cases are byte-identical to the references (frame timing
+lines ignored), and so are they all under the toggle. The order matters only in a pass whose move-to block or dispatch
+changes what the reload or the lock block read:
+- the seat (the seating pass now reloads and runs the lock block on foot first);
+- the target (onTargetReached / onTargetCancelled's _SetTarget).
+No smoke or matrix case has an empty clip or a lock target in such a pass (OG-631 review: no smoke reaches a reload
+and a door clip in the same pass).
+
+Test: tests/retail_player.cpp testCityLockBeforeDoorFeed covers the lock block / move-to marker, alone and with the
+reload marker, and the legacy order without checks. Mutation: updatePlayerLock not marking the block fails it.

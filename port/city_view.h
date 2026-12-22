@@ -484,6 +484,14 @@ bool cityOg630LegacySniperReload();
 // OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 and every toggle implying it (cityOg630LegacySniperReload): their smokes and
 // matrices stay the pre-OG-631 ones.
 bool cityOg631LegacyOnFootReload();
+// OG-633 review diagnostic only: OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 keeps CityRender's whole door feed
+// (CheckDestination, the move-to block and the +372 dispatch) ahead of the pass's weapon reload and lock block, as
+// before OG-633. Without it the door feed runs split, as PlayerTest::Update's on-foot path 0x305104 orders it:
+// CheckDestination 0x304f5a, then Character::checkForWeaponReload 0x30510a and the lock block 0x3051f0..0x30523a, then
+// the move-to block 0x3052c8 and the +372 dispatch 0x305354 (CityPlayback::doorFeedAfterLock). Also under
+// OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 and OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 and every toggle implying them:
+// their smokes and matrices stay the pre-OG-633 ones.
+bool cityOg633LegacyDoorBeforeLock();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1474,6 +1482,17 @@ struct CityPlayback {
     // lock block, at the end of the attack path or in the sniper branch, as before OG-631 / OG-630.
     bool weaponReloadBeforeLock = false;
     bool weaponReloadMarked = false;
+    // OG-633: PlayerTest::Update's on-foot path runs the lock block 0x3051f0..0x30523a before the move-to block 0x3052c8
+    // and the +372 dispatch 0x305354 (updateCarInteraction 0x3054b2 / finishedStopDriving 0x30549e). Set by CityRender
+    // for an object pass whose lock block (updatePlayerLock) runs between the door feed's CheckDestination part and its
+    // move-to and dispatch part: every unblocked pass with the door feed before the world step. updatePlayerLock then
+    // marks the block (a second block before the door feed throws std::logic_error), and the door feed's move-to part
+    // (requirePlayerLockBeforeDoorFeed) throws std::logic_error unless that block ran since the last feed. False
+    // (OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 and the toggles implying it, a blocked pass, or a playback no
+    // CityRender drives): nothing is checked.
+    bool doorFeedAfterLock = false;
+    bool playerLockMarked = false;
+    void requirePlayerLockBeforeDoorFeed();
     // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
     // 0x304c05 on it (the probes' count).
     std::uint64_t playerLockKills = 0;

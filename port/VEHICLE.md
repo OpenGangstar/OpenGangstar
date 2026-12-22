@@ -4634,3 +4634,25 @@ tests, whether getVehicle is called, isDead and vt+0x1c before vt+0xbc, and OG-4
 tests/city_collision_script.cpp verifyRetrySeatTest, which keeps the no-clips cases) and
 testDoorFeedProximityGuardGetVehicle (the case 5 seating frame in a cinematic with +376 clear makes the store; skipped,
 +376 set and outside a cinematic do not). Mutations: each site back to the plain word fails them.
+
+# OG-633: the door feed's move-to block follows the reload and the lock block (the car's side)
+
+COMBAT.md "OG-633" has the ARM order and the player's side. The car's side:
+- CityRender's door feed now runs in two parts on the passes with the feed before the world step. The CheckDestination
+  part comes right after drive()'s door part (stepPlayerDoorBeforeFeed), where the whole feed ran. The move-to block
+  (PlayerTest::moveTo, EvNPCVehicle) and the +372 dispatch (updateCarInteraction's door phases, Vehicle::openDoor, the
+  enter press, finishedStopDriving) run after the pass's weapon reload and lock block, still before
+  updatePlayerAnimation, the control part and drive()'s world step. checkCityVehicleProximity stays after the world step.
+- The feed's sounds (case 1's Vehicle::openDoor) are collected from the second part. They play at the same point as
+  before.
+- In the original the hidden-mesh path (0x304f92 with +0xec & 0x800, i.e. driving) runs neither the move-to block nor
+  the dispatch: updateCarInteraction 0x3054b2 is reached only from 0x30535e on the on-foot path. The port still runs
+  the feed while seated; this ticket does not change that. Its reload and lock block skip a seated player
+  (playerTestOnFootPath), so the split is a no-op for them there.
+- Seat changes inside the dispatch now follow the pass's reload and lock block, as 0x30510a / 0x3051f0 precede
+  0x305354. In a pass whose dispatch seats the player or leaves the seat, the reload and the lock block see the seat as
+  it stood before the dispatch (before OG-633: after it). The port's "seated in an occupied car" stands in for the
+  hideMesh bit (playerTestOnFootPath). No smoke or matrix case has an empty clip or a lock target in such a pass, so
+  no output moves.
+- Toggle OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 (implied by OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 and
+  OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1) keeps the whole feed in the first place.

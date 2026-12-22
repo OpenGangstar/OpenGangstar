@@ -3075,6 +3075,63 @@ void testCityOnFootReloadBeforeLock()
                  "(0x3051f0), not after the attack\n";
 }
 
+// OG-633: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a and the lock block
+// 0x3051f0..0x30523a before the move-to block 0x3052c8 and the +372 dispatch 0x305354. With CityPlayback::doorFeedAfterLock
+// (CityRender's passes with the door feed split) updatePlayerLock marks the block, a second block before the door feed's
+// move-to part is refused, and that part (requirePlayerLockBeforeDoorFeed) is refused unless a block ran since the last
+// one; without the flag (OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1, a blocked pass) nothing is checked. With the
+// reload marker too, a pass is reload, lock block, door feed. Fixture: the player's mesh hidden, so the bodies do not act.
+void testCityLockBeforeDoorFeed()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->playerCombat.movementFlags |= 0x800u;
+    bool locked = false;
+    const auto refused = [&](const std::function<void()>& call, const char* what) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(std::string("OG-633: not refused: ") + what);
+    };
+    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
+    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
+    const auto feed = [&] { playback->requirePlayerLockBeforeDoorFeed(); };
+    // The legacy order (the whole door feed before the lock block): nothing checked.
+    feed();
+    lock();
+    lock();
+    feed();
+    feed();
+    require(!playback->playerLockMarked, "OG-633: the legacy order marked a lock block");
+    playback->doorFeedAfterLock = true;
+    refused(feed, "the move-to block with no lock block before it");
+    lock(); // 0x3051f0, then 0x3052c8
+    require(playback->playerLockMarked, "OG-633: the lock block was not marked");
+    refused(lock, "a second lock block before the move-to block");
+    feed();
+    require(!playback->playerLockMarked, "OG-633: the move-to block kept the lock block's mark");
+    refused(feed, "a second move-to block after one lock block");
+    // With the reload marker (CityRender's on-foot and sniping passes): 0x30510a, 0x3051f0, then 0x3052c8.
+    playback->weaponReloadBeforeLock = true;
+    reload();
+    lock();
+    feed();
+    reload();
+    refused(feed, "the move-to block after the reload with no lock block between");
+    lock();
+    feed();
+    playback->weaponReloadBeforeLock = false;
+    playback->doorFeedAfterLock = false;
+    lock();
+    feed();
+    std::cout << "OG-633: the lock block (0x3051f0) before PlayerTest::Update's move-to block (0x3052c8)\n";
+}
+
 int main()
 {
     try {
@@ -3107,6 +3164,7 @@ int main()
         testCityFailureAndRewindGetVehicle();
         testDoorFeedProximityGuardGetVehicle();
         testCityOnFootReloadBeforeLock();
+        testCityLockBeforeDoorFeed();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

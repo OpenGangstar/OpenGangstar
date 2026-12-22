@@ -11489,9 +11489,9 @@
     },
     {
       "id": "OG-633",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Run the weapon reload (0x30510a) and the lock block (0x3051f0) before the door feed's move-to block (0x3052c8) and +372 dispatch, as PlayerTest::Update orders them; CityRender runs the door feed first.",
-      "notes": "From the OG-631 worker and review. Needs a legacy toggle implied by OG631_LEGACY_ONFOOT_RELOAD, and an explanation of any moved output."
+      "notes": "From the OG-631 worker and review. Needs a legacy toggle implied by OG631_LEGACY_ONFOOT_RELOAD, and an explanation of any moved output. Landed in BATCH238 (reviewed; COMBAT.md note added). No output moved. Follow-ups OG-636 (hidden-mesh path), OG-637 (orientTowards / +336 before the lock), OG-638 (turn toward destination, keyboard moves)."
     },
     {
       "id": "OG-634",
@@ -11504,6 +11504,24 @@
       "status": "TODO",
       "description": "Audit the remaining vt+0xbc (Character getVehicle) call sites that read the player (Script::executeCommand, Shop::Update, teleportTo, ScriptManager::moveObject and the rest of port/build/reviews/OG-632/review/logs/arm/vtbc_sites.txt) against the port's reads; switch any that read the plain vehicle word to RetailPlayer::getVehicle.",
       "notes": "From the OG-632 review."
+    },
+    {
+      "id": "OG-636",
+      "status": "TODO",
+      "description": "Skip the door feed's move-to block and +372 dispatch (and the whole legacy feed) on PlayerTest::Update's hidden-mesh path: when +0xf0 bit 0x800 is set (sniping or driving, set by hideMesh) the original goes from 0x304f92 straight to CControlManager::update 0x304fc2.",
+      "notes": "From the OG-633 worker and review. About 10-30 lines: gate part 2 and the whole feed on RetailPlayer's hideMesh/showMesh state. The gate flips at startDriving/stopDriving, so the leave and drive smokes and the 19/20/33+leave matrix cases will likely move and need re-pinning; needs a legacy toggle implied by OG633_LEGACY_DOOR_BEFORE_LOCK."
+    },
+    {
+      "id": "OG-637",
+      "status": "TODO",
+      "description": "Port the lock block's orientTowards call (0x3056d0), which reads the +336 destination, and with it move the split door feed's +336 store (0x3051c2) ahead of the lock block; fix the stale \"0x304fa8\" +336 address in retail_player.h.",
+      "notes": "From the OG-633 review (COMBAT.md OG-633 note)."
+    },
+    {
+      "id": "OG-638",
+      "status": "TODO",
+      "description": "Model PlayerTest::Update's on-foot 0x8000 turn toward the destination (test 0x305112, turnToward 0x305126, arrival 0x305656 / startTurn 0x30566c) and the keyboard-key moves (+0x17a..+0x17d, PlayerTest::move) in CityRender's per-pass loop, between the reload and the lock block.",
+      "notes": "From the OG-633 review; today only the cinematic walk code and the standalone fixture model the turn. Related to OG-622 (PlayerTest::move)."
     }
   ],
   "orchestrator_resources": [
