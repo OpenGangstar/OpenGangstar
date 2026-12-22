@@ -25,6 +25,8 @@
 #include <stdexcept>
 
 class RetailCharacter;
+class RetailActorSceneNode;
+class b2Body;
 class RetailActorAnimationGlobals;
 
 // Original Character statics plus the PhysicAttributes material constant that
@@ -665,3 +667,78 @@ std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &ve
 // the right side negates GetRight (`adds rN, rN, #0x80000000`); position = (side * right + door) + ahead * front.
 std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
                                                  const std::array<float, 3> &right, const std::array<float, 3> &front);
+
+// OG-614: the Character words Character::updateAnimation(float) 0x2f3489 reads and writes, for the one body
+// (retailCharacterUpdateAnimation below). The world session's Characters (world_host_npc.cpp: the NPC and the Player
+// through RetailCharacter + RetailActorAnimationBinding) and CityRender's player each supply one.
+class RetailCharacterAnimationHost {
+  public:
+    virtual ~RetailCharacterAnimationHost() = default;
+    // Character +0x7c.. (animation, start, end, cursor, rate, +148 loop / +149 root motion / +150 directional,
+    // cache +0x44..+0x4c, +156): the live clock, advanced in place.
+    virtual RetailAnimationClock &animationClock() = 0;
+    // AnimationInfo +168 (the animated root, bound by UID) is not NULL (0x2f349a).
+    virtual bool animationRootBound() = 0;
+    // The bound root's local-translation channel of `animation` (the clip the timeline names; read only when the
+    // clock holds an animation other than -1).
+    virtual const CityAnimationChannel &animationRootChannel(std::int32_t animation) = 0;
+    // The animator AnimationInfo +164 holds (vt+0x10 at 0x2f3504 / 0x2f36b2 / 0x2f3720). NULL: the root channel alone
+    // is sampled (ROOT_MOTION.md; no animator period).
+    virtual RetailAnimationPoseEvaluator *animationPose() = 0;
+    // +180 collisionBody is not NULL (0x2f35b4).
+    virtual bool animationBodyPresent() = 0;
+    // sceneNode (+16) vt+0x38 getAbsoluteTransformation (0x2f35de), column-major. Read only on the velocity path;
+    // a host without a scene node throws the original NULL dereference.
+    virtual std::array<float, 16> animationAbsoluteTransformation() = 0;
+    // 0x2f35d2..0x2f35dc: b2Body::WakeUp (flags &= ~8, sleepTime +0x8c = 0).
+    virtual void wakeAnimationBody() = 0;
+    // 0x2f3656 / 0x2f3658: b2Body linearVelocity +0x40 / +0x44 (m/s).
+    virtual void setAnimationBodyVelocity(float x, float y) = 0;
+    // 0x2f3670..0x2f3678: Character +156 = the root's local Z after the evaluation.
+    virtual void setAnimationRootHeight(float z) = 0;
+    // 0x2f367a..0x2f368a: the root's vt+0xb4 setPosition (the step's visual root translation: 0, 0, 0).
+    virtual void setAnimationRootPosition(const std::array<float, 3> &position) = 0;
+};
+
+// OG-614: Character::updateAnimation(float) 0x2f3489, the one body (verified statement by statement against
+// llvm-objdump --mcpu=arm1136jf-s, port/build/reviews/OG-614/arm/):
+//   0x2f349a: AnimationInfo +168 NULL -> return true (0x2f3748), nothing else read.
+//   0x2f34a6: animation (+0x7c) -1 -> return true.
+//   0x2f34b4..0x2f34ce: advance = elapsed * rate (+0x90); last = isAnimationLastFrame(advance); cursor += advance.
+//   0x2f34d8..0x2f3572 (not last) / 0x2f369c..0x2f3746 (last: end - 1, a loop's start and head): the animator samples
+//   the root, displacement += (root - cache) * 0.001f per segment (advanceRetailAnimation, ROOT_MOTION.md).
+//   0x2f357a: advance > 0, 0x2f3584 +149 root motion, 0x2f359a +150 directional (0x2f374c, the stored direction
+//   +56 / +60: no native owner, advanceRetailAnimation rejects it), 0x2f35b4 +180 body: the velocity path.
+//   0x2f35b6..0x2f35dc: inverse = 1 / (elapsed * 0.0001f); dX * inverse != 0 or dY * inverse != 0 -> WakeUp.
+//   0x2f35de..0x2f3658: m = sceneNode vt+0x38; velocity = ((dX m0 + dY m4 + dZ m8) / (elapsed * 0.0001f),
+//   (dX m1 + dY m5 + dZ m9) / (elapsed * 0.0001f)) into +0x40 / +0x44.
+//   0x2f365a..0x2f3668: cache = the sampled root; 0x2f3670..0x2f3678: +156 = the root's Z;
+//   0x2f367a..0x2f368a: root->setPosition(0, 0, 0). Returns `last`.
+// Every call is through `host`; the body keeps no state of its own.
+bool retailCharacterUpdateAnimation(RetailCharacterAnimationHost &host, float elapsed);
+
+// OG-614: a canonical Character (RetailCharacter, its AnimationInfo `binding` and +180 `body`) as the host of that body:
+// the world session's NPC and Player (world_host_npc.cpp retailCharacterUpdateAnimation(RetailCharacter &, ...)).
+// `binding` must drive `character`'s clock (checked). `pose`: the animator +164 holds (NULL: root channel only).
+class RetailCharacterBoundAnimation final : public RetailCharacterAnimationHost {
+  public:
+    RetailCharacterBoundAnimation(RetailCharacter &character, RetailActorAnimationBinding &binding,
+                                  RetailAnimationPoseEvaluator *pose, b2Body *body);
+    RetailAnimationClock &animationClock() override;
+    bool animationRootBound() override;
+    const CityAnimationChannel &animationRootChannel(std::int32_t animation) override;
+    RetailAnimationPoseEvaluator *animationPose() override;
+    bool animationBodyPresent() override;
+    std::array<float, 16> animationAbsoluteTransformation() override;
+    void wakeAnimationBody() override;
+    void setAnimationBodyVelocity(float x, float y) override;
+    void setAnimationRootHeight(float z) override;
+    void setAnimationRootPosition(const std::array<float, 3> &position) override;
+
+  private:
+    RetailCharacter &character;
+    RetailActorAnimationBinding &binding;
+    RetailAnimationPoseEvaluator *pose;
+    b2Body *body;
+    RetailActorSceneNode *root;
+};

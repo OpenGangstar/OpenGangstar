@@ -48,46 +48,10 @@ bool despawnCategory(std::int32_t category) { return category == 5 || category =
 // ================================================================== ported free functions
 bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnimationBinding &binding,
                                     float elapsed, RetailAnimationPoseEvaluator *pose, b2Body *body) {
-    if (&binding.boundClock() != &character.movementState().animation)
-        throw std::logic_error("Character::updateAnimation: the AnimationInfo is not bound to this Character's clock.");
-    // 0x2f349a: AnimationInfo +168 (the animated root) NULL -> return true (0x2f3748), nothing read.
-    auto *root = const_cast<RetailActorSceneNode *>(static_cast<const RetailActorSceneNode *>(binding.rootInstance()));
-    if (!root)
-        return true;
-    // 0x2f34a6: an animation of -1 returns true (0x2f3748) with no evaluation; advance answers it with
-    // lastFrame = true and evaluated = false.
-    // The scene node (+16) is read only on the velocity path (0x2f35de vt+0x38 getAbsoluteTransformation):
-    // elapsed * rate > 0 (0x2f357a), root motion +149 (0x2f3584), not directional +150 (0x2f359a; that
-    // branch reads the stored direction +56 / +60, which advance rejects) and the body +180 (0x2f35b4).
-    // advanceRetailAnimation reads the matrix on exactly that path; elsewhere it is not read.
-    const auto &clock = character.movementState().animation;
-    const bool velocityPath = clock.animation != -1 && elapsed * clock.rate > 0 && clock.rootMotion &&
-                              !clock.directionalMotion && body != nullptr;
-    std::array<float, 16> absolute{};
-    if (velocityPath) {
-        auto *scene = character.sceneNode();
-        if (!scene)
-            nullDereference("Character::updateAnimation 0x2f35de: sceneNode (+16) getAbsoluteTransformation");
-        absolute = scene->root().absolute();
-    }
-    const auto step = binding.advance(elapsed, absolute, body != nullptr, std::nullopt,
-                                      RetailAnimationInterpolation::linear, pose);
-    if (step.bodyVelocity && !velocityPath)
-        throw std::logic_error("Character::updateAnimation: a body velocity outside the 0x2f35de velocity path.");
-    if (!step.evaluated)
-        return step.lastFrame;
-    if (step.bodyVelocity) {
-        // 0x2f35d2..0x2f3658: WakeUp (flags &= ~8, sleepTime = 0), then linearVelocity (+0x40 / +0x44).
-        if (step.wakeBody)
-            body->WakeUp();
-        body->SetLinearVelocity(b2Vec2((*step.bodyVelocity)[0], (*step.bodyVelocity)[1]));
-    }
-    // 0x2f3670..0x2f3678: +156 = the evaluated root's Z (advance stored it as the clock's rootHeight;
-    // RetailCharacter keeps the combat reads of the same word).
-    character.setHeight156(character.movementState().animation.rootHeight);
-    // 0x2f367a..0x2f368a: root->setPosition(0, 0, 0) (vt+0xb4).
-    root->setPosition(step.visualRootTranslation);
-    return step.lastFrame;
+    // OG-614: the one body (retail_character.cpp) over the canonical Character's host, which checks that `binding`
+    // drives `character`'s clock.
+    RetailCharacterBoundAnimation host(character, binding, pose, body);
+    return retailCharacterUpdateAnimation(host, elapsed);
 }
 
 RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, const RetailDespawnOwners &o) {

@@ -2020,6 +2020,164 @@ void checkDestinationUsesGetPositionZ() {
             "Character::CheckDestination ignored GetPosition's Z (the wall is above the segment from 0 cm)");
     w.physicsWorld.DestroyBody(wall);
 }
+
+// ------------------------------------------------------------------ OG-614 Character::updateAnimation 0x2f3489
+// The one body (retailCharacterUpdateAnimation over RetailCharacterAnimationHost) against values hand-checked from
+// the ARM listing (port/build/reviews/OG-614/arm/Character_updateAnimation_0x2f3489.txt). The root track is linear
+// from (0, 0, 0) at 0 ms to (1000, 2000, 50) at 1000 ms; the clip is 0..1000 (length 1000).
+struct AnimationHostLog final : RetailCharacterAnimationHost {
+    RetailAnimationClock clock;
+    CityAnimationChannel channel{std::size_t{0}, CityAnimationTransform::translation,
+                                 CityAnimationKeys{{0, {0.f, 0.f, 0.f, 0.f}}, {1000, {1000.f, 2000.f, 50.f, 0.f}}},
+                                 "Bip01-node"};
+    bool bound = true, body = true, scene = true;
+    std::array<float, 16> matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::vector<std::string> calls;
+    std::optional<std::array<float, 2>> velocity;
+    float height = -1.f;
+    std::optional<std::array<float, 3>> rootPosition;
+    bool woken = false;
+    AnimationHostLog() {
+        clock.animation = 188;
+        clock.startMs = 0;
+        clock.endMs = 1000;
+        clock.rate = 1.f;
+        clock.loop = true;
+        clock.rootMotion = true;
+    }
+    RetailAnimationClock &animationClock() override { calls.push_back("clock"); return clock; }
+    bool animationRootBound() override { calls.push_back("rootBound"); return bound; }
+    const CityAnimationChannel &animationRootChannel(std::int32_t animation) override {
+        calls.push_back("rootChannel " + std::to_string(animation));
+        return channel;
+    }
+    RetailAnimationPoseEvaluator *animationPose() override { calls.push_back("pose"); return nullptr; }
+    bool animationBodyPresent() override { calls.push_back("bodyPresent"); return body; }
+    std::array<float, 16> animationAbsoluteTransformation() override {
+        calls.push_back("absolute");
+        if (!scene)
+            throw std::logic_error("sceneNode (+16) getAbsoluteTransformation (original NULL dereference)");
+        return matrix;
+    }
+    void wakeAnimationBody() override { calls.push_back("wake"); woken = true; }
+    void setAnimationBodyVelocity(float x, float y) override { calls.push_back("velocity"); velocity = {{x, y}}; }
+    void setAnimationRootHeight(float z) override { calls.push_back("height"); height = z; }
+    void setAnimationRootPosition(const std::array<float, 3> &p) override { calls.push_back("rootPosition"); rootPosition = p; }
+};
+
+bool has(const std::vector<std::string> &calls, const std::string &name) {
+    return std::find(calls.begin(), calls.end(), name) != calls.end();
+}
+
+void updateAnimationSharedBody() {
+    // 0x2f349a: AnimationInfo +168 NULL -> true, nothing else read.
+    {
+        AnimationHostLog h;
+        h.bound = false;
+        require(retailCharacterUpdateAnimation(h, 100.f) && h.calls == std::vector<std::string>{"rootBound"},
+                "updateAnimation: a NULL +168 returns true before any other read (0x2f349a)");
+    }
+    // 0x2f34a6: animation -1 -> true, the clock untouched.
+    {
+        AnimationHostLog h;
+        h.clock.animation = -1;
+        require(retailCharacterUpdateAnimation(h, 100.f) && h.clock.cursor == 0 && !has(h.calls, "rootChannel -1") &&
+                    !has(h.calls, "height") && !has(h.calls, "rootPosition"),
+                "updateAnimation: animation -1 returns true with no evaluation (0x2f34a6)");
+    }
+    // The velocity path (advance 100 > 0, +149, not +150, +180): 100 ms into the loop the root is (100, 200, 5).
+    // Displacement (0x2f3522..0x2f3572): (100 - 0) * 0.001f = 0.1f, 0.2f, 0.005f. Denominator (0x2f358e):
+    // 100 * 0.0001f = 0.01f. A 90-degree yaw matrix (m0 = 0, m1 = 1, m4 = -1, m5 = 0):
+    // +0x40 = (dX m0 + dY m4 + dZ m8) / 0.01f = -20 m/s, +0x44 = (dX m1 + dY m5 + dZ m9) / 0.01f = 10 m/s
+    // (the root ran 223.6 cm in 0.1 s, turned by the node). +156 = 5; the root goes back to 0, 0, 0.
+    {
+        AnimationHostLog h;
+        h.matrix = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 70, 80, 90, 1}; // translation excluded
+        const bool last = retailCharacterUpdateAnimation(h, 100.f);
+        const float dX = (100.f - 0.f) * 0.001f, dY = (200.f - 0.f) * 0.001f, dZ = (5.f - 0.f) * 0.001f;
+        const float den = 100.f * 0.0001f;
+        const float vx = ((dX * 0.f + dY * -1.f) + dZ * 0.f) / den, vy = ((dX * 1.f + dY * 0.f) + dZ * 0.f) / den;
+        require(!last && h.clock.cursor == 100.f, "updateAnimation: 0 -> 100 of a 1000 ms loop is not its last frame");
+        require(h.velocity && (*h.velocity)[0] == vx && (*h.velocity)[1] == vy && std::fabs(vx + 20.f) < 1e-3f &&
+                    std::fabs(vy - 10.f) < 1e-3f,
+                "updateAnimation: the root velocity is the scaled displacement through the node's matrix / (elapsed * "
+                "0.0001f) (0x2f35de..0x2f3658)");
+        require(h.woken && h.height == 5.f && h.rootPosition == std::array<float, 3>{0.f, 0.f, 0.f} &&
+                    h.clock.cachedRoot == std::array<float, 3>{100.f, 200.f, 5.f},
+                "updateAnimation: WakeUp, +156 = root Z, cache = the sample, root reset to 0, 0, 0");
+        const std::vector<std::string> order{"rootBound", "clock",    "bodyPresent", "absolute", "rootChannel 188",
+                                             "pose",      "wake",     "velocity",    "height",   "rootPosition"};
+        std::string got;
+        for (const auto &c : h.calls)
+            got += c + "; ";
+        require(h.calls == order, "updateAnimation: the host call order (WakeUp, velocity, +156, setPosition): " + got);
+    }
+    // 0x2f35b6..0x2f35d0: the WakeUp test is on the local dX, dY (before the matrix). A Z-only root (dX = dY = 0)
+    // through a matrix that maps Z onto X writes +0x40 = 0.005f / 0.01f = 0.5 m/s without WakeUp.
+    {
+        AnimationHostLog h;
+        h.channel.keys = CityAnimationKeys{{0, {0.f, 0.f, 0.f, 0.f}}, {1000, {0.f, 0.f, 50.f, 0.f}}};
+        h.matrix = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1};
+        retailCharacterUpdateAnimation(h, 100.f);
+        const float dZ = 5.f * 0.001f, den = 100.f * 0.0001f;
+        require(!h.woken && h.velocity && (*h.velocity)[0] == ((0.f * 0.f + 0.f * 0.f) + dZ * 1.f) / den &&
+                    (*h.velocity)[1] == 0.f && std::fabs((*h.velocity)[0] - 0.5f) < 1e-5f,
+                "updateAnimation: no WakeUp when the local dX and dY are zero, the matrix's Z column still moves "
+                "the body (0x2f35b6..0x2f35d0)");
+    }
+    // Off the velocity path the scene node is never read and the body keeps its velocity; +156 and the root reset
+    // still run (0x2f365a..0x2f368a).
+    const auto offPath = [](const char *what, auto &&setup, float elapsed) {
+        AnimationHostLog h;
+        h.scene = false; // a read would be the original NULL dereference
+        setup(h);
+        retailCharacterUpdateAnimation(h, elapsed);
+        require(!has(h.calls, "absolute") && !h.velocity && !h.woken && has(h.calls, "height") &&
+                    h.rootPosition == std::array<float, 3>{0.f, 0.f, 0.f},
+                std::string("updateAnimation off the velocity path: ") + what);
+    };
+    offPath("no body (+180 NULL, 0x2f35b4)", [](AnimationHostLog &h) { h.body = false; }, 100.f);
+    offPath("+149 clear (0x2f3584)", [](AnimationHostLog &h) { h.clock.rootMotion = false; }, 100.f);
+    offPath("elapsed 0 (0x2f357a)", [](AnimationHostLog &) {}, 0.f);
+    offPath("rate 0 (0x2f357a)", [](AnimationHostLog &h) { h.clock.rate = 0.f; }, 100.f);
+    // On the velocity path a missing scene node is the original NULL dereference.
+    {
+        AnimationHostLog h;
+        h.scene = false;
+        bool threw = false;
+        try {
+            retailCharacterUpdateAnimation(h, 100.f);
+        } catch (const std::logic_error &) {
+            threw = true;
+        }
+        require(threw && !h.velocity, "updateAnimation: the velocity path reads sceneNode (+16) (0x2f35de)");
+    }
+    // Nonlooping last frame (0x2f369c): 950 + 100 >= 1000 samples end - 1 = 999 -> (999, 1998, 49.95); true.
+    {
+        AnimationHostLog h;
+        h.clock.loop = false;
+        h.clock.cursor = 950.f;
+        h.clock.cachedRoot = {950.f, 1900.f, 47.5f};
+        const bool last = retailCharacterUpdateAnimation(h, 100.f);
+        const float dX = (999.f - 950.f) * 0.001f, den = 100.f * 0.0001f;
+        require(last && h.clock.cursor == 1050.f && h.clock.cachedRoot[0] == 999.f && h.velocity &&
+                    (*h.velocity)[0] == ((dX * 1.f + ((1998.f - 1900.f) * 0.001f) * 0.f) + 0.f) / den,
+                "updateAnimation: a nonlooping clip's last frame samples end - 1 and returns true");
+    }
+    // +150 directional (0x2f374c) reads the stored direction +56 / +60, which has no native owner: rejected.
+    {
+        AnimationHostLog h;
+        h.clock.directionalMotion = true;
+        bool threw = false;
+        try {
+            retailCharacterUpdateAnimation(h, 100.f);
+        } catch (const std::exception &) {
+            threw = true;
+        }
+        require(threw && !h.velocity, "updateAnimation: +150 directional root motion is rejected, not guessed");
+    }
+    std::cout << "updateAnimation (OG-614 shared body): hand-checked ARM cases passed\n";
+}
 } // namespace
 
 int main() {
@@ -2031,6 +2189,7 @@ int main() {
         checkedDomains();
         levelObjectPositionIsCachedAbsolute();
         checkDestinationUsesGetPositionZ();
+        updateAnimationSharedBody();
     } catch (const std::exception &e) {
         std::cerr << "FAILED: " << e.what() << "\n";
         return 1;

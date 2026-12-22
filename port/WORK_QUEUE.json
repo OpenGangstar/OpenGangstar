@@ -11377,7 +11377,7 @@
       "id": "OG-614",
       "status": "TODO",
       "description": "Port the player's sampled root motion (Character::updateAnimation 0x2f3489) for CityRender, replacing the partial stand-in CityPlayback::runPlayerMoveTo (cityPlayerRunSpeed, anim 188 with +368 gate, one-frame lag); then consider retiring OPENGANGSTAR_OG602_LEGACY_DOOR_FEED. Also let tests/world_host_player_frame.cpp use retailPlayerOrientTurn.",
-      "notes": "OG-602 review F1, F5, F6."
+      "notes": "OG-602 review F1, F5, F6. Shared part landed in BATCH225: Character::updateAnimation (0x2f3489) is one body, retailCharacterUpdateAnimation over RetailCharacterAnimationHost; world_host_npc calls it; world_host_player_frame test runs retailPlayerOrientTurn. CityRender part still TODO: plan in port/build/reviews/OG-614/notes.md plus review/review.md notes (no animator period when animationPose is null; keep updatePlayerReaction's animation == -1 early return). Also: production retailPlayerOrientTowards keeps its own turn arithmetic; retail_player_object.h:83 still calls 0x2f3489 unported."
     },
     {
       "id": "OG-615",
@@ -11396,6 +11396,12 @@
       "status": "TODO",
       "description": "CityRender runs the shared Vehicle::cleanTargets when a SpawnPoint car despawns, so no fight NPC or player keeps a despawned car as its target (OG-613 follow-up).",
       "notes": "Plan in port/build/reviews/OG-613/notes.md and review/review.md. Add CityPlayback::cleanVehicleTargets (fight opponents, payphone attacker, SpawnPoint pedestrians in list-0 Add order; CityMeleeState::vehicleTarget, NPC::SetTarget(NULL), CityCharacterBody +196, crew seat; a crew NPC seated in the car throws like OG-537). Call it in vulkan.cpp despawnCitySpawnSlot before spawnScheduler->release and spawnPoses[slot].reset() (OnDespawn 0x3165f2 before releaseSpawnObject 0x316618). The playerCar branch keeps its car in playback.vehicle->physics: clear after the driveWell release and before playback.vehicle.reset(), or assert nothing targets it. State or assert the GameObjectManager::despawn +0x1c != 0 disable branch is never taken for SpawnPoint cars. Player-half assert should also cover getVehicle, +0xc8, +0x170, +0x138. Then drop the OG-602 ped-smoke holdAhead; drop expl holdVictim only if expl stays rc 0. OG-489 goneVehicle +196 path becomes unreachable on despawn."
+    },
+    {
+      "id": "OG-618",
+      "status": "TODO",
+      "description": "Character::updateAnimation's +150 directional branch (0x2f374c) needs the stored direction words +56/+60, which nothing in the port owns; it throws today.",
+      "notes": "Found in OG-614. Find the writers of Character +56/+60 in the ARM, give them an owner, and port the branch in retailCharacterUpdateAnimation."
     }
   ],
   "orchestrator_resources": [

@@ -11,6 +11,7 @@
 #include "filesystem.h"
 #include "retail_actor_animation.h"
 #include "retail_actor_graph.h"
+#include "retail_actor_heading.h" // OG-614: retailActorQuaternionMultiply
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
 #include "retail_audio.h"
@@ -20,9 +21,11 @@
 #include "retail_events.h"
 #include "retail_height.h"
 #include "retail_npc.h"
+#include "retail_player.h" // OG-614: retailPlayerOrientTurn
 #include "retail_player_object.h"
 #include "retail_random48.h"
 #include "retail_save.h"
+#include "retail_scene.h" // OG-614: retailSceneNormalizeVector, retailSceneYawQuaternion
 #include "retail_trail.h"
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
@@ -583,6 +586,15 @@ void orientTowards() {
                                      "= " + std::to_string(result ? 1 : 0) + " facing " + hexes(player.facing)};
         const auto want = section(name);
         require(got == want, name + ": native\n" + join(got) + "original\n" + join(want));
+        // OG-614 (OG-602 review F5): the shared arithmetic retailPlayerOrientTurn (retail_player.cpp, CityRender's
+        // orientPlayerTowards) on the same case: GetRight . direction.normalize(), the node rotation * quaternion(0, 0,
+        // angle) and `aligned` reproduce the original's setRotation and return value bit for bit.
+        const auto turn = retailPlayerOrientTurn({right[0], right[1], right[2]},
+                                                 retailSceneNormalizeVector({direction[0], direction[1], direction[2]}), dt);
+        const auto turned = retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion(turn.angle));
+        std::vector<std::string> shared{"getRotation", "setRotation " + hexes(turned),
+                                        "= " + std::to_string(turn.aligned ? 1 : 0) + " facing " + hexes(player.facing)};
+        require(shared == want, name + ": retailPlayerOrientTurn\n" + join(shared) + "original\n" + join(want));
         ++cases;
     }
     require(cases == 9, "orientTowards oracle cases");

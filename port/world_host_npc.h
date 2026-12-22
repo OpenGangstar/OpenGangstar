@@ -84,12 +84,16 @@ class RetailWorldAi;
 class RetailWorldSession;
 
 // ------------------------------------------------------------------ ported free functions
+// OG-614: the world session's host of the one Character::updateAnimation body (retail_character.h
+// retailCharacterUpdateAnimation(RetailCharacterAnimationHost &, float)); it checks that `binding` drives
+// `character`'s clock, then runs that body.
 // Character::updateAnimation(float) 0x2f3489 on `character`, whose AnimationInfo (+164) is
 // `binding` and whose animator is `pose` (the RetailActorAnimationHost's bound animator, the
 // original's whole-animator evaluation at 0x2f3504; null samples the root channel only).
 // 0x2f349a: AnimationInfo +168 (the binding's root) NULL returns true (0x2f3748) before any other
 // read; 0x2f34a6: animation -1 returns true. The clock step is advanceRetailAnimation
-// (binding.advance, ANIMATION_POSE.md) with `body` (+180 collisionBody) present or not. The scene
+// (over binding.rootChannel through RetailCharacterBoundAnimation, ANIMATION_POSE.md) with `body`
+// (+180 collisionBody) present or not. The scene
 // node (+16) is dereferenced only on the velocity path: its absolute matrix (vt+0x38 at 0x2f35de) is
 // read when elapsed * rate > 0 (0x2f357a), byte +149 root motion (0x2f3584), not byte +150
 // directional (0x2f359a) and +180 non-NULL (0x2f35b4); a NULL scene there is the original NULL

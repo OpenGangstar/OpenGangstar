@@ -2387,3 +2387,49 @@ Tests: `destinationHeight` (tests/retail_actor_controller.cpp) and `checkDestina
 GetPosition Z 550 the wall blocks, and adjusted is canGoToPoint's adjusted output. From Z 0 the segment passes under
 the wall, so the destination is reachable. Dropping either Z store fails its test. No runtime output moved: all
 run220.sh smokes match the a7cf11f references apart from frame timing lines.
+
+## OG-614 shared: Character::updateAnimation has one body
+
+Character::updateAnimation(float) 0x2f3489 now has one body, `retailCharacterUpdateAnimation(RetailCharacterAnimationHost &,
+float)` in retail_character.cpp. `RetailCharacterAnimationHost` (retail_character.h) names the Character words the
+function reads and writes: the clock, AnimationInfo +168 (bound or not), the bound root's translation channel, the +164
+animator, +180 (the body is present or not), sceneNode +16's absolute transformation (read only on the velocity path),
+the body's WakeUp and linear velocity, +156, and the root's setPosition.
+
+The world session's copy in world_host_npc.cpp is now only a host. `retailCharacterUpdateAnimation(RetailCharacter &,
+RetailActorAnimationBinding &, float, RetailAnimationPoseEvaluator *, b2Body *)` checks that the binding drives the
+Character's clock. Then `RetailCharacterBoundAnimation` runs the shared body. Both callers, RetailWorldNpcHost::updateAnimation
+and RetailWorldPlayerFrame::updateAnimation, are unchanged. The clock arithmetic and the velocity arithmetic stay in
+advanceRetailAnimation (ROOT_MOTION.md, which the 560-case ARM oracle covers). The shared body adds the steps around it.
+Every step was checked against `llvm-objdump --mcpu=arm1136jf-s` (port/build/reviews/OG-614/arm/):
+
+- 0x2f349a: +168 is NULL, so it returns true and reads nothing else.
+- 0x2f34a6: the animation is -1, so it returns true.
+- The velocity path needs all of these: advance > 0 (0x2f357a), +149 (0x2f3584), not +150 (0x2f359a) and +180
+  (0x2f35b4). Only on that path does it read sceneNode vt+0x38 (0x2f35de).
+- WakeUp (0x2f35b6..0x2f35dc) runs when the local dX or dY is not zero. The check comes before the matrix.
+- The velocity goes into +0x40 / +0x44 (0x2f3656 / 0x2f3658).
+- +156 is set to the root's Z (0x2f3678).
+- root->setPosition(0, 0, 0) (0x2f368a).
+
+The +150 directional branch (0x2f374c) reads the stored direction at +56 / +60. Nothing in the port owns that
+direction, so advanceRetailAnimation still rejects the branch.
+
+Tests:
+
+- `updateAnimationSharedBody` (tests/retail_character.cpp) runs the shared body over a recording host. The expected
+  values were worked out by hand from the listing:
+  - A NULL +168 and animation -1 both return early.
+  - A 90-degree yaw over a linear root returns -20 / 10 m/s, +156 = 5, and the root goes back to 0, 0, 0. It checks the
+    host call order.
+  - A Z-only root through a matrix that maps Z onto X gives 0.5 m/s without WakeUp.
+  - Four cases off the path (no body, +149 clear, elapsed 0, rate 0) never read the scene node and write no velocity.
+  - The NULL scene node on the path is a dereference.
+  - A nonlooping clip's last frame samples end - 1.
+  - +150 is rejected.
+  - Mutation check: with an unconditional WakeUp, the test fails.
+- `orientTowards` (tests/world_host_player_frame.cpp) also runs retailPlayerOrientTurn on each of its 9 ARM oracle
+  cases. The rotation and the return value match the original bit for bit. This is the OG-602 review F5.
+
+CityRender does not call the shared body yet. Its player still moves with the OG-602 / OG-608 stand-ins. The wiring is
+listed in port/build/reviews/OG-614/notes.md.

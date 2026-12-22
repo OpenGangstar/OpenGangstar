@@ -1467,3 +1467,73 @@ void retailCharacterShowBloodSplash(CCtx c, const CPoint &position) {
     c.host.updateNodeAbsolutePosition(node, true);
     c.host.restartBloodSplashTimeline(node);
 }
+
+// ---- OG-614: Character::updateAnimation 0x2f3489 (the one body; retail_character.h)
+bool retailCharacterUpdateAnimation(RetailCharacterAnimationHost &host, float elapsed) {
+    // 0x2f349a: AnimationInfo +168 (the animated root) NULL -> return true (0x2f3748), nothing read.
+    if (!host.animationRootBound())
+        return true;
+    auto &clock = host.animationClock();
+    // 0x2f34a6: an animation of -1 returns true (0x2f3748) with no evaluation.
+    if (clock.animation == -1)
+        return true;
+    // The scene node (+16) is read only on the velocity path (0x2f35de vt+0x38 getAbsoluteTransformation):
+    // elapsed * rate > 0 (0x2f357a), root motion +149 (0x2f3584), not directional +150 (0x2f359a; that branch reads
+    // the stored direction +56 / +60, which advanceRetailAnimation rejects) and the body +180 (0x2f35b4).
+    const bool body = host.animationBodyPresent();
+    const bool velocityPath = elapsed * clock.rate > 0 && clock.rootMotion && !clock.directionalMotion && body;
+    std::array<float, 16> absolute{};
+    if (velocityPath)
+        absolute = host.animationAbsoluteTransformation();
+    // 0x2f34b4..0x2f3572 / 0x2f369c..0x2f3746 (the clock, the animator's samples, the scaled displacement) and
+    // 0x2f35a0..0x2f3652 (the velocity arithmetic) are advanceRetailAnimation (ROOT_MOTION.md, ARM-oracle checked).
+    const auto &channel = host.animationRootChannel(clock.animation);
+    auto *pose = host.animationPose(); // the animator +164 holds (0x2f34e2)
+    const auto step = advanceRetailAnimation(clock, elapsed, &channel, absolute, body, std::nullopt,
+                                             RetailAnimationInterpolation::linear, pose);
+    if (step.bodyVelocity && !velocityPath)
+        throw std::logic_error("Character::updateAnimation: a body velocity outside the 0x2f35de velocity path.");
+    if (!step.evaluated)
+        throw std::logic_error("Character::updateAnimation 0x2f3489: a bound root and an animation, but no evaluation.");
+    if (step.bodyVelocity) {
+        // 0x2f35b6..0x2f35dc: WakeUp (flags &= ~8, sleepTime = 0) when dX or dY over the frame is not zero, then
+        // 0x2f3656 / 0x2f3658: linearVelocity (+0x40 / +0x44).
+        if (step.wakeBody)
+            host.wakeAnimationBody();
+        host.setAnimationBodyVelocity((*step.bodyVelocity)[0], (*step.bodyVelocity)[1]);
+    }
+    // 0x2f3670..0x2f3678: +156 = the evaluated root's Z (advance stored it as the clock's rootHeight).
+    host.setAnimationRootHeight(clock.rootHeight);
+    // 0x2f367a..0x2f368a: root->setPosition(0, 0, 0) (vt+0xb4).
+    host.setAnimationRootPosition(step.visualRootTranslation);
+    return step.lastFrame;
+}
+
+RetailCharacterBoundAnimation::RetailCharacterBoundAnimation(RetailCharacter &c, RetailActorAnimationBinding &b,
+                                                             RetailAnimationPoseEvaluator *p, b2Body *physicsBody)
+    : character(c), binding(b), pose(p), body(physicsBody),
+      root(const_cast<RetailActorSceneNode *>(static_cast<const RetailActorSceneNode *>(b.rootInstance()))) {
+    if (&binding.boundClock() != &character.movementState().animation)
+        throw std::logic_error("Character::updateAnimation: the AnimationInfo is not bound to this Character's clock.");
+}
+RetailAnimationClock &RetailCharacterBoundAnimation::animationClock() { return character.movementState().animation; }
+bool RetailCharacterBoundAnimation::animationRootBound() { return root != nullptr; }
+const CityAnimationChannel &RetailCharacterBoundAnimation::animationRootChannel(std::int32_t animation) {
+    return binding.rootChannel(animation);
+}
+RetailAnimationPoseEvaluator *RetailCharacterBoundAnimation::animationPose() { return pose; }
+bool RetailCharacterBoundAnimation::animationBodyPresent() { return body != nullptr; }
+std::array<float, 16> RetailCharacterBoundAnimation::animationAbsoluteTransformation() {
+    auto *scene = character.sceneNode();
+    if (!scene)
+        throw std::logic_error("Character::updateAnimation 0x2f35de: sceneNode (+16) getAbsoluteTransformation "
+                               "(original NULL dereference).");
+    return scene->root().absolute();
+}
+void RetailCharacterBoundAnimation::wakeAnimationBody() { body->WakeUp(); }
+void RetailCharacterBoundAnimation::setAnimationBodyVelocity(float x, float y) { body->SetLinearVelocity(b2Vec2(x, y)); }
+// +156 (RetailCharacter keeps the combat reads of the same word).
+void RetailCharacterBoundAnimation::setAnimationRootHeight(float z) { character.setHeight156(z); }
+void RetailCharacterBoundAnimation::setAnimationRootPosition(const std::array<float, 3> &position) {
+    root->setPosition(position);
+}
