@@ -11495,9 +11495,9 @@
     },
     {
       "id": "OG-634",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Add a --player-gun-smoke-test flag running the Beretta-until-reload phase on its own, and a matrix case 18+gun using it, so the matrix exercises an on-foot reload (today every matrix case logs 0 player shots and 0 reloads); consider a sniping case too.",
-      "notes": "Proposed in port/build/reviews/OG-631/notes.md. No matrix case snipes or reloads today."
+      "notes": "Proposed in port/build/reviews/OG-631/notes.md. No matrix case snipes or reloads today. Landed in BATCH237 with the reviewer's relabelled harness-drop line. New matrix cases 18+gun and 18+snipe (cp18_gun / cp18_snipe) are in the default matrix list from run237.sh on; references port/build/reviews/OG-634/review/logs/matrix/new/r634n3. 18+gun differs under OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1; 18+snipe cannot tell the OG-630 order apart (PlayerTest::snipe reloads inside the shot that empties the clip, 0x3058b2..0x3059f0). The runs.ps1 change lives in the untracked port/build/orch/matrix/runs.ps1 (hunks in port/build/reviews/OG-634/review/runs-ps1.patch)."
     },
     {
       "id": "OG-635",

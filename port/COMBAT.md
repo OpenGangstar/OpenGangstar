@@ -1337,3 +1337,46 @@ reload and the lock block. In the original both precede the move-to block 0x3052
 
 Test: tests/retail_player.cpp testCityOnFootReloadBeforeLock (the 0x304f92 gate, the attack paths' reload with and
 without the flag, the marker on foot). Mutation: punchLocoOpponent reloading with the flag set fails it.
+
+## OG-634: matrix cases that fire the player's guns (18+gun, 18+snipe)
+
+Before: only the ped smoke fired a player gun or reloaded. Every matrix case logged 0 Player shots and 0 reloads, so the
+stepFrameControl / stepFrameVehicles reload order (OG-626, OG-630, OG-631) had no matrix coverage.
+
+Harness (vulkan.cpp, main.cpp):
+- cityPlayerBerettaReloadPhase is OG-496's phase, factored out of cityPlayerGunSmoke with no change: the LocoGuard 4 m
+  ahead, F held until Character::checkForWeaponReload reloads the Beretta, then 60 passes. cityPlayerGunSmoke calls it
+  first. The ped smoke's output is unchanged.
+- `--player-gun-smoke-test` needs a script 18 checkpoint. It runs at script 18's weapon shop approach, where the ped
+  smoke runs its gun phases. Without the ped smoke's OG-493 kill the player holds only Fists there. So a labelled harness
+  shortcut drops the BerettaWeapon Item (metatype 9, 12 rounds, as OG-498's second Beretta) at the player's feet. The
+  game's own checkPickableProximity / Item::addWeapon(1) / CHudManager::switchWeapon(1) then make the Beretta current.
+  The phase runs, the fight NPC is cleared, and script 18 goes on.
+- `--player-sniper-smoke-test` needs the same checkpoint and runs at the same place. cityPlayerSniperSmoke (OG-504) runs
+  with untilReload. After its first shot, the sniper IHud's attack button is touched again (3 frames down, 57 up) until
+  the clip is refilled from the ammunition in the sight. Then come the exit and the weapon switch back, as in the ped
+  smoke. The ped smoke calls it without untilReload, so its output is unchanged.
+- PlayerTest::snipe reloads the empty clip in the call that fires its last round (0x3058b2 / 0x3059e2:
+  Weapon::reload(false) 0x330bf9). So no pass ends on an empty clip: the lowest clip seen is 1. While the player is in
+  the sight, checkPlayerWeaponReload's body returns at once: hideMesh is set, so playerTestOnFootPath is false.
+- runs.ps1: the `+gun` / `+snipe` suffixes add the flags. Their logs are cp18_gun / cp18_snipe. Existing cases are
+  unchanged.
+
+What the cases log (both deterministic: two runs are byte-identical):
+- 18+gun: "OG-634: the harness Beretta Item (dropped at the player's feet): 1 picked up on foot ... current weapon
+  type 0 -> 1". The line names the drop as the harness's, not the game's. Then OG-496 reports 244 frames, 12 shots,
+  clip 12 -> lowest 0 -> 12 after 1 reload, and 3 shot hits. The summary line is "12 Player shots, 3 shot hits, 1
+  reloads".
+- 18+snipe: OG-504's entry, aim, zoom and first shot. Then "OG-634: 8 more sniper IHud attack touches in 480 frames: 4
+  PlayerTest::snipe; clip 4 -> lowest 1 -> 5 (refilled at frame 421), ammunition 10 -> 5; 0
+  Character::checkForWeaponReload reloads; in the sight throughout yes".
+
+What the cases catch:
+- 18+gun moves under OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1, and under OG630_LEGACY_SNIPER_RELOAD=1 or
+  OG626_LEGACY_CONTROL_ORDER=1, which imply it. The phase line becomes 243 frames, lowest 1 (the reload at the end of
+  the 12th shot's pass instead of at the next pass's 0x30510a slot). The summary counts after it move with it: OG-480,
+  OG-442, OG-502 and OG-477.
+- 18+snipe is identical under all three toggles. In the sight the reload is PlayerTest::snipe's own, and the reload
+  slot before the lock block is a no-op behind hideMesh. So the order OG-630 moved changes nothing that this run can
+  observe. The case does run the sniping passes through that slot and its marker guards
+  (weaponReloadBeforeLock / weaponReloadMarked and the stepFrameControl logic_error).

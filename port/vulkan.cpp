@@ -10949,8 +10949,12 @@ void cityTitleCarRewindSmokeCheck(CityRender& render, int32_t script, size_t tit
                                  std::to_string(script) + " at its entrance WaitCheckpoint with the scene and car dropped.");
 }
 
-void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
-                        const std::function<void(WPARAM, bool)>& key)
+// OG-496's phase (labelled above cityPlayerGunWantedSmoke): the LocoGuard spawned 4 m ahead, the Beretta fired with the
+// held attack button until Character::checkForWeaponReload reloads it, then 60 passes. One body for the ped smoke
+// (cityPlayerGunSmoke) and OG-634's --player-gun-smoke-test (cityPlayerGunReloadSmoke). Returns the wanted level read
+// before the press.
+int32_t cityPlayerBerettaReloadPhase(CityRender& render, const std::function<void(double)>& update,
+                                     const std::function<void(WPARAM, bool)>& key)
 {
     auto& playback = render.playback;
     const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
@@ -11012,6 +11016,22 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
         throw std::runtime_error("Player-gun smoke: the empty Beretta did not reload from the ammunition.");
     std::cout << "OG-496: " << render.weaponLimitCalls << " CHudManager::limitToWeapon calls so far; weapon limit "
               << weapons.getWeaponLimitedTo(-1) << ".\n" << std::flush;
+    return wanted;
+}
+
+void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& update,
+                        const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto wanted = cityPlayerBerettaReloadPhase(render, update, key);
+    const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+    auto& weapons = render.playerWeapons->manager();
+    auto* gun = weapons.getCurrentWeapon();
+    auto placement = *route.locoGuardPlacement;
+    const auto opponentHealth = [&] {
+        const auto found = playback.locoOpponents.find(placement.actor);
+        return found == playback.locoOpponents.end() ? -1 : found->second.health;
+    };
     // OG-497: the attack button (F) is held until the Beretta's clip and ammunition are both spent (the empty gun then
     // only dry-fires: Character::checkForWeaponReload finds no ammunition), then the weapon button (Tab, real input)
     // switches to Fists (COnFootControlHandler::handleWeaponSwitched -> PlayerTest::switchWeapon(false) ->
@@ -11196,6 +11216,45 @@ void cityPlayerGunSmoke(CityRender& render, const std::function<void(double)>& u
     if (!cityOg531NoCopCarAi()) cityCopCarSmoke(render, update);
 }
 
+// OG-634 (--player-gun-smoke-test, with a script 18 checkpoint: matrix case 18+gun): OG-496's phase alone
+// (cityPlayerBerettaReloadPhase) at script 18's weapon shop approach, so that a matrix case fires player shots and
+// reloads on foot. Without the ped smoke's fight NPC kill (OG-493) the player holds only Fists here, so a labelled
+// harness shortcut first drops the BerettaWeapon Item (metatype 9, 12 rounds, as OG-498's second Beretta) at the
+// player's feet: the game's own GS3DStuff::checkPickableProximity picks it up on foot and Item::add ->
+// Item::addWeapon(1) unlocks the Beretta and, Fists (type 0) being current and no weapon limit set,
+// CHudManager::switchWeapon(1) makes it current; addAmmo(0, 12). After the phase the harness clears the fight NPC and
+// script 18 goes on as before.
+void cityPlayerGunReloadSmoke(CityRender& render, const std::function<void(double)>& update,
+                              const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    if (!render.itemWorld || !render.playerWeapons)
+        throw std::runtime_error("OG-634 smoke: no CityRender Item world or Player WeaponManager.");
+    for (int frame = 0; frame < 600 && playback.controlsLocked(); ++frame) update(16);
+    auto& weapons = render.playerWeapons->manager();
+    const auto pickups = render.itemWorld->weaponPickups();
+    const auto rounds = weapons.getAmmo(0);
+    const bool berettaLocked = weapons.getWeaponInList(1)->isLocked();
+    const auto* before = weapons.getCurrentWeapon();
+    const int32_t typeBefore = before ? before->weaponType() : -1;
+    render.itemWorld->dropItem(9, playback.player->position, 12); // the harness shortcut (labelled above)
+    for (int frame = 0; frame < 120 && render.itemWorld->weaponPickups() == pickups; ++frame) update(16);
+    const auto* gun = weapons.getCurrentWeapon();
+    std::cout << "OG-634: the harness Beretta Item (dropped at the player's feet): "
+              << render.itemWorld->weaponPickups() - pickups << " picked up on foot; weapon 1 "
+              << (berettaLocked ? "locked" : "unlocked") << " -> "
+              << (weapons.getWeaponInList(1)->isLocked() ? "locked" : "unlocked") << "; current weapon type "
+              << typeBefore << " -> " << (gun ? gun->weaponType() : -1) << "; ammunition 0 " << rounds << " -> "
+              << weapons.getAmmo(0) << ".\n" << std::flush;
+    if (render.itemWorld->weaponPickups() != pickups + 1 || weapons.getWeaponInList(1)->isLocked() || !gun ||
+        gun->weaponType() != 1 || weapons.getAmmo(0) != rounds + 12)
+        throw std::runtime_error("OG-634 smoke: the Beretta Item did not make the Beretta current (Item::addWeapon(1)).");
+    cityPlayerBerettaReloadPhase(render, update, key);
+    playback.clearFightOpponents();
+    playback.locoLockTarget.reset();
+    update(16);
+}
+
 // OG-504 review diagnostic only: OPENGANGSTAR_OG504_NO_SNIPER_SMOKE=1 skips the --pedestrian-hit-smoke-test sniper
 // segment (cityPlayerSniperSmoke), so the run can be compared with the pre-OG-504 logs. Off in every normal run.
 bool cityOg504NoSniperSmoke()
@@ -11222,9 +11281,11 @@ bool cityOg504NoSniperSmoke()
 // sight button leaves (CControlManager::exitSniping(true) -> CameraManager::enterMode(0) -> FPSCamera::exit ->
 // exitSniping(false), showMesh). The weapon button (Tab) then switches back to the DoubleBeretta, the harness clears
 // the fight NPC, and script 18 goes on as before.
+// OG-634 (--player-sniper-smoke-test, untilReload): after the first shot the attack button is touched again, still
+// in the sight, until the Sniper's clip is refilled from the ammunition (see below); then the exit as above.
 void cityPlayerSniperSmoke(CityRender& render, const std::function<void(double)>& update,
                            const std::function<void(WPARAM, bool)>& key,
-                           const std::function<void(float, float, bool)>& touchAt)
+                           const std::function<void(float, float, bool)>& touchAt, bool untilReload = false)
 {
     auto& playback = render.playback;
     // OG-539 review (labelled above cityCopResponseSmoke).
@@ -11365,6 +11426,44 @@ void cityPlayerSniperSmoke(CityRender& render, const std::function<void(double)>
         throw std::runtime_error("OG-504 smoke: the attack button fired no sniper shot.");
     if (playback.playerSnipeHits == hits || opponentHealth() >= health)
         throw std::runtime_error("OG-504 smoke: the sniper shot did not hit the fight NPC.");
+    if (untilReload) {
+        // OG-634: the attack button touched again (3 frames down, 57 up) until a pass ends with more rounds in the
+        // clip than the pass before (the reload from the ammunition), at most 30 touches. PlayerTest::snipe reloads
+        // the empty clip in the call that fires its last round (0x3058b2 / 0x3059e2: Weapon::reload(false) 0x330bf9,
+        // world_host_player_attack.cpp), so no pass ends on an empty clip: the lowest clip a pass sees is 1.
+        const auto reloadSnipes = playback.playerSnipes, reloads = playback.playerReloads;
+        const auto reloadClip = sniper->clip(), reloadAmmo = weapons.getAmmo(sniper->ammoType());
+        int32_t lowest = reloadClip, last = reloadClip;
+        int touches = 0, frames = 0;
+        std::optional<int> reloadFrame;
+        bool hidden = true;
+        const auto pass = [&] {
+            update(16);
+            ++frames;
+            hidden &= playback.playerMeshHidden();
+            const auto now = sniper->clip();
+            if (now > last && !reloadFrame) reloadFrame = frames;
+            lowest = std::min(lowest, now);
+            last = now;
+        };
+        for (; touches < 30 && !reloadFrame; ++touches) {
+            touchAt(ax, ay, true);
+            for (int frame = 0; frame < 3; ++frame) pass();
+            touchAt(ax, ay, false);
+            for (int frame = 0; frame < 57; ++frame) pass();
+        }
+        std::cout << "OG-634: " << touches << " more sniper IHud attack touches in " << frames << " frames: "
+                  << playback.playerSnipes - reloadSnipes << " PlayerTest::snipe; clip " << reloadClip << " -> lowest "
+                  << lowest << " -> " << sniper->clip() << " (refilled at frame "
+                  << (reloadFrame ? std::to_string(*reloadFrame) : std::string("none")) << "), ammunition " << reloadAmmo
+                  << " -> " << weapons.getAmmo(sniper->ammoType()) << "; " << playback.playerReloads - reloads
+                  << " Character::checkForWeaponReload reloads; in the sight throughout "
+                  << (hidden ? "yes" : "no") << "; camera mode " << manager.mode << ".\n" << std::flush;
+        if (!reloadFrame || lowest != 1 || playback.playerSnipes - reloadSnipes != std::uint64_t(reloadClip) ||
+            weapons.getAmmo(sniper->ammoType()) >= reloadAmmo || !hidden)
+            throw std::runtime_error("OG-634 smoke: the sniper's attack touches did not empty its clip and reload it "
+                                     "from the ammunition in the sight.");
+    }
     // Exit: a touch on the exit sight button.
     const auto exits = playback.snipingExits, fpsExits = playback.fpsExits;
     const auto& exit = *regions[1];
@@ -18720,7 +18819,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool quitToMenuTest = false, bool pauseResumeTest = false,
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
-                   bool deathTest = false, bool arrestRefusedTest = false)
+                   bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
+                   bool playerSniperTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -24447,6 +24547,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (drivingControlsTest && (!postVan || postScript19))
                         throw std::runtime_error("The driving-controls smoke test needs the script 19 checkpoint "
                                                  "(matrix case 19).");
+                    // OG-634: script 18's weapon shop approach (matrix case 18+gun / 18+snipe).
+                    if ((playerGunTest || playerSniperTest) && postLc)
+                        throw std::runtime_error("The player-gun and player-sniper smoke tests need the script 18 "
+                                                 "checkpoint (matrix case 18+gun or 18+snipe).");
                     if (cityRender->playback.openingMissionsPaid[12] != postScript36 ||
                         cityRender->playback.openingMissionsPaid[11] != postScript33 ||
                         cityRender->playback.openingMissionsPaid[10] != postScript32 ||
@@ -25072,6 +25176,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     touch->message(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0,
                                                    MAKELPARAM(at.x, at.y));
                                 });
+                        }
+                        // OG-634 (--player-gun-smoke-test / --player-sniper-smoke-test): OG-496's Beretta phase, or
+                        // OG-504's sniper fired until its reload, alone at the same place; script 18 then goes on.
+                        if (playerGunTest || playerSniperTest) {
+                            const auto smokeKey = [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            };
+                            if (playerGunTest) cityPlayerGunReloadSmoke(render, [&](double ms) { update(ms); }, smokeKey);
+                            if (playerSniperTest)
+                                cityPlayerSniperSmoke(render, [&](double ms) { update(ms); }, smokeKey,
+                                                      [&](float x, float y, bool down) {
+                                    RECT client{};
+                                    GetClientRect(window, &client);
+                                    const POINT at = touch->clientPoint(x, y, client);
+                                    touch->message(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0,
+                                                   MAKELPARAM(at.x, at.y));
+                                }, true);
                         }
                         // OG-404 review fixture: a stale Shop +0x68 before the approach. The entrance's first
                         // WaitCheckpoint run (146) is Shop::trigger(false), which must clear it before the same
@@ -30102,12 +30223,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
-                    bool arrestRefusedTest)
+                    bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
-                  leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest);
+                  leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
+                  playerSniperTest);
 }
 
 bool retailSessionRequested()
