@@ -650,6 +650,11 @@ void RetailPlayerDoorFeed::teleport(RetailPlayer& player, RetailPlayerHost& host
 void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed)
 {
     using Phase = RetailPlayerDoorPhase;
+    // OG-627: a caller that runs checkVehicleProximity itself decides +312 there; a proximity observation would ask
+    // this frame for the same store a second time.
+    if (observed.callerChecksVehicleProximity && observed.vehicleInProximity)
+        throw std::logic_error("OG-627: RetailPlayerDoorFeed::frame with callerChecksVehicleProximity and a "
+                               "vehicleInProximity observation (checkVehicleProximity's +312 store is the caller's).");
     const auto carRemoved = [&] {
         // The native car was removed (the playback was replaced): no original transition leaves a
         // car this way. The fields return to what PlayerTest::teleportTo 0x304895 leaves: +372 = 0,
@@ -720,7 +725,8 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
         player.initDriving(host, true);
     // GS3DStuff::update (GS3DStuff.cpp:2641): checkVehicleProximity only while +372 == 0 and the
     // player is not in a vehicle; it stores the nearest car into +312, or 0.
-    if (!inVehicle && player.carState == RetailPlayerCarState::none)
+    // OG-627: with callerChecksVehicleProximity the caller makes that store after its world step (0x2e0c00).
+    if (!observed.callerChecksVehicleProximity && !inVehicle && player.carState == RetailPlayerCarState::none)
         player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
 

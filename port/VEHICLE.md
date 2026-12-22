@@ -4535,3 +4535,25 @@ HUD.md "OG-623" has the ARM order and the player's side. The car's side:
   Matrix cp19_leave: the seat is left 1 frame after the press (was 2).
 - The Vehicle part reads the seat (the pedals' seatedBeforeDrive) and getVehicle (playerVehicleHidden) as they stood
   before the feed, since Vehicle::Update's list-1 loop (0x2e0816) precedes PlayerTest::Update (0x2e08a4).
+
+# OG-627: the door feed's +312 store is checkVehicleProximity's (the car's side)
+
+ARM (`build/reviews/OG-627/arm`, llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so):
+- GS3DStuff::checkVehicleProximity 0x2dc715 is the frame's +312 store: NULL at 0x2dc8a4, the nearest car with a clear
+  door at 0x2dc928. GS3DStuff::update calls it once, at 0x2e0c00, after PlayerTest::Update 0x2e08a4 and the physics loop
+  (b2World::Step 0x2e095a), only while +372 is 0 (0x2e0a2a) and the player is not in a vehicle: flags240 0x400 clear
+  (0x2e0a1a), or set with the Character getVehicle (vt+0xbc, 0x2e0b98) NULL. The feed's `inVehicle` is that test.
+  The .so's other +312 writers are outside that store: PlayerTest::PlayerTest, PlayerTest::initDriving's press branch
+  (0x30197c, NULL), Script::executeCommand, ScriptManager::moveObject and Vehicle::disable / OnDespawn / ~Vehicle.
+- PlayerTest::Update 0x304ec9 writes no +312: its three +312 accesses (0x304fec, 0x3052fe, 0x305336) are loads, and every
+  register-offset word store in it resolves to another field (arm/findings.txt lists them).
+- So RetailPlayerDoorFeed::frame's end-of-frame store stands for checkVehicleProximity, not for PlayerTest::Update.
+
+Port: RetailPlayerDoorObservation::callerChecksVehicleProximity. With it the caller runs checkVehicleProximity itself
+after its world step and the frame makes no end-of-frame +312 store (the onFoot step's stand-in for a seat made
+without the walk, RetailPlayerDoorFeed::step, still stores the observed car); a vehicleInProximity observation with
+the flag is refused (std::logic_error) before the frame touches the player. Without it (the default observation,
+which both of CityRender's feed calls in vulkan.cpp still pass; no other production code runs the feed) the frame
+still ends with the store, unchanged. CityRender's switch-over (passing the flag from its door-before-world-step
+order instead of the observation built to leave +312 unchanged) is a follow-up in vulkan.cpp, written in
+`build/reviews/OG-627/notes.md`. Test: tests/retail_player.cpp testDoorFeedCallerChecksVehicleProximity.

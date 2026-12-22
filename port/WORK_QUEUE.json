@@ -11453,9 +11453,9 @@
     },
     {
       "id": "OG-627",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Give RetailPlayer's door-feed observation a \"no proximity store\" flag, so CityRender's end-of-frame feed no longer passes an observation that only exists to leave +312 unchanged after checkCityVehicleProximity (0x2e0c00).",
-      "notes": "From the OG-623 review: faithful today (no port code reads +312 between the two stores), but the arrangement should be explicit. Touches retail_player.cpp."
+      "notes": "From the OG-623 review: faithful today (no port code reads +312 between the two stores), but the arrangement should be explicit. Touches retail_player.cpp. Landed in BATCH231 (flag only; no caller sets it yet). CityRender follow-up (after OG-626): in vulkan.cpp feedCityPlayerDoorAnimation, under doorStepBeforeDrive set observed.vehicleInProximity = false; observed.callerChecksVehicleProximity = true; update the comments there and at checkCityVehicleProximity. Also: checkCityVehicleProximity tests only flags240 & inVehicleFlag, but GS3DStuff::update calls checkVehicleProximity unless 0x400 is set AND getVehicle (vt+0xbc, 0x2e0b98) is non-NULL. T matrix reference is now port/build/orch/matrix/logs/b231T (b230T cp27_4 was a killed log)."
     }
   ],
   "orchestrator_resources": [

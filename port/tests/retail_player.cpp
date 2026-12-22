@@ -2604,6 +2604,89 @@ void testCityDoorStepBeforeFeed()
     std::cout << "OG-623: the door part of drive() before the door feed: the press, one door clip advance, its end\n";
 }
 
+// OG-627: RetailPlayerDoorObservation::callerChecksVehicleProximity. GS3DStuff::checkVehicleProximity 0x2dc715 (called
+// by GS3DStuff::update at 0x2e0c00, after the physics loop) is the only +312 store of the frame (0x2dc8a4 NULL,
+// 0x2dc928 the car); PlayerTest::Update 0x304ec9 only reads +312. With the flag the feed's frame makes no +312 store (the
+// caller runs checkVehicleProximity after its world step); without it the frame ends with that store as before. The
+// flag with a proximity observation is refused before the frame touches the player.
+void testDoorFeedCallerChecksVehicleProximity()
+{
+    const auto run = [](RetailPlayerObjectWord before, bool inProximity, bool callerChecks, bool walk) {
+        RetailPlayerScriptState script;
+        RetailPlayer player;
+        player.script = &script;
+        script.nearVehicle = before;
+        RecordingHost host({{"selfPos", "260,40,0"}});
+        host.tracked = &player;
+        RetailPlayerDoorFeed feed;
+        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, inProximity};
+        seen.walkToDoor = walk;
+        seen.callerChecksVehicleProximity = callerChecks;
+        if (walk) player.updateMoveTo(host);
+        feed.frame(player, host, seen);
+        return script.nearVehicle;
+    };
+    for (const bool walk : {false, true}) {
+        const std::string order = walk ? " (walkToDoor)" : " (legacy door feed)";
+        // The default observation: the frame's last store is checkVehicleProximity's.
+        require(run({}, true, false, walk) == testWord("car"), "default: proximity stores the car into +312" + order);
+        require(!run(testWord("old"), false, false, walk), "default: no car in range stores NULL into +312" + order);
+        require(run(testWord("old"), true, false, walk) == testWord("car"),
+                "default: proximity replaces a stale +312 with the car" + order);
+        // callerChecksVehicleProximity: +312 is what the caller's last checkVehicleProximity left.
+        require(run(testWord("old"), false, true, walk) == testWord("old"),
+                "callerChecksVehicleProximity: the frame stored over a stale +312" + order);
+        require(run(testWord("car"), false, true, walk) == testWord("car"),
+                "callerChecksVehicleProximity: the frame cleared the caller's +312" + order);
+        require(!run({}, false, true, walk), "callerChecksVehicleProximity: the frame stored into a NULL +312" + order);
+    }
+
+    // The walk's press reads the +312 the caller's checkVehicleProximity stored (CHudManager::nearCar): initDriving(true)
+    // copies it into +368 (+372 stays 0 until the walk's onTargetReached), and the frame leaves +312 alone.
+    {
+        RetailPlayerScriptState script;
+        RetailPlayer player;
+        player.script = &script;
+        script.nearVehicle = testWord("car");
+        RecordingHost host({{"selfPos", "260,40,0"}});
+        host.tracked = &player;
+        RetailPlayerDoorFeed feed;
+        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, false};
+        seen.walkToDoor = true;
+        seen.enterPressed = true;
+        seen.callerChecksVehicleProximity = true;
+        player.updateMoveTo(host);
+        feed.frame(player, host, seen);
+        require(script.moveToTarget == testWord("car") && script.nearVehicle == testWord("car") &&
+                    player.carState == RetailPlayerCarState::none,
+                "callerChecksVehicleProximity: the press did not set +368 to the car the caller's +312 names");
+    }
+
+    // The flag and a proximity observation conflict: refused before the +372 dispatch or any store.
+    {
+        RetailPlayerScriptState script;
+        RetailPlayer player;
+        player.script = &script;
+        script.nearVehicle = testWord("old");
+        RecordingHost host({{"selfPos", "260,40,0"}});
+        host.tracked = &player;
+        RetailPlayerDoorFeed feed;
+        RetailPlayerDoorObservation seen{Phase::opening, testWord("car"), RetailPlayerDoor::left, true};
+        seen.callerChecksVehicleProximity = true;
+        bool refused = false;
+        try {
+            feed.frame(player, host, seen);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        require(refused && script.nearVehicle == testWord("old") && player.carState == RetailPlayerCarState::none &&
+                    feed.phase() == Phase::onFoot && host.log.empty(),
+                "callerChecksVehicleProximity with vehicleInProximity was not refused before the frame ran");
+    }
+    std::cout << "OG-627: callerChecksVehicleProximity: no +312 store in the feed, the default still stores, conflict "
+                 "refused\n";
+}
+
 int main()
 {
     try {
@@ -2629,6 +2712,7 @@ int main()
         testRewindAfterObjectPass();
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
+        testDoorFeedCallerChecksVehicleProximity();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

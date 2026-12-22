@@ -33107,8 +33107,8 @@
       "city_view.cpp:3946 ?",
       "city_view.h:537 DoorAction::?",
       "retail_player.cpp:354 playSound",
-      "retail_player.cpp:668 ?",
-      "retail_player.cpp:690 ?",
+      "retail_player.cpp:673 ?",
+      "retail_player.cpp:695 ?",
       "retail_player.h:267 Owned::stopDriving",
       "retail_player_object.h:290 RetailPlayerObject::stopDriving"
      ]
@@ -38009,8 +38009,8 @@
       "city_view.cpp:3946 ?",
       "city_view.h:537 DoorAction::?",
       "retail_player.cpp:354 playSound",
-      "retail_player.cpp:668 ?",
-      "retail_player.cpp:690 ?",
+      "retail_player.cpp:673 ?",
+      "retail_player.cpp:695 ?",
       "retail_player.h:267 Owned::stopDriving",
       "retail_player_object.h:290 RetailPlayerObject::stopDriving"
      ]
@@ -47383,7 +47383,7 @@
      "native_citations": [
       "city_assets.h:836 CityCinematicPlacement::?",
       "city_view.h:1472 SniperInput::?",
-      "retail_player.h:371 RetailPlayerDoorFeed::respawned",
+      "retail_player.h:378 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:368 RetailPlayerObject::respawn",
       "retail_player_object.h:305 RetailPlayerObject::?",
       "vulkan.cpp:11562 cityPlayerHoldsVehicleWord",
@@ -78045,7 +78045,7 @@
       "city_view.h:2804 CityCameraScene::cityCameraGoBehind",
       "retail_mission.cpp:578 playerInitDriving",
       "retail_player.cpp:397 setTarget",
-      "retail_player.cpp:715 initDriving",
+      "retail_player.cpp:720 initDriving",
       "retail_player.h:269 Owned::initDriving",
       "retail_player_object.h:292 RetailPlayerObject::initDriving",
       "vulkan.cpp:7035 ?"
@@ -83857,7 +83857,7 @@
       "retail_player.cpp:542 position",
       "retail_player.h:197 RetailPlayerHost::runMoveTo",
       "retail_player.h:295 Owned::moveTo",
-      "retail_player.h:357 ?",
+      "retail_player.h:364 ?",
       "retail_player_object.cpp:430 RetailPlayerObject::moveToVehicle",
       "retail_player_object.h:268 RetailPlayerObject::moveToVehicle"
      ]
@@ -84158,7 +84158,7 @@
       "retail_player.cpp:66 RetailPlayerHost::orientTowards",
       "retail_player.cpp:76 ?",
       "retail_player.h:195 RetailPlayerHost::orientTowards",
-      "retail_player.h:337 RetailPlayerDoorObservation::?",
+      "retail_player.h:343 RetailPlayerDoorObservation::?",
       "vulkan.cpp:7403 orientTowards",
       "vulkan.cpp:8397 citySmokeStandAtDoor",
       "world_host_player_frame.cpp:41 retailPlayerOrientTowards"
@@ -90052,7 +90052,7 @@
      "native_citations": [
       "city_assets.h:836 CityCinematicPlacement::?",
       "city_view.h:1472 SniperInput::?",
-      "retail_player.h:371 RetailPlayerDoorFeed::respawned",
+      "retail_player.h:378 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:368 RetailPlayerObject::respawn",
       "retail_player_object.h:305 RetailPlayerObject::?",
       "vulkan.cpp:11562 cityPlayerHoldsVehicleWord",
@@ -100292,7 +100292,7 @@
       "city_view.h:2804 CityCameraScene::cityCameraGoBehind",
       "retail_mission.cpp:578 playerInitDriving",
       "retail_player.cpp:397 setTarget",
-      "retail_player.cpp:715 initDriving",
+      "retail_player.cpp:720 initDriving",
       "retail_player.h:269 Owned::initDriving",
       "retail_player_object.h:292 RetailPlayerObject::initDriving",
       "vulkan.cpp:7035 ?"
@@ -100360,8 +100360,8 @@
       "city_view.cpp:3946 ?",
       "city_view.h:537 DoorAction::?",
       "retail_player.cpp:354 playSound",
-      "retail_player.cpp:668 ?",
-      "retail_player.cpp:690 ?",
+      "retail_player.cpp:673 ?",
+      "retail_player.cpp:695 ?",
       "retail_player.h:267 Owned::stopDriving",
       "retail_player_object.h:290 RetailPlayerObject::stopDriving"
      ]
@@ -100425,7 +100425,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_player.cpp:379 setTouchScreenInputs",
-      "retail_player.cpp:677 ?",
+      "retail_player.cpp:682 ?",
       "retail_player.h:268 Owned::finishedStopDriving",
       "retail_player_object.h:300 RetailPlayerObject::finishedStopDriving",
       "vulkan.cpp:6995 unlockControls",
@@ -116247,8 +116247,8 @@
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:250 CityVehicleWorld::stepCharacters",
       "city_view.h:1721 AttackControl::rewindPending",
-      "retail_player.cpp:681 ?",
-      "retail_player.h:351 RetailPlayerOrientTurn::?",
+      "retail_player.cpp:686 ?",
+      "retail_player.h:357 RetailPlayerOrientTurn::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?"
      ]
     }
@@ -117355,13 +117355,13 @@
      "source": "trailing",
      "native_citations": [
       "retail_player.h:325 RetailPlayerDoorObservation::?",
+      "retail_player.h:335 RetailPlayerDoorObservation::?",
       "vulkan.cpp:7577 checkCityVehicleProximity",
       "vulkan.cpp:8237 ?",
       "world_host_gs3d.cpp:135 retailGs3dCheckVehicleProximity",
       "world_host_gs3d.h:7 ?",
       "world_host_gs3d.h:113 RetailGs3dWorld::retailGs3dCheckVehicleProximity",
-      "world_session.cpp:861 checkVehicleProximity",
-      "world_session.h:55 ?"
+      "world_session.cpp:861 checkVehicleProximity"
      ]
     }
    ],
@@ -124382,8 +124382,8 @@
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:250 CityVehicleWorld::stepCharacters",
       "city_view.h:1721 AttackControl::rewindPending",
-      "retail_player.cpp:681 ?",
-      "retail_player.h:351 RetailPlayerOrientTurn::?",
+      "retail_player.cpp:686 ?",
+      "retail_player.h:357 RetailPlayerOrientTurn::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?"
      ]
     }
@@ -124786,8 +124786,8 @@
       "city_view.cpp:3946 ?",
       "city_view.h:537 DoorAction::?",
       "retail_player.cpp:354 playSound",
-      "retail_player.cpp:668 ?",
-      "retail_player.cpp:690 ?",
+      "retail_player.cpp:673 ?",
+      "retail_player.cpp:695 ?",
       "retail_player.h:267 Owned::stopDriving",
       "retail_player_object.h:290 RetailPlayerObject::stopDriving"
      ]
@@ -142617,8 +142617,8 @@
       "city_vehicle_physics.h:19 ?",
       "city_vehicle_physics.h:250 CityVehicleWorld::stepCharacters",
       "city_view.h:1721 AttackControl::rewindPending",
-      "retail_player.cpp:681 ?",
-      "retail_player.h:351 RetailPlayerOrientTurn::?",
+      "retail_player.cpp:686 ?",
+      "retail_player.h:357 RetailPlayerOrientTurn::?",
       "retail_state_machine.h:221 RetailGS3DStuff::?"
      ]
     }
@@ -151436,7 +151436,7 @@
       "retail_player.cpp:542 position",
       "retail_player.h:197 RetailPlayerHost::runMoveTo",
       "retail_player.h:295 Owned::moveTo",
-      "retail_player.h:357 ?",
+      "retail_player.h:364 ?",
       "retail_player_object.cpp:430 RetailPlayerObject::moveToVehicle",
       "retail_player_object.h:268 RetailPlayerObject::moveToVehicle"
      ]
@@ -151554,7 +151554,7 @@
       "retail_player.cpp:66 RetailPlayerHost::orientTowards",
       "retail_player.cpp:76 ?",
       "retail_player.h:195 RetailPlayerHost::orientTowards",
-      "retail_player.h:337 RetailPlayerDoorObservation::?",
+      "retail_player.h:343 RetailPlayerDoorObservation::?",
       "vulkan.cpp:7403 orientTowards",
       "vulkan.cpp:8397 citySmokeStandAtDoor",
       "world_host_player_frame.cpp:41 retailPlayerOrientTowards"
@@ -158882,8 +158882,8 @@
       "city_view.cpp:3946 ?",
       "city_view.h:537 DoorAction::?",
       "retail_player.cpp:354 playSound",
-      "retail_player.cpp:668 ?",
-      "retail_player.cpp:690 ?",
+      "retail_player.cpp:673 ?",
+      "retail_player.cpp:695 ?",
       "retail_player.h:267 Owned::stopDriving",
       "retail_player_object.h:290 RetailPlayerObject::stopDriving"
      ]
@@ -158940,7 +158940,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_player.cpp:379 setTouchScreenInputs",
-      "retail_player.cpp:677 ?",
+      "retail_player.cpp:682 ?",
       "retail_player.h:268 Owned::finishedStopDriving",
       "retail_player_object.h:300 RetailPlayerObject::finishedStopDriving",
       "vulkan.cpp:6995 unlockControls",

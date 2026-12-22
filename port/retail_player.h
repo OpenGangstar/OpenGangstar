@@ -332,6 +332,12 @@ struct RetailPlayerDoorObservation {
     bool walkToDoor = false;
     // OG-602 (walkToDoor only): COnFootControlHandler's car button reached handleEnterCarPressed 0x32e5d9 this frame.
     bool enterPressed = false;
+    // OG-627: the caller runs GS3DStuff::checkVehicleProximity 0x2dc715 itself where GS3DStuff::update calls it
+    // (0x2e0c00, after the physics loop), so the frame makes no end-of-frame +312 store of its own. PlayerTest::Update
+    // 0x304ec9 stores no +312 (it only reads it, 0x304fec / 0x3052fe / 0x305336); the feed's tail store stands for
+    // checkVehicleProximity's (0x2dc8a4 NULL, 0x2dc928 the car). vehicleInProximity must then be false (frame throws).
+    // False (the default): the feed's frame ends with that store, as before.
+    bool callerChecksVehicleProximity = false;
 };
 
 // OG-602: PlayerTest::orientTowards 0x302241's arithmetic, shared by the hosts that own the player's scene node (each
@@ -352,7 +358,8 @@ RetailPlayerOrientTurn retailPlayerOrientTurn(const std::array<float, 3>& right,
 //   PlayerTest::Update: the +372 dispatch (update), then updateAnim -> switchAnim when an
 //   animation ends (a phase change), then CControlManager::update input (initDriving on the
 //   enter press, CDrivingControlHandler's stopDriving(6) on the exit press);
-//   then checkVehicleProximity (+312) when +372 == 0 and the player is not in a vehicle.
+//   then checkVehicleProximity (+312) when +372 == 0 and the player is not in a vehicle (OG-627: not with
+//   callerChecksVehicleProximity, whose caller runs it after its world step).
 // OG-602: with walkToDoor the caller runs RetailPlayer::updateMoveTo (the move-to block, which precedes the dispatch)
 // before each frame, so PlayerTest::moveTo 0x302361 walks the player to the door (a script ActorGetIn's +368 too);
 // the enter press is CControlManager::update's initDriving(true) after updateAnim, and the onFoot -> opening change
