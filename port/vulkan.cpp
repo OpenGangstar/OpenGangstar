@@ -7561,11 +7561,33 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     auto observed = observeCityDoorAnimation(city);
     observed.walkToDoor = true;
     observed.enterPressed = enterPressed;
+    // OG-623: with the feed before the world step (CityPlayback::doorStepBeforeDrive) the frame's last store, GS3DStuff::
+    // checkVehicleProximity's +312 (0x2e0c00), belongs after the physics loop (checkCityVehicleProximity, which the
+    // caller runs there). The observation here names the car exactly when +312 already holds it, so that store leaves
+    // +312 as the previous checkVehicleProximity left it (both are the one CityPlayback car or NULL).
+    if (city.playback.doorStepBeforeDrive)
+        observed.vehicleInProximity = observed.vehicle && player.nearVehicle() == observed.vehicle;
     city.scriptPlayerDoorFeed.frame(player, host, observed);
     if (cityOg614LegacyRootMotion()) city.playback.runPlayerMoveTo(city.opening, city.terrain, deltaMs, run);
     CityDoorSounds sounds;
     sounds.opening = city.scriptPlayerDoorOpened;
     return sounds;
+}
+
+// OG-623: GS3DStuff::checkVehicleProximity 0x2dc715 where GS3DStuff::update calls it (0x2e0c00): after the Vehicle
+// updates and the physics loop (0x2e08f0..0x2e0a12), before checkPickableProximity 0x2e0a3c and ScriptManager::update
+// 0x2e0a46, only while PlayerTest flags240 has no 0x400 (0x2e0a1a..0x2e0a22) and +372 is 0 (0x2e0a2a..0x2e0a34). It
+// stores the nearest car into +312, or NULL (the observation's proximity test: CityPlayback's car within 350 cm
+// horizontally and 180 cm vertically, not exploded). With the door feed after the world step
+// (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1, the legacy door feed) the feed's own last store is this call.
+void checkCityVehicleProximity(CityRender& city)
+{
+    if (!city.playback.doorStepBeforeDrive)
+        throw std::logic_error("OG-623: checkCityVehicleProximity with the door feed after the world step.");
+    auto& player = city.scriptPlayerCar;
+    if ((player.flags240 & RetailPlayer::inVehicleFlag) || player.carState != RetailPlayerCarState::none) return;
+    const auto observed = observeCityDoorAnimation(city);
+    player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
 
 // OG-332: the SpawnPoint car bound as the CityPlayback car (CityRender::spawnPlaybackCar), once per frame before
@@ -19333,8 +19355,50 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto* const carBeforeDrive = playback.vehicle ? &*playback.vehicle : nullptr;
                 const bool seatedBeforeDrive = carBeforeDrive && carBeforeDrive->occupied;
                 const auto trafficWorldFrames = cityAiTrafficWorldFrames(*cityRender); // OG-469
+                // OG-484: PlayerTest::getVehicle 0x301231 as this pass's Vehicle updates read it (see below).
+                const auto takePlayerVehicleHidden = [&] {
+                    playback.blockingCommandsSkipped = cityMissionBlockingCommandsSkipped(*cityRender);
+                    playback.playerVehicleHidden = inCinematic && cityRender->opening.vehicleCharacterClips &&
+                                                   !cityRender->scriptPlayerCar.vehicleVisibleInCinematic &&
+                                                   !playback.blockingCommandsSkipped;
+                    if (playback.playerVehicleHidden) ++cityRender->hiddenPlayerVehicleFrames;
+                };
+                // OG-623: PlayerTest::Update (GS3DStuff::update 0x2e08a4, before the Vehicle updates and the physics loop
+                // 0x2e08f0..0x2e0a12 with b2World::Step 0x2e095a) runs, in this order (port/build/reviews/OG-623/arm): CheckDestination
+                // 0x304f5a, the move-to block (0x3052d6..0x305354: EvNPCVehicle 0x30531e, moveTo 0x3056ea / onTargetReached 0x3056f6,
+                // onTargetCancelled 0x305350), then updateCarInteraction 0x3054b2 (+372 != 0) or finishedStopDriving 0x30549e (both
+                // `b 0x30536c`), then updateAnim 0x30539a, then CControlManager::update 0x304fc2 (updateAnim's `b 0x304fbe`).
+                // So CityRender's door feed (RetailPlayer::updateMoveTo, the +372 dispatch, its phase steps and the enter press)
+                // runs here, before the frame's updateAnim (updatePlayerAnimation) and drive()'s world step. GS3DStuff::update's
+                // list-1 Vehicle::Update loop (0x2e0816, vt+0x6c) precedes PlayerTest::Update, so the seat and getVehicle that
+                // drive()'s Vehicle part reads (seatedBeforeDrive, playerVehicleHidden) are taken before the feed. The door clip's
+                // advance and the press, which drive() did, precede the feed (stepPlayerDoorBeforeFeed): its phase steps follow the
+                // advance as they did.
+                // GS3DStuff::checkVehicleProximity (0x2e0c00, after the physics loop, before ScriptManager::update 0x2e0a46) stays
+                // after the world step (checkCityVehicleProximity below). OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 (and the legacy
+                // door feed) keeps the feed after the world step (OG-140 / OG-297 placement).
+                const bool doorStepBeforeDrive = !cityOg602LegacyDoorFeed() && cityRender->opening.vehicleCharacterClips &&
+                                                 !cityOg623LegacyDoorOrder();
+                playback.doorStepBeforeDrive = doorStepBeforeDrive;
+                CityDoorSounds feedDoorSounds;
+                if (doorStepBeforeDrive) {
+                    takePlayerVehicleHidden();
+                    // OG-485 / OG-615: the Characters' bodies first: PlayerTest's (+184), which CheckDestination reads, exists from
+                    // the PlayerTest constructor in the original.
+                    playback.prepareCharacterBodies(cityRender->opening, cityRender->terrain);
+                    playback.carButtonOnHandler = !cityOg527LegacyExit();
+                    playback.doorWalkOnPlayerTest = true;
+                    playback.carEnterPressed = false;
+                    // drive()'s door part runs in the frames drive() runs (driveRuns below).
+                    if (runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender))
+                        feedDoorSounds = playback.stepPlayerDoorBeforeFeed(cityRender->opening, cityRender->terrain, delta,
+                                                                           driveInteract);
+                    // OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.
+                    if (feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta).opening)
+                        feedDoorSounds.opening = true;
+                }
                 // OG-485: the Characters' bodies for this frame's world frame, and its count before drive().
-                playback.prepareCharacterBodies(cityRender->opening, cityRender->terrain);
+                if (!doorStepBeforeDrive) playback.prepareCharacterBodies(cityRender->opening, cityRender->terrain);
                 const auto characterWorldFrames = playback.characterWorldFrames(cityRender->terrain);
                 // OG-614: PlayerTest::Update's updateAnim 0x30539a (Character::updateAnimation 0x2f3489's root velocity
                 // into PlayerTest +184) precedes GS3DStuff::update's physics loop (0x2e08f0..0x2e0a12), which integrates it
@@ -19342,11 +19406,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // pump) ran before. CControlManager::update's presses (0x304fc2, after updateAnim's `b 0x304fbe` at
                 // 0x30541e; stepFrameFight here) follow, so their clips first advance at the next frame's updateAnim.
                 // OG-614 review: in the original the move-to block (CheckDestination 0x304f5a) and updateCarInteraction
-                // (0x3054b2, `b 0x30536c` back to the updateAnim block) PRECEDE updateAnim in the same Update. CityRender's
-                // door feed (both of them) runs after the world step (OG-140 / OG-297 placement, below), so here they
-                // follow updateAnim: relative to the world steps the order is the original's (door feed, updateAnim,
-                // world step), but the frame boundary sits between the door feed and updateAnim (a +372 11 that switchAnim
-                // stores is consumed by the same frame's door feed, the original's next PlayerTest::Update).
+                // (0x3054b2, `b 0x30536c` back to the updateAnim block) PRECEDE updateAnim in the same Update.
+                // OG-623: so the door feed ran above (doorStepBeforeDrive). Only with OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 (or
+                // the legacy door feed) does it run after the world step (OG-140 / OG-297 placement, below): relative to the world
+                // steps that order is the original's too (door feed, updateAnim, world step), but the frame boundary sits between
+                // the door feed and updateAnim (a +372 11 that switchAnim stores is consumed by the same frame's door feed).
                 // updatePlayerFight leaves the clock alone.
                 playback.playerAnimationBeforeWorldStep = !cityOg614LegacyRootMotion();
                 if (playback.playerAnimationBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
@@ -19358,11 +19422,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // PlayerTest and no +0x178 (getVehicle is the car's occupancy, cityPlayerVehicleIsPlaybackCar).
                 // OG-541 review: ScriptManager +0x14 as this pass reads it (a skip pressed in State1 holds it until the
                 // section's CinematicEnd): getVehicle's 0x301254 and Vehicle::immobilize / mobilize's skip test.
-                playback.blockingCommandsSkipped = cityMissionBlockingCommandsSkipped(*cityRender);
-                playback.playerVehicleHidden = inCinematic && cityRender->opening.vehicleCharacterClips &&
-                                               !cityRender->scriptPlayerCar.vehicleVisibleInCinematic &&
-                                               !playback.blockingCommandsSkipped;
-                if (playback.playerVehicleHidden) ++cityRender->hiddenPlayerVehicleFrames;
+                // OG-623: before the door feed when it runs before the world step (above).
+                if (!doorStepBeforeDrive) takePlayerVehicleHidden();
                 // OG-465: drive() runs during a punch too (GS3DStuff::update steps every Vehicle, PlayerTest::Update its
                 // car interaction); it drops the car button under the lock itself (carButtonAccepted).
                 // OG-473: none while GSBlockingTutorial was on top as the frame started (cityGs3dUpdateBlocked): the
@@ -19378,7 +19439,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.carButtonOnHandler = !cityOg527LegacyExit();
                 // OG-602: the walk to the car door is PlayerTest's (the door feed's moveTo), unless the legacy door feed.
                 playback.doorWalkOnPlayerTest = !cityOg602LegacyDoorFeed() && cityRender->opening.vehicleCharacterClips;
-                playback.carEnterPressed = false;
+                // OG-623: the door feed's press (stepPlayerDoorBeforeFeed) stays for drive()'s parked-car step.
+                if (!doorStepBeforeDrive) playback.carEnterPressed = false;
                 if (driveRuns && pedalThrottle) ++cityRender->drivingThrottlesTaken;
                 const auto doorSounds = driveRuns
                     ? playback.drive(cityRender->opening, cityRender->terrain, frameInput, delta, driveInteract)
@@ -19392,10 +19454,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.playerVehicleHidden = false;
                 playback.blockingCommandsSkipped = false;
                 cityNoClipsAmbientSound(*cityRender, carBeforeDrive, seatedBeforeDrive);
+                auto frameDoorSounds = doorSounds;
+                if (doorStepBeforeDrive) {
+                    // OG-623: the door part's and the feed's sounds (before drive()), then GS3DStuff::checkVehicleProximity's place.
+                    frameDoorSounds.closed = frameDoorSounds.closed || feedDoorSounds.closed;
+                    frameDoorSounds.opening = frameDoorSounds.opening || feedDoorSounds.opening;
+                    checkCityVehicleProximity(*cityRender);
+                    return frameDoorSounds;
+                }
                 // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
                 // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
                 // first step (a scene's Disable of the player's car leaves the player on foot).
-                auto frameDoorSounds = doorSounds;
                 // OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.
                 if (feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta).opening)
                     frameDoorSounds.opening = true;
@@ -27250,7 +27319,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // entry reaches its door at another frame and the spawns and AI traffic after it run at other
                         // frames. Deterministic across runs.
                         const bool og614Root = og602Walk && !cityOg614LegacyRootMotion();
+                        // OG-623 re-pin (was Randomizer 0x32ac5d60, lrand48 0x11ab331e44d8, which
+                        // OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 brings back): CityRender's door feed runs in PlayerTest::Update's
+                        // place, before updateAnim and the world step, so moveTo's run clip takes its first updateAnimation in the
+                        // frame moveTo set it, and each door walk and entry reaches its door at another frame; the spawns and AI
+                        // traffic after it run at other frames. Deterministic across runs.
+                        const bool og623Order = og614Root && !cityOg623LegacyDoorOrder();
                         const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu
+                                                                       : og623Order        ? 0x7e911cc9u
                                                                        : og614Root         ? 0x32ac5d60u
                                                                        : og602Walk         ? 0x35e92530u
                                                                                            : 0x3c9da71au)
@@ -27258,7 +27334,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? (og614Root ? 0x11ab331e44d8ull
+                        const uint64_t pinnedLrand48 = og539Span ? (og623Order ? 0xbf2bd79b5be1ull
+                                                                    : og614Root ? 0x11ab331e44d8ull
                                                                     : og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
                                                        : og508Legacy        ? 0x0da4bcdd6003ull

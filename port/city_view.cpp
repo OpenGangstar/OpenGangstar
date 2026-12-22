@@ -2565,6 +2565,19 @@ bool cityOg602LegacyDoorFeed()
     return on || cityOg527LegacyExit();
 }
 
+bool cityOg623LegacyDoorOrder()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER");
+        return value && std::string_view(value) == "1";
+    }();
+    // The pre-OG-602 door feed (OPENGANGSTAR_OG602_LEGACY_DOOR_FEED, and OPENGANGSTAR_OG527_LEGACY_EXIT /
+    // OPENGANGSTAR_OG508_LEGACY_480 which imply it) has no walk on PlayerTest: its press enters inside drive(), so it keeps
+    // the feed after the world step too. OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION (updateAnim's clip step after the world
+    // step, in updatePlayerFight) keeps it as well: its smokes and matrix stay the pre-OG-623 ones.
+    return on || cityOg602LegacyDoorFeed() || cityOg614LegacyRootMotion();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -2951,19 +2964,60 @@ bool CityPlayback::placeOpeningVehicle(const CityOpening& opening, const CityTer
     return spawnVehicle(actor, terrain, location, actor.rotationDegrees[2]);
 }
 
+CityVehiclePose* CityPlayback::driveGatedCar(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (!opening.vehicleActor || !opening.checkpoint || !player || openingVehicleRetired()) return nullptr;
+    if (!placeOpeningVehicle(opening, terrain)) return nullptr;
+    if (!nextMissionVehicleActive &&
+        (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return nullptr;
+    auto& car = *vehicle;
+    if (car.exploded) return nullptr;
+    return &car;
+}
+
+bool CityPlayback::advancePlayerDoorAction(const CityActor& actor, const CityOpening& opening, CityVehiclePose& car,
+                                           double deltaMs, CityDoorSounds& sounds)
+{
+    if (!car.doorAction) return false;
+    car.doorAction->elapsedMs += deltaMs;
+    if (!vehicleDoorFrame(actor, car, opening).first) {
+        const auto& door = *car.doorAction;
+        sounds.closed = door.exiting || doorClip(actor, door.side, "car_close_door");
+        endDoorAction();
+    }
+    return car.doorAction && opening.vehicleCharacterClips;
+}
+
+CityDoorSounds CityPlayback::stepPlayerDoorBeforeFeed(const CityOpening& opening, const CityTerrain& terrain,
+                                                      double deltaMs, bool interact)
+{
+    if (!doorStepBeforeDrive)
+        throw std::logic_error("OG-623: stepPlayerDoorBeforeFeed without the door feed before the world step.");
+    auto* gated = driveGatedCar(opening, terrain);
+    if (!gated) return {};
+    auto& car = *gated;
+    const auto& actor = opening.actors[*opening.vehicleActor];
+    // OG-465: the car button as the lock stood before this frame's door progress (drive()'s test).
+    interact = interact && carButtonAccepted();
+    CityDoorSounds sounds;
+    if (advancePlayerDoorAction(actor, opening, car, deltaMs, sounds)) return sounds;
+    // OG-602: the press reaches the on-foot handler (drive()'s report, see there).
+    if (interact && !car.occupied && doorWalkOnPlayerTest) carEnterPressed = true;
+    return sounds;
+}
+
 CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain& terrain,
                                   std::array<float, 2> input, double deltaMs, bool interact)
 {
-    if (!opening.vehicleActor || !opening.checkpoint || !player || openingVehicleRetired()) return {};
+    auto* gated = driveGatedCar(opening, terrain);
+    if (!gated) return {};
+    auto& car = *gated;
     const auto& actor = opening.actors[*opening.vehicleActor];
-    if (!placeOpeningVehicle(opening, terrain)) return {};
-    if (!nextMissionVehicleActive &&
-        (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return {};
-    auto& car = *vehicle;
-    if (car.exploded) return {};
     // OG-465: the frame's events precede the updates (onEvent from the event pump): the car button is dropped under the
     // lock as it stood before this frame's door progress.
-    interact = interact && carButtonAccepted();
+    // OG-623: with doorStepBeforeDrive the caller's stepPlayerDoorBeforeFeed took the press (carEnterPressed) and advanced
+    // the door clip before the door feed; the press is not read again here.
+    interact = !doorStepBeforeDrive && interact && carButtonAccepted();
     CityDoorSounds sounds;
     // OG-608: the jump-out's Vehicle::openDoorFromInside door clip runs on the Vehicle's door timeline (setDoorAnim
     // 0x30a52d: scale doorAnimationScale) while the car goes on (no doorAction: no player clip, no early return); at its
@@ -2976,14 +3030,12 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
             sounds.closed = true;
         }
     }
-    if (car.doorAction) {
-        car.doorAction->elapsedMs += deltaMs;
-        if (!vehicleDoorFrame(actor, car, opening).first) {
-            const auto& door = *car.doorAction;
-            sounds.closed = door.exiting || doorClip(actor, door.side, "car_close_door");
-            endDoorAction();
-        }
+    // OG-623: with doorStepBeforeDrive the clip advanced before the feed (stepPlayerDoorBeforeFeed); a door clip the feed
+    // started this frame (updateCarInteraction case 1's Vehicle::openDoor) or one still playing returns here as before.
+    if (doorStepBeforeDrive) {
         if (car.doorAction && opening.vehicleCharacterClips) return sounds;
+    } else if (advancePlayerDoorAction(actor, opening, car, deltaMs, sounds)) {
+        return sounds;
     }
     const auto startDoorAction = [&](size_t side, bool exiting) {
         if (!doorClip(actor, side, exiting ? "car_exit_car" : "car_open_door")) return;

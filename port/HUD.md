@@ -1736,3 +1736,83 @@ root is sampled at start + cursor % length. Clip 7 started after a -1 frame meas
 Mutations: with afterPhysics' collisions-removed return back, the test fails with "the world step did not carry the
 jump-out's root velocity into the pose (moved 0 cm)". Without the off-clock cache it fails with "the clock's -1 did
 not keep the root cache at the idle's root".
+
+# OG-623: CityRender's door feed runs in PlayerTest::Update's place (before updateAnim and the world step)
+
+The OG-614 review found that CityRender's door feed (OG-140 / OG-297 placement) ran after drive()'s world step, so it
+followed the frame's updateAnim (updatePlayerAnimation). The feed now runs where the original's PlayerTest::Update runs
+it. ARM (llvm-objdump --mcpu=arm1136jf-s on libsanangeles.so, CFG reachability over the dumps;
+port/build/reviews/OG-623/arm):
+- GS3DStuff::update 0x2e078d: the list-1 Vehicle::Update loop (0x2e0816, vt+0x6c), the list-0 checkForDespawn walk, then
+  PlayerTest::Update (0x2e08a4), then the physics loop (Vehicle::UpdatePhysic 0x2e093c, b2World::Step 0x2e095a). After
+  it, checkVehicleProximity (0x2e0c00, only with flags240 & 0x400 clear, 0x2e0a1a, and +372 == 0, 0x2e0a2a), then
+  checkPickableProximity 0x2e0a3c and ScriptManager::update 0x2e0a46. The step is not reachable without passing
+  0x2e08a4. 0x2e0c00 is reachable from 0x2e095a, not the reverse; 0x2e0a46 is reachable from 0x2e0c00, not the reverse.
+- PlayerTest::Update 0x304ec9, statement order (each pair: the second reachable from the first, never the reverse):
+  CheckDestination 0x304f5a; the move-to block 0x3052d6..0x305354 (EvNPCVehicle raise 0x30531e, moveTo 0x3056ea,
+  onTargetReached 0x3056f6, onTargetCancelled 0x305350); updateCarInteraction 0x3054b2 (+372 != 0) or
+  finishedStopDriving 0x30549e, both `b 0x30536c`; updateAnim 0x30539a; then CControlManager::update 0x304fc2 (updateAnim's
+  block ends `b 0x304fbe`). checkForWeaponReload 0x30510a and the lock block (_SetTarget 0x30523a) also precede
+  updateAnim; PlayerTest::move (0x30545a, 0x3055a6) precedes it too.
+
+CityRender's frame (vulkan.cpp, stepFrameVehicles), with the feed before the world step (CityPlayback::doorStepBeforeDrive):
+1. The Vehicle part's reads of the seat and of getVehicle (seatedBeforeDrive for the pedals, playerVehicleHidden) are
+   taken first: Vehicle::Update's list-1 loop precedes PlayerTest::Update.
+2. prepareCharacterBodies (PlayerTest's body, which CheckDestination reads, exists from the PlayerTest constructor).
+3. CityPlayback::stepPlayerDoorBeforeFeed: drive()'s door part. Past drive()'s gates it takes the car button's lock test
+   as the frame started, advances the player's door clip (and ends it: endDoorAction, the close sound), then, with no door
+   clip playing, reports the enter press (carEnterPressed). The door clip is the player's Character clip in the original,
+   advanced by updateAnim after the dispatch; CityRender keeps it on the car's doorAction, and the feed's phase steps
+   still follow its advance, as they followed drive() before.
+4. The door feed (feedCityPlayerDoorAnimation): CheckDestination, RetailPlayer::updateMoveTo, the +372 dispatch, the phase
+   steps (switchAnim), the enter press (CControlManager::update's handleEnterCarPressed -> initDriving).
+5. updatePlayerAnimation (updateAnim: Character::updateAnimation, a Character-clock clip's switchAnim).
+6. drive(): no door clip advance, no `interact` read; still returns while a door clip plays. The parked car's step on the
+   press frame (carEnterPressed) stays.
+7. The AI traffic and Character world steps.
+8. checkCityVehicleProximity: GS3DStuff::checkVehicleProximity's +312 store at 0x2e0c00's place. The feed's own last
+   store (RetailPlayerDoorFeed::frame's tail, which retail_player.cpp keeps for the legacy order) is given an observation
+   that names the car exactly when +312 already holds it, so it leaves +312 as the last checkVehicleProximity left it.
+
+What moved (default run against the OG-614c references):
+- The jump-out above 18 km/h (OPENGANGSTAR_OG608_JUMP_OUT_SMOKE=1 runs, port/build/reviews/OG-623/logs/jump): "+372 after
+  each frame" is now `0 10 11 0` (was `0 10 0`; the toggle keeps `0 10 0`) for script 19's driving-controls run and the
+  leave-car runs of scripts 19, 20 and 33. switchAnim's 11 (clip 7's end, updatePlayerAnimation) now ends the frame, and
+  the next PlayerTest::Update's dispatch runs finishedStopDriving, as in the original. leave33J: the car stopped 8 frames
+  after the get-up (was 7).
+- The exit press (CDrivingControlHandler stopDriving(6), event routing before the object pass): its case 6 dispatch now
+  runs in the same frame's PlayerTest::Update, before drive(). Matrix cp19_leave: "the car button left the seat 1 frames
+  after the press" (was 2); cp33_lost: the race is lost "2384 ms after the press" (was 2400, one 16 ms frame).
+- The door walk (PlayerTest::moveTo's run 188): the run clip moveTo sets now takes its first updateAnimation in the same
+  frame, as updateAnim follows the move-to block, and the player moves in that frame's world step (scratch traces,
+  port/build/reviews/OG-623/logs/trace2). retry: the walk to the van starts moving one frame earlier and ends at the same
+  frame 0.1 cm away, so OG-468's Respawn origin reads (-43549.1, -32923, 552.603) (was -32923.1, 552.602). cont (= matrix
+  cp18): after the pier cinematic the walk's run now moves 16.7 cm in its first frame (the legacy run stood still in
+  that frame), reaches the door one frame earlier at another yaw (-175.9, was -174.0), and orientTowards needs 8 turn
+  frames before onTargetReached (was 4): case 1's door clip starts 3 frames later; with the rest of the run the smoke
+  is 4 frames longer (3043 -> 3047 HUD passes, one more cinematic pass, one more pedestrian made). The other matrix
+  cases with a car entry move the same way: the summary counts of frames, HUD passes, cinematic passes, AI traffic
+  world steps, Character-only world frames, pedestrian bodies and spawns, cp36's ram speeds in the 4th decimal and its
+  despawn count, cp25_2's frame counts. expl: the exit's seat is left one frame earlier (pass 1405, was 1406) and the
+  next walk and entry follow one frame earlier, so the car explodes at another place (-62104.5, -15945.6) and the
+  victims, the second SpawnPoint car (car 3, was 24) and the presented frames (one earlier) move.
+- Checkpoint 31's random-stream pin moved to Randomizer 0x7e911cc9, lrand48 0xbf2bd79b5be1 (from 0x32ac5d60 /
+  0x11ab331e44d8, which OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 brings back).
+
+Toggle: OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 keeps the feed after the world step, with drive()'s door clip advance and
+press and the feed's own proximity store. Every smoke of run228.sh and the matrix are byte-identical with it (timing
+lines aside). The older toggles imply it, so their outputs stay the pre-OG-623 ones:
+- OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1: the pre-OG-602 door feed (enter at the press, no walk) after the world step.
+- OPENGANGSTAR_OG527_LEGACY_EXIT=1 and OPENGANGSTAR_OG508_LEGACY_480=1 imply OG602's toggle, so the same (explX smoke,
+  the mL matrix).
+- OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1: its clip step runs after the world step (updatePlayerFight), so the feed stays
+  after it too.
+
+Not moved: stepFrameFight (the melee part of CControlManager::update, 0x304fc2) still runs after the world step, as
+OG-614 left it. Only the car button's part of CControlManager::update (the feed's enter press) is in PlayerTest::Update's
+place now. Queued as a follow-up.
+
+Tests: tests/retail_player.cpp `testCityDoorStepBeforeFeed`: the door part's press, one door clip advance (drive() after it
+does not advance again, the legacy drive() does), its end with the close sound, and the refusal without
+doorStepBeforeDrive. Mutation: drive() advancing the clip even with doorStepBeforeDrive fails with "drive() advanced the
+door clip a second time after the door part (elapsed 200)".

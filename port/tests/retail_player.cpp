@@ -2538,6 +2538,72 @@ void testCityPlayerAnimationHost()
                  "setPosition, a looped clip's absolute sample, the idle's root cache, the +150 branch's facing\n";
 }
 
+// OG-623: CityPlayback's door part of drive() before CityRender's door feed (doorStepBeforeDrive: the feed runs in
+// PlayerTest::Update's place, before updatePlayerAnimation and the world step). stepPlayerDoorBeforeFeed takes the car
+// button (carButtonAccepted, drive()'s gates) as the feed's enter press and advances the player's door clip once; drive()
+// then neither advances the clip again nor reads `interact`, and still returns while a door clip plays. Without
+// doorStepBeforeDrive drive() advances the clip itself (the legacy order), and stepPlayerDoorBeforeFeed refuses to run.
+// Fixture: open 500 / enter 400 / close 300 ms player clips (vehicleCharacterClips), the car's car_close_door clip.
+void testCityDoorStepBeforeFeed()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->checkpoint.emplace();
+    auto& carActor = opening->actors.emplace_back();
+    carActor.name = "car";
+    for (auto& side : carActor.doorClips)
+        side = {{"car_open_door", 500, {}}, {"car_close_door", 750, {}}, {"car_exit_car", 1000, {}}};
+    auto& self = opening->actors.emplace_back();
+    self.name = "Player";
+    opening->vehicleActor = 0;
+    std::array<CityVehicleCharacterClips, 2> clips{};
+    for (auto& side : clips) {
+        side.open.durationMs = 500;
+        side.enter.durationMs = 400;
+        side.close.durationMs = 300;
+        side.exit.durationMs = 600;
+    }
+    opening->vehicleCharacterClips = clips;
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->doorWalkOnPlayerTest = true;
+    bool refused = false;
+    try {
+        playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 16, true);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused && !playback->carEnterPressed, "stepPlayerDoorBeforeFeed ran without doorStepBeforeDrive");
+    playback->doorStepBeforeDrive = true;
+    auto sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 16, true);
+    require(playback->carEnterPressed && !playback->vehicle->occupied && !playback->vehicle->doorAction && !sounds.opening &&
+                !sounds.closed,
+            "the parked car's press must be the feed's enter press alone");
+    // updateCarInteraction case 1's Vehicle::openDoor (the feed): the door clip starts under the CControlManager lock.
+    playback->carEnterPressed = false;
+    require(playback->beginPlayerCarEntry(*opening, 0) && playback->controlsLocked(), "case 1's door clip did not start");
+    sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 100, true);
+    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 100 && !playback->carEnterPressed &&
+                !sounds.closed,
+            "the door part did not advance the playing door clip by 100 ms (no press under it)");
+    sounds = playback->drive(*opening, *terrain, {0, 0}, 100, true);
+    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 100 && !sounds.opening &&
+                !sounds.closed,
+            "drive() advanced the door clip a second time after the door part (elapsed " +
+                num(static_cast<float>(playback->vehicle->doorAction ? playback->vehicle->doorAction->elapsedMs : -1)) + ")");
+    playback->doorStepBeforeDrive = false;
+    playback->drive(*opening, *terrain, {0, 0}, 100, false);
+    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 200,
+            "the legacy order's drive() did not advance the door clip itself");
+    playback->doorStepBeforeDrive = true;
+    sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 1000, false);
+    require(!playback->vehicle->doorAction && playback->vehicle->occupied && sounds.closed && !playback->controlsLocked(),
+            "the door clip's end (endDoorAction, the close sound) did not come from the door part");
+    std::cout << "OG-623: the door part of drive() before the door feed: the press, one door clip advance, its end\n";
+}
+
 int main()
 {
     try {
@@ -2557,6 +2623,7 @@ int main()
         testDoorFeedJumpOut();
         testCityJumpOutPlayback();
         testCityPlayerAnimationHost();
+        testCityDoorStepBeforeFeed();
         testVehicleDisabled();
         testMoveTargetWriters();
         testRewindAfterObjectPass();

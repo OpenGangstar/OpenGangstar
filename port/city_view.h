@@ -452,6 +452,14 @@ bool cityOg602LegacyDoorFeed();
 // +368) and the clip-specific root removal of the player's draw. Without it: Character::updateAnimation 0x2f3489's one
 // body (retailCharacterUpdateAnimation over CityRender's CityPlayerAnimationHost) before the world step.
 bool cityOg614LegacyRootMotion();
+// OG-623 review diagnostic only: OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 keeps CityRender's door feed where OG-140 / OG-297
+// put it: after CityPlayback::drive's world step (the door clip advanced inside drive()), with the feed's own
+// checkVehicleProximity store. Without it (and with the walk on PlayerTest, CityPlayback::doorWalkOnPlayerTest) the feed
+// runs in PlayerTest::Update's place before updatePlayerAnimation and the world step (CityPlayback::doorStepBeforeDrive).
+// Also under OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1 and so OPENGANGSTAR_OG527_LEGACY_EXIT=1 / OPENGANGSTAR_OG508_LEGACY_480=1
+// (their pre-OG-602 door feed has no walk), and under OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 (its clip step runs after
+// the world step): their smokes and matrices stay the pre-OG-623 ones.
+bool cityOg623LegacyDoorOrder();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1100,8 +1108,16 @@ struct CityPlayback {
     // OPENGANGSTAR_OG602_LEGACY_DOOR_FEED=1): drive()'s immediate entry at the press.
     bool doorWalkOnPlayerTest = false;
     // OG-602: this frame's car button reached the on-foot handler (drive() past its gates, carButtonAccepted) with the
-    // car not occupied; the door feed's enter press. Reset by the caller before drive().
+    // car not occupied; the door feed's enter press. Reset by the caller before drive() (OG-623: before
+    // stepPlayerDoorBeforeFeed, which reports it with doorStepBeforeDrive).
     bool carEnterPressed = false;
+    // OG-623: CityRender's door feed runs in PlayerTest::Update's place (the move-to block 0x304f5a..0x305354 and
+    // updateCarInteraction 0x3054b2 before updateAnim 0x30539a and CControlManager::update 0x304fc2, all before
+    // GS3DStuff::update's b2World::Step 0x2e095a): the caller ran stepPlayerDoorBeforeFeed (the door clip's advance and
+    // the enter press) and the feed before drive(), so drive() neither advances the door clip nor reads `interact`.
+    // Set by the caller each frame; false (a playback no CityRender drives, the legacy door feed, or
+    // OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1): drive() advances the door clip and reports the press itself.
+    bool doorStepBeforeDrive = false;
     // OG-602: Character destination (+0x60, setDestination by PlayerTest::moveTo 0x3024b4) and adjustedDestination
     // (+0x6c, PlayerTest::Update's CheckDestination 0x304f46, read by moveTo 0x3024cc) of the player.
     std::array<float, 3> playerDestination{0, 0, 0};
@@ -1787,6 +1803,14 @@ struct CityPlayback {
     // 0x32e5d9 -> PlayerTest::initDriving(true); CDrivingControlHandler::onEvent's exit): no CControlManager lock. No
     // punch gate: initDriving 0x301911 tests only isInCinematic.
     bool carButtonAccepted() const;
+    // OG-623 (doorStepBeforeDrive): drive()'s door part, run by the caller before the door feed: past drive()'s own gates
+    // (the car placed, the opening checkpoint's tutorial time, not exploded) the car button's lock test as the frame
+    // started (carButtonAccepted), the player's door clip advance (in the original the clip is on the player's Character
+    // clock, which updateAnim advances after the +372 dispatch; here the feed's phase steps follow it, as they followed
+    // drive()) with its end (endDoorAction) and close sound, then, with no door clip playing, the enter press
+    // (carEnterPressed) for the feed's CControlManager::update part.
+    CityDoorSounds stepPlayerDoorBeforeFeed(const CityOpening& opening, const CityTerrain& terrain, double deltaMs,
+                                            bool interact);
     // OG-602: the CityPlayback part of the player's car entry at the door: onTargetReached's +356 clear (0x3017b8) as the
     // playback's attackControl holds it, the occupancy, the entry side and the car_open_door clip with its sound (true
     // when the clip exists and started). drive()'s immediate entry (legacy) and Vehicle::openDoor 0x313a7d of
@@ -1836,6 +1860,13 @@ struct CityPlayback {
     // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
     void beginDoorAction(size_t side, bool exiting);
     void endDoorAction();
+    // OG-623: drive()'s gates (the opening car actor and checkpoint, the player, the car placed and not retired, the
+    // tutorial time), shared by drive() and stepPlayerDoorBeforeFeed: the car, or NULL.
+    CityVehiclePose* driveGatedCar(const CityOpening& opening, const CityTerrain& terrain);
+    // OG-623: the player's door clip advance of drive() / stepPlayerDoorBeforeFeed (its end: endDoorAction and the close
+    // sound). True while a door clip with the player car clips still plays (drive()'s early return).
+    bool advancePlayerDoorAction(const CityActor& actor, const CityOpening& opening, CityVehiclePose& car, double deltaMs,
+                                 CityDoorSounds& sounds);
     // ---- OG-608: the car button's jump-out above 18 km/h (PlayerTest::stopDriving 0x304856..0x304864, then
     // PlayerTest::updateCarInteraction case 9 0x30449c..0x30457e, case 10, switchAnim's cases 7 / 8 0x303e76..0x303eec and
     // case 11's finishedStopDriving), the CityPlayback parts CityRender's CityPlayerCarHost answers with.

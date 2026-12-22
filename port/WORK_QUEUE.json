@@ -11429,9 +11429,9 @@
     },
     {
       "id": "OG-623",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Move CityRender's door feed (the move-to block with CheckDestination 0x304f5a and updateCarInteraction 0x3054b2) before updatePlayerAnimation and the world step, as PlayerTest::Update orders them.",
-      "notes": "From the OG-614c review: in the original both run before updateAnim (0x30539a). Expect broad smoke moves; OPENGANGSTAR_OG602_LEGACY_DOOR_FEED controls the current placement."
+      "notes": "From the OG-614c review: in the original both run before updateAnim (0x30539a). Expect broad smoke moves; OPENGANGSTAR_OG602_LEGACY_DOOR_FEED controls the current placement. Landed in BATCH230. New references: smokes port/build/reviews/OG-623/review/logs/smokes/new, matrix port/build/reviews/OG-623/review/logs/matrix/r623m; L and X matrices unchanged (b229L/b229X); T matrix b230T (its cp27_4 and cp20_leave logs were killed; rerun before using them). cp31 pin is now Randomizer 0x7e911cc9 / lrand48 0xbf2bd79b5be1. OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 restores the old order. In BATCH230 the external kill (OG-616) also showed as rc 1 with a cut-off log and no error text; every such run passed on rerun."
     },
     {
       "id": "OG-624",
@@ -11444,6 +11444,18 @@
       "status": "DONE",
       "description": "Fix stale comments: retail_player_object.h:83 calls Character::updateAnimation (0x2f3489) unported and describes the old clock step.",
       "notes": "From OG-614 / OG-614c reviews. Landed in BATCH229, with the consolidation of production retailPlayerOrientTowards onto retailPlayerOrientTurn (PlayerTest::orientTowards 0x302241 has one body). Nits left: older WORLD_LOAD.md sections (~2434, ~2498) describe CityRender before the shared body; \"returns isAnimationLastFrame\" omits the early true returns."
+    },
+    {
+      "id": "OG-626",
+      "status": "TODO",
+      "description": "Move the CControlManager::update (0x304fc2) part of stepFrameFight (the frame's punch, lock and weapon presses and the stick events) into stepFrameVehicles after updatePlayerAnimation and before drive()'s world step, as PlayerTest::Update orders it.",
+      "notes": "From the OG-623 review. Call sites around vulkan.cpp:19597, :19670, :21124 at BATCH230; the NPC fight AI part stays where GS3DStuff's NPC loop puts it. Needs its own legacy toggle, implied by OG602/OG527/OG508/OG614/OG623 legacy toggles, plus re-pins."
+    },
+    {
+      "id": "OG-627",
+      "status": "TODO",
+      "description": "Give RetailPlayer's door-feed observation a \"no proximity store\" flag, so CityRender's end-of-frame feed no longer passes an observation that only exists to leave +312 unchanged after checkCityVehicleProximity (0x2e0c00).",
+      "notes": "From the OG-623 review: faithful today (no port code reads +312 between the two stores), but the arrangement should be explicit. Touches retail_player.cpp."
     }
   ],
   "orchestrator_resources": [

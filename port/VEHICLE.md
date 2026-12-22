@@ -4518,3 +4518,20 @@ HUD.md "OG-614 (CityRender part)" covers the player. The car's side:
   `OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1`.
 - No car code changed. CityPlayerCarHost::setAnim / setAnimation hand the moveTo run to
   `CityPlayback::playerMoveToRunAnimation`, which starts it and ends it.
+
+# OG-623: the door feed before the world step (the car's side)
+
+HUD.md "OG-623" has the ARM order and the player's side. The car's side:
+- drive()'s door part (the player's door clip advance and its end, the enter press) runs before the door feed when the
+  feed runs in PlayerTest::Update's place (CityPlayback::stepPlayerDoorBeforeFeed, doorStepBeforeDrive). drive() then
+  skips both and only keeps its early return while a door clip plays. driveGatedCar / advancePlayerDoorAction are the
+  shared gates and advance, so the legacy order (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1) runs the same statements inside
+  drive().
+- A door clip that updateCarInteraction case 1 starts (Vehicle::openDoor at the walk's arrival) now starts before that
+  frame's drive(), which then returns early: the parked car takes no step in that frame (it took one before, with the
+  feed after the world step).
+- The exit press's case 6 (Vehicle::openDoorFromInside) and the jump-out's case 9 (the seat left, the car going on
+  driverless) now run before that frame's world step, as PlayerTest::Update precedes GS3DStuff::update's physics loop.
+  Matrix cp19_leave: the seat is left 1 frame after the press (was 2).
+- The Vehicle part reads the seat (the pedals' seatedBeforeDrive) and getVehicle (playerVehicleHidden) as they stood
+  before the feed, since Vehicle::Update's list-1 loop (0x2e0816) precedes PlayerTest::Update (0x2e08a4).
