@@ -8271,13 +8271,26 @@ void cityCrewSeat(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const Cit
     const std::array<float, 3> door{frame.door[12], frame.door[13], frame.door[14]};
     cityCrewPlace(e, pose, retailCharacterSeatPosition(left, frame.low, door, frame.right, frame.front));
 }
+// OG-621: a crew whose +188 names a car that left the world is a state the original cannot reach: GameObjectManager::
+// despawn's Vehicle::OnDespawn 0x310e75 (vt+0xa0 at 0x310ec2) and Vehicle::disable 0x310fa9 (0x311036) both run
+// Vehicle::cleanTargets 0x30a491, whose getVehicle == this row stores +188 = NULL (0x30a4e8) before the car goes, and
+// ~Vehicle 0x311499 walks no object list (it runs only at the pool's teardown). On CityRender only a car removal
+// without cleanTargets (OPENGANGSTAR_OG617_LEGACY_TARGETS=1) leaves it.
 std::shared_ptr<CityVehiclePhysics> cityCrewVehicle(CityPedestrianNpc& npc, const char* callee)
 {
     auto car = npc.vehicle.lock();
     if (!car)
-        throw std::logic_error(std::string("OG-537: ") + callee + " of a crew pedestrian whose car left the world while "
-                               "it was Character +188 (no despawn of a car with a seated crew is modelled).");
+        throw std::logic_error(std::string("OG-621: ") + callee + " of a crew pedestrian whose car left the world while "
+                               "it was Character +188 (the car's Vehicle::cleanTargets setVehicle(NULL) did not run).");
     return car;
+}
+// OG-621: Character::setVehicle 0x2f14ad (the vt+0xb8 slot of _ZTV9Character and _ZTV3NPC) with NULL on a crew
+// pedestrian: `str r1, [r0, #0xbc]` and nothing else. +236 (0x400 seated, 0x10000 getting out), the hidden word, +256,
+// the collision body and the car's words (+696 driver, immobilized) stay as they are.
+void cityCrewSetVehicleNull(CityPedestrianNpc& npc)
+{
+    npc.vehicle.reset();
+    npc.inVehicle = false;
 }
 
 // OG-617: Character +196 (+0xc4) of a CityRender Character as Vehicle::cleanTargets 0x30a491 (0x30a4d2..0x30a50c) and
@@ -8335,10 +8348,11 @@ struct CityCleanTargetsNpc final : RetailVehicleCleanTargetsCharacter {
         if (!crew || !crew->inVehicle) return nullptr;
         return &cityCrewVehicle(*crew, "Vehicle::cleanTargets 0x30a4da's Character::getVehicle")->vehicle();
     }
-    void setVehicleNull() override // vt+0xb8 Character::setVehicle(NULL)
+    void setVehicleNull() override // vt+0xb8 Character::setVehicle(NULL) 0x2f14ad (OG-621)
     {
-        throw std::logic_error("OG-537: Vehicle::cleanTargets 0x30a4e8's Character::setVehicle(NULL) of a crew pedestrian "
-                               "seated in the despawned car (no despawn of a car with a seated crew is modelled).");
+        // vehicle() above is NULL for every NPC but a crew in its car, so only a crew reaches the getVehicle == this row.
+        if (!crew) throw std::logic_error("OG-621: Vehicle::cleanTargets 0x30a4e8's setVehicle(NULL) of a fight NPC.");
+        cityCrewSetVehicleNull(*crew);
     }
 };
 } // namespace
@@ -8498,11 +8512,7 @@ public:
     // under it (CityRender's character body has no angle; every caller here passes 0).
     void setBodyXForm(float x, float y, float) override { cityCrewPlace(e, pose, {x * 100.f, y * 100.f, 0.f}); }
     void setTargetToVehicle() override { meleeUnported("Character::hijacked's SetTarget(+188) (a crew pedestrian)"); }
-    void clearVehicle() override // vt+0xb8 setVehicle(NULL)
-    {
-        npc.vehicle.reset();
-        npc.inVehicle = false;
-    }
+    void clearVehicle() override { cityCrewSetVehicleNull(npc); } // vt+0xb8 setVehicle(NULL) 0x2f14ad
     std::int32_t specificAnimation(std::int32_t id) override { return n.combatSpecificAnimation(id); }
     std::int32_t driverBehavior() override { meleeUnported("Character::hijacked's +240 (a crew pedestrian)"); }
     std::int32_t category(Object object) override
@@ -8646,16 +8656,9 @@ void cityPedestrianExitVehicle(MeleeNpc& n, bool left)
         throw std::logic_error("OG-537: Character::exitVehicle of a pedestrian without its body entry.");
     auto& e = *playback.characterBodies->pedestrians.at(slot);
     auto& npc = cityPedestrianNeed(e, "Character::exitVehicle");
-    std::shared_ptr<CityVehiclePhysics> car = npc.inVehicle ? npc.vehicle.lock() : nullptr;
-    // The car despawned during the exit clip (GameObjectManager::despawn of a car whose crew is still getting out: the
-    // original's +188 then points at the Vehicle back in the SpawnPoint pool, whose words it still writes): CityRender's
-    // car is gone, so the crew finishes its exit as with +188 NULL, without the car's words or the door placement
-    // (counted: crewCarGone, WANTED.md "OG-537").
-    if (npc.inVehicle && !car) {
-        ++playback.crewCarGone;
-        npc.vehicle.reset();
-        npc.inVehicle = false;
-    }
+    // OG-621: a car despawned during the exit clip already stored +188 = NULL (its OnDespawn's cleanTargets 0x30a4e8), so
+    // exitVehicle takes its +188 NULL path (0x2f6018: no car words; positionAtDoor 0x2f3820 returns before the door).
+    auto car = npc.inVehicle ? cityCrewVehicle(npc, "Character::exitVehicle 0x2f6010's +188") : nullptr;
     CityCrewTransition transition(e, n, car);
     retailCharacterExitVehicle(transition, left);
     ++playback.crewExitVehicles;

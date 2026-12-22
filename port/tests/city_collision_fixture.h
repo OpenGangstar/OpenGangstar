@@ -499,7 +499,7 @@ void verifyFightNpcCarHits(const CityActor& retailCar);  // OG-487
 void verifyAmbientExplosionVictims(const CityActor& retailCar); // OG-427
 void verifyPedestrianFlee(const CityActor& retailCar);           // OG-501
 void verifyPedestrianCop(const CityActor& retailCar);             // OG-524
-void verifyPedestrianCrew(const CityActor& retailCar);            // OG-537
+void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns); // OG-537, OG-621
 void verifyVehicleCameraAfterOpening(const CityActor& retailCar);
 void verifyOverlappingSpawnDepenetration(const CityActor& retailCar); // OG-419
 // OG-419: the deepest overlap of a Vehicle chassis with its world's static bodies (separation in cm, negative:

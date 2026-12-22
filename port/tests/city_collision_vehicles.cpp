@@ -1716,8 +1716,11 @@ void verifyPedestrianCop(const CityActor& retailCar)
 // has no door animators: counted), then the exit clip's end (Character::switchAnimation's 13 / 15 -> Character::
 // exitVehicle 0x2f6001: Vehicle::mobilize, +236 &= ~0x30400, the door placement, collisions back, +188 / +256 cleared,
 // AIManager::removeAI then addAI(npc, 8): the CopController's switchState(8)) and the despawn (its controller goes).
+// OG-621 (`carDespawns`): the police car despawns during the exit clip. Its OnDespawn's Vehicle::cleanTargets 0x30a491
+// reaches the crew's getVehicle == this row: Character::setVehicle(NULL) 0x2f14ad stores +188 = NULL only; later
+// cleanTargets of any car read +188 NULL; exitVehicle takes its +188 NULL path (no mobilize, no door placement).
 // Fixtures on the heap.
-void verifyPedestrianCrew(const CityActor& retailCar)
+void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
 {
     auto world = std::make_unique<CityOpening>();
     world->checkpoint.emplace();
@@ -1801,22 +1804,13 @@ void verifyPedestrianCrew(const CityActor& retailCar)
     require(!playback->pedestrianHasAi(0) && playback->aiManager()->manager().npcControllers().empty(),
             "The crew NPC has a controller before its exitVehicle.");
     // OG-617: Vehicle::cleanTargets 0x30a491 over the crew's list-0 place: another car's (the playback car's) leaves
-    // its +188; its own car's vt+0xbc getVehicle == this reaches vt+0xb8 setVehicle(NULL), the unmodelled despawn of a
-    // car with a seated crew (OG-537), which stops before any store.
-    playback->cleanVehicleTargets(*world, *terrain, playback->vehicle->physics->vehicle(),
-                                  {{0, CityListZeroObject::Kind::spawnSlot, 0}});
+    // its +188.
+    const auto cleanTargets = [&](RetailVehicle& car) {
+        playback->cleanVehicleTargets(*world, *terrain, car, {{0, CityListZeroObject::Kind::spawnSlot, 0}});
+    };
+    cleanTargets(playback->vehicle->physics->vehicle());
     require(s.npc.inVehicle && s.npc.vehicle.lock() == police->physics,
             "OG-617: Vehicle::cleanTargets of another car changed the seated crew's Character +188.");
-    {
-        bool stopped = false;
-        try {
-            playback->cleanVehicleTargets(*world, *terrain, v, {{0, CityListZeroObject::Kind::spawnSlot, 0}});
-        } catch (const std::logic_error& error) {
-            stopped = std::string(error.what()).find("OG-537") != std::string::npos;
-        }
-        require(stopped && s.npc.inVehicle && s.npc.vehicle.lock() == police->physics,
-                "OG-617: Vehicle::cleanTargets of the crew's own car did not stop at its setVehicle(NULL).");
-    }
 
     // CopVehicleController's crew case: getOutOfVehicle(true, false) on the returned NPC.
     npc.getOutOfVehicle(true, false);
@@ -1828,15 +1822,35 @@ void verifyPedestrianCrew(const CityActor& retailCar)
     require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
             "Character::getOutOfVehicle's positionInVehicle(true): the body is not at the left door's seat point.");
 
+    if (carDespawns) {
+        // OG-621: the police car's despawn during the exit clip: OnDespawn's cleanTargets (0x310ec2) of its own car, whose
+        // getVehicle == this row (0x30a4da) calls Character::setVehicle(NULL) 0x2f14ad: +188 only.
+        const auto flags = m.movementFlags;
+        cleanTargets(v);
+        require(!s.npc.inVehicle && !s.npc.vehicle.lock() && m.movementFlags == flags && s.npc.word256 &&
+                    !s.npc.hidden && v.state().immobilized && !v.driverObject(),
+                "OG-621: Vehicle::cleanTargets' setVehicle(NULL) of the crew stores +188 = NULL and nothing else.");
+        // The car leaves the world (its SpawnPoint slot is free again); any car's cleanTargets then reads +188 NULL.
+        police.reset();
+        cleanTargets(playback->vehicle->physics->vehicle());
+        require(!s.npc.inVehicle, "OG-621: Vehicle::cleanTargets of another car after the crew's car left.");
+    }
     // The exit clip's end: Character::exitVehicle (NPC::Update's updateAnimation -> switchAnimation 13 / 15).
     int frames = 0;
     for (; frames < 200 && playback->crewExitVehicles == 0; ++frames) playback->updatePedestrian(*world, *terrain, 0, 16);
     require(playback->crewExitVehicles == 1 && !s.npc.inVehicle && !s.npc.word256 && !s.npc.vehicle.lock() &&
-                !(m.movementFlags & 0x30400u) && !v.state().immobilized && !v.driverObject(),
-            "Character::exitVehicle: mobilize, +236 &= ~0x30400, +188 / +256 cleared.");
-    const auto door = police->physics->seatFrame(true).door;
-    require(std::abs(s.pose.position[0] - door[12]) < 1 && std::abs(s.pose.position[1] - door[13]) < 1,
-            "Character::exitVehicle's positionAtDoor: the body is not at the left door dummy.");
+                !(m.movementFlags & 0x30400u),
+            "Character::exitVehicle: +236 &= ~0x30400, +188 / +256 cleared.");
+    if (carDespawns) {
+        // 0x2f6018: +188 NULL skips the car rows; positionAtDoor 0x2f3820 returns: the body stays at the seat point.
+        require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
+                "OG-621: Character::exitVehicle with +188 NULL moved the crew (positionAtDoor returns first).");
+    } else {
+        require(!v.state().immobilized && !v.driverObject(), "Character::exitVehicle: mobilize, the driver cleared.");
+        const auto door = police->physics->seatFrame(true).door;
+        require(std::abs(s.pose.position[0] - door[12]) < 1 && std::abs(s.pose.position[1] - door[13]) < 1,
+                "Character::exitVehicle's positionAtDoor: the body is not at the left door dummy.");
+    }
     require(playback->crewCopControllers == 1 && playback->pedestrianAiState(0) == 8u && (m.flags356 & 0x180u) == 0x180u,
             "Character::exitVehicle's addAI(npc, 8): the CopController's switchState(8) (+356 0x180).");
 
@@ -1844,8 +1858,14 @@ void verifyPedestrianCrew(const CityActor& retailCar)
     playback->releasePedestrianBody(0);
     require(!playback->pedestrianHasAi(0), "The crew's despawn did not remove its CopController.");
     playback.reset();
-    std::cout << "OG-537: a police car crew pedestrian (initInVehicle, getOutOfVehicle(true, false), exitVehicle after "
-              << frames << " frames at the left door, its CopController in state 8, the despawn).\n";
+    if (carDespawns)
+        std::cout << "OG-621: a police car crew pedestrian whose car despawned during its exit clip (setVehicle(NULL) "
+                     "of +188 only, cleanTargets after the car left, exitVehicle after "
+                  << frames << " frames at the seat point, its CopController in state 8, the despawn).\n";
+    else
+        std::cout << "OG-537: a police car crew pedestrian (initInVehicle, getOutOfVehicle(true, false), exitVehicle "
+                     "after "
+                  << frames << " frames at the left door, its CopController in state 8, the despawn).\n";
 }
 
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC

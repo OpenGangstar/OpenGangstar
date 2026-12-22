@@ -1157,8 +1157,8 @@ Port:
       as `MeleeNpc::npcSetTargetTo(nullptr, 0, nullopt)`. It plays no alert line, and it clears +356 0x2800.
     * +0xc4 is the Character's CityCharacterBody +196 (`CityLastHitVehicle`). A word naming a car that already left
       the world is never equal to a live car.
-    * getVehicle is a crew pedestrian's Character +188 (OG-537). A fight NPC rides none. A crew seated in the
-      despawned car throws at setVehicle(NULL): no despawn of a car with a seated crew is modelled.
+    * getVehicle is a crew pedestrian's Character +188 (OG-537). A fight NPC rides none. OG-621: setVehicle(NULL)
+      (Character::setVehicle 0x2f14ad, NPC's vt+0xb8 too) stores +188 = NULL only (`cityCrewSetVehicleNull`).
   * Category 3: `retailVehicleCleanVehicleTarget` over every Vehicle of the terrain's vehicle world. Each row reads and
     stores only its own object's words, so running the two categories one after the other gives the same result as
     the original's mixed walk.
@@ -1195,12 +1195,14 @@ Port:
   * Vehicle::disable's cleanTargets on CityRender's named cars is not wired. These are the released mission car
     (despawnCityReleasedCar) and the Cooper (despawnCityCooper). A fight NPC holding one of them as its +260 when it
     goes still reaches the OG-487 throw.
-  * A crew seated in a despawning car throws (OG-537).
+  * OG-621 closed the OG-537 item "a crew seated in a despawning car throws": its cleanTargets row now stores +188 =
+    NULL only.
 * Tests (city_collision_vehicles):
   * In verifyFightNpcCarHits, a fight NPC a car ran over: +260 SetTarget(NULL) (+356 0x2800 cleared, no alert line, no
     lrand48 draw), +196 NULL. The payphone attacker's words outside list 0 are kept, and +0x8c is cleared. The +0x108
     row throws.
-  * In verifyPedestrianCrew, another car leaves the seated crew's +188, and its own car stops at setVehicle(NULL).
+  * In verifyPedestrianCrew, another car leaves the seated crew's +188. OG-621: with `carDespawns`, its own car's
+    cleanTargets clears +188 during the exit clip, and exitVehicle runs its +188 NULL path.
 
 ## OG-626: CControlManager::update's part before the world step
 

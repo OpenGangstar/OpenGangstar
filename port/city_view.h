@@ -1278,8 +1278,6 @@ struct CityPlayback {
     std::uint64_t crewSeated = 0, crewGetOuts = 0, crewExitVehicles = 0, crewCopControllers = 0;
     // OG-537: getOutOfVehicle's Vehicle::openDoorFromInside on a car without door animators (open item).
     std::uint64_t crewDoorsUnanimated = 0;
-    // OG-537: Character::exitVehicle of a crew whose car despawned during its exit clip (no car words, no door placement).
-    std::uint64_t crewCarGone = 0;
     // OG-501: the state of the controller of the pedestrian in `slot` (nullopt: it has none).
     std::optional<uint32_t> pedestrianAiState(size_t slot) const;
     // OG-524: whether the pedestrian in `slot` has an AIManager controller (AIManager::addAI kept it: +428 0..3 or 6).

@@ -11417,9 +11417,9 @@
     },
     {
       "id": "OG-621",
-      "status": "TODO",
+      "status": "DONE",
       "description": "A crew seated in a despawning car throws (OG-537) at setVehicle(NULL), and a crew whose car already left the world throws at any car's cleanTargets.",
-      "notes": "From OG-617. No smoke or matrix run hits it. Port the original setVehicle(NULL) path for a seated crew NPC."
+      "notes": "From OG-617. No smoke or matrix run hits it. Port the original setVehicle(NULL) path for a seated crew NPC. Landed in BATCH234 (CityRender follow-up patch, reviewed with doc fixes only). Vehicle::cleanTargets' setVehicle(NULL) of a seated crew stores +188 = NULL only (one body cityCrewSetVehicleNull); the crewCarGone branch and counter are gone. A crew whose +188 names a car already gone still throws (unreachable in the original; only OPENGANGSTAR_OG617_LEGACY_TARGETS=1 reaches it). No output moved."
     },
     {
       "id": "OG-622",

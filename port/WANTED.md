@@ -498,8 +498,11 @@ Deviations (checked):
   read by its uid ("dummy_door_front_left-node"): the CityRender loadScene leaves +316 / +320 NULL.
 - The exit clip's root motion is not applied (CityRender's pedestrians pose a yaw and a position only); the
   positionAtDoor placement at its end is.
-- A car that despawns while its crew is in its exit clip (original: +188 points at the freed Vehicle): exitVehicle runs
-  without the car's words and the door placement (counted: `crewCarGone`).
+- OG-621: a car that despawns while its crew is in its exit clip: the car's OnDespawn cleanTargets (0x310ec2 ->
+  0x30a4e8) stores the crew's +188 = NULL (Character::setVehicle 0x2f14ad, `cityCrewSetVehicleNull`), so exitVehicle
+  takes its +188 NULL path (no car words, so no mobilize of the despawned car, and no door placement), as the original
+  does (no longer a deviation). A crew +188 naming a car that left without cleanTargets throws (only
+  OPENGANGSTAR_OG617_LEGACY_TARGETS=1, which before OG-621 counted it as `crewCarGone` and went on).
 - `CityCrewTransition::copyVehiclePhysicInfo` (getOutOfVehicle's SetPhysicInfo of the car's PhysicInfo): the pose
   keeps its CityTerrain ground triangle (the one initInVehicle took under the car), from which the seat placement
   finds the ground; the car's heightmap triangle has no pose form.
