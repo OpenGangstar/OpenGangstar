@@ -1856,3 +1856,12 @@ What moved (run230.sh smokes, the matrix against OG-623's r623m):
 Toggle: with OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1, every smoke is identical to OG-623's references (timing lines
 aside), and the matrix (og626mT) is byte-identical to r623m (36/36). The legacy-480 matrix (og626mL: OG508_LEGACY_480 +
 OG505_SCENE_BOUNDS) equals b229L (36/36, ^Presented ignored).
+
+## OG-631: the clip stays at 0 for one pass before the on-foot reload
+
+PlayerTest::Update runs Character::checkForWeaponReload (0x30510a) at the start of its on-foot path, before the lock
+block and CControlManager::update, whose attack fires the shots (COMBAT.md OG-631). A shot that empties the clip is now
+reloaded at the next pass, so the pass in between ends with the clip at 0. Before OG-631 CityRender reloaded right after
+the attack, in the same pass. The ped smoke's OG-496 line now reports "lowest 0" (it reads the Weapon's clip after each
+pass). The Ammo HUD reads the same Weapon, so it can show 0 for that pass; no smoke checks the drawn digits.
+OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 restores the same-pass reload.

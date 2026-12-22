@@ -1297,3 +1297,43 @@ Test: tests/retail_player.cpp testCitySniperReloadBeforeLock. It checks that not
 the flag, it checks that a lock block with no reload is refused, that one reload then the lock block passes, that a
 second lock block is refused, and that a second reload is refused. Mutation: dropping updatePlayerLock's refusal fails
 it.
+
+## OG-631: the on-foot weapon reload precedes the lock block on every on-foot pass
+
+ARM (`build/reviews/OG-631/arm`, llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so):
+- PlayerTest::Update reaches its 0x304f92 test on every pass. The turnToward branch (0x305460..0x30548e) rejoins
+  0x304f28, the animation-id branch (0x305420) rejoins 0x304f72, and the death branches (0x30501e, 0x30505e: +0xe0 <= 0)
+  go on to 0x304f84.
+- 0x304f92 tests Character +0xec & 0x800 (hideMesh while sniping, or driving). Clear: `b 0x305104`, whose first call is
+  `bl Character::checkForWeaponReload` at 0x30510a, with no condition. The lock block 0x3051f0..0x305224 (_SetTarget
+  0x30523a) follows, then updateAnim 0x30539a and CControlManager::update 0x304fc2.
+- Character::checkForWeaponReload 0x2f207c: getCurrentWeapon (vt+0xd8 at 0x2f2088); none or getWeaponType 0 returns;
+  getClip > 0 returns. Not s_type 8: Weapon::reload(true) and setReloadWeaponAnimation. s_type 8 (PlayerTest):
+  WeaponManager::getAmmo(getAmmoType, -1) <= 0 returns, else Weapon::reload(false) and setReloadWeaponAnimation. Neither
+  it nor setReloadWeaponAnimation 0x2f1f9c tests the health.
+
+Port before: the sniping passes reloaded right before the lock block (OG-630). Every other on-foot pass reloaded at the
+end of punchLocoOpponent / punchPayphoneOpponent, in stepFrameControl: after the lock block, updatePlayerAnimation, the
+presses and the attack, and not at all when those returned early (health 0).
+
+Port now:
+- stepFrameVehicles runs checkPlayerWeaponReload right before updatePlayerLock on every unblocked pass whose control
+  part runs before the world step (CityPlayback::weaponReloadBeforeLock, the generalised sniperReloadBeforeLock).
+- The attack paths run their reload only without that flag; stepFrameControl clears the flag after either branch.
+- CityPlayback::playerTestOnFootPath is the 0x304f92 test (payphone route, player, not seated in an occupied car, mesh
+  shown). The reload body and the lock block both use it. A dead player on foot reloads, as in the original.
+- Guards: updatePlayerLock refuses a lock block with no reload since the last one; a second reload before the block is
+  refused; stepFrameControl refuses a flag neither branch took.
+- One body: cityPlayerCheckWeaponReload stays the single body of Character::checkForWeaponReload.
+- Toggle: OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 keeps the attack paths' reload on passes not sniping.
+  cityOg631LegacyOnFootReload() is that variable or cityOg630LegacySniperReload(), so every older legacy toggle implies it.
+
+What moved: a reload due to the pass's last shot now runs at the next pass, before its lock block. In the ped smoke the
+gun loops end one pass later: "fired the Beretta for 243 -> 244 frames", the clip seen at 0 ("lowest 1 -> lowest 0"),
+and the DoubleBeretta 267 -> 268 frames. The pass count difference carries into the later cop phases (OG-631 notes.md).
+
+Known order difference, not changed: CityRender's door feed (the move-to block and the +372 dispatch) runs before the
+reload and the lock block. In the original both precede the move-to block 0x3052c8 and the +372 dispatch.
+
+Test: tests/retail_player.cpp testCityOnFootReloadBeforeLock (the 0x304f92 gate, the attack paths' reload with and
+without the flag, the marker on foot). Mutation: punchLocoOpponent reloading with the flag set fails it.

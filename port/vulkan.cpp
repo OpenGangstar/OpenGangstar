@@ -10050,17 +10050,25 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
         float startDistance = 0, minDistance = 1e9f;
         uint32_t flags356 = 0;
         int32_t weaponType = -1;
+        int despawnFrame = -1; // OG-631: despawned before any sight (only when the caller allows it)
     };
     // Up to `frames` frames, until the player loses vitals (the cop's hit): the controller's states, the frame of its
     // first _detect sight (+356 0x200) and attack branch (+356 0x40), its nearest distance and its weapon.
-    const auto watch = [&](size_t slot, int frames) {
+    // OG-631: `unsightedDespawnEnds`: a cop that despawns before its first sight ends the watch (despawnFrame) instead
+    // of failing the smoke.
+    const auto watch = [&](size_t slot, int frames, bool unsightedDespawnEnds = false) {
         Watch w;
         w.startDistance = distance(slot);
         const auto before = vitals();
         for (int frame = 0; frame < frames; ++frame) {
             update(16);
-            if (!render.spawnPoses[slot] || !render.spawnPoses[slot]->npc)
+            if (!render.spawnPoses[slot] || !render.spawnPoses[slot]->npc) {
+                if (unsightedDespawnEnds && w.detectFrame < 0) {
+                    w.despawnFrame = frame;
+                    return w;
+                }
                 throw std::runtime_error("OG-524 smoke: the cop despawned while it was watched.");
+            }
             const auto& melee = render.spawnPoses[slot]->npc->melee;
             if (const auto state = playback.pedestrianAiState(slot); state && (w.states.empty() || w.states.back() != *state))
                 w.states.push_back(*state);
@@ -10132,12 +10140,26 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
         if (decayedTo != 2) render.wanted.setLevel(2);
         second = placeOfficer(15.f, 180.f);
     }
-    const auto npcShots = playback.npcShots;
-    const auto b = watch(*second, 2000);
+    auto npcShots = playback.npcShots;
+    auto b = watch(*second, 2000, spawned);
+    // OG-631: a SpawnPoint officer that despawned (GS3DStuff::checkForDespawn) before it ever had the player in sight
+    // shows no pursuit: the harness stand-in (labelled above) takes phase B, as when none spawned. Printed, not silent.
+    bool standIn = !spawned;
+    if (b.despawnFrame >= 0) {
+        std::cout << "OG-524: phase B: the SpawnPoint police officer spawned after " << spawnFrames << " frames ("
+                  << b.startDistance << " m away) despawned at watch frame " << b.despawnFrame << " before any sight "
+                  << "(states " << b.states.size() << "); a harness officer instead.\n" << std::flush;
+        if (render.wanted.level() != 2) render.wanted.setLevel(2);
+        second = placeOfficer(15.f, 180.f);
+        npcShots = playback.npcShots;
+        b = watch(*second, 2000);
+        standIn = true;
+    }
     std::cout << "OG-524: phase B: wanted level " << render.wanted.level() << ", "
-              << (spawned ? "a SpawnPoint police officer spawned after " + std::to_string(spawnFrames) + " frames"
-                          : "no SpawnPoint officer in " + std::to_string(spawnFrames) + " frames (level then " +
-                                std::to_string(decayedTo) + "): a harness officer")
+              << (!standIn ? "a SpawnPoint police officer spawned after " + std::to_string(spawnFrames) + " frames"
+                  : spawned ? "a harness officer after the SpawnPoint officer's despawn"
+                            : "no SpawnPoint officer in " + std::to_string(spawnFrames) + " frames (level then " +
+                                  std::to_string(decayedTo) + "): a harness officer")
               << "; its CopController " << describe(b) << "; " << playback.npcShots - npcShots << " NPC shots; player "
               << "health + armour " << vitals() << ".\n" << std::flush;
     if (std::find(b.states.begin(), b.states.end(), 8u) == b.states.end() || b.weaponType != 1 ||
@@ -19434,12 +19456,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // before updatePlayerAnimation, and stepFrameControl skips it. It still follows the door feed above, as it
                 // did before OG-626.
                 // OG-630: on that path Character::checkForWeaponReload 0x30510a precedes the lock block. The sniping frames'
-                // reload (the stepFrameControl sniper branch's, OG-504) runs here, right before the block; the on-foot attack
-                // paths keep theirs (punchLocoOpponent / punchPayphoneOpponent). OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1
-                // (and the legacy control order) keeps it in stepFrameControl, after the block and updatePlayerAnimation.
-                playback.sniperReloadBeforeLock = controlBeforeWorldStep && !cityOg630LegacySniperReload() &&
-                                                  !cityGs3dUpdateBlocked(*cityRender) && playback.sniperHandlerActive();
-                if (playback.sniperReloadBeforeLock)
+                // reload (the stepFrameControl sniper branch's, OG-504) runs here, right before the block.
+                // OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 (and the legacy control order) keeps it in stepFrameControl,
+                // after the block and updatePlayerAnimation.
+                // OG-631: 0x30510a is unconditional on the on-foot path (port/build/reviews/OG-631/arm), so every on-foot
+                // pass reloads here, not only the sniping ones: the attack paths (punchLocoOpponent /
+                // punchPayphoneOpponent) no longer reload after the attack. A reload due to the pass's last shot now runs
+                // at the next pass, before its lock block, as in the original. checkPlayerWeaponReload's body tests the
+                // on-foot path itself (playerTestOnFootPath), as the lock block does. OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1
+                // (implied by the OG-630 toggle) keeps the attack paths' reload for passes not sniping.
+                const bool reloadPass = controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender);
+                playback.weaponReloadBeforeLock =
+                    reloadPass && (playback.sniperHandlerActive() ? !cityOg630LegacySniperReload()
+                                                                  : !cityOg631LegacyOnFootReload());
+                if (playback.weaponReloadBeforeLock)
                     playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
                 if (controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
@@ -19554,9 +19584,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                   cityRender->payphoneLockTarget);
                     // OG-630: the reload ran before the lock block (stepFrameVehicles) unless
                     // OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 or the legacy control order.
-                    if (!playback.sniperReloadBeforeLock)
+                    if (!playback.weaponReloadBeforeLock)
                         playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
-                    playback.sniperReloadBeforeLock = false;
+                    playback.weaponReloadBeforeLock = false;
                     playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
                     CityPlayback::SniperInput sniperInput;
                     sniperInput.attackPressed = framePunchPressed;
@@ -19599,6 +19629,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.playerGoToCombatIdle(cityRender->opening, cityRender->terrain);
                         return cityRender->payphoneTargetLocked;
                     }, stickReleased);
+                    // OG-631: the attack path ran no reload when the pass's reload ran before the lock block
+                    // (stepFrameVehicles); legacy (OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1) it reloaded at its end.
+                    playback.weaponReloadBeforeLock = false;
                     // OG-477: PlayerTest::Update's reaction; the fight NPCs took their NPC::Update in the frame's
                     // list-0 walk (captureCitySpawnFrame).
                     playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
@@ -19607,11 +19640,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
                     }
                 }
-                // OG-630: a sniping reload that ran before the lock block belongs to this sniper branch (the sniper state
-                // and the blocked test do not change between stepFrameVehicles and here); the branch took it.
-                if (playback.sniperReloadBeforeLock)
-                    throw std::logic_error("OG-630: the sniping weapon reload ran before the lock block, but this control "
-                                           "part took no SniperControlHandler branch.");
+                // OG-630 / OG-631: a reload that ran before the lock block belongs to this control part (the blocked test
+                // does not change between stepFrameVehicles and here); its sniper or attack branch took it.
+                if (playback.weaponReloadBeforeLock)
+                    throw std::logic_error("OG-631: the weapon reload ran before the lock block, but this control part "
+                                           "took neither the SniperControlHandler nor the attack branch.");
             };
             const auto stepFrameAfterWorld = [&] {
                 if (cityRender->audio)

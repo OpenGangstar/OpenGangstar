@@ -2601,6 +2601,17 @@ bool cityOg630LegacySniperReload()
     return on || cityOg626LegacyControlOrder();
 }
 
+bool cityOg631LegacyOnFootReload()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy sniping reload (and the legacy control order it covers) keeps every reload after the lock block: each
+    // toggle implying it keeps its pre-OG-631 output.
+    return on || cityOg630LegacySniperReload();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -10750,7 +10761,8 @@ static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpenin
     // OG-504: Character::checkForWeaponReload (0x30510a) is on the on-foot branch only: not with PlayerTest +0xf0 0x800
     // (FPSCamera::enter's hideMesh while sniping; the sniper's empty clip reloads at the next snipe, PlayerTest::snipe's
     // Weapon::reload).
-    if (playback.playerMeshHidden()) return;
+    // OG-631: nor driving (the same bit); a dead player on foot still reloads (0x30505e goes on to 0x304f84).
+    if (!playback.playerTestOnFootPath(opening)) return;
     MeleeBody body{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening), nullptr,
                    "Player", true};
     MeleeNpc npc(playback, opening, terrain, body);
@@ -10777,14 +10789,20 @@ static void cityPlayerCheckWeaponReload(CityPlayback& playback, const CityOpenin
     });
 }
 
+bool CityPlayback::playerTestOnFootPath(const CityOpening& opening) const
+{
+    return opening.payphone && player && !(vehicle && vehicle->occupied) && !playerMeshHidden();
+}
+
 // OG-504: the on-foot weapon reload as its own call (the sniping frames' PlayerTest::Update before FPSCamera::enter).
+// OG-631: CityRender's every on-foot pass (stepFrameVehicles), right before the lock block.
 void CityPlayback::checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain)
 {
-    // OG-630: 0x30510a precedes the lock block 0x3051f0 once per PlayerTest::Update.
-    if (sniperReloadBeforeLock) {
-        if (sniperReloadMarked)
-            throw std::logic_error("OG-630: a second sniping weapon reload before PlayerTest::Update's lock block.");
-        sniperReloadMarked = true;
+    // OG-630 / OG-631: 0x30510a precedes the lock block 0x3051f0 once per PlayerTest::Update.
+    if (weaponReloadBeforeLock) {
+        if (weaponReloadMarked)
+            throw std::logic_error("OG-631: a second weapon reload (0x30510a) before PlayerTest::Update's lock block.");
+        weaponReloadMarked = true;
     }
     cityPlayerCheckWeaponReload(*this, opening, terrain);
 }
@@ -10851,15 +10869,15 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
 void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
                                     const CityCinematicPlacement* payphoneLock)
 {
-    // OG-630: on the on-foot path (0x305104) Character::checkForWeaponReload 0x30510a precedes this block (0x3051f0).
-    if (sniperReloadBeforeLock) {
-        if (!sniperReloadMarked)
-            throw std::logic_error("OG-630: PlayerTest::Update's lock block with no sniping weapon reload (0x30510a) "
-                                   "before it.");
-        sniperReloadMarked = false;
+    // OG-630 / OG-631: on the on-foot path (0x305104) Character::checkForWeaponReload 0x30510a precedes this block
+    // (0x3051f0).
+    if (weaponReloadBeforeLock) {
+        if (!weaponReloadMarked)
+            throw std::logic_error("OG-631: PlayerTest::Update's lock block with no weapon reload (0x30510a) before it.");
+        weaponReloadMarked = false;
     }
     // OG-504: the hidden-mesh branch (0x304f92) is also the sniping one (FPSCamera::enter's hideMesh).
-    if (!opening.payphone || !player || (vehicle && vehicle->occupied) || playerMeshHidden()) return;
+    if (!playerTestOnFootPath(opening)) return;
     if (locoLockTarget) {
         const auto target = updateLocoLock(opening);
         locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
@@ -10917,7 +10935,10 @@ void CityPlayback::punchPayphoneOpponent(const CityOpening& opening, const CityT
             return cityAcquireLocoTarget(*this, opening, terrain);
         }, targetLocked);
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
-    cityPlayerCheckWeaponReload(*this, opening, terrain); // OG-496
+    // OG-496: the reload. OG-631: PlayerTest::Update runs it (0x30510a) before the lock block, which CityRender does
+    // (weaponReloadBeforeLock); only OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 (or a playback no CityRender drives) runs
+    // it here, after the attack.
+    if (!weaponReloadBeforeLock) cityPlayerCheckWeaponReload(*this, opening, terrain);
 }
 
 void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -10951,7 +10972,8 @@ void CityPlayback::punchLocoOpponent(const CityOpening& opening, const CityTerra
         cityPlayerAttack(*this, opening, terrain, first, [&] { return cityAcquireLocoTarget(*this, opening, terrain); },
                          targetLocked);
     }, [&] { playerGoFromCombatToIdle(opening, terrain); });
-    cityPlayerCheckWeaponReload(*this, opening, terrain); // OG-496
+    // OG-496: the reload; OG-631: as in punchPayphoneOpponent, here only without weaponReloadBeforeLock.
+    if (!weaponReloadBeforeLock) cityPlayerCheckWeaponReload(*this, opening, terrain);
     // OG-423: no once-hit trigger: the victim's NPC::notifyAttacked (meleeNotifyAttacked) raised EvNPC 9.
 }
 

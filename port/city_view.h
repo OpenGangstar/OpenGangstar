@@ -472,10 +472,18 @@ bool cityOg626LegacyControlOrder();
 // OG-630 review diagnostic only: OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 keeps the sniping frames' weapon reload
 // (CityPlayback::checkPlayerWeaponReload) in CityRender's CControlManager::update part, after PlayerTest::Update's lock
 // block and updatePlayerAnimation, as before OG-630. Without it the reload runs where PlayerTest::Update has
-// Character::checkForWeaponReload 0x30510a: right before the lock block 0x3051f0 (CityPlayback::sniperReloadBeforeLock).
+// Character::checkForWeaponReload 0x30510a: right before the lock block 0x3051f0 (CityPlayback::weaponReloadBeforeLock).
 // Also under OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 and every toggle implying it (cityOg626LegacyControlOrder): their
 // smokes and matrices stay the pre-OG-630 ones.
 bool cityOg630LegacySniperReload();
+// OG-631 review diagnostic only: OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 keeps the on-foot (not sniping) weapon reload
+// at the end of CityPlayback::punchLocoOpponent / punchPayphoneOpponent, in CityRender's CControlManager::update part
+// after the lock block, updatePlayerAnimation and the attack, and skipped where those return early (health 0), as
+// before OG-631. Without it the reload runs where PlayerTest::Update has Character::checkForWeaponReload 0x30510a on every
+// on-foot pass: right before the lock block 0x3051f0 (CityPlayback::weaponReloadBeforeLock). Also under
+// OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 and every toggle implying it (cityOg630LegacySniperReload): their smokes and
+// matrices stay the pre-OG-631 ones.
+bool cityOg631LegacyOnFootReload();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1445,18 +1453,27 @@ struct CityPlayback {
     // OG-504: PlayerTest::Update 0x304ec9 takes its 0x304f92 branch (Character +0xec & 0x800: PlayerTest::hideMesh,
     // FPSCamera::enter's), which skips the on-foot part (the weapon reload, the lock block, updateAnim, the floor).
     bool playerMeshHidden() const { return (playerCombat.movementFlags & 0x800u) != 0; }
+    // OG-631: PlayerTest::Update 0x304ec9 reaches its 0x304f92 test on every pass (the turnToward, animation-id and death
+    // branches all rejoin 0x304f28 / 0x304f72 / 0x304f84) and takes the on-foot path 0x305104 unless Character +0xec &
+    // 0x800 (PlayerTest::hideMesh while sniping, or driving): here a player with the payphone route, not seated in an
+    // occupied car, mesh shown. The weapon reload and the lock block (updatePlayerLock) act only on that path. The
+    // player's health is not tested (the death branches 0x30501e / 0x30505e go on to 0x304f84).
+    bool playerTestOnFootPath(const CityOpening& opening) const;
     // OG-504: Character::checkForWeaponReload 0x2f207d on the Player (the on-foot part of PlayerTest::Update).
-    // OG-630: with sniperReloadBeforeLock it also marks the reload for this pass's updatePlayerLock; a second reload
-    // before that lock block throws std::logic_error.
+    // OG-630 / OG-631: with weaponReloadBeforeLock it also marks the reload for this pass's updatePlayerLock; a second
+    // reload before that lock block throws std::logic_error.
     void checkPlayerWeaponReload(const CityOpening& opening, const CityTerrain& terrain);
-    // OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock
-    // block 0x3051f0..0x30523a, both before updateAnim 0x30539a. Set by CityRender for an object pass whose sniping frame
-    // runs the reload (checkPlayerWeaponReload) right before the lock block (updatePlayerLock), ahead of
-    // updatePlayerAnimation; updatePlayerLock then throws std::logic_error unless that reload ran since the last lock
-    // block. False (no sniping, OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1 or the legacy control order, or a playback no
-    // CityRender drives): nothing is checked, and the sniping reload runs after the lock block, as before OG-630.
-    bool sniperReloadBeforeLock = false;
-    bool sniperReloadMarked = false;
+    // OG-630 / OG-631: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before
+    // the lock block 0x3051f0..0x30523a, both before updateAnim 0x30539a and CControlManager::update 0x304fc2. Set by
+    // CityRender for an object pass that runs the reload (checkPlayerWeaponReload) right before the lock block
+    // (updatePlayerLock), ahead of updatePlayerAnimation: every unblocked pass whose control part runs before the world
+    // step (sniping passes since OG-630, the others since OG-631). updatePlayerLock then throws std::logic_error unless
+    // that reload ran since the last lock block, and punchLocoOpponent / punchPayphoneOpponent run no reload of their own.
+    // False (OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 on a pass not sniping, OPENGANGSTAR_OG630_LEGACY_SNIPER_RELOAD=1,
+    // the legacy control order, or a playback no CityRender drives): nothing is checked, and the reload runs after the
+    // lock block, at the end of the attack path or in the sniper branch, as before OG-631 / OG-630.
+    bool weaponReloadBeforeLock = false;
+    bool weaponReloadMarked = false;
     // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
     // 0x304c05 on it (the probes' count).
     std::uint64_t playerLockKills = 0;

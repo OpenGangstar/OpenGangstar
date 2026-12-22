@@ -2800,7 +2800,7 @@ void testCityCheckVehicleProximityGuard()
 }
 
 // OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock block
-// 0x3051f0. With CityPlayback::sniperReloadBeforeLock (CityRender's sniping frames) updatePlayerLock refuses a lock block
+// 0x3051f0. With CityPlayback::weaponReloadBeforeLock (CityRender's sniping frames) updatePlayerLock refuses a lock block
 // with no reload since the last one, and a second reload before the block is refused; without the flag (the legacy
 // order) nothing is checked. Fixture: the player's mesh hidden (FPSCamera::enter's hideMesh), so neither body acts.
 void testCitySniperReloadBeforeLock()
@@ -2826,7 +2826,7 @@ void testCitySniperReloadBeforeLock()
     lock();
     reload();
     lock();
-    playback->sniperReloadBeforeLock = true;
+    playback->weaponReloadBeforeLock = true;
     refused(lock, "the lock block with no reload before it");
     reload();
     lock(); // 0x30510a, then 0x3051f0
@@ -2834,10 +2834,112 @@ void testCitySniperReloadBeforeLock()
     reload();
     refused(reload, "a second reload before the lock block");
     lock();
-    playback->sniperReloadBeforeLock = false;
+    playback->weaponReloadBeforeLock = false;
     lock();
     reload();
     std::cout << "OG-630: the sniping weapon reload (0x30510a) before PlayerTest::Update's lock block (0x3051f0)\n";
+}
+
+// OG-631: PlayerTest::Update reaches 0x304f92 on every pass and, with Character +0xec & 0x800 clear, runs
+// Character::checkForWeaponReload 0x30510a unconditionally (its first call is the current weapon, vt+0xd8 at 0x2f2088),
+// then the lock block 0x3051f0. The stub armory counts those reads (CityPlayerArmory::weaponManager, which the reload's
+// MeleeNpc::playerGun reads once) and has no manager, so no gun and nothing else acts.
+// - playerTestOnFootPath: false without the payphone route or a player, in an occupied car, or with the mesh hidden;
+//   true for a dead player (the death branches go on to 0x304f84).
+// - checkPlayerWeaponReload reads the weapon exactly when that path holds.
+// - With weaponReloadBeforeLock (CityRender's every on-foot pass) punchLocoOpponent / punchPayphoneOpponent run no
+//   reload of their own; without it (OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1, a playback no CityRender drives) each
+//   runs one after the attack, and none when it returns early (health 0).
+// - The marker: one reload, then one lock block, per pass (as OG-630's sniping test, here with the mesh shown).
+void testCityOnFootReloadBeforeLock()
+{
+    struct CountingArmory final : CityPlayerArmory {
+        int reads = 0;
+        RetailWeaponManager* weaponManager() override { ++reads; return nullptr; }
+        uint32_t weaponMetatype(const RetailWeaponState&) override { throw std::logic_error("weaponMetatype"); }
+        void bindWeaponScene(RetailWeaponHost*) override {}
+        void hudSwitchWeapon() override { throw std::logic_error("hudSwitchWeapon"); }
+        void hudSwitchWeapon(std::int32_t) override { throw std::logic_error("hudSwitchWeapon"); }
+    } armory;
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    CityActor playerActor{};
+    playerActor.name = "Player";
+    playerActor.scale = {1, 1, 1};
+    opening->actors.push_back(playerActor);
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->playerHealth = 100;
+    playback->playerArmory = &armory;
+    const auto reads = [&](const std::function<void()>& call) {
+        const int before = armory.reads;
+        call();
+        return armory.reads - before;
+    };
+    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
+    // The 0x304f92 gate.
+    require(playback->playerTestOnFootPath(*opening) && reads(reload) == 1,
+            "OG-631: the on-foot player's reload did not read the current weapon once.");
+    playback->playerHealth = 0;
+    require(playback->playerTestOnFootPath(*opening) && reads(reload) == 1,
+            "OG-631: a dead player on foot skipped the reload (0x30505e goes on to 0x304f84).");
+    playback->playerHealth = 100;
+    playback->playerCombat.movementFlags |= 0x800u;
+    require(!playback->playerTestOnFootPath(*opening) && reads(reload) == 0,
+            "OG-631: the reload ran with the mesh hidden (0x304f92's branch).");
+    playback->playerCombat.movementFlags &= ~0x800u;
+    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    playback->vehicle->occupied = true;
+    require(!playback->playerTestOnFootPath(*opening) && reads(reload) == 0, "OG-631: the reload ran while driving.");
+    bool locked = false;
+    require(reads([&] { playback->updatePlayerLock(*opening, locked); }) == 0,
+            "OG-631: the lock block read the weapon.");
+    playback->vehicle->occupied = false;
+    require(playback->playerTestOnFootPath(*opening), "OG-631: an unoccupied car took the driving path.");
+    playback->vehicle.reset();
+    {
+        auto noRoute = std::unique_ptr<CityOpening>(new CityOpening());
+        noRoute->actors.push_back(playerActor);
+        require(!playback->playerTestOnFootPath(*noRoute), "OG-631: the on-foot path without the payphone route.");
+    }
+    // The attack paths' reload.
+    const auto loco = [&] { playback->punchLocoOpponent(*opening, *terrain, 16, false, false); };
+    const auto payphone = [&] { playback->punchPayphoneOpponent(*opening, *terrain, 16, false, false); };
+    for (const auto& [name, punch] : {std::pair<const char*, std::function<void()>>{"punchLocoOpponent", loco},
+                                      std::pair<const char*, std::function<void()>>{"punchPayphoneOpponent", payphone}}) {
+        playback->weaponReloadBeforeLock = false;
+        const int legacy = reads(punch);
+        playback->weaponReloadBeforeLock = true;
+        const int moved = reads(punch);
+        require(legacy == moved + 1,
+                std::string("OG-631: ") + name + " with weaponReloadBeforeLock did not drop exactly its one reload (" +
+                    std::to_string(legacy) + " -> " + std::to_string(moved) + " weapon reads).");
+        playback->weaponReloadBeforeLock = false;
+        playback->playerHealth = 0;
+        require(reads(punch) == 0, std::string("OG-631: legacy ") + name + " reloaded a dead player.");
+        playback->playerHealth = 100;
+    }
+    // The marker, on foot.
+    const auto refused = [&](const std::function<void()>& call, const char* what) {
+        try {
+            call();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(std::string("OG-631: not refused: ") + what);
+    };
+    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
+    playback->weaponReloadBeforeLock = true;
+    refused(lock, "an on-foot lock block with no reload before it");
+    reload();
+    lock();
+    reload();
+    refused(reload, "a second on-foot reload before the lock block");
+    lock();
+    playback->weaponReloadBeforeLock = false;
+    std::cout << "OG-631: the on-foot weapon reload (0x30510a) runs on every on-foot pass before the lock block "
+                 "(0x3051f0), not after the attack\n";
 }
 
 int main()
@@ -2869,6 +2971,7 @@ int main()
         testDoorFeedCallerChecksVehicleProximity();
         testCityCheckVehicleProximityGuard();
         testCitySniperReloadBeforeLock();
+        testCityOnFootReloadBeforeLock();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

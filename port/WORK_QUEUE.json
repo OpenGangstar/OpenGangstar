@@ -11477,15 +11477,27 @@
     },
     {
       "id": "OG-631",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Run the on-foot reload (checkForWeaponReload 0x30510a) before the lock block on every on-foot frame, as PlayerTest::Update does, instead of at the end of punchLocoOpponent / punchPayphoneOpponent inside stepFrameControl.",
-      "notes": "From the OG-628 review. Generalise CityPlayback::sniperReloadBeforeLock to every on-foot frame and remove both trailing reload calls (which also return early in some states). A reload after a shot moves to the next frame, so output can move: needs a legacy toggle implied by OG630_LEGACY_SNIPER_RELOAD / OG626_LEGACY_CONTROL_ORDER, a gun-fight matrix case, and re-pins."
+      "notes": "From the OG-628 review. Generalise CityPlayback::sniperReloadBeforeLock to every on-foot frame and remove both trailing reload calls (which also return early in some states). A reload after a shot moves to the next frame, so output can move: needs a legacy toggle implied by OG630_LEGACY_SNIPER_RELOAD / OG626_LEGACY_CONTROL_ORDER, a gun-fight matrix case, and re-pins. Landed in BATCH235 (reviewed unchanged). Only ped.log moved (OG-496 243->244 frames, OG-498 267->268, plus knock-ons). New smoke references: port/build/reviews/OG-631/review/logs/smokes/new. Matrix unchanged (r626m). The OG-524 cop smoke now ends phase B's watch when a SpawnPoint officer despawns before its first sight (GS3DStuff::checkForDespawn keeps a cop only with sight and within 150 m) and the stand-in officer takes the phase."
     },
     {
       "id": "OG-632",
       "status": "TODO",
       "description": "Use PlayerTest::getVehicle (vt+0xbc, with its cinematic / +376 test) where the original calls it but the port reads the plain vehicle word: cityFailureCameraSeated (GSFailure, blx at 0x2e21dc) and the Script::rewind keep test (blx at 0x339c26); and RetailPlayerDoorFeed::frame's inVehicle guard (legacy door order only).",
       "notes": "From the OG-628 review and worker notes. Both callers test flags240 0x400 first."
+    },
+    {
+      "id": "OG-633",
+      "status": "TODO",
+      "description": "Run the weapon reload (0x30510a) and the lock block (0x3051f0) before the door feed's move-to block (0x3052c8) and +372 dispatch, as PlayerTest::Update orders them; CityRender runs the door feed first.",
+      "notes": "From the OG-631 worker and review. Needs a legacy toggle implied by OG631_LEGACY_ONFOOT_RELOAD, and an explanation of any moved output."
+    },
+    {
+      "id": "OG-634",
+      "status": "TODO",
+      "description": "Add a --player-gun-smoke-test flag running the Beretta-until-reload phase on its own, and a matrix case 18+gun using it, so the matrix exercises an on-foot reload (today every matrix case logs 0 player shots and 0 reloads); consider a sniping case too.",
+      "notes": "Proposed in port/build/reviews/OG-631/notes.md. No matrix case snipes or reloads today."
     }
   ],
   "orchestrator_resources": [
