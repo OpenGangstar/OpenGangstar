@@ -2799,6 +2799,139 @@ void testCityCheckVehicleProximityGuard()
     std::cout << "OG-628: checkVehicleProximity's guard: +372 == 0 and not (0x400 and PlayerTest::getVehicle)\n";
 }
 
+// OG-632: GSFailure::update's camera test (vt+0xbc at 0x2e21dc, also PlayerTest::Update's death test 0x30570c) and
+// Script::rewind's keep test (vt+0xbc at 0x339c26) call the thunk 0x30121c to PlayerTest::getVehicle 0x301231, after
+// flags240 & 0x400 (0x2e21ce / 0x339c1a). getVehicle is NULL in a cinematic while +376 is clear and no blocking commands
+// are skipped: then the camera takes mode 0 and the rewind disables the car, where the plain vehicle word says seated.
+// getVehicle is not called with 0x400 clear. The OG-466 clips cases of tests/city_collision_script.cpp
+// verifyRetrySeatTest (which has no RetailPlayerHost) are here too: the camera test reads neither Vehicle::isDead nor
+// the pose.
+void testCityFailureAndRewindGetVehicle()
+{
+    struct Case {
+        bool flag, word;
+        const char* config;
+        bool hidden, seated, getVehicleCalled;
+        const char* what;
+    };
+    const Case cases[] = {
+        {true, true, "cinematic=0", false, true, true, "seated outside a cinematic"},
+        {true, true, "cinematic=0", true, true, true, "seated outside a cinematic, +376 clear"},
+        {true, true, "cinematic=1", true, false, true, "seated in a cinematic with +376 clear (getVehicle NULL)"},
+        {true, true, "cinematic=1;skipped=1", true, true, true, "in a cinematic with blocking commands skipped"},
+        {true, true, "cinematic=1", false, true, true, "in a cinematic with +376 set"},
+        {true, false, "cinematic=0", false, false, true, "0x400 with a NULL vehicle word"},
+        {false, true, "cinematic=1", true, false, false, "0x400 clear (getVehicle not called)"},
+    };
+    for (const auto& c : cases) {
+        std::map<std::string, std::string> config;
+        std::stringstream in(c.config);
+        std::string item;
+        while (std::getline(in, item, ';')) config[item.substr(0, item.find('='))] = item.substr(item.find('=') + 1);
+        auto car = std::make_unique<std::optional<CityVehiclePose>>(CityVehiclePose{});
+        (*car)->health = 80;
+        (*car)->occupied = true; // with the native PlayerTest the pose's occupancy is not read
+        RetailPlayer player;
+        if (c.flag) player.flags240 |= RetailPlayer::inVehicleFlag;
+        if (c.word) player.vehicle = testWord("car");
+        player.vehicleVisibleInCinematic = !c.hidden;
+        const auto calledIn = [](const RecordingHost& host) {
+            return std::find(host.log.begin(), host.log.end(), "ScriptManager::isInCinematic()") != host.log.end();
+        };
+        {
+            RecordingHost host(config);
+            const bool seated = cityFailureCameraSeated(*car, &player, &host);
+            require(seated == c.seated, std::string("OG-632: GSFailure's camera test (0x2e21dc): ") + c.what +
+                                            (c.seated ? " gave mode 0" : " gave mode 2"));
+            require(calledIn(host) == c.getVehicleCalled,
+                    std::string("OG-632: GSFailure's camera test: getVehicle call for ") + c.what);
+            (*car)->health = 0;
+            (*car)->occupied = false;
+            RecordingHost dead(config);
+            require(cityFailureCameraSeated(*car, &player, &dead) == c.seated,
+                    std::string("OG-466: GSFailure's camera test read Vehicle::isDead or the pose (clips) for ") +
+                        c.what);
+            (*car)->health = 80;
+            (*car)->occupied = true;
+        }
+        {
+            RecordingHost host(config);
+            const bool kept = cityRewindKeepsPlayerCar(*car, &player, &host, true);
+            require(kept == c.seated, std::string("OG-632: Script::rewind's keep test (0x339c26): ") + c.what +
+                                          (c.seated ? " disabled the car" : " kept the car"));
+            require(calledIn(host) == c.getVehicleCalled,
+                    std::string("OG-632: Script::rewind's keep test: getVehicle call for ") + c.what);
+        }
+    }
+    {
+        // The keep test's other terms come first (Vehicle::isDead 0x339be2, vt+0x1c 0x339c04): no getVehicle call.
+        auto car = std::make_unique<std::optional<CityVehiclePose>>(CityVehiclePose{});
+        RetailPlayer player;
+        player.flags240 = RetailPlayer::inVehicleFlag;
+        player.vehicle = testWord("car");
+        (*car)->health = 0;
+        RecordingHost dead({{"cinematic", "0"}});
+        require(!cityRewindKeepsPlayerCar(*car, &player, &dead, true) && dead.log.empty(),
+                "OG-632: Script::rewind kept a dead car, or called getVehicle before Vehicle::isDead");
+        (*car)->health = 80;
+        RecordingHost other({{"cinematic", "0"}});
+        require(!cityRewindKeepsPlayerCar(*car, &player, &other, false) && other.log.empty(),
+                "OG-632: Script::rewind kept a car that is not vt+0x1c's, or called vt+0xbc first");
+        (*car)->health = -25;
+        RecordingHost below({{"cinematic", "0"}});
+        require(!cityRewindKeepsPlayerCar(*car, &player, &below, true) && below.log.empty(),
+                "OG-466: Script::rewind kept a car below 0 health (clips)");
+        bool threw = false;
+        try {
+            cityFailureCameraSeated(*car, &player, nullptr);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw, "OG-632: GSFailure's camera test with the native PlayerTest but no host did not throw");
+    }
+    std::cout << "OG-632: GSFailure's camera / death test and Script::rewind's keep test read PlayerTest::getVehicle\n";
+}
+
+// OG-632: the legacy door order's end-of-frame +312 store (RetailPlayerDoorFeed::frame without
+// callerChecksVehicleProximity) runs under GS3DStuff::update's guard: flags240 & 0x400 and PlayerTest::getVehicle
+// 0x301231 (vt+0xbc at 0x2e0b98), not the plain vehicle word. The words differ only with 0x400 and the vehicle word set
+// while +376 (+0x178) is clear: +376 has three writers in the .so (the ctor, stopDriving 0x30471a = 0, finishedStopDriving
+// 0x301e74 = 1) and PlayerTest::Update calls finishedStopDriving whenever +372 is 0 with +376 clear, so the state lasts
+// from updateCarInteraction case 5 (the seat bit, +372 = 0) seating a player whose stopDriving was not finished yet to
+// the next Update. In a cinematic that frame's store runs (getVehicle NULL).
+void testDoorFeedProximityGuardGetVehicle()
+{
+    const auto run = [](const char* cinematic, const char* skipped, bool hidden) {
+        DoorWorld w;
+        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated})
+            w.frame(phase);
+        require(w.player.carState == RetailPlayerCarState::entered && !(w.player.flags240 & RetailPlayer::inVehicleFlag),
+                "OG-632: the door feed fixture is not at updateCarInteraction case 5");
+        // Case 5 seats through CControlManager::enterCar with +312 (the car); the store below is checkVehicleProximity's
+        // NULL (no car in range), so +312 tells whether it ran.
+        require(w.script.nearVehicle == testWord("car"), "OG-632: the door feed fixture's +312 is not the car");
+        w.player.vehicleVisibleInCinematic = !hidden;
+        w.host.c["cinematic"] = cinematic;
+        w.host.c["skipped"] = skipped;
+        RetailPlayerDoorObservation seen{Phase::seated, testWord("car"), RetailPlayerDoor::left, false};
+        w.feed.frame(w.player, w.host, seen);
+        require(w.player.carState == RetailPlayerCarState::none && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
+                    w.player.vehicle && w.player.vehicleVisibleInCinematic == !hidden,
+                std::string("OG-632: case 5 did not seat the player (cinematic=") + cinematic + ", skipped=" + skipped +
+                    ", +376 " + (hidden ? "clear" : "set") + ")");
+        return w.script.nearVehicle;
+    };
+    const auto car = testWord("car");
+    require(run("0", "0", false) == car, "OG-632: the seating frame outside a cinematic stored +312");
+    require(run("0", "0", true) == car, "OG-632: the seating frame outside a cinematic (+376 clear) stored +312");
+    require(!run("1", "0", true),
+            "OG-632: the seating frame in a cinematic with +376 clear (getVehicle NULL) made no checkVehicleProximity "
+            "store");
+    require(run("1", "1", true) == car, "OG-632: the seating frame with blocking commands skipped stored +312");
+    require(run("1", "0", false) == car, "OG-632: the seating frame in a cinematic with +376 set stored +312");
+    std::cout << "OG-632: the legacy door order's +312 store under 0x400 and PlayerTest::getVehicle\n";
+}
+
 // OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock block
 // 0x3051f0. With CityPlayback::weaponReloadBeforeLock (CityRender's sniping frames) updatePlayerLock refuses a lock block
 // with no reload since the last one, and a second reload before the block is refused; without the flag (the legacy
@@ -2971,6 +3104,8 @@ int main()
         testDoorFeedCallerChecksVehicleProximity();
         testCityCheckVehicleProximityGuard();
         testCitySniperReloadBeforeLock();
+        testCityFailureAndRewindGetVehicle();
+        testDoorFeedProximityGuardGetVehicle();
         testCityOnFootReloadBeforeLock();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

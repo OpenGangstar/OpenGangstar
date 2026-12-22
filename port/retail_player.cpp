@@ -726,7 +726,12 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     // GS3DStuff::update (GS3DStuff.cpp:2641): checkVehicleProximity only while +372 == 0 and the
     // player is not in a vehicle; it stores the nearest car into +312, or 0.
     // OG-627: with callerChecksVehicleProximity the caller makes that store after its world step (0x2e0c00).
-    if (!observed.callerChecksVehicleProximity && !inVehicle && player.carState == RetailPlayerCarState::none)
+    // OG-632: that guard is GS3DStuff::update's (cityCheckVehicleProximityRuns): flags240 & 0x400 (0x2e0a1a), then the
+    // Character vt+0xbc at 0x2e0b98, the thunk 0x30121c to PlayerTest::getVehicle 0x301231 (NULL in a cinematic while
+    // +376 is clear and no blocking commands are skipped), not the plain vehicle word `inVehicle` reads. The press guard
+    // above is not a getVehicle call: it stands for which CControlManager handler holds the car button.
+    const bool seatedForProximity = (player.flags240 & RetailPlayer::inVehicleFlag) && player.getVehicle(host);
+    if (!observed.callerChecksVehicleProximity && !seatedForProximity && player.carState == RetailPlayerCarState::none)
         player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
 

@@ -11483,9 +11483,9 @@
     },
     {
       "id": "OG-632",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Use PlayerTest::getVehicle (vt+0xbc, with its cinematic / +376 test) where the original calls it but the port reads the plain vehicle word: cityFailureCameraSeated (GSFailure, blx at 0x2e21dc) and the Script::rewind keep test (blx at 0x339c26); and RetailPlayerDoorFeed::frame's inVehicle guard (legacy door order only).",
-      "notes": "From the OG-628 review and worker notes. Both callers test flags240 0x400 first."
+      "notes": "From the OG-628 review and worker notes. Both callers test flags240 0x400 first. Landed in BATCH236 with the reviewer's changes (no toggle; plain-word overloads removed, one body each taking RetailPlayerHost*). No output moved. A fifth vt+0xbc site, Vehicle::disable 0x3110f0, is equivalent (recorded in VEHICLE.md). Other vt+0xbc call sites (Script::executeCommand, Shop::Update, teleportTo, ScriptManager::moveObject; list in port/build/reviews/OG-632/review/logs/arm/vtbc_sites.txt) are not audited."
     },
     {
       "id": "OG-633",
@@ -11498,6 +11498,12 @@
       "status": "TODO",
       "description": "Add a --player-gun-smoke-test flag running the Beretta-until-reload phase on its own, and a matrix case 18+gun using it, so the matrix exercises an on-foot reload (today every matrix case logs 0 player shots and 0 reloads); consider a sniping case too.",
       "notes": "Proposed in port/build/reviews/OG-631/notes.md. No matrix case snipes or reloads today."
+    },
+    {
+      "id": "OG-635",
+      "status": "TODO",
+      "description": "Audit the remaining vt+0xbc (Character getVehicle) call sites that read the player (Script::executeCommand, Shop::Update, teleportTo, ScriptManager::moveObject and the rest of port/build/reviews/OG-632/review/logs/arm/vtbc_sites.txt) against the port's reads; switch any that read the plain vehicle word to RetailPlayer::getVehicle.",
+      "notes": "From the OG-632 review."
     }
   ],
   "orchestrator_resources": [

@@ -7586,7 +7586,8 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
 // proximity test: CityPlayback's car within 350 cm horizontally and 180 cm vertically, not exploded). It is the frame's
 // only end-of-frame +312 store: the door feed before it runs with callerChecksVehicleProximity (OG-628). With the door
 // feed after the world step (OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1, the legacy door feed) the feed's own last store
-// is this call (RetailPlayerDoorFeed::frame's, with its `flags240 & 0x400 && vehicle word` test), and this one is not run.
+// is this call (RetailPlayerDoorFeed::frame's, with the same flags240 & 0x400 and getVehicle test since OG-632), and this
+// one is not run.
 void checkCityVehicleProximity(CityRender& city)
 {
     if (!city.playback.doorStepBeforeDrive)
@@ -11565,6 +11566,16 @@ bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot);
 // animation (so it still names the car while the player climbs out); RetailPlayer::getVehicle applies the
 // cinematic test. Without the clips there is no native PlayerTest: the car's occupancy is the whole state
 // (bindRetailScriptWorld's Character::getVehicle).
+// OG-632: the native PlayerTest's host for PlayerTest::getVehicle 0x301231 outside the door feed, as
+// cityPlayerVehicleIsPlaybackCar reads it (the frame's ScriptManager::isInCinematic, scriptPlayerCinematic). Clips only.
+RetailPlayerHost& cityPlayerGetVehicleHost(CityRender& city)
+{
+    if (!city.opening.vehicleCharacterClips)
+        throw std::logic_error("OG-632: PlayerTest::getVehicle's host without the player car clips (no native PlayerTest).");
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    return *city.scriptPlayerCarHost;
+}
+
 bool cityPlayerVehicleIsPlaybackCar(CityRender& city)
 {
     if (!city.playback.vehicle || !city.opening.vehicleActor) return false;
@@ -11629,8 +11640,21 @@ bool cityRewindPlayerSeatedInCar(CityRender& city)
 {
     // OG-466: the test itself is cityRewindKeepsPlayerCar (city_view.cpp, unit-tested); this binds its inputs.
     const bool clips = city.opening.vehicleCharacterClips.has_value();
+    const bool getVehicleIsCar = clips && city.playback.vehicle && cityPlayerVehicleIsPlaybackCar(city);
+    // OG-632: vt+0xbc at 0x339c26 is PlayerTest::getVehicle 0x301231 (thunk 0x30121c), on the host vt+0x1c's
+    // getVehicle above reads (cityPlayerVehicleIsPlaybackCar).
     return cityRewindKeepsPlayerCar(city.playback.vehicle, clips ? &city.scriptPlayerCar : nullptr,
-                                    clips && city.playback.vehicle && cityPlayerVehicleIsPlaybackCar(city));
+                                    clips ? &cityPlayerGetVehicleHost(city) : nullptr, getVehicleIsCar);
+}
+
+// OG-632: GSFailure::update's camera test (0x2e21c4..0x2e21e2) and PlayerTest::Update's death test (0x30507c /
+// 0x305706..0x305716): flags240 & 0x400, then the Character vt+0xbc (0x2e21dc / 0x30570c), the thunk 0x30121c to
+// PlayerTest::getVehicle 0x301231 (cityFailureCameraSeated). Without the clips the car's occupancy.
+bool cityPlayerSeatedForFailure(CityRender& city)
+{
+    const bool clips = city.opening.vehicleCharacterClips.has_value();
+    return cityFailureCameraSeated(city.playback.vehicle, clips ? &city.scriptPlayerCar : nullptr,
+                                   clips ? &cityPlayerGetVehicleHost(city) : nullptr);
 }
 
 // OG-462: PlayerTest::_SetTarget(NULL, false) 0x301261's CityRender part, after CityPlayback::clearPlayerTarget (the
@@ -20001,8 +20025,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // script's own commands stay unrun, CityFailureCutsceneStartHost) and the death branch's despawn of +4
                     // bit 7 objects (0x2e2296) after Respawn.
                     {
-                        const bool clips = cityRender->opening.vehicleCharacterClips.has_value();
-                        const bool seated = cityFailureCameraSeated(playback.vehicle, clips ? &cityRender->scriptPlayerCar : nullptr);
+                        const bool seated = cityPlayerSeatedForFailure(*cityRender); // OG-632
                         cityCameraEnterMode(cityRender->camera, cityCameraScene(*cityRender), seated ? 2 : 0,
                                             seated ? CityCameraWorld::vehicle : CityCameraWorld::player, 0.f, 0);
                     }
@@ -22507,8 +22530,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // +0xf0 0x400 with Character::getVehicle (cityFailureCameraSeated, the GSFailure camera's same test).
             const bool scriptGatedDeath = cityOg565ScriptGatedDeath();
             if (!scriptGatedDeath && !playback.missionFailure) {
-                const bool clips = cityRender->opening.vehicleCharacterClips.has_value();
-                const bool seated = cityFailureCameraSeated(playback.vehicle, clips ? &cityRender->scriptPlayerCar : nullptr);
+                const bool seated = cityPlayerSeatedForFailure(*cityRender); // OG-632
                 playback.random48 = cityRender->random48;
                 // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
                 if (playback.updatePlayerDeath(cityRender->opening, cityRender->terrain, seated) && cityRender->audio &&

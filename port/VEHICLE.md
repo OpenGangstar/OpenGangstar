@@ -4590,3 +4590,47 @@ and the three matrices are byte-identical to their references (build/reviews/OG-
 
 Test: tests/retail_player.cpp testCityCheckVehicleProximityGuard. It covers the guard's nine cases, including whether
 getVehicle is called. Mutation: going back to the 0x400-only test fails it.
+
+## OG-632: PlayerTest::getVehicle at GSFailure, PlayerTest::Update's death test and Script::rewind
+
+Original (llvm-objdump --mcpu=arm1136jf-s, libsanangeles.so sha256 b322b642...):
+- GSFailure::update 0x2e20dd: 0x2e21c4 GetPlayer, 0x2e21c8..0x2e21d0 flags240 (+0xf0) `lsls #0x15` / `bmi` (0x400),
+  then 0x2e21d4..0x2e21dc `ldr r2,[r2,#4]; movs r3,#0xbc; adds r0,#4; ldr r3,[r2,r3]; blx r3`: vt+0xbc of the Character
+  subobject (this + 4). Non-NULL reaches enterMode(2, PlayerTest::getVehicle(), 0.0f, 0) (0x2e21fa); NULL goes to
+  0x2e22f8 (mode 0).
+- PlayerTest::Update 0x304ec9's death test: 0x30507c `lsls #0x15` on flags240, set goes to 0x305706..0x30570c, the same
+  vt+0xbc call on r6 = this + 4; non-NULL selects die(false) (0x305714), NULL returns to 0x305082 (the +384 test).
+- Script::rewind 0x3399f1: 0x339be2 Vehicle::isDead, 0x339c02 PlayerTest vt+0x1c (getVehicle) == the object, 0x339c1a
+  flags240 & 0x400 == 0x400, 0x339c1e..0x339c26 the same vt+0xbc call; NULL goes to 0x339bea (Vehicle::disable),
+  non-NULL to 0x339c32 (+4 |= 0x400).
+- vt+0xbc of the Character-in-PlayerTest vtable is the thunk 0x30121c (`sub r0, r0, #4`) to PlayerTest::getVehicle
+  0x301231 (OG-628 above): +0xc0, except NULL in a cinematic with +376 (+0x178) clear and no blocking commands skipped.
+
+Port: the three sites now call RetailPlayer::getVehicle (one body) on the native PlayerTest's host:
+- city_view.cpp cityFailureCameraSeated / cityRewindKeepsPlayerCar take the host (RetailPlayerHost*, required with the
+  native PlayerTest, nullptr without the clips) and call getVehicle only after the 0x400 test, as the original. The
+  plain-word versions are gone (one body each). vulkan.cpp cityPlayerSeatedForFailure (GSFailure's camera test and the
+  death test, which already shared cityFailureCameraSeated) and cityRewindPlayerSeatedInCar bind them with the host
+  cityPlayerVehicleIsPlaybackCar uses (cityPlayerGetVehicleHost), so vt+0x1c and vt+0xbc in the rewind read the same
+  cinematic state. Without the player car clips nothing changes (the car's occupancy).
+- RetailPlayerDoorFeed::frame's end-of-frame +312 store (the legacy door order only; the default order's store is
+  checkCityVehicleProximity's, OG-628) tests 0x400 and getVehicle, as GS3DStuff::update's guard (0x2e0b98). The press
+  guard above it keeps the plain word: it is not a getVehicle call but the stand-in for which CControlManager handler
+  holds the car button.
+- No legacy toggle: no smoke or matrix output moves (below), as OG-627 / OG-628.
+- Vehicle::disable 0x310fa9 also calls vt+0xbc (0x3110f0); RetailPlayer::vehicleDisabled keeps the plain word there,
+  which is equivalent: it runs only after PlayerTest::getVehicle (vt+0x1c, 0x310fd2) returned the (non-NULL) car with
+  no state change between the two calls.
+
+When the words differ: getVehicle and the plain word disagree only with 0x400 and the vehicle word set while +376 is
+clear, in a cinematic without skipped blocking commands. +376 has three writers in the .so (the ctor 0x3037b4,
+stopDriving 0x30471a = 0, finishedStopDriving 0x301e74 = 1), stopDriving clears 0x400 with +376, and PlayerTest::Update
+calls finishedStopDriving whenever +372 is 0 with +376 clear (which drops the vehicle word). So the state needs
+updateCarInteraction case 5 to seat a player whose stopDriving has not been finished (a re-entry started before the next
+Update, e.g. right after teleportTo from a seat) and lasts until the next PlayerTest::Update.
+
+Tests: tests/retail_player.cpp testCityFailureAndRewindGetVehicle (seven seat / cinematic / +376 / skip cases for both
+tests, whether getVehicle is called, isDead and vt+0x1c before vt+0xbc, and OG-466's clips cases from
+tests/city_collision_script.cpp verifyRetrySeatTest, which keeps the no-clips cases) and
+testDoorFeedProximityGuardGetVehicle (the case 5 seating frame in a cinematic with +376 clear makes the store; skipped,
++376 set and outside a cinematic do not). Mutations: each site back to the plain word fails them.

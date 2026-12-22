@@ -2172,14 +2172,21 @@ struct CityPlayback {
 // > 0); the car is PlayerTest::getVehicle (vt+0x1c, `getVehicleIsCar`); flags240 & 0x400 == 0x400 (0x339c1a);
 // Character::getVehicle (vt+0xbc, the vehicle word) set. True: +4 |= 0x400 (0x339c32) and the car stays; false: Vehicle::disable (vt+0x78 at 0x339afa). `player` is the
 // native PlayerTest with the player car clips; without them (nullptr) the car's occupancy is the whole state.
+// OG-632: the vt+0xbc (0x339c26) goes through the non-virtual thunk 0x30121c to PlayerTest::getVehicle 0x301231
+// (NULL in a cinematic while +376 is clear and no blocking commands are skipped), not to the plain vehicle word:
+// RetailPlayer::getVehicle on `host`, called only once flags240 & 0x400 is set, as the original. `host` is the native
+// PlayerTest's host, required with `player` and not read without it (nullptr then).
 bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
-                              bool getVehicleIsCar);
+                              RetailPlayerHost* host, bool getVehicleIsCar);
 // OG-466: GSFailure::update's camera test on the press (0x2e21c4..0x2e21e2): flags240 & 0x400 (0x2e21ce) and
 // Character::getVehicle (vt+0xbc, 0x2e21dc) select CameraManager::enterMode(2, PlayerTest::getVehicle(), 0.0f, 0)
 // (0x2e21fa), else enterMode(0, player, 0.0f, 0) (0x2e230c). Unlike Script::rewind's keep test it reads neither
 // Vehicle::isDead nor which car the word names. `player` as for cityRewindKeepsPlayerCar (nullptr without the clips:
-// the CityPlayback car's occupancy).
-bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player);
+// the CityPlayback car's occupancy). OG-632: the vt+0xbc (0x2e21dc; also PlayerTest::Update's death test 0x30570c,
+// which shares this test) is PlayerTest::getVehicle 0x301231 through the thunk 0x30121c, read on `host` as for
+// cityRewindKeepsPlayerCar.
+bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
+                             RetailPlayerHost* host);
 // OG-628: GS3DStuff::update's guard of its GS3DStuff::checkVehicleProximity 0x2dc715 call (0x2e0c00). The call is
 // reached when PlayerTest +372 is 0 (0x2e0a2a..0x2e0a34) and either flags240 & 0x400 is clear (0x2e0a1a..0x2e0a20) or
 // it is set and the Character getVehicle (vt+0xbc at 0x2e0b98, through the non-virtual thunk 0x30121c to

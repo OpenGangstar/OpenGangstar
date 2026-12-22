@@ -9238,20 +9238,23 @@ void CityPlayback::clearPlayerTarget(const CityOpening& opening, const CityTerra
 }
 
 bool cityRewindKeepsPlayerCar(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
-                              bool getVehicleIsCar)
+                              RetailPlayerHost* host, bool getVehicleIsCar)
 {
     if (!car || car->health <= 0) return false; // Vehicle::isDead 0x307b71 (vt+0x54, 0x339be2)
     if (!player) return car->occupied;
+    if (!host) throw std::logic_error("OG-632: Script::rewind's keep test without the native PlayerTest's host.");
     return getVehicleIsCar &&                                       // vt+0x1c (0x339c04)
            (player->flags240 & RetailPlayer::inVehicleFlag) &&      // flags240 & 0x400 (0x339c1a)
-           static_cast<bool>(player->vehicle);                      // Character vt+0xbc (0x339c26)
+           static_cast<bool>(player->getVehicle(*host));            // vt+0xbc 0x339c26: thunk 0x30121c -> 0x301231
 }
 
-bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player)
+bool cityFailureCameraSeated(const std::optional<CityVehiclePose>& car, const RetailPlayer* player,
+                             RetailPlayerHost* host)
 {
     if (!player) return car && car->occupied;
+    if (!host) throw std::logic_error("OG-632: GSFailure's camera test without the native PlayerTest's host.");
     return (player->flags240 & RetailPlayer::inVehicleFlag) && // 0x2e21ce
-           static_cast<bool>(player->vehicle);                 // Character vt+0xbc (0x2e21dc)
+           static_cast<bool>(player->getVehicle(*host));        // vt+0xbc 0x2e21dc: thunk 0x30121c -> 0x301231
 }
 
 bool cityCheckVehicleProximityRuns(const RetailPlayer& player, RetailPlayerHost& host)
