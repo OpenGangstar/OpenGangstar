@@ -2687,6 +2687,69 @@ void testDoorFeedCallerChecksVehicleProximity()
                  "refused\n";
 }
 
+// OG-626: CControlManager::update 0x304fc2 (PlayerTest::Update's last call, after updateAnim 0x30539a) precedes
+// GS3DStuff::update's b2World::Step 0x2e095a. With controlUpdateBeforeWorldStep CityRender's control part checks
+// (requireControlUpdateBeforeWorldStep) that this frame's updatePlayerAnimation ran and that the world (the terrain's
+// vehicle world, which stepCharacterWorld and drive()'s car frame step) took no frame since; one check per updateAnim.
+// Without the flag (the legacy control order, or a playback no CityRender drives) nothing is checked.
+// Fixture: the opening's player Character with an idle clip off the clock, on the flat test terrain.
+void testCityControlUpdateBeforeWorldStep()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto& self = opening->actors.emplace_back();
+    self.name = "Player";
+    self.rotationDegrees = {0, 0, 0};
+    self.scale = {1, 1, 1};
+    CityNode root{};
+    root.name = "Bip01-node";
+    root.parent = -1;
+    root.translation = {0, 0, 0};
+    root.rotation = {0, 0, 0, 1};
+    root.scale = {1, 1, 1};
+    self.model.nodes.push_back(root);
+    CityAnimationChannel channel{};
+    channel.node = 0;
+    channel.transform = CityAnimationTransform::translation;
+    channel.target = "Bip01-node";
+    channel.clipStartMs = 90000;
+    channel.keys = CityAnimationKeys{{90000, {0, 0, 5, 0}}, {91000, {0, 0, 5, 0}}};
+    const CityAnimationClip idle{"idle", 1000, {channel}, CityAnimationSource{0, 90000, 91000}};
+    self.animations.push_back(CityActorAnimation{0, idle, idle});
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->playerAnimationBeforeWorldStep = true;
+    const auto refused = [&](const char* what) {
+        try {
+            playback->requireControlUpdateBeforeWorldStep(*terrain);
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(std::string("OG-626: the control part was not refused ") + what);
+    };
+    // The legacy order checks nothing.
+    playback->requireControlUpdateBeforeWorldStep(*terrain);
+    playback->controlUpdateBeforeWorldStep = true;
+    refused("with no updatePlayerAnimation in the frame");
+    playback->updatePlayerAnimation(*opening, *terrain, 16);
+    playback->prepareCharacterBodies(*opening, *terrain);
+    require(playback->characterBodyCount() == 1, "the player's Character body was not made");
+    playback->requireControlUpdateBeforeWorldStep(*terrain); // after updateAnim, before the world step
+    refused("a second time after one updatePlayerAnimation");
+    playback->updatePlayerAnimation(*opening, *terrain, 16);
+    const auto frames = playback->characterWorldFrames(*terrain);
+    require(frames && playback->stepCharacterWorld(*opening, *terrain, 16, frames), "no Character world frame");
+    refused("after the frame's world step");
+    playback->updatePlayerAnimation(*opening, *terrain, 16);
+    playback->playerAnimationBeforeWorldStep = false;
+    refused("without updateAnim before the world step");
+    playback->controlUpdateBeforeWorldStep = false;
+    playback->requireControlUpdateBeforeWorldStep(*terrain);
+    std::cout << "OG-626: CControlManager::update's part after updateAnim and before the world step (one check per "
+                 "updateAnim; refused after the world step)\n";
+}
+
 int main()
 {
     try {
@@ -2707,6 +2770,7 @@ int main()
         testCityJumpOutPlayback();
         testCityPlayerAnimationHost();
         testCityDoorStepBeforeFeed();
+        testCityControlUpdateBeforeWorldStep();
         testVehicleDisabled();
         testMoveTargetWriters();
         testRewindAfterObjectPass();

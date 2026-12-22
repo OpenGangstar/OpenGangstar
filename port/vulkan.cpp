@@ -1600,7 +1600,7 @@ struct CityRender : CityMaterialPipelines {
     bool fightNpcsAtFrameStart = false;
     unsigned fightFrames = 0, lateFightFrames = 0;
     // OG-480: the regression probes of the cinematic object pass and the list-0 Add order. `cinematicObjectPasses`: the
-    // cinematic frames that ran PlayerTest::Update's and the Vehicles' part (stepFrameVehicles / stepFrameFight);
+    // cinematic frames that ran PlayerTest::Update's and the Vehicles' part (stepFrameVehicles / stepFrameControl);
     // `cinematicTrafficSteps`: those whose AI traffic world advanced; `cinematicFightFrames`: those whose melee part ran
     // with a fight NPC present; `listZeroNpcsAfterSpawns`: list-0 walks in which a fight NPC took its NPC::Update after
     // a SpawnPoint object (an NPC enabled after that object spawned).
@@ -19339,8 +19339,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // `driveInput` / `driveInteract`: the frame's events that reach CDrivingControlHandler / COnFootControlHandler.
             // OG-482: `inCinematic`: ScriptManager::isInCinematic as this object pass's PlayerTest::Update reads it (its
             // updateCarInteraction's cinematic door variants, the native PlayerTest's door feed).
+            // OG-626: `controlUpdate`: the pass's CControlManager::update part (stepFrameControl with the pass's events),
+            // which runs here after updatePlayerAnimation and before drive()'s world step unless the legacy control order
+            // (cityOg626LegacyControlOrder), where the caller runs it after this returns.
             const auto stepFrameVehicles = [&](const std::array<float, 2>& driveInput, bool driveInteract, bool runDrive,
-                                               bool inCinematic) {
+                                               bool inCinematic, const std::function<void()>& controlUpdate) {
                 // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
                 // SoundManager (Vehicle::collision / playDriveSfx).
                 playback.random48 = cityRender->random48;
@@ -19404,7 +19407,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // into PlayerTest +184) precedes GS3DStuff::update's physics loop (0x2e08f0..0x2e0a12), which integrates it
                 // and then zeroes it (0x2e09b8..0x2e09c6). The frame's stick move (walk(), PlayerTest::move from the event
                 // pump) ran before. CControlManager::update's presses (0x304fc2, after updateAnim's `b 0x304fbe` at
-                // 0x30541e; stepFrameFight here) follow, so their clips first advance at the next frame's updateAnim.
+                // 0x30541e; OG-626: stepFrameControl, right after this) follow, so their clips first advance at the next
+                // frame's updateAnim.
                 // OG-614 review: in the original the move-to block (CheckDestination 0x304f5a) and updateCarInteraction
                 // (0x3054b2, `b 0x30536c` back to the updateAnim block) PRECEDE updateAnim in the same Update.
                 // OG-623: so the door feed ran above (doorStepBeforeDrive). Only with OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 (or
@@ -19413,8 +19417,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // the door feed and updateAnim (a +372 11 that switchAnim stores is consumed by the same frame's door feed).
                 // updatePlayerFight leaves the clock alone.
                 playback.playerAnimationBeforeWorldStep = !cityOg614LegacyRootMotion();
+                const bool controlBeforeWorldStep = !cityOg626LegacyControlOrder();
+                playback.controlUpdateBeforeWorldStep = controlBeforeWorldStep;
+                // OG-626 review: PlayerTest::Update's lock block (0x3051f0..0x305224, _SetTarget 0x30523a) precedes updateAnim
+                // 0x30539a on the on-foot path (0x305104: checkForWeaponReload 0x30510a, the lock block, the move-to block
+                // 0x3052c8, the +372 dispatch, then updateAnim). With the control part before the world step it runs here,
+                // before updatePlayerAnimation, and stepFrameControl skips it. It still follows the door feed above, as it
+                // did before OG-626.
+                if (controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
+                    playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
+                                              cityRender->payphoneLockTarget);
                 if (playback.playerAnimationBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerAnimation(cityRender->opening, cityRender->terrain, delta);
+                // OG-626: CControlManager::update 0x304fc2 is PlayerTest::Update's last call (updateAnim 0x30539a reaches it
+                // through `b 0x304fbe` at 0x30541e; port/build/reviews/OG-626/arm), so it precedes GS3DStuff::update's
+                // physics loop and b2World::Step 0x2e095a too: the pass's presses, stick events and handler update run
+                // here, after updateAnim and before drive()'s world step. The fight NPCs' NPC::Update stays in the frame's
+                // list-0 walk (captureCitySpawnFrame), which GS3DStuff::update runs before PlayerTest::Update (the list-0
+                // loop 0x2e087c..0x2e0b56, vt+0x6c at 0x2e0b44, leaves to 0x2e089c and PlayerTest::Update 0x2e08a4).
+                // OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 (and the toggles implying it) runs the part after the world step.
+                if (controlBeforeWorldStep) controlUpdate();
                 // OG-484: PlayerTest::getVehicle 0x301231 as this pass's Vehicle updates read it: NULL in a cinematic
                 // while the native PlayerTest's +0x178 is clear (RetailPlayer::vehicleVisibleInCinematic: from
                 // stopDriving to finishedStopDriving, the exit's door sequence), no blocking commands being skipped
@@ -19474,7 +19496,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // under a lock, and the punched reaction), shared by both object passes. OG-482: `eventsReach` false: no
             // attack, lock or release event reaches a handler this frame; `stickActive` / `stickHeld`: the virtual stick
             // reaches the on-foot handler, and the movement is held.
-            const auto stepFrameFight = [&](bool eventsReach, bool stickActive, bool stickHeld) {
+            // OG-626: stepFrameControl is the CControlManager::update part, which stepFrameVehicles runs after
+            // updatePlayerAnimation and before drive()'s world step (or, in the legacy control order, the caller after
+            // stepFrameVehicles); stepFrameAfterWorld is the rest (the melee sounds' play, checkPickableProximity
+            // 0x2e0a3c), which stays after the world step in both orders.
+            const auto stepFrameControl = [&](bool eventsReach, bool stickActive, bool stickHeld) {
                 const bool framePunchPressed = eventsReach && punchPressed, frameLockPressed = eventsReach && lockPressed,
                            framePunchReleased = eventsReach && punchReleased;
                 // OG-496: VirtualButton's Held (the attack button down, not pressed this frame) and the Player's
@@ -19504,8 +19530,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // (the sniper exit test, then the return); the events reach the SniperControlHandler, not
                 // COnFootControlHandler (CityPlayback::stepSniping).
                 if (!cityGs3dUpdateBlocked(*cityRender) && playback.sniperHandlerActive()) {
-                    playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
-                                              cityRender->payphoneLockTarget);
+                    playback.requireControlUpdateBeforeWorldStep(cityRender->terrain); // OG-626
+                    // OG-626 review: the lock block ran before updatePlayerAnimation (stepFrameVehicles) unless legacy.
+                    if (!playback.controlUpdateBeforeWorldStep)
+                        playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
+                                                  cityRender->payphoneLockTarget);
                     playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
                     playback.updatePlayerFight(cityRender->opening, cityRender->terrain, delta);
                     CityPlayback::SniperInput sniperInput;
@@ -19526,8 +19555,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // CControlManager::update). Here the presses come after the walk, inside the attack path below, so
                     // the block runs between the walk and the presses: each press still follows a lock block that saw
                     // every death since the previous press, as in the original.
-                    playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
-                                              cityRender->payphoneLockTarget);
+                    // OG-626: the presses and the reaction run after updateAnim and before the world step
+                    // (stepFrameVehicles). OG-626 review: the block runs there before updatePlayerAnimation, as 0x3051f0
+                    // precedes updateAnim 0x30539a (in the legacy control order here): it still precedes the presses,
+                    // and both still follow the walk.
+                    playback.requireControlUpdateBeforeWorldStep(cityRender->terrain);
+                    if (!playback.controlUpdateBeforeWorldStep)
+                        playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
+                                                  cityRender->payphoneLockTarget);
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                         cityRender->vanProtectionScript || cityRender->script20RetreatScript)
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, framePunchPressed,
@@ -19551,6 +19586,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!cityRender->fightNpcsAtFrameStart) ++cityRender->lateFightFrames;
                     }
                 }
+            };
+            const auto stepFrameAfterWorld = [&] {
                 if (cityRender->audio)
                     for (const auto sound : playback.meleeSounds) cityRender->audio->play(static_cast<unsigned>(sound), false);
                 playback.meleeSounds.clear();
@@ -19592,10 +19629,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->nextMissionFadeMs ? "a script FadeOut frame" : "a mission title frame");
                 const auto trafficBefore = cityAiTrafficWorldFrames(*cityRender);
                 const auto fightsBefore = cityRender->fightFrames;
-                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true, cinematicAtStart));
-                playback.controlUpdateSkipped = cinematicAtStart;
-                stepFrameFight(false, false, false);
-                playback.controlUpdateSkipped = false;
+                const auto earlyControl = [&] {
+                    playback.controlUpdateSkipped = cinematicAtStart;
+                    stepFrameControl(false, false, false);
+                    playback.controlUpdateSkipped = false;
+                };
+                playDoorSounds(stepFrameVehicles({0.f, 0.f}, false, true, cinematicAtStart, earlyControl));
+                if (cityOg626LegacyControlOrder()) earlyControl();
+                stepFrameAfterWorld();
                 if (cinematicAtStart) {
                     ++cityRender->cinematicObjectPasses;
                     if (trafficBefore && cityAiTrafficWorldFrames(*cityRender) != trafficBefore) ++cityRender->cinematicTrafficSteps;
@@ -19666,9 +19707,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (playback.playerHealth > 0 && playback.carButtonAccepted() && !cityGs3dUpdateBlocked(*cityRender) &&
                     interact && !startScriptedArrival)
                     cityPlaybackCarEntry(*cityRender);
-                const auto doorSounds = stepFrameVehicles(startInput, interact && !startScriptedArrival, true, false);
-                stepFrameFight(true, !startOccupied && !cityGs3dUpdateBlocked(*cityRender),
-                               startInput[0] != 0.f || startInput[1] != 0.f);
+                const auto startControl = [&] {
+                    stepFrameControl(true, !startOccupied && !cityGs3dUpdateBlocked(*cityRender),
+                                     startInput[0] != 0.f || startInput[1] != 0.f);
+                };
+                const auto doorSounds = stepFrameVehicles(startInput, interact && !startScriptedArrival, true, false,
+                                                          startControl);
+                if (cityOg626LegacyControlOrder()) startControl();
+                stepFrameAfterWorld();
                 playDoorSounds(doorSounds);
                 // The walking block's achievement maxima and edge prints, which this frame's walking block (skipped: the
                 // frame becomes a cinematic) would otherwise lose (the next frame measures from the new values).
@@ -21118,11 +21164,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::logic_error("OG-482: a walking frame after this frame's early object pass ended no scene.");
                 }
                 if (sceneEnded && earlyPassRan) ++cityRender->sceneEndObjectPasses;
+                // OG-626: the stick's reach is read as CControlManager::update runs (before drive()'s world step, or after
+                // it in the legacy control order).
+                const auto walkingControl = [&] {
+                    stepFrameControl(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
+                                     input[0] != 0.f || input[1] != 0.f);
+                };
                 const auto doorSounds = passRanBefore ? CityDoorSounds{}
-                    : stepFrameVehicles(input, interact && !enterShop && !scriptedArrival, true, cinematic);
-                if (!passRanBefore)
-                    stepFrameFight(true, !occupied && !cityGs3dUpdateBlocked(*cityRender) && !cityInCinematic(*cityRender),
-                                   input[0] != 0.f || input[1] != 0.f);
+                    : stepFrameVehicles(input, interact && !enterShop && !scriptedArrival, true, cinematic, walkingControl);
+                if (!passRanBefore) {
+                    if (cityOg626LegacyControlOrder()) walkingControl();
+                    stepFrameAfterWorld();
+                }
                 // OG-468: the object pass is over (GS3DStuff::update's PlayerTest::Update 0x2e08a4 and Vehicle steps
                 // 0x2e08f0..0x2e0a12); a pending rewind's ScriptManager::update (0x2e0a46) runs now, and the script
                 // sites below run on the rewound attempt as before. The frame's edges (the checkpoint, the seat, the

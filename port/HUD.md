@@ -1816,3 +1816,43 @@ Tests: tests/retail_player.cpp `testCityDoorStepBeforeFeed`: the door part's pre
 does not advance again, the legacy drive() does), its end with the close sound, and the refusal without
 doorStepBeforeDrive. Mutation: drive() advancing the clip even with doorStepBeforeDrive fails with "drive() advanced the
 door clip a second time after the door part (elapsed 200)".
+
+## OG-626: CControlManager::update's part in PlayerTest::Update's place
+
+CityRender's object pass now runs, in this order:
+1. The door feed (OG-623).
+2. PlayerTest::Update's lock block 0x3051f0 (updatePlayerLock; OG-626 review: it precedes updateAnim in the original).
+3. updatePlayerAnimation (updateAnim 0x30539a).
+4. The CControlManager::update part, stepFrameControl: the punch, lock and weapon presses, the stick events, the on-foot or
+   sniper handler's update and the reload.
+5. drive() and the world steps (b2World::Step 0x2e095a).
+6. The melee sounds and checkPickableProximity 0x2e0a3c (stepFrameAfterWorld).
+
+This is PlayerTest::Update's order (0x30539a, then `b 0x304fbe` at 0x30541e, then 0x304fc2), called from GS3DStuff::update
+0x2e08a4 before the physics loop. The ARM and the details are in COMBAT.md "OG-626". OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1
+(and the toggles implying OG623's) keeps the part after the world step.
+
+What moved (run230.sh smokes, the matrix against OG-623's r623m):
+- No smoke moved. All 22 runs (28 logs) are identical to OG-623's review logs/smokes/new, apart from frame timing lines.
+  Every pin held: opening 0xe42c482f7a1422bf, retail 0x298b58325522ed5c / 0x6925457854642cc6, Player 0x515b8c30ebf62fdf /
+  0x52a7854478d62da8, UNSORTED_480 0x30dd29eac25ee998 / 0x2992523fe2c1246a, legacy 0x19f2e91478d27796 /
+  0x34cf3e141d84bb0e, retry 207 cm, cp31 0x7e911cc9 / 0xbf2bd79b5be1. No pin is re-pinned.
+- Matrix: 3 of 36 logs moved, all `.out`: cp25_2, cp26_3 and cp27_4. These are the cases that play the script 27 / 28
+  Loco fights on foot. The fight's attacks and turns read the player's and the target's poses before the world step,
+  as the original does (COMBAT.md "OG-626", logs/trace).
+  - The fight lines: fight frames and vitals lost in "Verified Script 27's ..." and "Verified Script 28's ...". cp25_2
+    script 28: 1050 frames / 120 lost, was 1107 / 156. cp26_3 script 27: 653 / 176, was 621 / 96. cp26_3 script 28: 1045 /
+    132, was 1079 / 156. cp27_4 script 27: 660, was 615. cp27_4 script 28: 922 / 192, was 1104 / 252.
+  - Also in those lines: the armed NPC shots (OG-422; cp26_3 script 27: 4, was 1), and the frame counts of the next
+    phases (closing, title, intro, entry). Those phases start when the fight ends.
+  - cp26_3 "Script 26 Cooper pursuit ... 19489.7 -> 19489.6 cm". The chase comes after the run's first fight (the lock
+    on LocoGuard_00 in logs/trace), which now ends at another pose: the first difference is 0.01 cm at pass 595, after
+    a buffered attack at pass 594.
+  - cp26_3 "vitals before the shop" 404 -> 324. The script 27 fight's vitals carry into script 28.
+  - The summary counts that follow from the frame counts: OG-480 cinematic passes and AI traffic steps, OG-482 title /
+    FadeOut passes, OG-484 released-car checks, OG-485 Character-only world frames, OG-442 pedestrian bodies, OG-502 HUD
+    passes, OG-477 cinematic SpawnPoint walks and fight frames.
+
+Toggle: with OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1, every smoke is identical to OG-623's references (timing lines
+aside), and the matrix (og626mT) is byte-identical to r623m (36/36). The legacy-480 matrix (og626mL: OG508_LEGACY_480 +
+OG505_SCENE_BOUNDS) equals b229L (36/36, ^Presented ignored).

@@ -1201,3 +1201,67 @@ Port:
     lrand48 draw), +196 NULL. The payphone attacker's words outside list 0 are kept, and +0x8c is cleared. The +0x108
     row throws.
   * In verifyPedestrianCrew, another car leaves the seated crew's +188, and its own car stops at setVehicle(NULL).
+
+## OG-626: CControlManager::update's part before the world step
+
+PlayerTest::Update 0x304ec9 ends with CControlManager::update: updateAnim 0x30539a, then `b 0x304fbe` at 0x30541e, then
+`bl 0x32d72c` at 0x304fc2. GS3DStuff::update 0x2e078d calls PlayerTest::Update at 0x2e08a4, before the physics loop and
+b2World::Step 0x2e095a. So in the original the frame's presses and the stick events act before the world step. The
+disassembly and reachability checks are in port/build/reviews/OG-626/arm (llvm-objdump --mcpu=arm1136jf-s on
+libsanangeles.so, cfg.py from OG-623):
+- PlayerTest::Update: 0x30539a reaches 0x304fc2, and 0x304fc2 cannot reach 0x30539a. checkForWeaponReload 0x30510a and the
+  lock block (0x3051f0) reach 0x304fc2, and 0x304fc2 cannot reach them.
+- GS3DStuff::update: the list-0 loop's NPC::Update (vt+0x6c at 0x2e0b44) reaches PlayerTest::Update 0x2e08a4, and
+  0x2e08a4 cannot reach 0x2e0b44. 0x2e08a4 reaches b2World::Step 0x2e095a, and 0x2e095a cannot reach 0x2e08a4.
+  checkPickableProximity 0x2e0a3c follows 0x2e095a, and 0x2e095a cannot be reached from it.
+
+CityRender before OG-626 ran stepFrameFight after stepFrameVehicles returned, that is after drive()'s world step and
+stepCharacterWorld. stepFrameFight held CControlManager::update's part: the punch, lock and weapon presses, the stick
+events (cityStickEvents), the on-foot or sniper handler's update, PlayerTest::Update's lock block and reload around them,
+and the reaction's bullet traces. It also held two things that belong after the world step: playing the melee sounds and
+checkPickableProximity.
+
+Now:
+- stepFrameControl holds that CControlManager::update part. stepFrameVehicles calls it right after updatePlayerAnimation
+  and before drive() and the world steps.
+- stepFrameAfterWorld holds the melee sounds' play and checkPickableProximity. It stays after the world step.
+- Each pass hands stepFrameVehicles its own control call: the early cinematic or held pass (no events, with
+  controlUpdateSkipped in a cinematic), the pass before a cinematic's start, and the walking pass. The walking pass reads
+  the stick's reach (`!occupied`, not blocked, not in a cinematic) when the control call runs.
+- The lock block still runs before the presses, and both still follow the stick walk. OG-626 review: the original runs
+  the lock block before updateAnim (on the on-foot path 0x305104: checkForWeaponReload 0x30510a, the lock block
+  0x3051f0..0x305224 with _SetTarget 0x30523a, the move-to block 0x3052c8, the +372 dispatch, then updateAnim 0x30539a).
+  So stepFrameVehicles runs updatePlayerLock right before updatePlayerAnimation, and stepFrameControl skips it unless the
+  legacy control order. No reader of the lock in updatePlayerAnimation was found, and no smoke or matrix log moved
+  with the change; it keeps the original's order (the lock block's PlayerTest::onObjectKilled draws lrand48 and queues
+  a sound, so its place matters to any draw updateAnim makes). It still follows the door feed (CityRender's
+  door feed holds CheckDestination 0x304f5a and the move-to block together), as it did before OG-626.
+- The fight NPCs' NPC::Update did not move. It stays in the frame's list-0 walk (captureCitySpawnFrame), which runs before
+  stepFrameVehicles, as GS3DStuff::update's list-0 loop precedes PlayerTest::Update.
+
+Guard: CityPlayback::controlUpdateBeforeWorldStep (set by CityRender each frame) makes the control part call
+requireControlUpdateBeforeWorldStep. That check requires that this frame's updatePlayerAnimation ran, and that the
+terrain's vehicle world has taken no frame since. Each updatePlayerAnimation allows one check.
+
+Toggle: OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 runs the part after the world step again. cityOg626LegacyControlOrder()
+is that variable or cityOg623LegacyDoorOrder(). The OG623 toggle in turn covers OG602_LEGACY_DOOR_FEED, OG527_LEGACY_EXIT,
+OG508_LEGACY_480 and OG614_LEGACY_ROOT_MOTION. OG614's updateAnim runs after the world step, so no control part can follow
+it before the step.
+
+What moved: only fights. The control part's attacks and turns now read the player's and the target's poses from before
+the world step. That is PlayerTest's LevelObject position as UpdateSceneNode 0x2e0ad2 left it after the previous frame's
+physics loop, which is the original's state at 0x304fc2. A scratch trace of cp26_3 (logs/trace: the lrand48 state and
+the player pose at the start of stepFrameVehicles, around the control part and after the world steps, in both orders)
+shows this:
+- The lrand48 states match pass by pass, so no draw moved.
+- At pass 592, the attack release runs at pose (-58994.50, -42402.11), against (-58992.79, -42402.07) after the step in
+  the legacy order.
+- At pass 594, the buffered attack (anim 95 to 94, one draw) runs with the player 1.5 cm further back.
+- The first pose difference is 0.01 cm in pass 595's world step.
+From there the fight's hits, vitals and frame counts move. See HUD.md "OG-626" for the matrix lines.
+
+Tests (tests/retail_player.cpp) `testCityControlUpdateBeforeWorldStep` checks:
+- No check runs without the flag.
+- The check is refused with no updatePlayerAnimation in the frame, a second time after one updatePlayerAnimation, after a
+  stepCharacterWorld frame, and without updateAnim before the world step.
+- The check passes after updatePlayerAnimation and before the step.

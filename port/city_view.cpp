@@ -2578,6 +2578,18 @@ bool cityOg623LegacyDoorOrder()
     return on || cityOg602LegacyDoorFeed() || cityOg614LegacyRootMotion();
 }
 
+bool cityOg626LegacyControlOrder()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER");
+        return value && std::string_view(value) == "1";
+    }();
+    // OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER covers OG602_LEGACY_DOOR_FEED, OG527_LEGACY_EXIT, OG508_LEGACY_480 and
+    // OG614_LEGACY_ROOT_MOTION (whose updateAnim runs after the world step, so no CControlManager::update can follow it
+    // before the step): each keeps its pre-OG-626 output.
+    return on || cityOg623LegacyDoorOrder();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -9947,8 +9959,27 @@ void CityPlayback::updatePlayerAnimation(const CityOpening& opening, const CityT
 {
     if (!playerAnimationBeforeWorldStep)
         throw std::logic_error("OG-614: updatePlayerAnimation without CityRender's updateAnim before the world step.");
+    // OG-626: the world's frame count as updateAnim runs (also on the hidden-mesh branch, which CControlManager::update
+    // follows too: 0x304f92 goes on to 0x304fc2).
+    animationFrameMarked = true;
+    animationWorldFrames = terrain.heightmap ? std::optional{terrain.heightmap->vehicleWorld().frames()} : std::nullopt;
     if (!player || !opening.payphone || playerMeshHidden()) return;
     updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
+}
+
+void CityPlayback::requireControlUpdateBeforeWorldStep(const CityTerrain& terrain)
+{
+    if (!controlUpdateBeforeWorldStep) return;
+    if (!playerAnimationBeforeWorldStep)
+        throw std::logic_error("OG-626: CControlManager::update before the world step without updateAnim before it.");
+    if (!animationFrameMarked)
+        throw std::logic_error("OG-626: CControlManager::update ran with no updateAnim (updatePlayerAnimation) before it "
+                               "in this frame.");
+    animationFrameMarked = false;
+    const auto frames = terrain.heightmap ? std::optional{terrain.heightmap->vehicleWorld().frames()} : std::nullopt;
+    if (frames != animationWorldFrames)
+        throw std::logic_error("OG-626: CControlManager::update ran after the frame's world step (b2World::Step "
+                               "0x2e095a follows it in GS3DStuff::update).");
 }
 
 bool CityPlayback::updatePlayerDeath(const CityOpening& opening, const CityTerrain& terrain, bool seated)

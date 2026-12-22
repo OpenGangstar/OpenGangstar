@@ -460,6 +460,15 @@ bool cityOg614LegacyRootMotion();
 // (their pre-OG-602 door feed has no walk), and under OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 (its clip step runs after
 // the world step): their smokes and matrices stay the pre-OG-623 ones.
 bool cityOg623LegacyDoorOrder();
+// OG-626 review diagnostic only: OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 keeps the CControlManager::update part of
+// CityRender's object pass (the frame's punch, lock and weapon presses, the stick events, the on-foot or sniper handler's
+// update, PlayerTest::Update's lock block and reload around them) after CityPlayback::drive's world step, as before
+// OG-626. Without it the part runs where PlayerTest::Update puts CControlManager::update 0x304fc2: after updateAnim
+// (updatePlayerAnimation) and before the world step (CityPlayback::controlUpdateBeforeWorldStep). Also under every
+// toggle that implies OPENGANGSTAR_OG623_LEGACY_DOOR_ORDER=1 (OPENGANGSTAR_OG602_LEGACY_DOOR_FEED,
+// OPENGANGSTAR_OG527_LEGACY_EXIT, OPENGANGSTAR_OG508_LEGACY_480, OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION) and under that one:
+// their smokes and matrices stay the pre-OG-626 ones.
+bool cityOg626LegacyControlOrder();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1908,6 +1917,20 @@ struct CityPlayback {
     // OG-614: PlayerTest::updateAnim 0x303fe9 on the on-foot branch (not with hideMesh's +0xec 0x800, OG-504), with the
     // opening's player Character (CityOpening::payphone): updatePlayerReaction.
     void updatePlayerAnimation(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
+    // OG-626: PlayerTest::Update's CControlManager::update 0x304fc2 (reached from updateAnim's block by `b 0x304fbe` at
+    // 0x30541e) runs after updateAnim 0x30539a and before GS3DStuff::update's b2World::Step 0x2e095a: CityRender runs its
+    // part (the frame's punch, lock and weapon presses, the stick events, the on-foot or sniper handler's update) in its
+    // object pass's Vehicle part right after updatePlayerAnimation, before drive() and the world step. Set by the caller
+    // each frame; false (a playback no CityRender drives, or OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 and the legacy
+    // toggles that imply it): the part runs after the world step, as before OG-626.
+    bool controlUpdateBeforeWorldStep = false;
+    // OG-626: with controlUpdateBeforeWorldStep, the check at the start of that part: this frame's updatePlayerAnimation
+    // ran, and the world (the terrain's vehicle world: drive()'s car frame or stepCharacterWorld) has taken no frame
+    // since. Throws std::logic_error otherwise. Each updatePlayerAnimation allows one such check.
+    void requireControlUpdateBeforeWorldStep(const CityTerrain& terrain);
+    // OG-626: the vehicle world's frame count at this frame's updatePlayerAnimation (requireControlUpdateBeforeWorldStep).
+    bool animationFrameMarked = false;
+    std::optional<std::uint64_t> animationWorldFrames;
     // OG-425: one game frame of the car's original Vehicle (CityVehiclePhysics) with the drive input (throttle
     // input[1], screen-right steering input[0]; zero for an empty car), and the pose / statistics it writes.
     void stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,

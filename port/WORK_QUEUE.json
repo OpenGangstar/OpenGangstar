@@ -11447,15 +11447,33 @@
     },
     {
       "id": "OG-626",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Move the CControlManager::update (0x304fc2) part of stepFrameFight (the frame's punch, lock and weapon presses and the stick events) into stepFrameVehicles after updatePlayerAnimation and before drive()'s world step, as PlayerTest::Update orders it.",
-      "notes": "From the OG-623 review. Call sites around vulkan.cpp:19597, :19670, :21124 at BATCH230; the NPC fight AI part stays where GS3DStuff's NPC loop puts it. Needs its own legacy toggle, implied by OG602/OG527/OG508/OG614/OG623 legacy toggles, plus re-pins."
+      "notes": "From the OG-623 review. Call sites around vulkan.cpp:19597, :19670, :21124 at BATCH230; the NPC fight AI part stays where GS3DStuff's NPC loop puts it. Needs its own legacy toggle, implied by OG602/OG527/OG508/OG614/OG623 legacy toggles, plus re-pins. Landed in BATCH232 with the reviewer's fix (lock block before updatePlayerAnimation, as 0x3051f0 runs before updateAnim 0x30539a). Smokes unchanged; matrix cp25_2/cp26_3/cp27_4 moved (first divergence: attack-press yaw at pass 591). New references: matrix port/build/reviews/OG-626/review/logs/matrix/r626m; T matrix port/build/orch/matrix/logs/b232T; L/X still b229L/b229X; smokes still OG-623/review/logs/smokes/new. Pins unchanged. OPENGANGSTAR_OG626_LEGACY_CONTROL_ORDER=1 restores the old order (verified byte-identical on the three moved T cases vs b231T)."
     },
     {
       "id": "OG-627",
       "status": "DONE",
       "description": "Give RetailPlayer's door-feed observation a \"no proximity store\" flag, so CityRender's end-of-frame feed no longer passes an observation that only exists to leave +312 unchanged after checkCityVehicleProximity (0x2e0c00).",
       "notes": "From the OG-623 review: faithful today (no port code reads +312 between the two stores), but the arrangement should be explicit. Touches retail_player.cpp. Landed in BATCH231 (flag only; no caller sets it yet). CityRender follow-up (after OG-626): in vulkan.cpp feedCityPlayerDoorAnimation, under doorStepBeforeDrive set observed.vehicleInProximity = false; observed.callerChecksVehicleProximity = true; update the comments there and at checkCityVehicleProximity. Also: checkCityVehicleProximity tests only flags240 & inVehicleFlag, but GS3DStuff::update calls checkVehicleProximity unless 0x400 is set AND getVehicle (vt+0xbc, 0x2e0b98) is non-NULL. T matrix reference is now port/build/orch/matrix/logs/b231T (b230T cp27_4 was a killed log)."
+    },
+    {
+      "id": "OG-628",
+      "status": "TODO",
+      "description": "Switch CityRender's door feed onto RetailPlayerDoorObservation::callerChecksVehicleProximity (OG-627) and make checkCityVehicleProximity's guard match GS3DStuff::update: call checkVehicleProximity unless flags240 0x400 is set AND the Character getVehicle (vt+0xbc, 0x2e0b98) is non-NULL, and +372 == 0.",
+      "notes": "From the OG-627 and OG-626 reviews. In vulkan.cpp feedCityPlayerDoorAnimation, under doorStepBeforeDrive: observed.vehicleInProximity = false; observed.callerChecksVehicleProximity = true; update the comments there and at checkCityVehicleProximity. Expect no output change; prove with smokes and the matrix."
+    },
+    {
+      "id": "OG-629",
+      "status": "TODO",
+      "description": "Play the melee sounds inline in CControlManager::update (0x304fc2) before the world step, as the original does, instead of queuing them for stepFrameAfterWorld; correct COMBAT.md's \"belong after the world step\".",
+      "notes": "From the OG-626 review. Only audio order within a frame changes; needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER."
+    },
+    {
+      "id": "OG-630",
+      "status": "TODO",
+      "description": "In the sniper branch of stepFrameControl run the reload (0x30510a) before the lock block, as PlayerTest::Update does.",
+      "notes": "From the OG-626 review; the order dates from OG-504. Needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER and re-pins if anything moves."
     }
   ],
   "orchestrator_resources": [
