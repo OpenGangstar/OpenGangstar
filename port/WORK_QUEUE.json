@@ -9727,7 +9727,7 @@
     {
       "id": "OG-355",
       "title": "Controls UI K44: hudSniping route + ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195 (held: retail_mission overlaps OG-354/OG-289)",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope. OG-645: both remaining parts stop the retail session (skip button 0x33d3f1, sniper or camera aim 0x323abd); raise the priority."
     },
     {
@@ -11167,9 +11167,9 @@
     },
     {
       "id": "OG-579",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Second playback car slot: the title end spawnVehicle replaces CityRender single playback car, so a car the player arrived in vanishes where retail keeps it; also share the geometry/effects reset between rewindCityTitleCar and rewindCityMissionAttempt.",
-      "notes": "From OG-576 open item 1 / review nits."
+      "notes": "From OG-576 open item 1 / review nits. OG-671 worker: HIGHEST priority. Taking a parked car while the running mission still needs its own car ENDS THE GAME (port/build/reviews/OG-671/notes.md); also the one-car limit puts a seated arriving player on foot in scripts 19, 26, 29, 31 where the original keeps them seated. Needs vulkan.cpp and city_view.*."
     },
     {
       "id": "OG-580",
@@ -11407,9 +11407,9 @@
     },
     {
       "id": "OG-619",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Vehicle::disable (0x310fa9) runs cleanTargets (0x311036); CityRender's named-car removals (despawnCityReleasedCar, despawnCityCooper) do not, so the OG-487 throw is still reachable through them.",
-      "notes": "From the OG-617 review. Read Vehicle::disable statement by statement; may move matrix references (mission-car release). OG-669: also cover the direct playback.vehicle.reset() sites (vulkan.cpp:20690, 20813, 20954, 20963, 21039, 21176) and the player words +312 and +368; finishing script 31 seated in the van while pursued reads a destroyed Vehicle."
+      "notes": "From the OG-617 review. Read Vehicle::disable statement by statement; may move matrix references (mission-car release). OG-669: also cover the direct playback.vehicle.reset() sites (vulkan.cpp:20690, 20813, 20954, 20963, 21039, 21176) and the player words +312 and +368; finishing script 31 seated in the van while pursued reads a destroyed Vehicle. Landed in BATCH248."
     },
     {
       "id": "OG-620",
@@ -11575,9 +11575,9 @@
     },
     {
       "id": "OG-647",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Restore preference blocks 0, 1 and 3 (steering, throttle, tutorials) at startup: they are saved, never loaded, and overwritten with defaults. Also survive an empty or cut-short Gangstar2.preferences (the vulkan.cpp volume read throws).",
-      "notes": "From OG-640's review. Needs vulkan.cpp."
+      "notes": "From OG-640's review. Needs vulkan.cpp. Landed in BATCH248."
     },
     {
       "id": "OG-648",
@@ -11599,9 +11599,9 @@
     },
     {
       "id": "OG-651",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retail session: register and draw visible tire trails (CMeshSceneNode::OnRegisterSceneNode 0x259c31; throws at world_host_boundary.cpp:1836).",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game. Needs vulkan.cpp."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game. Needs vulkan.cpp. OG-663 review: burning cars reach it. Landed in BATCH248."
     },
     {
       "id": "OG-652",
@@ -11671,27 +11671,27 @@
     },
     {
       "id": "OG-663",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retail session: killing a driver after pulling them out of a car stops the game (\"NPC cleanTimer (+420) read before clean wrote it.\", retail_npc.cpp:909). spawnNPCInVehicle never runs NPC::clean, so the original reads an uninitialised word. Also check whether production can draw an exploding car (CParticleSystemSceneNode::render 0x2ab179 is strict in the test rig).",
-      "notes": "From OG-649 review (port/build/reviews/OG-649/review/review.md). High priority."
+      "notes": "From OG-649 review (port/build/reviews/OG-649/review/review.md). High priority. Landed in BATCH248."
     },
     {
       "id": "OG-664",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retail session: entering a car ends the game (confirmed in the application): no radio is attached. In the ApplicationWorld constructor (vulkan.cpp), before the preferences volumes, call audio.attachRadio(loadRetailRadio(files), randomizer) (original: SoundManager ctor 0x353525). Also run SoundManager::update 0x353175 (audio.update) in ApplicationWorld::update after the HUD update and before world->update: without it a station change stays on the tuning cue.",
-      "notes": "From OG-661 and its review: port/build/reviews/OG-661/review/car-chain.md and logs/probe-vulkan.diff. High priority. Needs vulkan.cpp (after OG-659)."
+      "notes": "From OG-661 and its review: port/build/reviews/OG-661/review/car-chain.md and logs/probe-vulkan.diff. High priority. Needs vulkan.cpp (after OG-659). Landed in BATCH248."
     },
     {
       "id": "OG-665",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "~RetailWeaponManager (retail_weapon_manager.cpp:466) hides every failure with catch (...); ~RetailRocket (retail_weapon_effects.cpp:108) can throw with a NULL owner or read a dangling one.",
       "notes": "From OG-661, exact changes in port/build/reviews/OG-661/notes.md. Read from code, not reproduced."
     },
     {
       "id": "OG-666",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Retail session: the HUD draw ends the game once a car is damaged (CarBar), and from reading also when the player is hurt on foot (HealthBar, ArmorBar): clipped ASprite::PaintModule 0x349e15 is not ported (retail_video_rect.cpp:112, retail_sprite_globals.h:347).",
-      "notes": "From OG-661 review: port/build/reviews/OG-661/review/car-chain.md. High priority."
+      "notes": "From OG-661 review: port/build/reviews/OG-661/review/car-chain.md. High priority. Landed in BATCH248."
     },
     {
       "id": "OG-667",
@@ -11713,15 +11713,15 @@
     },
     {
       "id": "OG-670",
-      "status": "TODO",
-      "description": "Retail session: SpawnPoint traffic cars draw only their wheels (no body, smoke, fire or, by the code, shadow). world_host_visibility.cpp:275 uses the virtual levelCategory() (getSpawnType); the original reads the raw s_type[+0x24] (0x2ddb6c).",
-      "notes": "From OG-663 (port/build/reviews/OG-663/notes.md, logs/visibility-category). High priority. Needs the tables in that host's owners."
+      "status": "DONE",
+      "description": "Retail session: a parked SpawnPoint car (type 71, levelCategory() 11) draws only its wheels. world_host_visibility.cpp:275 uses the virtual levelCategory() (getSpawnType); the original reads the raw s_type[+0x24] (0x2ddb6c).",
+      "notes": "From OG-663 (port/build/reviews/OG-663/notes.md, logs/visibility-category). High priority. Needs the tables in that host's owners. OG-663 review: moving SpawnPoint cars (types 5, 10, 39) draw completely; 1 of 4 cars on screen affected. Landed in BATCH248."
     },
     {
       "id": "OG-671",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender: finishing script 19 seated in the car (aPimpCarF_00, Checkpoint_C2M101) ends the game. The closing scene resets playback.vehicle (vulkan.cpp:20690) while the player still has the seat; MoveTo(Player) then throws \"aPimpCarF_00 is not the production car\". Opcode 23 only sets flag 0x400 (0x33b346), so the original's car still exists.",
-      "notes": "From OG-669 (S1), read from code. HIGHEST priority. Needs vulkan.cpp, SCRIPT_VM.md and a seated variant of the script 19 smoke."
+      "notes": "From OG-669 (S1), read from code. HIGHEST priority. Needs vulkan.cpp, SCRIPT_VM.md and a seated variant of the script 19 smoke. Landed in BATCH248."
     },
     {
       "id": "OG-672",
@@ -11731,15 +11731,99 @@
     },
     {
       "id": "OG-673",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender script 26: wrecking aCooper_00 during the chase does not advance the mission until the player is 200 m away. bindCityEscapeObjects reads the record's constant health, not locoCooper->health; original Vehicle::isDead at 0x33be1c.",
-      "notes": "From OG-669 (W1). Needs vulkan.cpp, VEHICLE.md, a cp26 smoke step."
+      "notes": "From OG-669 (W1). Needs vulkan.cpp, VEHICLE.md, a cp26 smoke step. Landed in BATCH248."
     },
     {
       "id": "OG-674",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Apply the evidence rows from OG-669 (78) and OG-656's triage after an independent check of a sample, so that the inventory's undecided count reflects the audits.",
       "notes": "port/build/reviews/OG-669/evidence.tsv; port/build/reviews/OG-656/review/triage.tsv."
+    },
+    {
+      "id": "OG-675",
+      "status": "TODO",
+      "description": "Car fire looks different in the two city modes: the session submits vertex colour (4,0,0) and it is invisible; CityRender uses the static material colour, bright, with dark squares around the quads in one frame. Prove from the ARM which colour reaches the GPU, and make both right. Also correct the wrong address 0x2a2f5d in vulkan.cpp's incomplete particle record error.",
+      "notes": "From OG-663 review (port/build/reviews/OG-663/review/review.md, screenshots). See SKY.md on base word 4."
+    },
+    {
+      "id": "OG-676",
+      "status": "IN_PROGRESS",
+      "description": "An exception thrown inside an event raise leaves RetailEventManager::raise with its depth above 0, so refresh does nothing afterwards: a game that ends on such an error while the player is in a car can crash after it. Put a scope guard in retail_events.cpp.",
+      "notes": "From OG-664 review (port/build/reviews/OG-664/review/review.md). Read from code, not reproduced. Also check whether the main menu's separate SoundManager runs its update (0x353175)."
+    },
+    {
+      "id": "OG-677",
+      "status": "TODO",
+      "description": "Retail session: keyboard and gamepad gameplay input is not connected (RetailControlInput is used only by tests), so on foot, in a car and in the sights only touch or mouse works. Route the application's key and pad state into the session's control manager as CityRender does. Also check RetroEffect::draw2d 0x32abe8 (vulkan.cpp:19015), which throws if the effect becomes visible: when can it?",
+      "notes": "From OG-355 (port/build/reviews/OG-355/notes.md). High priority. Needs vulkan.cpp."
+    },
+    {
+      "id": "OG-678",
+      "status": "TODO",
+      "description": "Destructors that can end the process, from OG-665's audit: (1) BodyUpdate in updateFightNpc (city_view.cpp:10548) does work that can throw in a destructor and so replaces the real error; (2) the AI controller destructors (retail_ai.cpp:133, 187, 238, 391, 476, 601) throw once 200 detaches are pending, which AIManager::clean may reach with 50 to 100 live controllers: check what the original does at 200; (3) ~RetailWorldSession (world_session.cpp:1695) has teardown steps without an error report.",
+      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp."
+    },
+    {
+      "id": "OG-679",
+      "status": "TODO",
+      "description": "A menu sound still playing when a game starts would be cut off after about a quarter of a second (the menu's separate SoundManager feeds the device only while the menu runs). Check against the original and fix.",
+      "notes": "From OG-665 (port/build/reviews/OG-665/notes.md). Read from code, not reproduced. Needs vulkan.cpp or main.cpp. Low priority."
+    },
+    {
+      "id": "OG-680",
+      "status": "TODO",
+      "description": "CityRender: scripts 19 and 31 show a blurred wall for many frames in their closing scenes. Find whether the camera is where the original puts it.",
+      "notes": "From OG-671 review (port/build/reviews/OG-671/review/review.md, screenshots). Not caused by OG-671: script 19 without a car shows the same."
+    },
+    {
+      "id": "OG-681",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: knocking a pedestrian down with the car ends the game. retailVehicleCollisionCorners (world_host_npc_vehicle.cpp) rejects the circle shapes every car body has; Vehicle::getCollisionRect 0x30ae3d ends with the last shape, the hull. cityNpcIsUnderCar already does this: use one body.",
+      "notes": "From OG-651 review: 5 of 12 long drives. Proposed diff: port/build/reviews/OG-651/review/logs/proposed-collision-rect.diff. HIGHEST priority."
+    },
+    {
+      "id": "OG-682",
+      "status": "IN_PROGRESS",
+      "description": "win32_touch.cpp:544: a second left press while one is held writes points[-1]: SetCapture raises the capture-lost handler, which clears mouseSlot. Affects both city modes.",
+      "notes": "From OG-651 review: write caught by a watchpoint; the SetCapture step is from reading."
+    },
+    {
+      "id": "OG-683",
+      "status": "IN_PROGRESS",
+      "description": "EventManager::refresh applies pending detaches before pending attaches, so a controller created and destroyed with no refresh between is attached after it is freed. The original has the same fault. On destruction, drop the waiting attach for that event and receiver, then queue the detach.",
+      "notes": "From OG-651 and its review. OG-665/676's reviewer holds retail_events.* and may deliver OG-676-pending-attach.patch."
+    },
+    {
+      "id": "OG-684",
+      "status": "TODO",
+      "description": "When the game ends on an error, the reason goes to stderr only: no log file and no dialog, so a player who starts the exe by double-click or from the Launcher loses it. Write the reason (including retailTeardownAbort's) to a log file beside the save data and show it in a dialog; automated runs must show no dialog and never take the foreground. Check what the Launcher does with the exit code and stderr.",
+      "notes": "From OG-665 review (port/build/reviews/OG-665/review/review.md). Needs main.cpp (held by OG-579)."
+    },
+    {
+      "id": "OG-685",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: gun, another weapon, then the same gun again ends the game (ISceneNode::addChild 0x273479, world_host_weapon.cpp:108), on foot or in a car. Then a long combat soak. Also script 36 with the player placed in Checkpoint_C3M2_01: LevelObject::GetPosition 0x31684d (retail_level_object.cpp:210), caller unknown.",
+      "notes": "From OG-355 review: port/build/reviews/OG-355/review/proposed-weapon-reequip.patch. HIGHEST priority."
+    },
+    {
+      "id": "OG-686",
+      "status": "TODO",
+      "description": "CityRender: pressing the car button on foot when the nearest car is a traffic car (within 350 cm, 180 cm in height) ends the game: cityPlaybackCarEntry (vulkan.cpp:8532) throws at 8557 and nothing catches it. Original: PlayerTest::updateCarInteraction 0x30406d sets state 12/13 and Character::throwOutDriver 0x2f4cf9 pulls the driver out. Needs the driver NPC of OG-544 and the wiring of OG-595.",
+      "notes": "From OG-674 (port/build/reviews/OG-674/notes.md), by reading. HIGHEST priority, right after OG-579 (same code)."
+    },
+    {
+      "id": "OG-687",
+      "status": "TODO",
+      "description": "CityRender calls that do nothing: a stolen car is not recorded for the achievement (vulkan.cpp:7360; 0x301759 / 0x345a79); the wanted level tutorial is not shown (vulkan.cpp:4708, texts 0x3080 / 0x3081); the car name banner is not shown (vulkan.cpp:7135; 0x33d141); the last used car's mark, spawn type 11, is not stored (vulkan.cpp:7379; 0x301f01).",
+      "notes": "From OG-674. Taken out of the umbrella ticket OG-289."
+    },
+    {
+      "id": "OG-688",
+      "status": "TODO",
+      "description": "Session RetailWeaponHost::removeAll (retail_actor_graph.cpp:342) is unported: check whether a character's hand node has a child of its own scene.",
+      "notes": "From OG-674. OG-685 works on the hand node: check there first."
     }
   ],
   "orchestrator_resources": [

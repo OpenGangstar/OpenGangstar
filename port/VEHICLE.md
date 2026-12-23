@@ -3818,9 +3818,8 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
   explosion, `retailCityExplosionPreflight`): a live fight NPC with +4 bit 2 in the blast (EvNPC 9 to its NPCController),
   a pedestrian or NPC in a vehicle (+236 0x10000), a car pose without a Vehicle in reach, and the seated player without
   CityRender::achievements stop with "unbound host".
-- The race rival and the Cooper explode with this path when wrecked (they own their explosion); their mission scripts'
-  reactions to that (a destroyed rival or Cooper car) are the scripts' own and were not exercised. (OG-509 review: no
-  script condition reads either car's death; see "OG-509 review".)
+- The race rival and the Cooper explode with this path when wrecked (they own their explosion). No script reads the
+  rival's death ("OG-509 review"); script 26's WaitEscape reads the Cooper's (OG-673, there).
 
 ## OG-509 review
 
@@ -3847,8 +3846,12 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
   (`readRetailAchievements`); only an unreadable Achievements asset leaves them out (reported at load), so the stop is a
   data error, not normal play. Both owner checks share `cityExplosionSeatedUnrecorded`.
 - The two explosion paths share one receiver set (`cityExplosionReceivers`).
-- Scripts: the rival's race (Race::evaluate 0x338891: the rival's path progress) and script 26's escape program read no
-  car death; MissionConditionProtectCar (opcode 70) guards the CityPlayback car only. A wrecked rival stops (its
+- Scripts: the rival's race (Race::evaluate 0x338891: the rival's path progress) reads no car death;
+  MissionConditionProtectCar (opcode 70) guards the CityPlayback car only. OG-673 (this entry said that script 26's escape
+  program reads none either, which was wrong): WaitEscape(Loco_00, 20000) takes the driver's car, aCooper_00, and tests
+  Vehicle::isDead (vt+0x54, 0x33be1c..0x33be28) before the distance: a wrecked Cooper ends the wait at once (0x33a1f4) and
+  the script runs 54..57 (Release x3, MissionOver). `bindCityEscapeObjects` read the Car record's constant health instead of
+  the live Vehicle's, so the mission went on until the player was 200 m from the wreck. A wrecked rival stops (its
   VehicleController removed by EvVehicleDestroyed) and the player wins the race by finishing; no soft-lock.
 - Open: the Cooper's driver (Loco_00, the Cooper's occupant only: VehicleChasePlayer's initInVehicle) is no explosion
   victim when the Cooper explodes (no CityRender Character); the original's applyExplosionDamage reaches him (the

@@ -12023,8 +12023,9 @@ bool tapSmokeTarget(CityRender& city, Win32TouchInput& touch, HWND window, const
 // - the Cooper's driver while the staged Cooper is occupied: script 26 VehicleChasePlayer (37, consumed by
 //   the Cooper hand-off) ran Character::initInVehicle 0x2f48b1, which sets Character +0xec bit 0x400 and
 //   the vehicle;
-// - the Cooper: Vehicle::isDead 0x307b71 is health <= 0, and its health is Vehicle::Load's word 128
-//   (actor.vehicleHealth): no production path damages the staged Cooper (its pose has damage disabled);
+// - the Cooper: OG-673: the case tests Vehicle::isDead (vt+0x54 at 0x33be1c, 0x307b71: health <= 0) of the live Vehicle
+//   (locoCooperBody), which crashes, shots, explosions and water damage; a dead one ends the wait at any distance. Before
+//   its first chase frame makes that Vehicle its health is Vehicle::Load's word 128 (actor.vehicleHealth);
 // - a level Marker (record type 10): +4 as LevelObject::Load stored it; no native path enables or
 //   disables a Marker.
 // The highlight node and minimap bit are CityRender::escapeMarks. Any other object is not held (nullopt),
@@ -12078,13 +12079,11 @@ static void bindCityEscapeObjects(CityRender& city, RetailTravelHooks& travel)
             return Held{std::move(object), true, false};
         }
         if (!name.empty() && name == cooper()) {
-            if (city.locoCooper->damageEnabled)
-                throw RetailScriptError("unbound host: Vehicle +health of the damageable " + std::string(name));
-            const auto& health = city.opening.actors.at(*city.cooperActor).vehicleHealth;
-            if (!health) throw RetailScriptError("unbound host: Vehicle::Load health of " + std::string(name));
+            const auto& loaded = city.opening.actors.at(*city.cooperActor).vehicleHealth;
+            if (!loaded) throw RetailScriptError("unbound host: Vehicle::Load health of " + std::string(name));
             RetailPlaybackObject object;
             object.enabled = true;
-            object.dead = *health <= 0;
+            object.dead = city.locoCooperBody.physics ? city.locoCooperBody.physics->vehicle().isDead() : *loaded <= 0;
             object.highlightVisible = marks(name, false).highlight;
             return Held{std::move(object), true, false};
         }
@@ -27080,13 +27079,41 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      " cm).");
                         std::cout << "Script 26 Cooper pursuit: state 8, +344 0x" << std::hex << pursuitFlags << std::dec
                                   << ", " << distanceFrom << " -> " << distanceTo << " cm in 60 frames\n";
-                        if (!(placeFromCooper(escapeCm + 1) >= escapeCm))
+                        // OG-673: WaitEscape reads the live Cooper: dead at zero health (probed on its Vehicle and put
+                        // back), whatever its Car record says.
+                        {
+                            auto& cooper = render.locoCooperBody.physics->vehicle();
+                            const auto health = cooper.getHealth();
+                            const auto dead = [&](int32_t value) {
+                                cooper.setHealth(value);
+                                RetailTravelHooks travel;
+                                bindCityEscapeObjects(render, travel);
+                                const auto object = travel.playbackObject(render.opening.actors.at(*render.cooperActor).name);
+                                if (!object) throw std::runtime_error("Script 26 WaitEscape does not hold the Cooper.");
+                                return object->dead.value();
+                            };
+                            const bool alive = !dead(health), wrecked = dead(0);
+                            cooper.setHealth(health);
+                            if (!alive || !wrecked)
+                                throw std::runtime_error("Script 26 WaitEscape does not read the live Cooper's health (OG-673).");
+                        }
+                        if (arriveSeatedTest) {
+                            // OG-673: the player wrecks the Cooper inside the escape distance instead of outrunning it
+                            // (its Vehicle::applyDamage, a labelled harness shortcut for the crashes or shots).
+                            auto& cooper = render.locoCooperBody.physics->vehicle();
+                            if (!(placeFromCooper(escapeCm / 2) < escapeCm - 1000))
+                                throw std::runtime_error("Script 26 wreck: the Cooper is not well inside the escape distance.");
+                            cooper.applyDamage(cooper.getHealth());
+                            if (!cooper.isDead()) throw std::runtime_error("Script 26 wreck: the Cooper survived its damage.");
+                            std::cout << "OG-673: the Cooper is wrecked " << cooperDistance() << " cm from the player.\n";
+                        } else if (!(placeFromCooper(escapeCm + 1) >= escapeCm)) {
                             throw std::runtime_error("Script 26 escape placement is not outside the escape distance.");
+                        }
                         int escapeFrames = 0;
                         for (; escapeFrames < 60 && render.locoCooperScript; ++escapeFrames) update(16);
-                        // The first frame at the escape distance ends WaitEscape and runs 54-57 (Release x3,
-                        // MissionOver) in one command run: the Cooper (55) and the Hummer (56) carry the released
-                        // bit (their removal flags) or are already gone.
+                        // The first frame at the escape distance (or with the Cooper dead) ends WaitEscape and runs
+                        // 54-57 (Release x3, MissionOver) in one command run: the Cooper (55) and the Hummer (56)
+                        // carry the released bit (their removal flags) or are already gone.
                         if (escapeFrames != 1 || (!render.cooperRemovalPending && render.locoCooper) ||
                             (!render.hummerRemovalPending && playback.vehicle))
                             throw std::runtime_error("Script 26 did not end its escape wait and release its cars.");
