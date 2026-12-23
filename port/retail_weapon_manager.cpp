@@ -175,6 +175,11 @@ void RetailWeaponState::load(const std::string &sceneName, const RetailWeaponRec
 }
 
 void RetailWeaponState::release() {
+    // OG-665: one Weapon D2. When a call below throws, the error unwinds through owners that destroy this Weapon too
+    // (~WeaponManager's clean, ~CityCombatDraw): their release does nothing, so the first error is the one reported.
+    if (releaseBegun)
+        return;
+    releaseBegun = true;
     if (flashNodes.muzzle)
         host.remove(flashNodes.muzzle);
     if (flashNodes.secondMuzzle)
@@ -369,7 +374,13 @@ RetailWeaponObject::RetailWeaponObject(RetailLevelObjectWorld &world, RetailWeap
                                        RetailWeaponObjects &objects)
     : RetailLevelObject(world), weaponState(selfView, host, objects) {}
 
-RetailWeaponObject::~RetailWeaponObject() { weaponState.release(); }
+RetailWeaponObject::~RetailWeaponObject() {
+    try {
+        weaponState.release();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("Weapon D2 0x3304f1", e.what());
+    }
+}
 
 void RetailWeaponObject::load(RetailWeaponRecord record, RetailLevelObjectFactory &factory) {
     const std::string sceneName = record.basic.model; // strlen/new[]/strcpy before LevelObject::Load
@@ -452,6 +463,7 @@ void RetailWeaponGameObjects::addGameObjectOfType(RetailLevelObject *object) {
 void RetailWeaponGameObjects::destroyWeapon(RetailWeaponState &weapon) {
     auto *object = weapon.self().levelObject();
     gom.preflightDestroy(*object);
+    weapon.release();
     gom.destroy(*object);
 }
 
@@ -466,7 +478,8 @@ RetailWeaponManager::RetailWeaponManager(RetailWeaponAmmo &a, RetailWeaponObject
 RetailWeaponManager::~RetailWeaponManager() {
     try {
         clean();
-    } catch (...) {
+    } catch (const std::exception &e) {
+        retailTeardownAbort("WeaponManager D2 0x331265 (clean 0x3311e9)", e.what());
     }
 }
 

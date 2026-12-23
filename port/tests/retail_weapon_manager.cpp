@@ -13,6 +13,8 @@
 #include "retail_actor_graph.h"
 #include "retail_scene.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -23,6 +25,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -236,7 +239,10 @@ struct World final : RetailWeaponHost, RetailWeaponObjects, RetailWeaponManagerH
         t << id(n);
         log(t);
     }
+    bool removeFails = false, deleteFails = false; // OG-665
     void remove(RetailWeaponNode n) override {
+        if (removeFails)
+            throw RetailWeaponError("the muzzle flash has no owner");
         Token t(REMOVE);
         t << id(n);
         log(t);
@@ -335,6 +341,8 @@ struct World final : RetailWeaponHost, RetailWeaponObjects, RetailWeaponManagerH
         log(t);
     }
     void destroyWeapon(RetailWeaponState &w) override {
+        if (deleteFails)
+            throw RetailWeaponError("the weapon has another owner");
         w.release();
         Token t(DELETE);
         t << id(&w);
@@ -1095,6 +1103,109 @@ RetailRun retailCreate(const CityMetatypeCatalog &metatypes, std::int32_t type, 
     return run;
 }
 
+// OG-665: runs this program again with `argument` and returns its exit code and what it wrote to stderr. The child ends in
+// retailTeardownAbort, whose abort() must neither show the CRT's dialog nor start a crash report.
+std::pair<int, std::string> teardownChild(const std::string &program, const std::string &argument) {
+    std::fflush(nullptr);
+    std::FILE *pipe = _popen(("\"\"" + program + "\" " + argument + " 2>&1\"").c_str(), "r");
+    if (!pipe)
+        throw std::runtime_error("The teardown child process did not start.");
+    std::string text;
+    char buffer[256];
+    while (std::fgets(buffer, sizeof buffer, pipe))
+        text += buffer;
+    return {_pclose(pipe), text};
+}
+
+// OG-665: every weapon the manager creates has the first oracle case's record.
+void anyWeapons(World &world) {
+    const std::int32_t *defs = originalInputs;
+    for (const auto &c : originalCasesTable)
+        if (c.family == 2) {
+            defs = originalInputs + c.offset + HEADER;
+            break;
+        }
+    world.factory = [&world, defs](std::int32_t) { return &world.weapon(defs); };
+}
+
+// OG-665: ~WeaponManager 0x331265 (clean 0x3311e9) and ~Weapon 0x3304f1 where a callee fails. clean() throws the error to
+// its caller; a destructor ends the process with the error's text (`argument`: the second run of this program).
+[[noreturn]] void teardownChildRun(const std::string &argument) {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    World world;
+    if (argument == "--manager-teardown") {
+        auto manager = std::make_unique<RetailWeaponManager>(world.ammo, world, world, world);
+        anyWeapons(world);
+        manager->init();
+        world.deleteFails = true;
+        manager.reset();
+    } else {
+        const CityMetatypeCatalog none;
+        GomWorld gom(none, world);
+        auto weapon = std::make_unique<RetailWeaponObject>(gom.manager.world(), world, gom.objects);
+        weapon->state().nodes().muzzle = world.node();
+        world.removeFails = true;
+        weapon.reset();
+    }
+    std::exit(0); // not reached: the destructor reports the error
+}
+void teardownFailures(const std::string &program) {
+    const auto reported = [&](const char *argument, const char *where, const char *what) {
+        const auto [code, text] = teardownChild(program, argument);
+        require(code == 3 && text.find(std::string("teardown failure in ") + where) != std::string::npos &&
+                    text.find(what) != std::string::npos,
+                std::string(where) + " hides or loses its error: exit " + std::to_string(code) + ", " + text);
+    };
+    reported("--manager-teardown", "WeaponManager D2 0x331265", "the weapon has another owner");
+    reported("--weapon-teardown", "Weapon D2 0x3304f1", "the muzzle flash has no owner");
+    World world;
+    const CityMetatypeCatalog none;
+    GomWorld gom(none, world);
+    {
+        RetailWeaponObject weapon(gom.manager.world(), world, gom.objects);
+        weapon.state().nodes().muzzle = world.node();
+        weapon.state().release();
+        weapon.state().release();
+        require(world.trace.size() == 1, "~Weapon releases its nodes once");
+    }
+    require(world.trace.size() == 1, "the destructor of a released Weapon does not release it again");
+    // WeaponManager::clean fails on one Weapon's node; its error unwinds through ~RetailWeaponManager, whose own clean
+    // deletes every Weapon without failing on that one again (the process would end with another error's text).
+    std::string error;
+    try {
+        RetailWeaponManager manager(world.ammo, world, world, world);
+        anyWeapons(world);
+        manager.init();
+        manager.getWeaponInList(3, 0)->nodes().muzzle = world.node();
+        world.removeFails = true;
+        manager.clean();
+    } catch (const RetailWeaponError &e) {
+        error = e.what();
+    }
+    require(error == "the muzzle flash has no owner", "the first error leaves through ~WeaponManager: " + error);
+    require(std::count_if(world.trace.begin(), world.trace.end(), [](const auto &t) { return t[0] == DELETE; }) == 20,
+            "every Weapon of both contexts is deleted once");
+    std::cout << "WeaponManager / Weapon destructors: one release, errors reported\n";
+}
+// RetailWeaponGameObjects::destroyWeapon (WeaponManager::clean's `delete weapon`) over the real GameObjectManager: the
+// failing node release reaches the caller as an exception, before the manager destroys the object.
+void destroyWeaponFailure(const CityMetatypeCatalog &metatypes) {
+    World world;
+    GomWorld gom(metatypes, world);
+    world.flashResults = {nullptr, nullptr};
+    gom.factory.onScene = [&](RetailActorScene *scene) { world.nodes[scene] = {}; };
+    auto *weapon = gom.objects.createWeapon(metatypeOrder[1]);
+    weapon->nodes().muzzle = world.node();
+    world.removeFails = true;
+    std::string error;
+    try {
+        gom.objects.destroyWeapon(*weapon);
+    } catch (const RetailWeaponError &e) {
+        error = e.what();
+    }
+    require(error == "the muzzle flash has no owner", "WeaponManager::clean's delete reports the failing release: " + error);
+}
+
 void dumpRecords(const char *directory, const char *out) {
     ResourceFileSystem files(directory);
     const auto metatypes = loadCityMetatypeCatalog(files);
@@ -1150,13 +1261,19 @@ int main(int argc, char **argv) {
             dumpRecords(argv[2], argv[3]);
             return 0;
         }
+        if (argc > 1 && (std::string(argv[1]) == "--manager-teardown" || std::string(argv[1]) == "--weapon-teardown"))
+            teardownChildRun(argv[1]);
+        teardownFailures(argv[0]);
         Counts counts;
         originalCases(counts);
         for (const auto &[family, n] : counts.passed)
             std::cout << "family " << family << ": " << n << " original cases matched, "
                       << counts.refused[family] << " refusals matched\n";
-        if (argc > 2 && std::string(argv[1]) == "--assets")
+        if (argc > 2 && std::string(argv[1]) == "--assets") {
+            ResourceFileSystem files(argv[2]);
+            destroyWeaponFailure(loadCityMetatypeCatalog(files));
             std::cout << retailCases(argv[2]) << " retail weapon creations matched the original Weapon::Load.\n";
+        }
         std::cout << "Original Weapon/WeaponManager checks passed.\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

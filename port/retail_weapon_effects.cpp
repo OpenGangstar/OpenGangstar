@@ -105,7 +105,10 @@ RetailRocket::RetailRocket(b2World &w, RetailRocketHost &h, RetailExplosionGloba
     explosionHost.loadExplosion(explosion); // Explosion::loadExplosion (Rocket(int) tail)
 }
 
-RetailRocket::~RetailRocket() {
+void RetailRocket::beginDestruction() {
+    if (begun)
+        throw std::logic_error("RetailRocket::beginDestruction ran twice (one Rocket D2 0x32fd15).");
+    begun = true;
     if (rocketBody) {
         rocketBody->SetUserData(nullptr); // the host owns the PhysicsBodyData record
         world.DestroyBody(rocketBody);
@@ -115,6 +118,16 @@ RetailRocket::~RetailRocket() {
         host.ownerRocketLaunched();
         timer88 = 0;
         isLaunched = false;
+    }
+}
+
+RetailRocket::~RetailRocket() {
+    if (begun)
+        return;
+    try {
+        beginDestruction();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("Rocket D2 0x32fd15 without RetailRocket::beginDestruction", e.what());
     }
 }
 

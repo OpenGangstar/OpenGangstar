@@ -135,9 +135,15 @@ class RetailRocket {
     // Rocket(int)0x32fd91: body/weapon NULL, owner GetPlayer, +88 0, +92 and
     // launched false, then Explosion::loadExplosion. The record is Load's copy.
     RetailRocket(b2World &, RetailRocketHost &, RetailExplosionGlobals &, RetailExplosionHost &, RetailRocketValues);
-    // ~Rocket D2 0x32fd15: user data released, DestroyBody, PhysicAttributes
-    // (host-owned), then onRocketLaunched when still launched.
+    // ~Rocket D2 0x32fd15: beginDestruction, for a Rocket nobody began. A failure
+    // there ends the process with its reason (retailTeardownAbort).
     ~RetailRocket();
+    // OG-665: the body of ~Rocket D2 0x32fd15: user data released, DestroyBody,
+    // PhysicAttributes (host-owned, freed after it), then onRocketLaunched when
+    // still launched (0x32fd76). The host may throw there, so an owner that can
+    // report an error calls this first, once, before it destroys the Rocket.
+    void beginDestruction();
+    bool destructionBegun() const { return begun; }
     RetailRocket(const RetailRocket &) = delete;
     RetailRocket &operator=(const RetailRocket &) = delete;
 
@@ -167,6 +173,7 @@ class RetailRocket {
     std::int32_t timer88 = 0;       // +88
     bool exploded92 = false;        // +92
     bool isLaunched = false;        // +93
+    bool begun = false;             // beginDestruction ran (port state)
     RetailEffectPoint direction96{}, start108{};
 };
 

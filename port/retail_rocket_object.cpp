@@ -27,7 +27,15 @@ class RetailRocketObject::Bridge final : public RetailRocketHost {
     float groundHeight(const RetailEffectPoint &p) override { return host().groundHeight(object, p); }
     RetailPhysicsBodyData *rocketBodyData() override { return host().rocketBodyData(object); }
     void gomAdd() override { object.world().gom.add(object, 0); } // GameObjectManager::Add(this, 0)
-    void ownerRocketLaunched() override { host().ownerRocketLaunched(owner()); }
+    void ownerRocketLaunched() override {
+        // OG-665: ~Rocket after its owner. In the original a listed Rocket dies in GameObjectManager::Clear, before
+        // `delete playerTest`, and the D2 of a Rocket in no list never runs. Natively the manager frees that one too (a
+        // launch that failed before GameObjectManager::Add leaves it), after the Player. The call only sets a flag bit
+        // in the owner's flags (+0xec), and that word is gone.
+        if (object.state.destructionBegun() && object.ownerCharacter && object.ownerLife.expired())
+            return;
+        host().ownerRocketLaunched(owner());
+    }
     void playSound(std::int32_t id) override { host().playSound(object, id); }
 
   private:
@@ -35,6 +43,8 @@ class RetailRocketObject::Bridge final : public RetailRocketHost {
     RetailCharacter &owner() {
         if (!object.ownerCharacter)
             throw RetailWeaponEffectError("Rocket without an owner (original NULL +60 dereference).");
+        if (object.ownerLife.expired())
+            throw RetailWeaponEffectError("Rocket owner (+60) was destroyed (original dangling pointer).");
         return *object.ownerCharacter;
     }
     RetailRocketObject &object;
@@ -43,7 +53,13 @@ class RetailRocketObject::Bridge final : public RetailRocketHost {
 RetailRocketObject::RetailRocketObject(RetailRocketObjectWorld &world)
     : RetailLevelObject(world.level), rocketOwners(world), ownerCharacter(world.host.rocketOwner()),
       bridge(std::make_unique<Bridge>(*this)),
-      state(world.physics, *bridge, world.explosion, world.explosionHost, RetailRocketValues{}) {}
+      state(world.physics, *bridge, world.explosion, world.explosionHost, RetailRocketValues{}) {
+    if (!ownerCharacter)
+        return;
+    ownerLife = ownerCharacter->weak_from_this();
+    if (ownerLife.expired())
+        throw std::logic_error("RetailRocketObject: the owner's lifetime is not shared, so it cannot be followed.");
+}
 
 RetailRocketObject::~RetailRocketObject() = default;
 
@@ -66,7 +82,7 @@ void RetailRocketObject::load(RetailRocketRecord record) {
     releaseName();                                                             // delete[] +28; +28 = 0
     state.load(values);                                                        // +64..+84
     adoptPhysics(rocketOwners.host.createPhysicAttributes(*this));            // +24 = new PhysicAttributes(1, 0)
-    if (!ownerCharacter)
+    if (!owner())
         throw RetailWeaponEffectError("Rocket::Load without an owner (original NULL +60 dereference).");
     heldWeapon = ownerCharacter->getWeapon(); // owner vt+0xd8
     if (!heldWeapon)

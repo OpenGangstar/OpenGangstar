@@ -784,6 +784,8 @@ struct RocketPhysics final : RetailLevelObjectPhysics {};
 struct RocketHost final : RetailRocketObjectHost {
     RetailCharacter *owner = nullptr; // PlayerTest::GetPlayer()+4 (NULL: no Player during loading)
     int physicAttributes = 0;
+    bool launching = false; // OG-665: a launch that fails after Rocket +93 is set
+    std::vector<RetailCharacter *> launched;
     RetailCharacter *rocketOwner() override { return owner; }
     std::unique_ptr<RetailLevelObjectPhysics> createPhysicAttributes(RetailRocketObject &) override {
         ++physicAttributes;
@@ -791,7 +793,7 @@ struct RocketHost final : RetailRocketObjectHost {
     }
     const void *weaponNodeFromUID(RetailWeapon &, const char *) override { unreached("RetailRocketObjectHost::weaponNodeFromUID"); }
     void attachToWeaponNode(RetailRocketObject &, const void *) override { unreached("RetailRocketObjectHost::attachToWeaponNode"); }
-    void setPhysicInfoFromOwner(RetailRocketObject &, RetailCharacter &) override { unreached("RetailRocketObjectHost::setPhysicInfoFromOwner"); }
+    void setPhysicInfoFromOwner(RetailRocketObject &, RetailCharacter &) override { if (!launching) unreached("RetailRocketObjectHost::setPhysicInfoFromOwner"); }
     void reparentToRootKeepingTransform(RetailRocketObject &) override { unreached("RetailRocketObjectHost::reparentToRootKeepingTransform"); }
     void setRotation(RetailRocketObject &, const RetailActorHeadingQuaternion &) override { unreached("RetailRocketObjectHost::setRotation"); }
     void updateAbsolutePosition(RetailRocketObject &, bool) override { unreached("RetailRocketObjectHost::updateAbsolutePosition"); }
@@ -800,7 +802,7 @@ struct RocketHost final : RetailRocketObjectHost {
     void setIsOnGround(RetailRocketObject &, std::int32_t, bool) override { unreached("RetailRocketObjectHost::setIsOnGround"); }
     float groundHeight(RetailRocketObject &, const RetailEffectPoint &) override { unreached("RetailRocketObjectHost::groundHeight"); }
     RetailPhysicsBodyData *rocketBodyData(RetailRocketObject &) override { unreached("RetailRocketObjectHost::rocketBodyData"); }
-    void ownerRocketLaunched(RetailCharacter &) override { unreached("RetailRocketObjectHost::ownerRocketLaunched"); }
+    void ownerRocketLaunched(RetailCharacter &character) override { launched.push_back(&character); }
     void playSound(RetailRocketObject &, std::int32_t) override { unreached("RetailRocketObjectHost::playSound"); }
 };
 struct SpawnHost final : RetailSpawnPointHost {
@@ -2932,6 +2934,51 @@ void synthetic() {
                     v.explosionScale == 1 && v.damage == 2 && v.radius == 3 && v.bodyRadius == 4 &&
                     v.launchDuration == 5 && v.speed == 6 && !r.rocket().launched(),
                 "createRocket: Rocket::Load value copy, PhysicAttributes, non-projectile weapon dropped");
+        // OG-665: Rocket::launch 0x330015 fails after +93 is set and before GameObjectManager::Add, so the Rocket is in
+        // no list and may outlive its owner. ~Rocket then calls onRocketLaunched on a live owner only.
+        {
+            auto &gom = *rig.loader.manager();
+            auto modelled = rocketRecord;
+            modelled.basic.model = "item.bdae"; // launch reads the scene's position before it sets +93
+            const auto launchedRocket = [&](RetailCharacter &character) {
+                rig.rocketHost.owner = &character;
+                auto object = rig.creators.createRocket(world, modelled);
+                auto &made = dynamic_cast<RetailRocketObject &>(*object);
+                rig.rocketHost.launching = true;
+                require(rejected([&] { made.launch({1, 0, 0}); }) && made.rocket().launched(),
+                        "OG-665: the launch fails with +93 set");
+                rig.rocketHost.launching = false;
+                return object;
+            };
+            auto *shooter = dynamic_cast<RetailNpc *>(&gom.createGameObjectFromMetatype(npc->cachedMetatype()));
+            require(shooter != nullptr, "OG-665: a second NPC");
+            shooter->setWeapon(0); // Rocket::Load reads the owner's weapon
+            auto first = launchedRocket(*shooter);
+            first.reset();
+            require(rig.rocketHost.launched == std::vector<RetailCharacter *>{shooter},
+                    "OG-665: ~Rocket reaches Character::onRocketLaunched of its live owner");
+            rig.rocketHost.launched.clear();
+            auto second = launchedRocket(*shooter);
+            auto &orphan = dynamic_cast<RetailRocketObject &>(*second);
+            gom.preflightDestroy(*shooter);
+            rig.trace.teardown = true; // ~NPC reaches its host
+            gom.destroy(*shooter);
+            rig.trace.teardown = false;
+            require(orphan.owner() == nullptr, "OG-665: a destroyed owner is not handed out");
+            rig.rocketHost.launching = true;
+            std::string error;
+            try {
+                orphan.launch({1, 0, 0});
+            } catch (const std::exception &e) {
+                error = e.what();
+            }
+            rig.rocketHost.launching = false;
+            require(error == "Rocket owner (+60) was destroyed (original dangling pointer).",
+                    "OG-665: a call on the destroyed owner is refused: " + error);
+            second.reset();
+            require(rig.rocketHost.launched.empty(), "OG-665: ~Rocket does not touch the destroyed owner");
+            rig.rocketHost.owner = npc;
+        }
         // Weapon: retailCreateWeaponObject (Weapon::Load deletes the name).
         RetailWeaponRecord weaponRecord;
         weaponRecord.basic = record(4, "Fists");

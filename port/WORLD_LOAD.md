@@ -155,7 +155,12 @@ wrapper.
     `RetailRocketObjectHost`; `RetailCanonicalCreatorOwners` gains `explosion`,
     `explosionHost` and `rocketHost`. Rocket(int) reads `PlayerTest::GetPlayer`,
     so a Rocket loaded without a Player is the original NULL owner
-    dereference and throws.
+    dereference and throws. OG-665: the Rocket follows the lifetime of its
+    owner. A call on a destroyed owner throws, and `~Rocket` 0x32fd15 skips
+    `Character::onRocketLaunched` for one. The original cannot get there: a
+    listed Rocket dies in `GameObjectManager::Clear`, before `delete
+    playerTest`, and nothing deletes a Rocket in no list. Natively the manager
+    does, after the Player, for a launch that failed before `Add`.
   * `createSpawnPoint`: `RetailSpawnPointSystem::create` (SPAWN_POINT.md,
     "Integration contract"); nothing is returned to the GOM.
   * `createWeapon`: `retailCreateWeaponObject` with CGameFactory and the new

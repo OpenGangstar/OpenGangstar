@@ -10,8 +10,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <map>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "retail_combat_original.inc"
@@ -585,7 +589,12 @@ struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTr
     }
     RetailPhysicsBodyData *rocketBodyData() override { log({BODYDATA}); return &bodyData; }
     void gomAdd() override { log({GOMADD, 1, 0}); }
-    void ownerRocketLaunched() override { log({ROCKETLAUNCHED}); }
+    bool ownerGone = false; // OG-665
+    void ownerRocketLaunched() override {
+        if (ownerGone)
+            throw RetailWeaponEffectError("the Rocket's owner is gone");
+        log({ROCKETLAUNCHED});
+    }
     void playSound(std::int32_t id) override { log({PLAY, static_cast<std::uint32_t>(id)}); }
     // RetailBulletTraceHost
     std::int32_t traceRand48() override {
@@ -909,6 +918,102 @@ void nativeChecks() {
     std::printf("native checks: domains and the production Box2D query\n");
 }
 
+// OG-665: runs this program again with `argument` and returns its exit code and what it wrote to stderr. The child ends in
+// retailTeardownAbort, whose abort() must neither show the CRT's dialog nor start a crash report.
+std::pair<int, std::string> teardownChild(const std::string &program, const std::string &argument) {
+    std::fflush(nullptr);
+    std::FILE *pipe = _popen(("\"\"" + program + "\" " + argument + " 2>&1\"").c_str(), "r");
+    if (!pipe)
+        throw std::runtime_error("The teardown child process did not start.");
+    std::string text;
+    char buffer[256];
+    while (std::fgets(buffer, sizeof buffer, pipe))
+        text += buffer;
+    return {_pclose(pipe), text};
+}
+
+// OG-665: ~Rocket D2 0x32fd15. beginDestruction runs its body once (DestroyBody 0x32fd44, then Character::
+// onRocketLaunched 0x32fd76 only while +93 is set) and throws the host's error to its caller; the destructor of a Rocket
+// nobody began ends the process with that error's text (`child`: the second run of this program).
+struct FlyingRocket {
+    EffectsFake f;
+    RetailExplosionGlobals globals;
+    static b2AABB bounds() {
+        b2AABB value;
+        value.lowerBound.Set(-100.f, -100.f);
+        value.upperBound.Set(100.f, 100.f);
+        return value;
+    }
+    b2World world{bounds(), b2Vec2(0.f, 0.f), true};
+    std::optional<RetailRocket> rocket;
+    explicit FlyingRocket(bool launch) {
+        RetailRocketValues values;
+        values.bodyRadius = 5;
+        values.launchDuration = 1000;
+        rocket.emplace(world, f, globals, f, values);
+        if (launch)
+            rocket->launch({1.f, 0.f, 0.f});
+        f.trace.clear();
+    }
+};
+[[noreturn]] void rocketTeardownChild() {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    FlyingRocket flying(true);
+    flying.f.ownerGone = true;
+    flying.rocket.reset();
+    std::exit(0); // not reached: the destructor reports the error
+}
+void rocketDestruction(const std::string &program) {
+    const std::vector<Words> told{{ROCKETLAUNCHED}};
+    {
+        FlyingRocket flying(true);
+        auto &rocket = *flying.rocket;
+        const int bodies = flying.world.GetBodyCount();
+        rocket.beginDestruction();
+        if (!rocket.destructionBegun() || rocket.body() || flying.world.GetBodyCount() != bodies - 1 ||
+            rocket.launched() || rocket.launchTimer() != 0 || flying.f.trace != told)
+            fail("Rocket D2: DestroyBody, then onRocketLaunched, +88 and +93 cleared");
+        bool twice = false;
+        try {
+            rocket.beginDestruction();
+        } catch (const std::logic_error &) {
+            twice = true;
+        }
+        flying.rocket.reset();
+        if (!twice || flying.f.trace != told)
+            fail("Rocket D2 runs once");
+    }
+    {
+        FlyingRocket flying(true);
+        flying.rocket.reset();
+        if (flying.f.trace != told)
+            fail("the destructor of a launched Rocket runs its D2");
+        FlyingRocket held(false);
+        held.f.ownerGone = true;
+        held.rocket.reset();
+        if (!held.f.trace.empty())
+            fail("a Rocket that was never launched does not reach its owner");
+    }
+    {
+        FlyingRocket flying(true);
+        flying.f.ownerGone = true;
+        std::string error;
+        try {
+            flying.rocket->beginDestruction();
+        } catch (const RetailWeaponEffectError &e) {
+            error = e.what();
+        }
+        if (error != "the Rocket's owner is gone" || flying.rocket->body())
+            fail("beginDestruction reports the owner's error to its caller, after DestroyBody");
+        flying.rocket.reset(); // begun: the destructor does not reach the owner again
+    }
+    const auto [code, text] = teardownChild(program, "--rocket-teardown");
+    if (code != 3 || text.find("teardown failure in Rocket D2 0x32fd15") == std::string::npos ||
+        text.find("the Rocket's owner is gone") == std::string::npos)
+        fail("~RetailRocket hides or loses its error: exit " + std::to_string(code) + ", " + text);
+    std::printf("Rocket D2: order, one run, and its errors reported\n");
+}
+
 // OG-181: NPC::isHostileTo 0x2fe0e9 replayed against the ORIGINAL ARM code
 // (port/build/reviews/OG-181/og181_oracle.py: every flags / identity / category / faction /
 // Factions::s_factions combination, with the real GetPlayer and Factions::isFactionEnemy).
@@ -964,10 +1069,13 @@ void replayHostility() {
                 enemyReads);
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc > 1 && std::string(argv[1]) == "--rocket-teardown")
+        rocketTeardownChild();
     replayCombat();
     replayEffects();
     nativeChecks();
+    rocketDestruction(argv[0]);
     replayHostility();
     if (failures) {
         std::printf("%d failures\n", failures);

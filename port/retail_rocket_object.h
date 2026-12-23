@@ -79,7 +79,8 @@ class RetailRocketObject final : public RetailLevelObject {
 
     RetailRocket &rocket() { return state; }
     const RetailRocket &rocket() const { return state; }
-    RetailCharacter *owner() const { return ownerCharacter; } // +60
+    // +60. NULL when there was no Player, and (OG-665) once the owner is gone.
+    RetailCharacter *owner() const { return ownerLife.expired() ? nullptr : ownerCharacter; }
     RetailWeapon *weapon() const { return heldWeapon; }       // +56
 
   private:
@@ -87,6 +88,7 @@ class RetailRocketObject final : public RetailLevelObject {
     template <class F> void synced(F &&);
     RetailRocketObjectWorld &rocketOwners;
     RetailCharacter *ownerCharacter;      // +60 (initialised before the RetailRocket: ctor order)
+    std::weak_ptr<RetailLevelObject> ownerLife; // OG-665: whether +60 still names a live Character
     RetailWeapon *heldWeapon = nullptr;   // +56
     std::unique_ptr<Bridge> bridge;       // RetailRocketHost over this object
     std::uint32_t flagsMirror = 0;        // LevelObject+4 while a RetailRocket call runs

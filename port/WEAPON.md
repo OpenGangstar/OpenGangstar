@@ -118,6 +118,14 @@ unlimited policy are still `RetailWeaponAmmo`. There is no second copy of either
 | `CHudManager::switchWeapon()` 0x3238ad / `(int)` 0x323d19 | `retailHudSwitchWeapon` |
 | `PlayerTest::richAsCroesus` 0x300ddd, `isRichAsCroesus` 0x300de5, `setCash` 0x300ded, `lockSwitchWeapon`/`unlockSwitchWeapon`, `switchWeapon(bool)` 0x3016b5 | `RetailPlayerWeaponState` and the `retailPlayer*` functions |
 
+OG-665: the scene calls of `~Weapon` 0x3304f1 (`RetailWeaponState::release`) can throw in the
+port. `RetailWeaponObjects::destroyWeapon`, and with it `WeaponManager::clean`, runs them before
+the object is destroyed, so the error reaches the caller. The release runs once: when that
+error unwinds through an owner that destroys the Weapon too, nothing fails again, and the first error
+is the one that is reported. `~RetailWeaponManager` calls `clean` as the original's
+destructor does. An error there, or in the destructor of a Weapon nobody released,
+ends the process with its reason (`retailTeardownAbort`) and is never discarded.
+
 Every other callee is a required interface with its original address and no default:
 `RetailWeaponHost` (timer, sound, achievements, HUD selector, `Rocket::launch`, `PlayBulletTrace`,
 the scene-node and timeline calls, Collada construction), `RetailWeaponObjects`

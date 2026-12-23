@@ -181,6 +181,11 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
   `GameObjectManager::RemoveAndDestroy` 0x315f05 returns at once for NULL.
 * The rocket's PhysicsBodyData is the host's `RetailPhysicsBodyData`. `~RetailRocket` clears
   the user data and destroys the real body. The original deletes the record first.
+* OG-665: the body of `~Rocket` 0x32fd15 is `RetailRocket::beginDestruction`. A launched rocket
+  calls `Character::onRocketLaunched` there (0x32fd76) without a NULL test of its owner, so the
+  host can throw. An owner of the rocket that can report an error calls `beginDestruction`
+  first, once. Otherwise the destructor runs it and a failure ends the process with its reason
+  (`retailTeardownAbort`).
 * OG-181: shoot's `Factions::isFactionFriendly` (0x2f5ce0, over the hit NPC's +424) reads the
   ONE application `RetailFactions` through `RetailCharacterCombatHost::factions()`. Earlier the
   host answered the relation itself. The OG-143 replay host holds the oracle's `W_friendly` bits

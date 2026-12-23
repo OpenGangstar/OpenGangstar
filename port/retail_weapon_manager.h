@@ -126,7 +126,9 @@ class RetailWeaponState final : public RetailWeaponReloadSound {
     // Load's scalar copy: type, clip = clipSize, range, cone, damage, frequencies, flags bit 0
     // (double) and bit 2 (two-handed), ammo type. Bits 1 and 3 are kept.
     void loadScalars(const CityWeaponMetatype &);
-    // ~Weapon 0x3304f1 before ~LevelObject: remove both muzzle flashes, drop the second gun.
+    // ~Weapon 0x3304f1 before ~LevelObject: remove both muzzle flashes, drop the second gun. The
+    // host may throw, so the owner that deletes the Weapon calls it first (OG-665). It runs
+    // once: a second call, also after one that threw, does nothing.
     void release();
 
     bool loaded() const { return scalars.has_value(); }
@@ -203,6 +205,7 @@ class RetailWeaponState final : public RetailWeaponReloadSound {
     RetailLevelObject *rocket = nullptr;
     Nodes flashNodes;
     bool locked = true;
+    bool releaseBegun = false; // release ran (port state)
 };
 
 // The canonical Weapon game object: ONE LevelObject (GOM-owned) holding its Weapon state, and the
@@ -212,7 +215,8 @@ class RetailWeaponObject final : public RetailLevelObject {
   public:
     // new Weapon(4) 0x330549.
     RetailWeaponObject(RetailLevelObjectWorld &, RetailWeaponHost &, RetailWeaponObjects &);
-    // ~Weapon 0x3304f1, then ~LevelObject.
+    // ~Weapon 0x3304f1, then ~LevelObject. A Weapon whose state nobody released is released here,
+    // where a failure ends the process with its reason (retailTeardownAbort).
     ~RetailWeaponObject() override;
 
     // Weapon::Load 0x330665: the scene name copy, LevelObject::Load, then the Weapon part. Load ends
@@ -268,6 +272,8 @@ class RetailWeaponGameObjects final : public RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t metatype) override;
     RetailLevelObject *createRocket() override;
     void addGameObjectOfType(RetailLevelObject *) override;
+    // The part of the virtual ~Weapon that can fail (the preflight, RetailWeaponState::release) runs
+    // first and throws to the caller; then the manager destroys the object.
     void destroyWeapon(RetailWeaponState &) override;
 
   private:
@@ -302,7 +308,9 @@ class RetailWeaponManager {
     // policy, which must start cleared) and borrows the Player context word every
     // context = -1 lookup reads.
     RetailWeaponManager(RetailWeaponAmmo &ammo, RetailWeaponObjects &, RetailWeaponHost &scene, RetailWeaponManagerHost &);
-    ~RetailWeaponManager();   // ~WeaponManager 0x331265: clean
+    // ~WeaponManager 0x331265: clean. An owner that can report a failure calls clean() first; a
+    // failure here ends the process with its reason (retailTeardownAbort).
+    ~RetailWeaponManager();
     RetailWeaponManager(const RetailWeaponManager &) = delete;
     RetailWeaponManager &operator=(const RetailWeaponManager &) = delete;
 
