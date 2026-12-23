@@ -46,8 +46,9 @@
 //                          the K11 HUD show / hide, MenuManager::setText) are this host's; the rest are the
 //                          RetailWorldScriptManagerSession setState rows (the +0x10 store, +0x4d, the Player,
 //                          CameraManager, CControlManager, WantedLevelManager, GS3DStuff::forceDespawn(int)).
-//                          The State1 / State4 PlayerTest +0x13c last-used-vehicle relocation 0x33f2b0..0x33f48e
-//                          has no native owner: a non-NULL +0x13c throws there.
+//                          OG-650: the State1 / State4 PlayerTest +0x13c last-used-vehicle relocation
+//                          0x33f2c0..0x33f48e is retailRelocateLastUsedVehicle over the session's Vehicle,
+//                          SpawnPoints and K09 PhysicAttributes (relocateLastUsedVehicle).
 //   playerFlags / playerUnknown424 / playerFlag383   PlayerTest +0xf0 (Character movementFlags) / +0x1a8 /
 //                          +0x17f bytes of RetailPlayerObject
 //   missionState / missionUpdate   Mission::getState 0x335c99 / Mission::update 0x3365f1 on ScriptManager
@@ -65,8 +66,8 @@
 //   hudMessageDisplayed    CHudManager::isAnyMessageDisplayed 0x2e7639: Message::isDisplayed 0x328df9 of
 //                          +0xb0 (message176), then +0xac (message172), on the K11 RetailHud
 //   hudWeaponVisible       CHudManager::isWeaponVisible 0x323635 (K11)
-//   showWeaponTutorial     MenuManager::setTutorialIds 0x2e3e8d first (MenuManager +0x48 / +0x4c have no
-//                          native field): throws
+//   showWeaponTutorial     0x33f758..0x33f782 (OG-650): MenuManager::setTutorialIds 0x2e3e8d and push("Tutorial",
+//                          true) 0x2e64bd, CHudManager::blink(6) 0x323705 (K11), PlayerTest +0x17f = 1
 //   introAnimation / introAnimationOver / updateIntroAnimation   +0x28 AnimObject over intro.bsprite
 //   updateRevive           +0x40 (0x33f680..0x33f69c): forwarded to the slot owner (RetailScriptManagerMissionFlow,
 //                          the K31 RetailWorldMissionManagerHost: Revive::update 0x338c41, a true result is
@@ -94,6 +95,8 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_sprite.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -107,6 +110,7 @@ class RetailMission;
 class RetailMissionHost;
 class RetailPlayerObject;
 class RetailScriptExecution;
+class RetailSpawnPoint;
 class RetailSpawnSeatVehicles;
 class RetailWorldHud;
 class RetailWorldSession;
@@ -129,6 +133,65 @@ RetailScriptManagerSprites loadRetailScriptManagerSprites(FileSystemBase &files,
 bool retailScriptManagerAnimationOver(const RetailAnimObject &animation, const RetailSprite &sprite,
                                       const char *object);
 
+// ---- OG-650: ScriptManager::setState 0x33f1ed State1 / State4's PlayerTest +0x13c (last used Vehicle) relocation
+// 0x33f2c0..0x33f48e, the one body for every owner of the car and of the SpawnPoints.
+//
+// The search 0x33f304..0x33f3c4 (Menus::ServiceCarRental::Update 0x2eb1fa..0x2eb2b4 is the same walk): the scene
+// octree's root list in order; a root without a SpawnPoint (+8 NULL) or whose group table
+// (SpawnPoint::s_metatypesSpawnCst[+0x26]) is not type 11 (a parked car) is skipped; the 3D squared distance from
+// `from` is compared only once a point is kept (`best && !(d < bestD)` skips), and SpawnPoint::hasCloseNeighbors
+// 0x306d2d is asked only for a point that passes. `Roots`: std::size_t count(), bool parkedCar(i),
+// std::array<float, 3> position(i) (the SpawnPoint's +4), bool hasCloseNeighbors(i). None: the original's NULL best.
+template <class Roots>
+std::optional<std::size_t> retailNearestFreeParkedCarPoint(const Roots &roots, const std::array<float, 3> &from) {
+    std::optional<std::size_t> best;
+    float bestDistance = 0.0f;
+    for (std::size_t i = 0; i < roots.count(); ++i) {
+        if (!roots.parkedCar(i)) // 0x33f33c, 0x33f340..0x33f352
+            continue;
+        const std::array<float, 3> point = roots.position(i);
+        const float dx = from[0] - point[0], dy = from[1] - point[1], dz = from[2] - point[2];
+        const float distance = dx * dx + dy * dy + dz * dz;
+        if (best && !(distance < bestDistance)) // 0x33f3a2..0x33f3ae
+            continue;
+        if (roots.hasCloseNeighbors(i)) // 0x33f3b2
+            continue;
+        best = i;
+        bestDistance = distance;
+    }
+    return best;
+}
+
+enum class RetailLastUsedVehicleRelocation {
+    hidden,          // LevelObject +0x10 NULL or its vt+0x48 isVisible false (0x33f2c0..0x33f2ce)
+    driverInMission, // Vehicle +0x2b8 set and Mission::getState() == 4 (0x33f43e..0x33f44e)
+    notReleased,     // a non-empty name (+0x1c) without +4 & 0x400 (0x33f434..0x33f43c)
+    noFreePoint,     // no point: the original reads +4 of the NULL best (0x33f45a)
+    relocated,
+};
+// The block after the +0x13c NULL test. `World`: bool sceneNodeVisible(), hasDriver(); std::int32_t missionState();
+// bool named(), released(); an optional-like nearestFreePoint(); void place(point): pos = the point's +4..+0xc with
+// pos.z = PhysicAttributes::GetHeight(car +0x18, pos, 0, false) 0x31ff49, vt+0x48 SetRotation(the point's +0x10),
+// vt+0x40 SetPosition(pos) (0x33f454..0x33f48c; no Stop, no PhysicAttributes::Init).
+template <class World> RetailLastUsedVehicleRelocation retailRelocateLastUsedVehicle(World &&world) {
+    if (!world.sceneNodeVisible())
+        return RetailLastUsedVehicleRelocation::hidden;
+    if (world.hasDriver() && world.missionState() == 4) // the Mission is read only for a driven car
+        return RetailLastUsedVehicleRelocation::driverInMission;
+    if (world.named() && !world.released())
+        return RetailLastUsedVehicleRelocation::notReleased;
+    const auto best = world.nearestFreePoint();
+    if (!best)
+        return RetailLastUsedVehicleRelocation::noFreePoint;
+    world.place(*best);
+    return RetailLastUsedVehicleRelocation::relocated;
+}
+
+// retailNearestFreeParkedCarPoint over the session's GS3DStuff::getSceneOctTree 0x2dad45 roots and SpawnPoints; NULL
+// without a free point. A session without its octree, SpawnPoints or a group's table throws naming `site`.
+const RetailSpawnPoint *retailNearestFreeParkedCarPoint(RetailWorldSession &session, const std::array<float, 3> &from,
+                                                        const char *site);
+
 // The session words the ScriptManager::update callees read (K01 / K02). The Player rows are
 // PlayerTest::GetPlayer 0x300dc9 reads: implementations throw while GetPlayer is NULL (the original
 // dereferences it).
@@ -141,6 +204,7 @@ class RetailWorldScriptManagerSession {
     virtual std::uint32_t playerFlags240() = 0;         // PlayerTest +0xf0 (Character +0xec movementFlags)
     virtual bool playerByte424() = 0;                   // PlayerTest +0x1a8
     virtual bool playerFlag383() = 0;                   // PlayerTest +0x17f
+    virtual void setPlayerFlag383() = 0;                // PlayerTest +0x17f = 1 (strb 0x33f782, OG-650)
     // PlayerTest vt+0x1c getVehicle 0x301231, then the Vehicle's +0x1a8 word; nullopt without a vehicle.
     virtual std::optional<std::int32_t> playerVehicleIndex() = 0;
 
@@ -167,6 +231,8 @@ class RetailWorldScriptManagerSession {
     virtual void clearPlayerUnknown377() = 0;                // s_playerTest +0x179 = 0 (strb 0x33f3f0)
     // PlayerTest +0x13c (lastUsedVehicle, 0x33f2b2..0x33f2b8) is set: the relocation block's entry read.
     virtual bool playerHasLastUsedVehicle() = 0;
+    // OG-650: retailRelocateLastUsedVehicle on that Vehicle (0x33f2c0..0x33f48e).
+    virtual void relocateLastUsedVehicle() = 0;
     // GS3DStuff::forceDespawn(int type) 0x2dc395: every GameObjectManager list-0 object (GetFirst(0) 0x314ff5,
     // then the despawn's returned next or +0xc) with +4 & 0x490 and LevelObject::s_type[+0x24] == type, other
     // than GetPlayer()'s +0x170 / +0x138 / +0x13c objects, is GameObjectManager::despawn 0x316579'd.
@@ -186,6 +252,7 @@ class RetailWorldScriptManagerSessionBinding final : public RetailWorldScriptMan
     std::uint32_t playerFlags240() override;
     bool playerByte424() override;
     bool playerFlag383() override;
+    void setPlayerFlag383() override;
     std::optional<std::int32_t> playerVehicleIndex() override;
     void setCinematicState(std::int32_t state) override;
     bool cutsceneSkipped() override;
@@ -205,6 +272,7 @@ class RetailWorldScriptManagerSessionBinding final : public RetailWorldScriptMan
     void playerSetNextAnimation(std::int32_t id) override;
     void clearPlayerUnknown377() override;
     bool playerHasLastUsedVehicle() override;
+    void relocateLastUsedVehicle() override;
     void forceDespawn(std::int32_t type) override;
 
   private:

@@ -545,10 +545,6 @@ void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metaty
         nullDereference(std::string(site) + " (GameObjectManager::s_gom before GS3DStuff::load step 2)");
     auto *player = session.player().get();
     if (!player) nullDereference(std::string(site) + " (PlayerTest::GetPlayer 0x300dc9 is NULL)");
-    auto *tree = session.octTree();
-    if (!tree) nullDereference(std::string(site) + " (GS3DStuff::getSceneOctTree 0x2dad45 before load step 4)");
-    auto *spawns = session.spawnPoints();
-    if (!spawns) nullDereference(std::string(site) + " (SpawnPoint::s_spawnPoints before load step 2)");
     // 0x2eb1c4: GameObjectManager::CreateGameObjectFromMetatype 0x315969 (not added to a list).
     auto &object = manager->createGameObjectFromMetatype(metatype);
     auto *vehicle = dynamic_cast<RetailVehicle *>(&object);
@@ -562,25 +558,8 @@ void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metaty
         auto *seat = retailSeatVehicleObject(player->getVehicle().get(), session.npcVehicles());
         position = seat->getPosition(); // 0x2eb41e: vt+0x30 GetPosition of the getVehicle result
     }
-    // 0x2eb1fa..0x2eb2b4: the octree root walk (list +0 data, +8 used; root +8 the SpawnPoint).
-    const RetailSpawnPoint *best = nullptr;
-    float bestDistance = 0.0f;
-    for (const auto &root : tree->roots()) {
-        if (root.spawn < 0) continue; // 0x2eb226: NULL SpawnPoint
-        const auto &point = spawns->point(static_cast<std::size_t>(root.spawn));
-        const auto *constants = spawns->spawnConstants(point.spawnGroup()); // 0x2eb22c: s_metatypesSpawnCst[+0x26]
-        if (!constants)
-            nullDereference(std::string(site) + " (SpawnPoint::s_metatypesSpawnCst of group " +
-                            std::to_string(point.spawnGroup()) + " is NULL)");
-        if (constants->type != 11) continue;
-        const auto &p = point.position();
-        const float dx = position[0] - p[0], dy = position[1] - p[1], dz = position[2] - p[2];
-        const float distance = dx * dx + dy * dy + dz * dz;
-        if (best && !(distance < bestDistance)) continue;
-        if (point.hasCloseNeighbors()) continue; // SpawnPoint::hasCloseNeighbors 0x306d2d
-        best = &point;
-        bestDistance = distance;
-    }
+    // 0x2eb1fa..0x2eb2b4: the octree root walk (OG-650: ScriptManager::setState's 0x33f304..0x33f3c4 is the same one).
+    const RetailSpawnPoint *best = retailNearestFreeParkedCarPoint(session, position, site);
     if (!best)
         nullDereference(std::string(site) + " (no free parked-car SpawnPoint in the scene octree: the original reads "
                                             "+4 of the NULL best point)");

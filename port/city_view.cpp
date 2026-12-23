@@ -38,6 +38,7 @@
 #include "world_host_npc_vehicle.h" // OG-489: Vehicle::getCollisionRect (NPC::isUnderCar)
 #include "world_host_player_attack.h"
 #include "world_host_player_frame.h" // OG-442: retailPlayerOnKilledNpc
+#include "world_host_script_manager.h" // OG-650: retailRelocateLastUsedVehicle
 #include "world_host_weapon.h"
 
 #include <algorithm>
@@ -9978,45 +9979,64 @@ void CityPlayback::disableFightNpc(const CityOpening& opening, const CityListZer
     }
 }
 
+// OG-650: the walk is retailNearestFreeParkedCarPoint (world_host_script_manager.h), shared with the retail session.
 std::optional<size_t> cityNearestFreeParkedCarPoint(const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
                                                     const std::vector<CitySpawnNeighbor>& objects)
 {
-    std::optional<size_t> best;
-    float bestDistance = 0.0f;
-    for (size_t index = 0; index < scheduler.pointCount(); ++index) {
-        const auto& point = scheduler.point(index);
-        if (scheduler.group(point.group).objectType != 11) continue; // 0x33f340..0x33f352
-        const float dx = from[0] - point.position[0], dy = from[1] - point.position[1], dz = from[2] - point.position[2];
-        const float distance = dx * dx + dy * dy + dz * dz;
-        if (best && !(distance < bestDistance)) continue;                          // 0x33f3a2..0x33f3ae
-        if (citySpawnPointHasCloseNeighbors(point.position, objects)) continue;    // 0x33f3b2
-        best = index;
-        bestDistance = distance;
-    }
-    return best;
+    struct Roots {
+        const CitySpawnScheduler& scheduler;
+        const std::vector<CitySpawnNeighbor>& objects;
+        size_t count() const { return scheduler.pointCount(); }
+        bool parkedCar(size_t i) const { return scheduler.group(scheduler.point(i).group).objectType == 11; }
+        std::array<float, 3> position(size_t i) const { return scheduler.point(i).position; }
+        bool hasCloseNeighbors(size_t i) const { return citySpawnPointHasCloseNeighbors(scheduler.point(i).position, objects); }
+    };
+    return retailNearestFreeParkedCarPoint(Roots{scheduler, objects}, from);
 }
 
+// OG-650: the block is retailRelocateLastUsedVehicle (world_host_script_manager.h), shared with the retail session.
 CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool named, bool released, int32_t missionState,
                                                   const CitySpawnScheduler& scheduler, const std::array<float, 3>& from,
                                                   const std::vector<CitySpawnNeighbor>& objects)
 {
-    if (car.occupied && missionState == 4) return CityLastUsedCarRelocation::driverInMission;
-    if (named && !released) return CityLastUsedCarRelocation::notReleased;
-    const auto best = cityNearestFreeParkedCarPoint(scheduler, from, objects);
-    if (!best) return CityLastUsedCarRelocation::noFreePoint;
-    if (!car.physics) return CityLastUsedCarRelocation::noVehicle;
-    const auto& point = scheduler.point(*best);
-    auto position = point.position;                // the point's +4..+0xc
-    position[2] = car.physics->height(position);   // 0x33f46e
-    car.physics->place(position, point.rotation[2]); // 0x33f47c SetRotation(+0x10), 0x33f48a SetPosition
-    const auto frame = car.physics->frame();
-    car.position = frame.position;
-    car.yaw = frame.yawDegrees;
-    if (car.physicsSync) {
-        car.physicsSync->position = car.position;
-        car.physicsSync->yaw = car.yaw;
+    struct World {
+        CityVehiclePose& car;
+        bool isNamed, isReleased;
+        int32_t mission;
+        const CitySpawnScheduler& scheduler;
+        const std::array<float, 3>& from;
+        const std::vector<CitySpawnNeighbor>& objects;
+        bool sceneNodeVisible() const { return true; } // a CityVehiclePose that exists is drawn (city_view.h)
+        bool hasDriver() const { return car.occupied; }
+        int32_t missionState() const { return mission; }
+        bool named() const { return isNamed; }
+        bool released() const { return isReleased; }
+        std::optional<size_t> nearestFreePoint() const { return cityNearestFreeParkedCarPoint(scheduler, from, objects); }
+        void place(size_t best) const
+        {
+            if (!car.physics) return; // CityLastUsedCarRelocation::noVehicle below
+            const auto& point = scheduler.point(best);
+            auto position = point.position;                  // the point's +4..+0xc
+            position[2] = car.physics->height(position);     // 0x33f46e
+            car.physics->place(position, point.rotation[2]); // 0x33f47c SetRotation(+0x10), 0x33f48a SetPosition
+            const auto frame = car.physics->frame();
+            car.position = frame.position;
+            car.yaw = frame.yawDegrees;
+            if (car.physicsSync) {
+                car.physicsSync->position = car.position;
+                car.physicsSync->yaw = car.yaw;
+            }
+        }
+    };
+    switch (retailRelocateLastUsedVehicle(World{car, named, released, missionState, scheduler, from, objects})) {
+    case RetailLastUsedVehicleRelocation::driverInMission: return CityLastUsedCarRelocation::driverInMission;
+    case RetailLastUsedVehicleRelocation::notReleased: return CityLastUsedCarRelocation::notReleased;
+    case RetailLastUsedVehicleRelocation::noFreePoint: return CityLastUsedCarRelocation::noFreePoint;
+    case RetailLastUsedVehicleRelocation::relocated:
+        return car.physics ? CityLastUsedCarRelocation::relocated : CityLastUsedCarRelocation::noVehicle;
+    case RetailLastUsedVehicleRelocation::hidden: break; // sceneNodeVisible is true
     }
-    return CityLastUsedCarRelocation::relocated;
+    throw std::logic_error("cityRelocateLastUsedCar: the relocation of a drawn car ended as hidden.");
 }
 
 namespace {

@@ -8,7 +8,9 @@
 #include "menu_runtime_fx.h"
 #include "retail_menu.h"
 #include "retail_player_object.h"
+#include "retail_spawn_point.h"
 #include "retail_vehicle.h"
+#include "retail_visibility.h"
 #include "world_host_hud.h"
 #include "world_host_spawn.h"
 #include "world_session.h"
@@ -112,6 +114,10 @@ bool RetailWorldScriptManagerSessionBinding::playerFlag383()
 {
     return player("PlayerTest +0x17f (ScriptManager::update)").flag383;
 }
+void RetailWorldScriptManagerSessionBinding::setPlayerFlag383()
+{
+    player("PlayerTest +0x17f (ScriptManager::update 0x33f782)").flag383 = true;
+}
 
 // 0x33f97a: GetPlayer()->getVehicle() (vt+0x1c); the Vehicle's +0x1a8 word (Vehicle::Load 0x30ff6c stores
 // Structs::Car +0x50 there: RetailVehicle::Tuning::vehicleIndex).
@@ -206,6 +212,89 @@ void RetailWorldScriptManagerSessionBinding::clearPlayerUnknown377()
 bool RetailWorldScriptManagerSessionBinding::playerHasLastUsedVehicle()
 {
     return static_cast<bool>(scriptPlayer("PlayerTest +0x13c (ScriptManager::setState 0x33f2b8)").lastUsedVehicle);
+}
+
+// ---- OG-650: the PlayerTest +0x13c relocation
+namespace {
+// GS3DStuff::getSceneOctTree 0x2dad45 +4: the root list (+0 data, +8 used); a root's +8 is its SpawnPoint.
+struct SessionSpawnRoots {
+    const std::vector<RetailVisibilityRoot> &roots;
+    RetailSpawnPointSystem &spawns;
+    const char *site;
+    const RetailSpawnPoint &point(std::size_t i) const { return spawns.point(static_cast<std::size_t>(roots[i].spawn)); }
+    std::size_t count() const { return roots.size(); }
+    bool parkedCar(std::size_t i) const
+    {
+        if (roots[i].spawn < 0) // a NULL SpawnPoint
+            return false;
+        const auto group = point(i).spawnGroup();
+        const auto *constants = spawns.spawnConstants(group); // s_metatypesSpawnCst[+0x26]
+        if (!constants)
+            throw std::logic_error(std::string(site) + ": SpawnPoint::s_metatypesSpawnCst of group " +
+                                   std::to_string(group) + " is NULL (the original dereferences it).");
+        return constants->type == 11;
+    }
+    std::array<float, 3> position(std::size_t i) const { return point(i).position(); }
+    bool hasCloseNeighbors(std::size_t i) const { return point(i).hasCloseNeighbors(); }
+};
+} // namespace
+
+const RetailSpawnPoint *retailNearestFreeParkedCarPoint(RetailWorldSession &session, const std::array<float, 3> &from,
+                                                        const char *site)
+{
+    auto *tree = session.octTree();
+    auto *spawns = session.spawnPoints();
+    if (!tree || !spawns)
+        throw std::logic_error(std::string(site) + ": GS3DStuff::getSceneOctTree 0x2dad45 is NULL (before "
+                                                   "GS3DStuff::load step 4; the original dereferences it).");
+    const SessionSpawnRoots roots{tree->roots(), *spawns, site};
+    const auto best = retailNearestFreeParkedCarPoint(roots, from);
+    return best ? &roots.point(*best) : nullptr;
+}
+
+void RetailWorldScriptManagerSessionBinding::relocateLastUsedVehicle()
+{
+    static constexpr char site[] = "ScriptManager::setState 0x33f1ed (the PlayerTest +0x13c relocation)";
+    auto &player = scriptPlayer(site);
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&player.objectWords().require(player.lastUsedVehicle, site));
+    if (!vehicle)
+        throw std::logic_error(std::string(site) + ": PlayerTest +0x13c is not a Vehicle.");
+    struct World {
+        RetailWorldScriptManagerSessionBinding &self;
+        RetailWorldSession &s;
+        RetailPlayerObject &player;
+        RetailVehicle &vehicle;
+        bool sceneNodeVisible() const // 0x33f2c0 +0x10, 0x33f2ca vt+0x48 ISceneNode::isVisible 0x272881
+        {
+            const auto *scene = vehicle.sceneNode();
+            return scene && scene->root().visible();
+        }
+        bool hasDriver() const { return vehicle.driverObject() != nullptr; } // 0x33f2d6 +0x2b8
+        std::int32_t missionState() const                                    // 0x33f440..0x33f444
+        {
+            if (const auto *mission = self.mission())
+                return mission->getState();
+            throw std::logic_error("Mission::getState 0x335c99 (ScriptManager::setState 0x33f444) with a NULL "
+                                   "ScriptManager +0x3c (the original dereferences it).");
+        }
+        bool named() const { return vehicle.name() && *vehicle.name(); }   // 0x33f2e0..0x33f2ea +0x1c
+        bool released() const { return (vehicle.flags() & 0x400u) != 0; } // 0x33f434 +4
+        const RetailSpawnPoint *nearestFreePoint() const // 0x33f2ee; 0x33f302 (s_playerTest +4) vt+0x30 GetPosition
+        {
+            return retailNearestFreeParkedCarPoint(s, player.getPosition(), site);
+        }
+        void place(const RetailSpawnPoint &best) const
+        {
+            RetailSpawnVector position = best.position();                    // 0x33f45a..0x33f466
+            position[2] = s.vehiclePhysics().height(vehicle, position); // 0x33f46e GetHeight(+0x18, pos, 0, false)
+            vehicle.setRotation(best.rotation());                            // 0x33f480 vt+0x48
+            vehicle.setPosition(position);                                   // 0x33f48c vt+0x40
+        }
+    };
+    if (retailRelocateLastUsedVehicle(World{*this, session(), player, *vehicle}) ==
+        RetailLastUsedVehicleRelocation::noFreePoint)
+        throw std::logic_error(std::string(site) + ": no free parked-car SpawnPoint in the scene octree (the original "
+                                                   "reads +4 of the NULL best point at 0x33f45a).");
 }
 
 // GS3DStuff::forceDespawn(int) 0x2dc395:
@@ -368,14 +457,10 @@ void RetailWorldScriptManagerHost::setManagerState(std::int32_t state)
         o.session.lockWantedLevel(0);
         o.session.forceDespawn(3);
         o.session.forceDespawn(5);
-        // 0x33f2b0..0x33f2be: s_playerTest +0x13c (lastUsedVehicle); NULL leaves for the store.
+        // 0x33f2b0..0x33f2be: s_playerTest +0x13c (lastUsedVehicle); NULL leaves for the store. OG-650: else the
+        // relocation 0x33f2c0..0x33f48e, whose every exit is the store.
         if (o.session.playerHasLastUsedVehicle())
-            unowned("setManagerState",
-                    "ScriptManager::setState 0x33f2c0..0x33f48e (the PlayerTest +0x13c last-used Vehicle: LevelObject "
-                    "+0x10 scene node vt+0x48 isVisible, Vehicle +0x2b8 driver and Mission::getState 0x335c99, "
-                    "LevelObject +0x1c name / +4 bit 0x400, then the GS3DStuff::getSceneOctTree 0x2dad45 roots' "
-                    "nearest type-11 SpawnPoint without SpawnPoint::hasCloseNeighbors 0x306d2d, "
-                    "PhysicAttributes::GetHeight 0x31ff49, vt+0x48 SetRotation and vt+0x40 SetPosition)");
+            o.session.relocateLastUsedVehicle();
         break;
     case 3:
     case 6:
@@ -459,9 +544,11 @@ bool RetailWorldScriptManagerHost::hudWeaponVisible() { return o.hud.isWeaponVis
 
 void RetailWorldScriptManagerHost::showWeaponTutorial()
 {
-    // 0x33f758: MenuManager::setTutorialIds(0x3074, 0x3075) (+0x48 / +0x4c) first, then push("Tutorial",
-    // true), CHudManager::blink(6) and PlayerTest +0x17f = 1.
-    unowned("showWeaponTutorial", "MenuManager::setTutorialIds 0x2e3e8d (MenuManager +0x48 / +0x4c)");
+    // OG-650. 0x33f758..0x33f784, after update's tests (no popAll: the menu depth is <= 0 here, 0x33f710).
+    o.menu.setTutorialIds(0x3074, 0x3075); // 0x33f760 (literals 0x33f824 / 0x33f828)
+    o.menu.push("Tutorial", true);         // 0x33f76e
+    o.hud.blink(6);                        // 0x33f778: the weapon selector components
+    o.session.setPlayerFlag383();          // 0x33f782: GetPlayer() +0x17f = 1
 }
 
 // +0x28 AnimObject over intro.bsprite.

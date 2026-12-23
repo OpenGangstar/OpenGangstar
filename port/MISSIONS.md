@@ -2808,7 +2808,8 @@ Open:
   is not kept (as for a SpawnPoint's parked car, CityRender's spawn).
 - **The octree root order** is the original's walk order; CityRender walks the districts' spawn points in load order,
   which differs only for points at exactly the same distance.
-- **The retail session** (world_host_script_manager.cpp) still leaves the relocation unowned (its own open item).
+- ~~**The retail session** (world_host_script_manager.cpp) still leaves the relocation unowned.~~ Done in OG-650 (section
+  "OG-650"). A city with no free type-11 point still throws there.
 
 ## OG-500: the WaitCheckpointCar sites, and the car press after an exit
 
@@ -3464,3 +3465,41 @@ Open:
   (OG-591). CityRender draws no shop map icon from this lock.
 - The shortcut stands in for a retail-possible way through script 28 after a Continue at cp27:4: a retry after the
   death, or a better fight.
+
+## OG-650: the retail session's last-used-car relocation and weapon tutorial
+
+Two statements of the retail session's `RetailWorldScriptManagerHost` (world_host_script_manager.cpp) that threw. This
+closes the "retail session" item under OG-495's Open list.
+
+**`ScriptManager::setState` 0x33f1ed, 0x33f2c0..0x33f48e** (states 1 and 4 with PlayerTest +0x13c set). The original is
+described under OG-495. The body is `retailRelocateLastUsedVehicle` and the SpawnPoint walk
+`retailNearestFreeParkedCarPoint` (world_host_script_manager.h), templates over the owner of the car and of the points.
+The session's owner is `RetailWorldScriptManagerSessionBinding::relocateLastUsedVehicle`:
+
+| Original | Session |
+| --- | --- |
+| +0x10 scene node, vt+0x48 isVisible | `RetailVehicle::sceneNode()->root().visible()` |
+| +0x2b8 driver, then `Mission::getState` == 4 | `driverObject()`, `RetailMission::getState` (a NULL Mission throws) |
+| +0x1c name, +4 & 0x400 | `name()`, `flags()` |
+| `GS3DStuff::getSceneOctTree` +4 roots, root +8 | `RetailVisibilityOctTree::roots()`, `RetailSpawnPointSystem::point` |
+| `(s_playerTest + 4)` vt+0x30 | `RetailPlayerObject::getPosition` |
+| `SpawnPoint::hasCloseNeighbors` 0x306d2d | `RetailSpawnPoint::hasCloseNeighbors` |
+| `PhysicAttributes::GetHeight`(pos, 0, false) 0x31ff49 | `RetailWorldVehiclePhysics::height` |
+| vt+0x48 SetRotation, vt+0x40 SetPosition | `RetailVehicle::setRotation`, `setPosition` |
+
+Every exit is the +0x10 store. No free point is still a throw: the original reads +4 of the NULL best point (0x33f45a).
+The retail city does not reach it: its octree holds 182 type-11 points, 181 of them free in the loaded test session, and
+at least 108 of them are more than 20 m apart, so blocking all of them needs at least 108 list-0 objects.
+
+**`ScriptManager::update` 0x33f708..0x33f784.** `showWeaponTutorial` runs `MenuManager::setTutorialIds`(0x3074, 0x3075),
+`push`("Tutorial", true), `CHudManager::blink`(6) and stores PlayerTest +0x17f = 1. There is no popAll: the menu depth is
+<= 0 at that point (0x33f710).
+
+**Tests** (tests/world_host_script_manager.cpp). The `weaponTutorial` and `weaponTutorialMission4` traces now match to
+their last row. With the retail data, the host also runs over a loaded `RetailWorldSession`: the tutorial through
+`RetailScriptManager::update`, and the car that `Menus::ServiceCarRental` stores in +0x13c through states 1 and 4.
+
+**Open**
+
+- CityRender still does not show this tutorial (it has no ScriptManager::update tutorial step); OG-601 covers script
+  commands 47 and 48 only.

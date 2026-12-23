@@ -24,11 +24,25 @@
 #include "filesystem.h"
 #include "retail_achievements.h"
 #include "retail_events.h"
+#include "retail_gs3d_orientation.h"
+#include "retail_loading_screen.h"
 #include "retail_menu.h"
+#include "retail_save.h"
 #include "retail_script_vm.h"
 #include "retail_sprite.h"
+#include "retail_sprite_globals.h"
+#include "retail_vehicle.h"
+#include "session_test_support.h"
+#include "win32_touch.h"
+#include "world_host_ai.h"
 #include "world_host_hud.h"
+#include "world_host_mission.h"
 #include "world_host_mission_flow.h"
+#include "world_host_player_parts.h"
+#include "world_host_script_flow.h"
+#include "world_host_wanted.h"
+#include "world_session.h"
+#include "world_session_strict_hosts.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -97,6 +111,7 @@ struct Session final : RetailWorldScriptManagerSession {
     std::uint32_t playerFlags240() override { return flags; }
     bool playerByte424() override { return byte424; }
     bool playerFlag383() override { return flag383; }
+    void setPlayerFlag383() override { flag383 = true, row("setPlayerFlag383"); }
     std::optional<std::int32_t> playerVehicleIndex() override { return vehicle; }
     // OG-327: the ScriptManager::setState rows, recorded in call order (setState's own test below).
     std::vector<std::string> setStateRows;
@@ -120,6 +135,7 @@ struct Session final : RetailWorldScriptManagerSession {
     void playerSetNextAnimation(std::int32_t id) override { row(fmt("playerSetNextAnimation %d", id)); }
     void clearPlayerUnknown377() override { row("clearPlayerUnknown377"); }
     bool playerHasLastUsedVehicle() override { return row("playerHasLastUsedVehicle"), lastUsedVehicle; }
+    void relocateLastUsedVehicle() override { row("relocateLastUsedVehicle"); }
     void forceDespawn(std::int32_t type) override { row(fmt("forceDespawn %d", type)); }
 };
 // K42: the MenuFX of MenuManager::setText / getDepth. Every text field exists and starts hidden.
@@ -146,11 +162,12 @@ struct MenuHost final : RetailMenuHost {
     std::int32_t optionSettingsDepth() override { unused("optionSettingsDepth"); }
     void refreshOptionSettings() override { unused("refreshOptionSettings"); }
     void playSound(std::int32_t) override { unused("playSound"); }
-    void pushState(const char *) override { unused("pushState"); }
+    std::vector<std::string> pushed; // MenuManager::push 0x2e64bd (the silent push plays no sound)
+    void pushState(const char *name) override { pushed.push_back(name), ++menuDepth; }
     void switchState(const char *) override { unused("switchState"); }
     void popState() override { unused("popState"); }
     std::string currentStateName() override { unused("currentStateName"); }
-    void refreshCurrentState() override { unused("refreshCurrentState"); }
+    void refreshCurrentState() override {}
     RetailFxRef findText(const char *path) override {
         for (std::size_t i = 0; i < retailMenuTextFields.size(); ++i)
             if (std::string(path) == retailMenuTextFields[i])
@@ -415,8 +432,6 @@ const char *strictCallee(const std::string &row) {
         return "the s_failure block runs in its K31 owner";
     if (row == "showNextAchievement" || row == "hideAchievement")
         return "MenuManager +0x1a4 widgets[10]";
-    if (row == "showWeaponTutorial")
-        return "MenuManager::setTutorialIds 0x2e3e8d";
     return nullptr;
 }
 
@@ -596,12 +611,23 @@ void run(const std::filesystem::path &directory) {
         // SetAnim(id, 0): the frame limit is 0 (SetAnim(int) leaves it).
         app.host.setBarsAnimation(1);
         require(app.host.barsAnimation() == 1 && app.host.cinematicBars().frameLimit == 0, "setBarsAnimation(1)");
+        // OG-650: showWeaponTutorial's callees, the oracle's "~ setTutorialIds 0x3074 0x3075", "~ push Tutorial 1",
+        // "~ blink 6" and "~ flag383 1" rows (weaponTutorial).
+        app.hud.weaponSelector.show();
+        app.menu.menuTimeMs = 5;
+        app.session.setStateRows.clear();
+        app.host.showWeaponTutorial();
+        std::int32_t firstId = 0, secondId = 0;
+        app.menu.getTutorialIds(firstId, secondId);
+        require(firstId == 0x3074 && secondId == 0x3075 && app.menuHost.pushed == std::vector<std::string>{"Tutorial"} &&
+                    app.menu.menuTimeMs == 0 && (app.hud.weaponSelector.flags & 16u) && app.session.flag383 &&
+                    app.session.setStateRows == std::vector<std::string>{"setPlayerFlag383"},
+                "showWeaponTutorial: setTutorialIds(0x3074, 0x3075), push(\"Tutorial\", true), blink(6), +0x17f = 1");
         // The strict stops throw before any effect.
         const auto before = app.state();
         for (const auto &[name, f] : std::vector<std::pair<const char *, std::function<void()>>>{
                  {"showNextAchievement", [&] { app.host.showNextAchievement(); }},
-                 {"hideAchievement", [&] { app.host.hideAchievement(); }},
-                 {"showWeaponTutorial", [&] { app.host.showWeaponTutorial(); }}}) {
+                 {"hideAchievement", [&] { app.host.hideAchievement(); }}}) {
             const auto message = thrown(f);
             require(std::strstr(message.c_str(), strictCallee(name)) != nullptr, std::string(name) + " throws: " + message);
         }
@@ -709,30 +735,28 @@ void run(const std::filesystem::path &directory) {
             std::int32_t from, to;
             bool skipped, lastUsedVehicle;
             std::vector<std::string> expected;
-            const char *thrown;
         };
         const std::vector<Case> cases = {
             // 0x33f3fa: CHudManager::show, setTouchScreenInputs(1), vt+0x98(-1, 1, 0, 0, 0), CControlManager::unlock.
             {"State0", 3, 0, false, false,
-             {"setCameraTouchScreenInputs 1", "playerSetNextAnimation -1", "unlockControls", "setCinematicState 0"}, nullptr},
-            {"State1", 0, 1, false, false, rows(enter, {"setCinematicState 1"}), nullptr},
-            {"State4", 0, 4, false, false, rows(enter, {"setCinematicState 4"}), nullptr},
-            // 0x33f2be: a non-NULL +0x13c enters the relocation block, which has no native owner.
-            {"State4 lastUsedVehicle", 0, 4, false, true, enter, "ScriptManager::setState 0x33f2c0"},
+             {"setCameraTouchScreenInputs 1", "playerSetNextAnimation -1", "unlockControls", "setCinematicState 0"}},
+            {"State1", 0, 1, false, false, rows(enter, {"setCinematicState 1"})},
+            {"State4", 0, 4, false, false, rows(enter, {"setCinematicState 4"})},
+            // 0x33f2be: a non-NULL +0x13c enters the relocation block, whose every exit is the store (OG-650).
+            {"State1 lastUsedVehicle", 0, 1, false, true, rows(enter, {"relocateLastUsedVehicle", "setCinematicState 1"})},
+            {"State4 lastUsedVehicle", 0, 4, false, true, rows(enter, {"relocateLastUsedVehicle", "setCinematicState 4"})},
             // 0x33f3c6: hideSkipButton; +0x4d clear: unlock, restore, +0x179 = 0, bIsInCutscene = 0.
             {"State3", 1, 3, false, false,
-             {"cutsceneSkipped", "unlockWantedLevel", "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 3"},
-             nullptr},
+             {"cutsceneSkipped", "unlockWantedLevel", "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 3"}},
             // 0x33f490: +0x4d set: resumeBlockingCommands, +0x4d = 0, then 0x33f3d6.
             {"State6 skipped", 4, 6, true, false,
              {"cutsceneSkipped", "resumeBlockingCommands", "clearCutsceneSkipped", "unlockWantedLevel",
-              "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 6"},
-             nullptr},
-            {"State2", 1, 2, false, false, {"setCinematicState 2"}, nullptr},
-            {"State5", 4, 5, false, false, {"setCinematicState 5"}, nullptr},
-            {"State7", 0, 7, false, false, {"setCinematicState 7"}, nullptr},
+              "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 6"}},
+            {"State2", 1, 2, false, false, {"setCinematicState 2"}},
+            {"State5", 4, 5, false, false, {"setCinematicState 5"}},
+            {"State7", 0, 7, false, false, {"setCinematicState 7"}},
             // 0x33f204: an unchanged +0x10 returns before the switch (no store).
-            {"unchanged", 4, 4, false, false, {}, nullptr},
+            {"unchanged", 4, 4, false, false, {}},
         };
         for (const auto &c : cases) {
             Config config;
@@ -758,14 +782,8 @@ void run(const std::filesystem::path &directory) {
                     diff += "\n  [" + std::to_string(i) + "] disassembly: " + e + "\n      native:      " + n;
             }
             require(diff.empty(), std::string("setState ") + c.name + " rows:" + diff);
-            if (c.thrown) {
-                require(std::strstr(message.c_str(), c.thrown) && std::strstr(message.c_str(), "has no native owner") &&
-                            app.session.state == c.from,
-                        std::string("setState ") + c.name + " throws at the relocation: " + message);
-            } else {
-                require(message.empty(), std::string("setState ") + c.name + ": " + message);
-                require(app.session.state == c.to, std::string("setState ") + c.name + ": +0x10 store");
-            }
+            require(message.empty(), std::string("setState ") + c.name + ": " + message);
+            require(app.session.state == c.to, std::string("setState ") + c.name + ": +0x10 store");
             const auto &skip = app.host.skipButton();
             if (c.to == 0) {
                 require(!app.inCutscene && app.hud.isVisible(), "setState State0: CHudManager::show (bIsInCutscene = 0)");
@@ -788,12 +806,431 @@ void run(const std::filesystem::path &directory) {
         std::cout << "  ScriptManager::setState 0x33f1ed: " << cases.size()
                   << " transitions match the disassembly (jump table 0x42f270)\n";
     }
+    {
+        // OG-650: the relocation body (0x33f2c0..0x33f48e) and its SpawnPoint walk against the disassembly.
+        struct Roots {
+            struct Root {
+                bool parked;
+                std::array<float, 3> position;
+                bool neighbors;
+            };
+            std::vector<Root> roots;
+            mutable std::vector<std::size_t> asked;
+            std::size_t count() const { return roots.size(); }
+            bool parkedCar(std::size_t i) const { return roots[i].parked; }
+            std::array<float, 3> position(std::size_t i) const { return roots[i].position; }
+            bool hasCloseNeighbors(std::size_t i) const { return asked.push_back(i), roots[i].neighbors; }
+        };
+        const Roots roots{{{false, {1, 0, 0}, false},     // 0x33f352: not type 11
+                           {true, {500, 0, 0}, true},     // the nearest parked point, with a neighbour
+                           {true, {3000, 0, 0}, false},   // kept
+                           {true, {-3000, 0, 0}, false},  // 0x33f3ae: the same distance is not nearer
+                           {true, {0, 2000, 2900}, false}, // farther in 3D only
+                           {true, {0, 0, 2000}, false}}}; // nearer by its Z
+        require(retailNearestFreeParkedCarPoint(roots, {0, 0, 0}) == std::optional<std::size_t>{5} &&
+                    roots.asked == std::vector<std::size_t>{1, 2, 5},
+                "0x33f33c..0x33f3c4: 3D distance, hasCloseNeighbors only for a first or nearer point, the first of a tie");
+        require(!retailNearestFreeParkedCarPoint(Roots{{{true, {}, true}}}, {0, 0, 0}), "no free point");
+        struct World {
+            bool visible, driver;
+            std::int32_t mission;
+            bool name, release;
+            std::optional<int> point;
+            std::string &log;
+            bool sceneNodeVisible() const { return log += "visible ", visible; }
+            bool hasDriver() const { return log += "driver ", driver; }
+            std::int32_t missionState() const { return log += "mission ", mission; }
+            bool named() const { return log += "name ", name; }
+            bool released() const { return log += "flags ", release; }
+            std::optional<int> nearestFreePoint() const { return log += "search ", point; }
+            void place(int value) const { log += "place " + std::to_string(value); }
+        };
+        using R = RetailLastUsedVehicleRelocation;
+        const auto expect = [](R result, const char *rows, bool visible, bool driver, std::int32_t mission, bool name,
+                               bool release, std::optional<int> point) {
+            std::string log;
+            require(retailRelocateLastUsedVehicle(World{visible, driver, mission, name, release, point, log}) == result &&
+                        log == rows,
+                    std::string("the relocation block's reads: expected ") + rows + ", ran " + log);
+        };
+        expect(R::hidden, "visible ", false, true, 4, true, false, 7);
+        expect(R::driverInMission, "visible driver mission ", true, true, 4, false, true, 7);
+        expect(R::notReleased, "visible driver mission name flags ", true, true, 3, true, false, 7);
+        expect(R::noFreePoint, "visible driver name search ", true, false, 4, false, false, std::nullopt);
+        expect(R::relocated, "visible driver name flags search place 7", true, false, 4, true, true, 7);
+        expect(R::relocated, "visible driver name search place 7", true, false, 4, false, false, 7);
+    }
     std::cout << "world_host_script_manager: " << compared << " rows match the original; " << stops
               << " sections stop at a host method with no native owner (" << unreached << " original rows after them)\n";
 }
+
+// ---------------------------------------------------------------- OG-650: the host over a loaded RetailWorldSession
+// The session rig of tests/retail_script_manager_draw.cpp (OG-365): every world object is the production one; the
+// media backend, the MenuManager's MenuFX and the HUD control binding are doubles.
+namespace loaded {
+struct RigMedia final : StrictMediaBackend {
+    bool mediaPlaying(int) const override {
+        return false;
+    }
+    bool playing(unsigned) const override {
+        return false;
+    }
+    float volume(unsigned) const override {
+        return 0;
+    }
+    void pump() override {}
+    void stopAll() override {}
+    void playBig(unsigned, float, bool) override {}
+};
+// MenuManager's K42 host: a stack of pushed state names (no MenuFX, no text fields).
+struct RigMenuHost final : StrictMenuHost {
+    std::vector<std::string> stack;
+    int refreshes = 0;
+    RetailFxRef findText(const char *) override { return nullptr; }
+    const char *string(std::int32_t) override { return ""; }
+    std::int32_t depth() override { return static_cast<std::int32_t>(stack.size()); }
+    void playSound(std::int32_t) override {}
+    void pushState(const char *name) override { stack.push_back(name); }
+    void refreshCurrentState() override { ++refreshes; }
+};
+RetailWorldSession &bound(RetailWorldSession *session, const char *facade) {
+    if (!session)
+        throw std::logic_error(std::string(facade) + " used before the session is bound");
+    return *session;
+}
+struct SessionVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    RetailWorldSession *session = nullptr;
+    void setMaterialFiltering(RetailActorSceneNode &node, bool bilinear, bool trilinear) override {
+        auto *k04 = session ? session->playerContextHost() : nullptr;
+        if (!k04)
+            retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
+        k04->setMaterialFiltering(node, bilinear, trilinear);
+    }
+};
+struct RigExplosionHost final : RetailExplosionHost {
+    RetailWorldSession *session = nullptr;
+    RetailWorldExplosion &k15() { return bound(session, "RetailExplosionHost").explosionHost(); }
+    std::vector<RetailEffectObject> queryOwners(float lx, float ly, float ux, float uy) override { return k15().queryOwners(lx, ly, ux, uy); }
+    RetailEffectPoint objectPosition(RetailEffectObject o) override { return k15().objectPosition(o); }
+    void objectApplyDamage(RetailEffectObject o, std::int32_t a, RetailEffectObject s, bool f) override { k15().objectApplyDamage(o, a, s, f); }
+    std::int32_t objectCategory(RetailEffectObject o) override { return k15().objectCategory(o); }
+    std::uint32_t objectFlags240(RetailEffectObject o) override { return k15().objectFlags240(o); }
+    std::int32_t objectHealth(RetailEffectObject o) override { return k15().objectHealth(o); }
+    std::uint32_t objectFlags4(RetailEffectObject o) override { return k15().objectFlags4(o); }
+    void storeObjectFlags4(RetailEffectObject o, std::uint32_t v) override { k15().storeObjectFlags4(o, v); }
+    void *objectSceneNode(RetailEffectObject o) override { return k15().objectSceneNode(o); }
+    void *objectShadowNode(RetailEffectObject o) override { return k15().objectShadowNode(o); }
+    bool objectIsPlayer(RetailEffectObject o) override { return k15().objectIsPlayer(o); }
+    RetailEffectObject lockTarget() override { return k15().lockTarget(); }
+    void lockClearTarget() override { k15().lockClearTarget(); }
+    void setNodeVisible(void *n, bool v) override { k15().setNodeVisible(n, v); }
+    void loadExplosion(RetailExplosionGlobals &g) override { k15().loadExplosion(g); }
+    void setNodePosition(void *n, const RetailEffectPoint &p) override { k15().setNodePosition(n, p); }
+    void updateNodeAbsolutePosition(void *n, bool r) override { k15().updateNodeAbsolutePosition(n, r); }
+    void setMaterialFlag(void *n, std::uint32_t f, bool v) override { k15().setMaterialFlag(n, f, v); }
+    bool restartExplosionTimeline(void *n) override { return k15().restartExplosionTimeline(n); }
+};
+struct StrictPlayerRespawn final : RetailPlayerRespawn {
+    void respawn() override { retailWorldSessionReach("K04", "PlayerTest::Respawn 0x3049e5 (K28 LoadAndApply)"); }
+};
+struct RigHudControls final : RetailWorldHudControls { // K25: the control binding's words are not read here
+    void analogStickMode(std::int32_t) override {}
+    void enableAccelerometer() override {}
+    void disableAccelerometer() override {}
+};
+struct Hosts {
+    StrictWeaponReloadSound reloadSound;
+    RigExplosionHost explosion;
+    SessionVehicleSceneFiltering vehicleSceneFiltering;
+    RigHudControls hudControls;
+    StrictPlayerCombatSource combat;
+    StrictPlayerRespawn respawn;
+    RigMenuHost menuHost;
+    void bind(RetailWorldSession &session) {
+        explosion.session = &session;
+        vehicleSceneFiltering.session = &session;
+    }
+};
+// A fresh %TEMP% save directory, removed on every exit path (tests/session_test_support.h).
+std::filesystem::path freshSaves() { return session_test::freshTestDirectory("og650_world_host_script_manager"); }
+
+struct Application {
+    session_test::SteppedClock clock;
+    // OG-367: the device's irr::os::Timer virtual timer (CIrrDeviceStub's initTimer 0x1e095c) over the device clock,
+    // borrowed by the session (RetailWorldSessionOwners::virtualTimer) for Application::_Draw's scene update.
+    RetailVirtualTimer virtualTimer{clock};
+    ResourceFileSystem files;
+    Hosts hosts;
+    StateMachine stateMachine;
+    RetailSpriteGlobals spriteGlobals;
+    RetailApplicationLoadingScreen loadingScreen{files, spriteGlobals};
+    RetailAudio audio;
+    RetailCameraManager camera;
+    RetailMainMenuState mainMenu;
+    RetailMaterialRendererRegistry materialRenderers;
+    std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
+    std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
+    RetailMenuManager menu{hosts.menuHost};
+    Win32TouchInput touch{480, 320};
+    RetailSprite hudSprites = readSprite(files, "huds.bsprite");
+    RetailHud hud{hudSprites};
+    bool inCutscene = false;
+    RetailIrrlichtRandomizer randomizer;
+    RetailRandom48 random;
+    RetailFailureCutsceneStatics failure;
+    RetailWorldSession *session = nullptr;
+    RetailWorldSession &requireSession() {
+        if (!session)
+            throw std::logic_error("RetailWorldAi reached before the session exists");
+        return *session;
+    }
+    RetailWorldSessionAiParts aiParts{[this]() { return session; }};
+    RetailWorldAi ai{RetailWorldAiOwners{
+        [this]() -> RetailEventManager & { return requireSession().host().events(); },
+        [this]() { return requireSession().player().get(); },
+        [this]() -> RetailWantedLevelManager & { return requireSession().host().wantedInstance(); },
+        [this]() { requireSession().host().processWantedLevel(); },
+        [this]() { return requireSession().host().inCinematic(); },
+        [this]() { return requireSession().loader().manager(); },
+        [this]() -> RetailLevelObjectTables & { return requireSession().tables(); },
+        [this]() { return requireSession().terrain(); },
+        [this]() -> RetailScenePoolTimer & { return requireSession().timer(); }, random,
+        aiParts.dependencies()}};
+    RetailVideoDriverOptions driverOptions;
+    RetailVideoDriverState driver{files};
+    RetailGS3DOrientation orientation{driver.orientation};
+    std::int32_t targetFrameRate = -1;
+    bool drawAll = false; // Application +0x68 (OG-358: the session host's SetDrawAll target)
+    explicit Application(const std::filesystem::path &directory)
+        : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
+        retailCreateMaterialRenderers(materialRenderers);
+        require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
+                "The GameSWF renderer is not id 27");
+    }
+    RetailWorldSessionOwners owners() {
+        return RetailWorldSessionOwners{files,
+                                        480,
+                                        driverOptions,
+                                        targetFrameRate,
+                                        audio,
+                                        camera,
+                                        mainMenu,
+                                        materialRenderers,
+                                        applicationMaterialRenderer,
+                                        menu,
+                                        touch,
+                                        hud,
+                                        inCutscene,
+                                        hosts.hudControls,
+                                        randomizer,
+                                        random,
+                                        failure,
+                                        hosts.reloadSound,
+                                        hosts.explosion,
+                                        ai,
+                                        hosts.vehicleSceneFiltering,
+                                        hosts.combat,
+                                        hosts.respawn,
+                                        driver,
+                                        orientation,
+                                        RetailWorldSessionMissionOwners{hudSprites,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; },
+                                                                       [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
+                                        stateMachine,
+                                        loadingScreen,
+                                        &clock,
+                                        &drawAll,
+                                        &virtualTimer};
+    }
+};
+
+void load(Application &app, RetailWorldSession &session) {
+    app.orientation.initWin32();
+    std::int32_t updates = 0;
+    bool switched = false;
+    session.enterLoading();
+    // GSLoading's steps until GS3DStuff replaces it, then one GS3DStuff::update (tests/world_session.cpp).
+    for (; updates < 40; ++updates) {
+        const bool last = switched;
+        session.virtualTimer().tick();
+        const bool now = session.update(33.0);
+        if (!now) { // Application::_Draw: the root walk, then drawAll once load step 13 set +0x68
+            session.boundary().updateScene(-123456.0f, false, session.virtualTimer());
+            if (app.drawAll)
+                session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
+        }
+        app.clock.now += 33;
+        switched = switched || now;
+        if (last)
+            break;
+    }
+    require(switched && session.gameState() && session.host().scripts() && session.host().mission() && session.player() &&
+                session.octTree() && session.spawnPoints(),
+            "the world load reaches GS3DStuff with the Script VM, the Mission, the Player and the SpawnPoints");
+}
+
+// Mission +0x0 state (Mission::getState 0x335c99).
+void missionState(RetailWorldSession &session, std::int32_t state) {
+    auto fields = session.host().mission()->fields();
+    fields.state = state;
+    session.host().mission()->setFields(fields);
+}
+
+// ScriptManager::update 0x33f708..0x33f784 on the session's owners.
+void weaponTutorial(Application &app, RetailWorldSession &session) {
+    auto &host = session.scriptManagerHost();
+    auto &player = *session.player();
+    RetailScriptManager manager; // no name timer, no achievement timer
+    RetailScriptVm vm{{}};       // no running script: the update's own statements only
+    session.host().setCinematicState(0);
+    missionState(session, 0);
+    app.hud.weaponSelector.hide();
+    player.flag383 = false;
+    manager.update(vm, host, 16);
+    require(app.hosts.menuHost.stack.empty() && !player.flag383, "no weapon tutorial while the weapon button is hidden");
+    app.hud.weaponSelector.show();
+    app.hud.weaponSelector.blink(false, false);
+    const auto before = app.hud.weaponSelector.flags;
+    app.menu.menuTimeMs = 5;
+    manager.update(vm, host, 16);
+    std::int32_t first = 0, second = 0;
+    app.menu.getTutorialIds(first, second);
+    require(first == 0x3074 && second == 0x3075, "0x33f760: MenuManager::setTutorialIds(0x3074, 0x3075)");
+    require(app.hosts.menuHost.stack == std::vector<std::string>{"Tutorial"} && app.hosts.menuHost.refreshes == 1 &&
+                app.menu.menuTimeMs == 0,
+            "0x33f76e: MenuManager::push(\"Tutorial\", true)");
+    require(app.hud.weaponSelector.flags != before && (app.hud.weaponSelector.flags & 16u),
+            "0x33f778: CHudManager::blink(6) blinks the weapon button");
+    require(player.flag383, "0x33f782: PlayerTest +0x17f = 1");
+    // The menu closed: +0x17f keeps the tutorial from coming back.
+    app.hosts.menuHost.stack.clear();
+    manager.update(vm, host, 16);
+    require(app.hosts.menuHost.stack.empty(), "0x33f748: the weapon tutorial is shown once (PlayerTest +0x17f)");
+    std::cout << "  ScriptManager::update's weapon tutorial runs on the loaded session\n";
+}
+
+struct Place {
+    std::array<float, 3> position;
+    RetailSceneQuaternion rotation;
+};
+Place placeOf(RetailVehicle &vehicle) { return {vehicle.getPosition(), vehicle.sceneNode()->root().rotation()}; }
+bool same(const Place &a, const Place &b) { return a.position == b.position && a.rotation == b.rotation; }
+
+// ScriptManager::setState 0x33f2b0..0x33f48e on the session's owners. The car is the one Menus::ServiceCarRental
+// (0x2eb12d) builds and stores in PlayerTest +0x13c.
+void lastUsedVehicle(Application &, RetailWorldSession &session) {
+    auto &host = session.scriptManagerHost();
+    auto &player = *session.player();
+    auto &points = *session.spawnPoints();
+    missionState(session, 0);
+    session.host().setCinematicState(0);
+    // PlayerTest::teleportTo 0x304895 to a SpawnPoint: the Player stands on the heightmap (the car copies its triangle).
+    {
+        const auto &start = points.point(0);
+        RetailPlayerTeleportTarget target;
+        target.rotation = start.rotation();
+        target.position = start.position();
+        target.material = start.materialId();
+        target.triangle = start.triangleId();
+        player.teleportTo(target);
+    }
+    retailWorldMenuRentVehicle(session, 36);
+    require(static_cast<bool>(player.lastUsedVehicle), "the rented car is PlayerTest +0x13c");
+    auto &vehicle = dynamic_cast<RetailVehicle &>(player.objectWords().require(player.lastUsedVehicle, "test"));
+    const auto rented = placeOf(vehicle);
+    // The nearest free type-11 SpawnPoint over s_spawnPoints' objects, every point's neighbours tested (the port tests
+    // only a nearer one's, as the original).
+    const auto nearest = [&]() -> const RetailSpawnPoint * {
+        const auto from = player.getPosition();
+        const RetailSpawnPoint *best = nullptr;
+        float distance = 0;
+        for (std::size_t i = 0; i < points.pointCount(); ++i) {
+            const auto &point = points.point(i);
+            if (points.spawnConstants(point.spawnGroup())->type != 11 || point.hasCloseNeighbors())
+                continue;
+            float d = 0;
+            for (int k = 0; k < 3; ++k)
+                d += (from[k] - point.position()[k]) * (from[k] - point.position()[k]);
+            if (!best || d < distance)
+                best = &point, distance = d;
+        }
+        return best;
+    };
+    const auto cinematic = [&](std::int32_t state) {
+        session.host().setCinematicState(0);
+        host.setManagerState(state);
+        require(session.host().cinematicState() == state, "setState stores +0x10 after the relocation block");
+    };
+    const auto clear = vehicle.flags() & ~0x400u;
+    // 0x33f2e0..0x33f2ea, 0x33f434: a named car without +4 & 0x400 stays.
+    vehicle.storeFlags4(clear);
+    require(vehicle.name() && *vehicle.name(), "the rented car keeps its metatype name");
+    cinematic(1);
+    require(same(placeOf(vehicle), rented), "0x33f43c: a named car without +4 & 0x400 stays");
+    // 0x33f2d8, 0x33f43e..0x33f44e: a driver and Mission::getState() == 4.
+    vehicle.storeFlags4(clear | 0x400u);
+    vehicle.setDriver(&player, nullptr);
+    missionState(session, 4);
+    cinematic(4);
+    require(same(placeOf(vehicle), rented), "0x33f44e: a driven car in Mission state 4 stays");
+    vehicle.setDriver(nullptr, nullptr);
+    missionState(session, 0);
+    // 0x33f2ca: a hidden scene node.
+    vehicle.sceneNode()->root().setVisible(false);
+    cinematic(1);
+    require(same(placeOf(vehicle), rented), "0x33f2ce: a car whose scene node is hidden stays");
+    vehicle.sceneNode()->root().setVisible(true);
+    // forceDespawn(3) keeps the +0x13c car (+4 & 0x400) and it moves.
+    const auto relocated = [&](std::int32_t state, const char *what) {
+        const auto *best = nearest();
+        require(best != nullptr, "the retail city has a free parked-car SpawnPoint");
+        // Neighbouring points can share a rotation: turn the car away first, so vt+0x48 SetRotation is seen.
+        vehicle.setRotation(retailLevelObjectRotation({0, 0, 37}));
+        require(!(placeOf(vehicle).rotation == best->rotation()), "the car starts turned away from the point");
+        auto expected = best->position();
+        const auto was = placeOf(vehicle);
+        expected[2] = session.vehiclePhysics().height(vehicle, expected);
+        cinematic(state);
+        const auto now = placeOf(vehicle);
+        std::cout << "  " << what << ": " << was.position[0] << ' ' << was.position[1] << ' ' << was.position[2] << " to "
+                  << now.position[0] << ' ' << now.position[1] << ' ' << now.position[2] << " (point Z "
+                  << best->position()[2] << ")\n";
+        require(!same(was, now) && now.position == expected && now.rotation == best->rotation(),
+                std::string("0x33f454..0x33f48e: ") + what + " moves to the nearest free type-11 SpawnPoint");
+    };
+    relocated(1, "a released car (+4 & 0x400)");
+    // A driver outside Mission state 4 does not stop it; an unnamed (traffic) car needs no 0x400.
+    vehicle.setDriver(&player, nullptr);
+    vehicle.releaseName();
+    vehicle.storeFlags4(vehicle.flags() & ~0x400u);
+    relocated(4, "an unnamed driven car in Mission state 0");
+    vehicle.setDriver(nullptr, nullptr);
+    std::cout << "  ScriptManager::setState moves the last used car on the loaded session\n";
+}
+
+void run(const std::filesystem::path &directory) {
+    // As tests/retail_script_manager_draw.cpp: the session goes first, then the application.
+    const auto app = std::make_unique<Application>(directory);
+    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    app->hosts.bind(*session);
+    app->session = session.get();
+    load(*app, *session);
+    std::string failures;
+    for (const auto &[name, test] : {std::pair{"weapon tutorial", &weaponTutorial}, std::pair{"last used car", &lastUsedVehicle}})
+        try {
+            test(*app, *session);
+        } catch (const std::exception &e) {
+            failures += std::string("\n  ") + name + ": " + e.what();
+        }
+    require(failures.empty(), "on a loaded session:" + failures);
+    session.reset();
+    app->session = nullptr;
+}
+} // namespace loaded
 } // namespace
 
 int main(int argc, char **argv) {
+    session_test::installTestCleanup();
     std::cout << std::unitbuf;
     try {
         std::filesystem::path assets;
@@ -805,6 +1242,7 @@ int main(int argc, char **argv) {
             return 2;
         }
         run(assets);
+        loaded::run(assets);
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "world_host_script_manager: " << e.what() << '\n';
