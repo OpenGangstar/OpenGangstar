@@ -425,7 +425,10 @@ retail files to the same catalog. The manual `retail_audio_test <data>` runs the
 radio on WaveOut with the wall-clock media model, including tuning-cue
 completion.
 
-### Production binding (not integrated; `vulkan.cpp` is out of scope)
+### Production binding
+
+The retail session follows this binding since OG-664 ("The radio in the retail session", below). The City path still
+goes through `RadioPlayback`.
 
 At startup, right after `RetailAudio audio(assets)` (the SoundManager
 constructor):
@@ -498,6 +501,52 @@ unported OnSpawn / enable.
 The integration should replace these calls with the binding above. It should
 also drop the `radio->stop()` before a priority loop: `beginCutscene` already
 stops the radio track, and the original keeps flag 1 set.
+
+### The radio in the retail session (OG-664)
+
+Without a radio on its SoundManager, `--retail-session` ended four frames after the player entered any car:
+`Vehicle::onCameraEnter` 0x30a379 turned the radio on and the next track pick threw "The radio catalog is not attached
+to the SoundManager."
+
+**Construction.** `SoundManager::getInstance` 0x2d40cd builds the SoundManager at its first use. The constructor
+0x353525 builds the RadioStationController member (call 0x35358a) and then resets the frequency table (0x35359c).
+`ApplicationWorld`'s constructor therefore calls `attachRadio(loadRetailRadio(files), randomizer)` right after its
+`RetailAudio`. Neither the original nor the port draws a random number there.
+
+**Update.** `Application::_Update` 0x2d4a01 runs the registered objects in registration order, then the state machine
+(0x2d4a38), then the MenuManager (0x2d4a42). The SoundManager is the last registered object. `Application::Init`
+registers the EventManager and the CHudManager (0x2d56c0, 0x2d56c8), and `startSoundThread` 0x2d446d the SoundManager
+(0x2d44ac) when GSMainMenu starts. `GS3DStuff::unload` takes it out (0x2deafc) and appends it again (0x2deb18). So
+`ApplicationWorld::update` calls `audio.update(elapsed)` once per frame, after `RetailWorldHud::update` and before the
+session's update.
+
+**Random draws.** `SoundManager::update` 0x353175 draws only when the radio is on, its track has ended and the sounds
+are not paused. Each pick draws from the `irr::os::Randomizer` that `SpawnPoint` also uses, before that frame's world
+update. A run without a car entry draws nothing here, so its random stream does not move. After a car entry, the spawns
+that follow a pick differ from a run without the radio.
+
+**Missing files or device.** A missing or malformed `RadioStation.gmap` or `RadioAds.array` stops the load of the world
+with an error, as the session's other required files do. A missing audio device also stays as it is for every other sound
+of the session: opening the first voice throws "Open game audio output failed with MMRESULT N" and ends the session. The
+City path reports both and goes on without a radio.
+
+**Closing the game in a car.** `ApplicationWorld::quit` first applies the EventManager's pending attaches
+(`EventManager::refresh` 0x3548d9). AI controllers created since the last raised event wait there.
+`AIManager::clean` deletes them, and the exit event of a seated player (raised in `GameObjectManager::Clear`) would then
+attach and call the deleted controllers. The original has the same order. Quitting through the in-game menu raises events
+first, so only a closed window or an error could reach it. `refresh` calls no receiver and plays nothing; it only moves
+the waiting entries into the lists, where `AIManager::clean` finds and detaches them. Open: an exception thrown by a
+receiver leaves the EventManager's dispatch depth above 0, and `refresh` then does nothing, so a game that ends on such
+an error in a car can still crash after the error.
+
+**Smoke.** `--drive-radio-smoke-test --retail-session` (fresh `--save-dir`) continues from the shipped save, stands the
+player beside the nearest empty car, and does the rest with touches on the HUD: enter, accelerate, brake, two swipes on
+the Radio, exit, pause and quit to the main menu. It checks the `updateCarInteraction` states, the distance and speed,
+the station and track after each swipe, the radio off and the station kept by the car after the exit, and the main menu.
+It drives a short, straight way and fails if the car is damaged, because a damaged car shows the clipped car bar of
+OG-666. The test `retail_session_drive_radio` runs it. With `OPENGANGSTAR_OG664_CLOSE_IN_CAR=1` (test
+`retail_session_close_in_car`) the same smoke closes the game in the car while attaches are waiting, and fails if the
+exit event finds a receiver that was attached after the close began.
 
 ## World host sound part (OG-199, K12)
 

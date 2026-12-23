@@ -2715,4 +2715,21 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         set_tests_properties(vulkan_validation_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
+    # OG-664: the retail session's car entry, drive, radio stations, exit and quit to the main menu (AUDIO.md "OG-664"),
+    # run the same way: the smoke's own checks decide the exit code.
+    add_test(NAME retail_session_drive_radio COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/drive-radio-smoke-test"
+        "-DMODE=--drive-radio-smoke-test --retail-session"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_drive_radio PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-664: the same start, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
+    add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/close-in-car"
+        "-DMODE=--drive-radio-smoke-test --retail-session"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_close_in_car PROPERTIES ENVIRONMENT "OPENGANGSTAR_OG664_CLOSE_IN_CAR=1"
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
 endif()

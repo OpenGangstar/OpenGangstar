@@ -348,6 +348,7 @@ int wmain(int argc, wchar_t** argv)
     bool arrestRefusedTest = false; // OG-596: --arrest-refused-smoke-test (--arrest-smoke-test, CopBribe refused)
     bool playerGunTest = false;    // OG-634: --player-gun-smoke-test (with a script 18 checkpoint)
     bool playerSniperTest = false; // OG-634: --player-sniper-smoke-test (with a script 18 checkpoint)
+    bool driveRadioTest = false;   // OG-664: --drive-radio-smoke-test (with --retail-session)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -359,7 +360,8 @@ int wmain(int argc, wchar_t** argv)
                      "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
                      "--pedestrian-hit-smoke-test | --explosion-victims-smoke-test | --leave-car-smoke-test | "
                      "--driving-controls-smoke-test | --arrest-smoke-test | --arrest-refused-smoke-test | "
-                     "--death-smoke-test | --player-gun-smoke-test | --player-sniper-smoke-test] "
+                     "--death-smoke-test | --player-gun-smoke-test | --player-sniper-smoke-test | "
+                     "--drive-radio-smoke-test] "
                      "[--retail-session]\n";
         return 2;
     }
@@ -418,6 +420,13 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 missionStartTest = true;
+            } else if (std::wcscmp(argv[i], L"--drive-radio-smoke-test") == 0) {
+                // OG-664: Continue on the retail session over the game data's Gangstar2.sav, then touches on the HUD: the
+                // enter-car button, the pedals, two swipes on the Radio, the exit button, and the in-game menu's quit to
+                // the main menu, over a fresh --save-dir.
+                smokeTest = true;
+                openingSmokeTest = true;
+                driveRadioTest = true;
             } else if (std::wcscmp(argv[i], L"--pedestrian-hit-smoke-test") == 0) {
                 // OG-489: the Continue smoke's script 18 checkpoint (writeContinueSmokeCheckpoint, fresh --save-dir),
                 // then the player's car driven into SpawnPoint pedestrians on the real assets: a hit under 50 km/h to
@@ -516,7 +525,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--pedestrian-hit-smoke-test, --explosion-victims-smoke-test, "
                                          "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
                                          "--arrest-refused-smoke-test, --death-smoke-test, --player-gun-smoke-test, "
-                                         "--player-sniper-smoke-test, --retail-session, or "
+                                         "--player-sniper-smoke-test, --drive-radio-smoke-test, --retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -564,6 +573,10 @@ int wmain(int argc, wchar_t** argv)
                                  lostRaceTest || continueTest || continueFallbackEmpty))
             throw std::runtime_error("--mission-start-smoke-test runs the retail session's Continue, pause and mission "
                                      "start alone (with --retail-session).");
+        if (driveRadioTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest ||
+                               openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--drive-radio-smoke-test runs the retail session's Continue, drive and quit alone "
+                                     "(with --retail-session).");
         // OG-474: --continue-smoke-test --retail-session: Continue on the session over a real Gangstar2.sav
         // (presentStartup's sessionContinueTest, writeSessionContinueSave). OG-476: with
         // --continue-fallback-smoke-test, over a Gangstar2.sav LoadAndApply refuses (writeSessionContinueFallbackSave).
@@ -571,7 +584,7 @@ int wmain(int argc, wchar_t** argv)
         // OG-476: the run whose save directory a later session smoke may continue leaves the smoke marker there.
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
-                                         !quitToMenuTest && !pauseResumeTest && !missionStartTest;
+                                         !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -581,11 +594,12 @@ int wmain(int argc, wchar_t** argv)
         if (quitToMenuTest) requireFreshSaveDirectory(saves, "--quit-to-menu-smoke-test");
         if (pauseResumeTest) requireFreshSaveDirectory(saves, "--pause-resume-smoke-test");
         if (missionStartTest) requireFreshSaveDirectory(saves, "--mission-start-smoke-test");
+        if (driveRadioTest) requireFreshSaveDirectory(saves, "--drive-radio-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         if (markSaves) markSmokeSaveDirectory(saves);
         ResourceFileSystem assets(argv[1], saves);
         if (continueTest && retailSession) writeSessionContinueSave(assets, saves);
-        if (quitToMenuTest || pauseResumeTest) {
+        if (quitToMenuTest || pauseResumeTest || driveRadioTest) {
             // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
             // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
             const auto bytes = readShippedRetailSave(assets);
@@ -636,7 +650,8 @@ int wmain(int argc, wchar_t** argv)
         const bool background = backgroundWindowRequested() || smokeTest || openingSmokeTest || openingRetryTest ||
                                 lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
-                                leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest;
+                                leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
+                                driveRadioTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -649,7 +664,8 @@ int wmain(int argc, wchar_t** argv)
                            language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
-                           drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest);
+                           drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
+                           driveRadioTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

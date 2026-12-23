@@ -13,7 +13,6 @@ gap	cityrender	city_vehicle_physics.cpp	CityVehicleWorld::Impl::step	b7e4264c92f
 gap	cityrender	city_view.cpp	CityCrewTransition::copyVehiclePhysicInfo	b67886f04154	OG-662; OG-655 rows.tsv row 29		Stops the game when the new crew has no ground triangle (a cop car that freezes more than 3 m above the ground).
 gap	cityrender	city_view.cpp	MeleeGun::launchRocket	edffd103c9ab	OG-645 audit.md G7; OG-521		CityRender has no Rocket (Rocket::launch 0x330015).
 gap	cityrender	city_view.cpp	MeleeNpc::vehicleDriver	3fdc5e6accd4	OG-645 audit.md G11; OG-613; OG-619		Stops the game for a car target that has despawned.
-gap	session	retail_npc.cpp	RetailNpc::update	ecd43bcbe468	OG-663		Killing a driver after pulling them out of a car stops the game: cleanTimer is read before NPC::clean wrote it.
 gap	cityrender	vulkan.cpp	CityDrivingControls::Host::setVehicleControl	20eff7ee711f	OG-645 audit.md G9; OG-528		Keyboard and gamepad driving bypass CDrivingControlHandler, so the control words are never driven.
 gap	cityrender	vulkan.cpp	CityDrivingControls::Host::vehicleShoot	fa76d8c5d978	OG-645 audit.md G8; OG-526		A drive-by with a gun is counted and does nothing (Vehicle::shoot 0x310909 after 0x310962).
 gap	cityrender	vulkan.cpp	CityPlayerCarHost::weaponUsableFromVehicle	91ba4f796a52	OG-653; OG-645 audit.md G10		Always answers true, so weapon types 0, 7, 8 and 9 stay in hand on entering a car (0x3042f4).
@@ -21,7 +20,6 @@ gap	session	world_host_boundary.cpp	RetailWorldSessionBoundary::SceneDrawAllHost
 gap	session	world_host_boundary.cpp	RetailWorldSessionBoundary::registerRenderable	3faecc8d8a96	OG-651; OG-645 audit.md G2		A visible Trail mesh (tire marks) stops the game: CMeshSceneNode::OnRegisterSceneNode 0x259c31 is missing for it.
 gap	session	world_host_controls_ui.cpp	RetailWorldControlsUi::hudSniping	b0ddbf9cc5ce	OG-355; OG-645 audit.md G6		Entering sniper or camera aim stops the game: CHudManager::sniping 0x323abd is missing.
 gap	session	world_host_controls_ui.cpp	RetailWorldControlsUi::skipCutscene	34a261be4d64	OG-355; OG-645 audit.md G5		The skip button in a cinematic stops the game: ScriptManager::skipCutscene 0x33d3f1 has no session binding.
-gap	session	retail_audio.cpp	RetailAudio::playRadio	2bf6766c06fa	OG-664; OG-661 review		The session never calls attachRadio, so radioController throws "The radio catalog is not attached" as soon as a car starts its radio.
 gap	both	menu_runtime.cpp	MenuRuntime::Runtime::InitPreferences::setSteeringMode	bf21a9e8fbc5	OG-647; MENUS.md		The saved steering mode is dropped at start, and the next save overwrites it with the default.
 gap	both	menu_runtime.cpp	MenuRuntime::Runtime::InitPreferences::setThrottleMode	bf21a9e8fbc5	OG-647; MENUS.md		The saved throttle mode is dropped at start, and the next save overwrites it with the default.
 gap	both	menu_runtime.cpp	MenuRuntime::Runtime::InitPreferences::setScriptFlag4e	bf21a9e8fbc5	OG-647; MENUS.md		The saved tutorials flag (ScriptManager +0x4e) is dropped at start, and the next save overwrites it with the default.

@@ -18183,6 +18183,7 @@ class ApplicationWorld {
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
 
     RetailWorldSession& session() { return *world; }
+    RetailAudio& soundManager() { return audio; } // OG-664: SoundManager::getInstance 0x2d40cc
     // StateMachine::switchState<GSLoading> 0x2e7479 (Menus::MainMenu::Notify 0x2ea478's load start).
     void enterLoading() { world->enterLoading(); }
     // Application::_Update 0x2d4a00 (OG-288): the registered IUpdatables (CHudManager's components, EventManager,
@@ -18442,6 +18443,11 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     // MenuRuntime's renderer (OG-288: one registry; GS3DStuff::load stage 0 adds the session's renderers to it).
     if (!menu.gameSwfMaterialRenderer())
         throw std::logic_error("Application::Init: the GameSWF material renderer (id 27) was not built.");
+    // OG-664: SoundManager::SoundManager 0x353525 builds its RadioStationController member (0x35358a: constructor
+    // 0x352335 reads ./RadioStation.gmap and ./RadioAds.array; no Randomizer draw). Without it the first station pick
+    // after entering a car ended the game. A missing or malformed file throws here, naming it, as the session's other
+    // required files do (AUDIO.md "OG-664").
+    audio.attachRadio(loadRetailRadio(files), randomizer);
     // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes (as CityRender applies them).
     if (const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename)); file) {
         const auto preferences = readRetailAudioPreferences(*file);
@@ -18639,6 +18645,12 @@ void ApplicationWorld::quit()
     menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
     scriptManagerDraw.reset();
+    // OG-664: apply the attaches still pending (EventManager::refresh 0x3548d9, which only a raise runs). The AI
+    // controllers spawned since the last raise wait there; ~RetailWorldSession runs AIManager::clean 0x3406a9 first,
+    // whose detaches refresh applies before those attaches, so the EvPlayer that PlayerTest::stopDriving raises for a
+    // seated player in GameObjectManager::Clear would attach the deleted controllers and call them. The original has
+    // that order too; the in-game menu's touches raise first, a closed window or an error does not.
+    world->host().events().refresh();
     // OG-478: the GS* menu rows and owners stay bound while ~RetailWorldSession's popState loop runs: a GSInGameMenu
     // still on the StateMachine (a quit from its Map state, or the application quit while paused) reaches
     // CHudManager::unlock 0x3235ed (the session's RetailWorldHud, alive until the loop ends) and
@@ -18756,8 +18768,11 @@ bool ApplicationWorld::update(int32_t milliseconds)
     // caller); then Application::Init's CHudManager ctor 0x3253c4 registers its components
     // (regUpdatableComponents 0x32399c: RetailHud::update, whose MenuManager::setText calls apply here), then the
     // EventManager (+0x38, 0x2d56c0: EventManager::update 0x3549e1) and CHudManager (+0x4c, 0x2d56c8:
-    // CHudManager::update 0x324399, RetailWorldHud::update over the session ctor's RetailHud::bindInput). The
-    // SoundManager registered by startSoundThread (GS3DStuff::load 0x2deb18) is not composed (OG-290). Then
+    // CHudManager::update 0x324399, RetailWorldHud::update over the session ctor's RetailHud::bindInput), then
+    // (OG-664) the SoundManager, last: Application::startSoundThread 0x2d446c registers it (0x2d44ac, reached from
+    // GSMainMenu::ctor 0x2e302c, after Init's registrations) and GS3DStuff::unload takes it out and registers it at
+    // the tail again (0x2deafc / 0x2deb18), so SoundManager::update 0x353175 runs once per frame, with the frame's
+    // milliseconds, before the state machine. Then
     // stateMachine->update((double)ms) (vt+8, 0x2d4a38), then MenuManager::update 0x2e4e7d (0x2d4a42, its only
     // caller; GS3DStuff::update 0x2e078d does not call it).
     // OG-358: appRun 0x2d26cc's os::Timer::tick 0x1e0a00 precedes Application::Update (nothing reads the virtual
@@ -18774,6 +18789,7 @@ bool ApplicationWorld::update(int32_t milliseconds)
     for (const auto& text : texts) menu.setText(text);
     world->host().events().update(elapsed);
     world->hud().update(elapsed);
+    audio.update(elapsed); // OG-664: SoundManager::update 0x353175 (the radio's next track, the slot pass, the voices)
     const bool switched = world->update(elapsed);
     menu.menuManager().update();
     return switched;
@@ -19040,7 +19056,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
-                   bool playerSniperTest = false)
+                   bool playerSniperTest = false, bool driveRadioTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -19242,8 +19258,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //            GetDefaultFilename()) (0x2d4dfc..0x2d4e26). Documented gap: no native quit save (the retail-session
     //            world has no SaveGame::SampleAndSave owner yet), so quitting saves nothing.
     //   0x2d4ce6 Application::stopSoundThread 0x2d4440 (when +0x98: the sound thread stop, SoundManager::stopLowFpsMusic,
-    //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): documented gap, startSoundThread is not
-    //            composed (ApplicationWorld::update, OG-290), so there is no thread to stop and no registration.
+    //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): the port has no sound thread to stop, and
+    //            SoundManager::update (OG-664) is a call in ApplicationWorld::update, which does not run after this.
     //   0x2d4cfe AchievementManager::clear 0x345e54 (the achievement arrays): documented gap, the native
     //            RetailAchievementState is the world session's and is released with it below.
     //   0x2d4d0a..0x2d4d1a popState while the StateMachine is not empty, then 0x2d4d1c GS3DStuff::tearDown 0x2df418:
@@ -23939,11 +23955,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // btnYes, Menus::Map::Update 0x2ebb31's confirmed quit, then Continue in the same process (OG-476).
                 // --pause-resume-smoke-test: the IGMenu btnBack (Menus::InGameMenu::Notify 0x2e7815's pop),
                 // GSInGameMenu's phase 2 fade and popState, GS3DStuff::resume 0x2dc361.
+                // --drive-radio-smoke-test (OG-664): the HUD's enter-car button on the nearest empty car, a short drive,
+                // two swipes on the Radio, the exit button, then the quit to the main menu above.
                 // The run starts with Continue over the game data's Gangstar2.sav, which main.cpp copied into the fresh
                 // save directory (script 17 running, the player on foot with the HUD up): New Game's opening keeps
                 // the HUD hidden (its cinematics and blocking tutorials) for as long as no player input drives it.
                 const char* smoke = quitToMenuTest     ? "Quit-to-menu smoke"
                                     : missionStartTest ? "Mission start smoke"
+                                    : driveRadioTest   ? "Drive-radio smoke"
                                                        : "Pause smoke";
                 sessionContinue(readSessionSave());
                 auto* session = &applicationWorld->session();
@@ -23995,6 +24014,218 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else {
                         step();
                     }
+                }
+                if (driveRadioTest) {
+                    // OG-664: every input is a left-button touch on a shown HUD element. The smoke only stands the player
+                    // beside the car (LevelObject::setPosition); the rest is the original's path: the enter-car button,
+                    // PlayerTest::initDriving, the walk to the door, updateCarInteraction 0x30406d's states, the seat,
+                    // Vehicle::onCameraEnter 0x30a379's playRadio, and SoundManager::update's track picks.
+                    const auto fail = [&](const std::string& what) { throw std::runtime_error(std::string(smoke) + ": " + what); };
+                    auto& hud = applicationHud->hud;
+                    auto& sound = applicationWorld->soundManager();
+                    sound.setBusVolumes(0, 0); // as the City path's smokes: the tracks play silently
+                    RetailPlayerObject* const driver = session->player().get(); // not a share: the world owns it
+                    if (!driver) fail("no PlayerTest in the running world.");
+                    const auto centre = [&](std::initializer_list<uint16_t> slots) -> std::optional<std::array<float, 2>> {
+                        for (const auto slot : slots) {
+                            const auto* element = hud.component(slot);
+                            if (!element || !element->isVisible()) continue;
+                            const auto& at = element->touchRegion;
+                            return std::array<float, 2>{(at[0] + at[2]) / 2, (at[1] + at[3]) / 2};
+                        }
+                        return std::nullopt;
+                    };
+                    const auto post = [&](float x, float y, UINT message) {
+                        RECT client{};
+                        if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0)
+                            fail("the window has no client area.");
+                        const POINT at = touch->clientPoint(x, y, client);
+                        touch->message(window, message, message == WM_LBUTTONUP ? 0 : MK_LBUTTON,
+                                       MAKELPARAM(int(at.x), int(at.y)));
+                    };
+                    const auto press = [&](std::initializer_list<uint16_t> slots, const char* name, const char* what,
+                                           const std::function<bool()>& done) {
+                        const auto at = centre(slots);
+                        if (!at) fail(std::string("the HUD shows no ") + name + '.');
+                        return tap((*at)[0], (*at)[1], what, done);
+                    };
+                    const auto seated = [&] { return (driver->flags240() & RetailPlayer::inVehicleFlag) != 0; };
+                    // The nearest living car without a driver, with its left door.
+                    RetailVehicle* car = nullptr;
+                    float nearest = 0;
+                    const auto from = driver->getPosition();
+                    auto* objects = session->loader().manager();
+                    if (!objects) fail("no GameObjectManager in the running world.");
+                    for (auto* entry = objects->lists().first(0); entry; entry = entry->next()) {
+                        auto* candidate = dynamic_cast<RetailVehicle*>(entry);
+                        if (!candidate || !candidate->sceneNode() || !candidate->body() || candidate->isDead() ||
+                            candidate->driverObject() || !candidate->pooledScene().leftDoor)
+                            continue;
+                        const auto at = candidate->getPosition();
+                        const float distance = std::hypot(at[0] - from[0], at[1] - from[1]);
+                        if (!car || distance < nearest) car = candidate, nearest = distance;
+                    }
+                    if (!car) fail("the running world has no empty car.");
+                    const auto door = car->pooledScene().leftDoor->absolute();
+                    const auto right = car->getRight();
+                    driver->setPosition({door[12] + 75.f * right[0], door[13] + 75.f * right[1], door[14] + 75.f * right[2]});
+                    frames("the enter-car button", 60, [&] { return centre({hudEnterCar}).has_value(); });
+                    if (sound.radioOn()) fail("the radio plays before the player enters a car.");
+                    std::string states;
+                    int32_t last = 0;
+                    press({hudEnterCar}, "enter-car button", "the walk to the car", [] { return true; });
+                    const auto seatedAt = frames("the player seated in the car (updateCarInteraction)", 900, [&] {
+                        const auto state = driver->carState().carState;
+                        if (state != last) states += (states.empty() ? "" : " ") + std::to_string(state);
+                        last = state;
+                        return seated() && state == 0;
+                    });
+                    if (states != "2 12 13 3 4 5 0") fail("updateCarInteraction went through the states " + states + '.');
+                    const auto seat = driver->getVehicle();
+                    if (!seat || &session->npcVehicles().vehicle(*seat) != car || !hud.drivingActive())
+                        fail("the player does not sit in the chosen car with the driving HUD.");
+                    const auto health = car->getHealth();
+                    const auto undamaged = [&] {
+                        // A damaged car shows the clipped car bar (OG-666): this smoke must not reach it.
+                        if (car->getHealth() != health) fail("the car was damaged; the smoke's drive must avoid that.");
+                    };
+                    const auto* radio = sound.radioStations();
+                    if (!radio) fail("the SoundManager has no RadioStationController.");
+                    const auto stations = radio->stationCount();
+                    const auto trackOf = [&](int32_t station) {
+                        const auto& catalog = radio->catalog();
+                        const auto& tracks = catalog.stations.at(size_t(station));
+                        const auto id = static_cast<uint32_t>(sound.radioTrackId());
+                        for (const auto* list : {&tracks.songs, &tracks.jingles, &catalog.ads})
+                            if (std::find(list->begin(), list->end(), id) != list->end()) return sound.playing(id);
+                        return false;
+                    };
+                    frames("the first radio track", 300, [&] { return sound.radioOn() && trackOf(sound.radioStationIndex()); });
+                    std::cout << smoke << ": the enter-car button seated the player " << seatedAt << " frames later "
+                              << "(updateCarInteraction states " << states << "); car metatype " << int(car->cachedMetatype())
+                              << ", radio station " << sound.radioStationIndex() << " of " << stations << ", track "
+                              << sound.radioTrackId() << ".\n" << std::flush;
+                    if (const char* close = std::getenv("OPENGANGSTAR_OG664_CLOSE_IN_CAR"); close && std::string(close) == "1") {
+                        // The game closed while the player sits in the car and new AI controllers still wait in the
+                        // EventManager for the next raise (ctest retail_session_close_in_car). The world's end deletes the
+                        // controllers and then raises EvPlayer for the seated player: by then no receiver that was waiting
+                        // may be attached. Such a receiver is a deleted one, so this probe, first in line, takes it out
+                        // unread and the smoke fails, instead of crashing only when the memory has been used again.
+                        struct Probe final : RetailEventReceiver {
+                            std::vector<RetailEventReceiver*> attached;
+                            int raises = 0, late = 0;
+                            void onEvent(const RetailEvent& event, RetailEventManager& manager) override
+                            {
+                                ++raises;
+                                for (int32_t group = 0; group < manager.groupCount(); ++group) {
+                                    if (manager.groupEventId(group) != event.eventId()) continue;
+                                    for (auto* receiver : manager.receivers(group))
+                                        if (std::find(attached.begin(), attached.end(), receiver) == attached.end()) {
+                                            ++late;
+                                            (void)manager.detachNow(event.eventId(), receiver);
+                                        }
+                                    return;
+                                }
+                            }
+                        } probe;
+                        constexpr int32_t evPlayer = 22; // every AI controller's constructor attaches to it
+                        auto& events = session->host().events();
+                        const auto waitedFor = frames("an AI controller waiting to be attached", 900,
+                                                      [&] { return seated() && events.pendingAttachCount() > 0; });
+                        const auto waiting = events.pendingAttachCount();
+                        // The probe goes in front of the group: its receivers leave and come back behind it.
+                        for (int32_t group = 0; group < events.groupCount(); ++group)
+                            if (events.groupEventId(group) == evPlayer) probe.attached = events.receivers(group);
+                        for (auto* receiver : probe.attached) (void)events.detachNow(evPlayer, receiver);
+                        (void)events.attachNow(evPlayer, &probe);
+                        for (auto* receiver : probe.attached) (void)events.attachNow(evPlayer, receiver);
+                        probe.attached.push_back(&probe);
+                        quitApplication();
+                        if (!probe.raises) fail("closing the game in the car raised no EvPlayer.");
+                        if (probe.late)
+                            fail("closing the game in the car attached " + std::to_string(probe.late) + " deleted AI controllers.");
+                        std::cout << smoke << ": the game closed in the car after " << waitedFor << " more frames, with " << waiting
+                                  << " attaches waiting; EvPlayer reached no deleted AI controller.\n" << std::flush;
+                        return;
+                    }
+                    // The drive: the accelerator held, then the brake until the car stands.
+                    const auto start = car->getPosition();
+                    const auto pedal = centre({hudButton52, hudButton60, hudSlide80});
+                    if (!pedal) fail("the HUD shows no accelerator.");
+                    float top = 0;
+                    post((*pedal)[0], (*pedal)[1], WM_LBUTTONDOWN);
+                    for (int held = 0; held < 60; ++held) {
+                        step();
+                        undamaged();
+                        top = std::max(top, car->getSpeed());
+                    }
+                    post((*pedal)[0], (*pedal)[1], WM_LBUTTONUP);
+                    step();
+                    const auto brake = centre({hudButton56, hudButton64});
+                    if (!brake) fail("the HUD shows no brake.");
+                    post((*brake)[0], (*brake)[1], WM_LBUTTONDOWN);
+                    const auto stoppedAt = frames("the car standing after the brake", 300, [&] {
+                        undamaged();
+                        return car->getSpeed() < 3.f;
+                    });
+                    post((*brake)[0], (*brake)[1], WM_LBUTTONUP);
+                    step();
+                    const auto stop = car->getPosition();
+                    const float driven = std::hypot(stop[0] - start[0], stop[1] - start[1]);
+                    if (driven < 500.f || top < 20.f) fail("the car did not drive.");
+                    std::cout << smoke << ": the accelerator held 60 frames and the brake " << stoppedAt << " drove the car "
+                              << driven << " units, top speed " << top << " km/h, health " << car->getHealth() << ".\n"
+                              << std::flush;
+                    // The first car's Tutorial caption covers the Radio until its btnClose.
+                    if (!centre({hudRadio}))
+                        if (const auto close = menu->centreOf("btnClose"))
+                            tap(float(close->first), float(close->second), "the Radio after the tutorial's btnClose",
+                                [&] { return centre({hudRadio}).has_value(); });
+                    // Two swipes to the right: Radio::processTouch 0x32a88d, SoundManager::nextRadioStation 0x353a55 (the
+                    // next station, the tuning cue 124), then SoundManager::update's pick once the cue has ended.
+                    for (int swipe = 1; swipe <= 2; ++swipe) {
+                        const auto at = centre({hudRadio});
+                        if (!at) fail("the HUD shows no Radio.");
+                        const auto before = sound.radioStationIndex();
+                        post((*at)[0], (*at)[1], WM_LBUTTONDOWN);
+                        step();
+                        post((*at)[0] + 20, (*at)[1], WM_MOUSEMOVE);
+                        step();
+                        post((*at)[0] + 20, (*at)[1], WM_LBUTTONUP);
+                        step();
+                        const auto after = sound.radioStationIndex();
+                        if (after != (before + 1) % stations || sound.radioTrackId() != 124)
+                            fail("swipe " + std::to_string(swipe) + " left station " + std::to_string(after) + " (before " +
+                                 std::to_string(before) + " of " + std::to_string(stations) + "), track " +
+                                 std::to_string(sound.radioTrackId()) + '.');
+                        const auto pickedAt = frames("a track of the new station", 300, [&] {
+                            undamaged();
+                            return trackOf(after);
+                        });
+                        std::cout << smoke << ": swipe " << swipe << " tuned station " << before << " -> " << after
+                                  << "; SoundManager::update picked track " << sound.radioTrackId() << ' ' << pickedAt
+                                  << " frames later.\n" << std::flush;
+                    }
+                    const auto station = sound.radioStationIndex();
+                    states.clear();
+                    last = 0;
+                    press({hudButton44, hudButton88, hudButton96}, "exit button", "the exit", [&] {
+                        const auto state = driver->carState().carState;
+                        if (state != last) states += (states.empty() ? "" : " ") + std::to_string(state);
+                        last = state;
+                        return !seated() && state == 0;
+                    });
+                    if (driver->getVehicle() || hud.drivingActive()) fail("the player is still in the car after the exit.");
+                    // Vehicle::_cleanupSounds 0x3090e9: the station goes to the car, the radio stops.
+                    if (sound.radioOn() || car->radio().savedStation != station)
+                        fail("leaving the car left the radio " + std::string(sound.radioOn() ? "on" : "off") +
+                             " and the car's saved station " + std::to_string(car->radio().savedStation) + '.');
+                    undamaged();
+                    std::cout << smoke << ": the exit button left the car (states " << states << "); the radio is off and "
+                              << "the car keeps station " << station << ".\n" << std::flush;
+                    // Back on foot: the pause button for the quit below.
+                    steady = 0;
+                    frames("the HUD pause button after the drive", 600, pauseButtonUp);
                 }
                 const auto shownAt = frame;
                 const auto tapMenu = [&](const char* name, const char* what, const std::function<bool()>& done) {
@@ -24467,6 +24698,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << "btnYes ran Menus::Map::Update's quit " << quitAt << " frames after its release, saved "
                           << "Gangstar2.sav (" << saved.size() << " bytes), and GSMainMenu::ctor showed the main menu "
                           << "with Continue.\n" << std::flush;
+                if (driveRadioTest) {
+                    quitApplication();
+                    std::cout << smoke << ": the player entered a car, drove, changed the station twice, left and quit to "
+                              << "the main menu.\n" << std::flush;
+                    return;
+                }
                 // The second session in the same process: Continue over the save the quit wrote.
                 sessionContinue(saved);
                 session = &applicationWorld->session();
@@ -24480,7 +24717,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 std::cout << "Quit-to-menu smoke: Continue, the in-game menu's quit to the main menu and Continue again "
                              "ran in one process.\n" << std::flush;
             };
-            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest)) {
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest)) {
                 sessionStateSmoke();
                 return;
             }
@@ -30531,13 +30768,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
-                    bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest)
+                    bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest);
+                  playerSniperTest, driveRadioTest);
 }
 
 bool retailSessionRequested()
