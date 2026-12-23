@@ -400,6 +400,15 @@ struct CityDrawData : CityVehicleGeometry {
     std::vector<CityVehicleLightMesh> vehicleLights;
 };
 
+// OG-637: what PlayerTest::Update's lock block reads for its orientTowards call 0x3056d0 (CityPlayback::updatePlayerLock):
+// PlayerTest +0xf0 (the 0x30568a `tst #0xfe`: the caller's word, the native PlayerTest's flags240 with the player car
+// clips ORed with the Character clock's playerCombat.movementFlags) and PlayerTest +336 (unknown336: the seconds since
+// the last Update, stored at 0x3051c2 before the block; orientTowards' turn rate 700 * +336, 0x3022a6).
+struct CityPlayerLockTurn {
+    uint32_t flags240 = 0;
+    float unknown336 = 0;
+};
+
 struct CityPlayerPose {
     std::array<float, 3> position;
     float yaw;
@@ -508,6 +517,13 @@ bool cityOg636LegacyHiddenMeshFeed();
 // copy of the word alone, so a 0x800 stored while seated would outlive a death in the car): their smokes and matrices
 // stay the pre-OG-639 ones.
 bool cityOg639LegacyNoMeshBit();
+// OG-637 review diagnostic only: OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 keeps PlayerTest::Update's lock block
+// without its orientTowards call 0x3056d0 (CityPlayback::updatePlayerLock with no CityPlayerLockTurn) and keeps the split
+// door feed's +336 store (0x3051c2) in the feed's move-to part, after the lock block, as before OG-637. Without it the
+// pass stores +336 ahead of the lock block (storeCityPlayerUnknown336), as the on-foot path 0x305104 orders it, and the
+// block turns the player toward a held target. Also under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 and every toggle
+// implying it: their smokes and matrices stay the pre-OG-637 ones.
+bool cityOg637LegacyNoLockOrient();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1548,6 +1564,9 @@ struct CityPlayback {
     // OG-499: PlayerTest::Update 0x304ec9's lock block found the locked fight NPC dead and ran PlayerTest::onObjectKilled
     // 0x304c05 on it (the probes' count).
     std::uint64_t playerLockKills = 0;
+    // OG-637: the lock block's PlayerTest::orientTowards calls (0x3056d0) and those that returned aligned (the byte
+    // 0x3056d6 stores to PlayerTest +0x163; no code in the .so reads +0x163, so CityRender keeps only this count).
+    std::uint64_t playerLockTurns = 0, playerLockTurnsAligned = 0;
     // OG-497: PlayerTest::switchWeapon runs (playerSwitchWeapon) and its NPC::notifyTargeted calls.
     std::uint64_t playerWeaponSwitches = 0, playerTargetNotifications = 0;
     // OG-489 / OG-490: the probe count of the Item::drop calls NPC::die made on CityRender's path.
@@ -2200,14 +2219,23 @@ struct CityPlayback {
     // OG-499: PlayerTest::Update 0x304ec9's lock block over locoLockTarget: a dead target gets
     // PlayerTest::onObjectKilled 0x304c05 (cityPlayerOnNpcKilled: the kill line, EvPlayer(22) 0 / 7 / 1), then a dead,
     // hidden (disabled) or near-vertical target is let go. Returns the target kept (end: none); the caller stores it.
-    std::map<std::string, CityFightOpponent, std::less<>>::iterator updateLocoLock(const CityOpening& opening);
+    // OG-637: `turn` as for updatePlayerLock (an alive, shown target first gets the block's orientTowards).
+    std::map<std::string, CityFightOpponent, std::less<>>::iterator updateLocoLock(
+        const CityOpening& opening, const std::optional<CityPlayerLockTurn>& turn = std::nullopt);
     // OG-507: PlayerTest::Update 0x304ec9's lock block 0x3051f0..0x305224 once per frame on foot (after the fight NPCs'
     // list-0 walk, before the attack path's presses and updatePlayerFight's updateAnim), whatever the path: over
     // locoLockTarget (updateLocoLock), else over the payphone attacker's lock (`payphoneTargetLocked`, the caller's):
     // the attacker's body once ActorAttack made one (dead: onObjectKilled, then let go; hidden or near-vertical: let go),
     // else `payphoneLock`, WaitForLock's placement (hidden or near-vertical: let go). Nothing in an occupied car.
+    // OG-637: with `turn`, a target that is neither dead nor hidden first gets the block's PlayerTest::orientTowards
+    // 0x3056d0 (0x30568a..0x3056d8: only when PlayerTest +0xf0 & 0xfe is clear, turn->flags240) of GetPosition - the
+    // target's GetPosition, at turn->unknown336 (the +336 the pass stored at 0x3051c2, ahead of this block):
+    // orientPlayerTowards, the one turn body. Then the near-vertical test (0x30523e). Without `turn` (the legacy orders:
+    // OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 and the toggles implying it, and the callers that store no +336) no turn
+    // runs, as before OG-637.
     void updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
-                          const CityCinematicPlacement* payphoneLock = nullptr);
+                          const CityCinematicPlacement* payphoneLock = nullptr,
+                          const std::optional<CityPlayerLockTurn>& turn = std::nullopt);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked, bool released = false, bool stickMoved = false,
                                const std::function<bool()>& acquireLock = {}, bool stickReleased = false);

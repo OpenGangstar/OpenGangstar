@@ -1703,9 +1703,13 @@ struct CityRender : CityMaterialPipelines {
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
     // OG-602: PlayerTest +336 (unknown336, PlayerTest::Update 0x3051c2: the seconds since the last Update) as this
-    // frame's door feed reads it (PlayerTest::orientTowards' turn rate), and whether this feed's Vehicle::openDoor started
-    // the car_open_door clip (its sound, CityDoorSounds::opening).
+    // frame's door feed and (OG-637) lock block read it (PlayerTest::orientTowards' turn rate), and whether this feed's
+    // Vehicle::openDoor started the car_open_door clip (its sound, CityDoorSounds::opening).
     float scriptPlayerUnknown336 = 0;
+    // OG-637: this pass stored +336 ahead of the lock block (storeCityPlayerUnknown336BeforeLock) and the split door
+    // feed's move-to part (feedCityPlayerDoorAnimation with destinationChecked) has not run yet; the value is the
+    // on-foot test it saw (true: the hidden-mesh path, no store).
+    std::optional<bool> scriptPlayerUnknown336BeforeLock;
     bool scriptPlayerDoorOpened = false;
     // OG-633: the door feed's CheckDestination part (checkCityPlayerDestination) ran for this pass and its move-to and
     // dispatch part (feedCityPlayerDoorAnimation with destinationChecked) has not yet.
@@ -7606,6 +7610,29 @@ static void checkCityPlayerDestination(CityRender& city, bool cinematic)
     city.scriptPlayerDestinationChecked = true;
 }
 
+// PlayerTest::Update 0x30519c..0x3051c2 (the on-foot path, after the reload 0x30510a and before the lock block
+// 0x3051f0): +336 = (getRealTime() - +332) / 1000.0f (__aeabi_ui2f, then __aeabi_fdiv by 0x447a0000), the time since the
+// last Update (this frame's delta). The one body of the store.
+static void storeCityPlayerUnknown336(CityRender& city, double deltaMs)
+{
+    city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
+}
+
+// OG-637: the store where 0x3051c2 sits, ahead of the lock block, whose orientTowards 0x3056d0 reads it (700 * +336,
+// 0x3022a6). Only on the on-foot path (0x304f92's test, CityPlayback::playerTestMeshHidden, as the move-to part asks it).
+// The split door feed's move-to part then makes no store of its own (it requires this one). Run on every pass the split
+// feed's move-to part runs (blocked passes too, as that part stored there) and on every pass the lock block runs.
+static void storeCityPlayerUnknown336BeforeLock(CityRender& city, double deltaMs)
+{
+    if (cityOg637LegacyNoLockOrient())
+        throw std::logic_error("OG-637: +336 stored ahead of the lock block under the legacy order.");
+    if (city.scriptPlayerUnknown336BeforeLock)
+        throw std::logic_error("OG-637: a second +336 store (0x3051c2) before PlayerTest::Update's move-to block.");
+    const bool meshHidden = city.playback.playerTestMeshHidden();
+    if (!meshHidden) storeCityPlayerUnknown336(city, deltaMs);
+    city.scriptPlayerUnknown336BeforeLock = meshHidden;
+}
+
 CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, bool enterPressed, double deltaMs,
                                            bool destinationChecked = false)
 {
@@ -7618,9 +7645,17 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
             throw std::logic_error("OG-633: the split door feed's two parts saw different cinematic states.");
         city.scriptPlayerDestinationChecked = false;
         city.playback.requirePlayerLockBeforeDoorFeed();
+        // OG-637: +336 was stored ahead of the lock block (storeCityPlayerUnknown336BeforeLock), unless the legacy order.
+        if (city.scriptPlayerUnknown336BeforeLock.has_value() == cityOg637LegacyNoLockOrient())
+            throw std::logic_error(city.scriptPlayerUnknown336BeforeLock.has_value()
+                                       ? "OG-637: +336 stored ahead of the lock block under the legacy order."
+                                       : "OG-637: PlayerTest::Update's move-to block (0x3052c8) with no +336 store "
+                                         "(0x3051c2) ahead of the lock block.");
     } else {
         if (city.scriptPlayerDestinationChecked)
             throw std::logic_error("OG-633: the whole door feed after the split door feed's CheckDestination part.");
+        if (city.scriptPlayerUnknown336BeforeLock)
+            throw std::logic_error("OG-637: the whole door feed after a +336 store ahead of the lock block.");
         if (!beginCityPlayerDoorFeed(city, cinematic)) return {};
         if (!city.playback.doorWalkOnPlayerTest) {
             city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
@@ -7640,11 +7675,16 @@ CityDoorSounds feedCityPlayerDoorAnimation(CityRender& city, bool cinematic, boo
     const bool hiddenMeshGate = !cityOg636LegacyHiddenMeshFeed();
     const bool meshHidden = hiddenMeshGate && city.playback.playerTestMeshHidden();
     // PlayerTest::Update 0x30519c..0x3051c2 (on the on-foot path, after the reload 0x30510a and before the lock block):
-    // +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame). Only the move-to block and
-    // the dispatch below read it here (PlayerTest::orientTowards); neither CheckDestination nor the port's reload or lock
-    // block does.
+    // +336 = (getRealTime() - +332) / 1000.0f, the time since the last Update (this frame). The move-to block and the
+    // dispatch below read it (PlayerTest::orientTowards), and so does the lock block's orientTowards 0x3056d0 (OG-637).
+    // OG-637: so with the feed split the pass stored it ahead of the lock block (storeCityPlayerUnknown336BeforeLock) and
+    // this part stores nothing. Only the whole feed and the legacy split (OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 and
+    // the toggles implying it, whose lock block reads no +336) store it here.
+    const auto storedBeforeLock = std::exchange(city.scriptPlayerUnknown336BeforeLock, std::nullopt);
+    if (storedBeforeLock && *storedBeforeLock != meshHidden)
+        throw std::logic_error("OG-637: the on-foot test changed between the +336 store and the move-to block.");
     if (!meshHidden) {
-        city.scriptPlayerUnknown336 = static_cast<float>(deltaMs) / 1000.0f;
+        if (!storedBeforeLock) storeCityPlayerUnknown336(city, deltaMs);
         player.updateMoveTo(host);
     }
     // updateAnim (0x30539a, after the dispatch): moveTo's run moves the player while its anim 188 plays with the move-to
@@ -11858,14 +11898,17 @@ bool cityPlayerSeatedForFailure(CityRender& city)
 // _SetTarget(NULL, true), bindCityArrest) also when PlayerTest +0xf0 & 0xfe is clear (0x301322..0x301330); +0xf0 is the
 // player car word with the car clips (scriptPlayerCar.flags240) and the player's Character clock word
 // (CityPlayback::playerCombat) together.
+// OG-637: cityPlayerTestFlags240 is that word, also read by the lock block's 0x30568a test (CityPlayerLockTurn).
+uint32_t cityPlayerTestFlags240(const CityRender& city)
+{
+    return (city.opening.vehicleCharacterClips ? city.scriptPlayerCar.flags240 : 0u) |
+           city.playback.playerCombat.movementFlags;
+}
+
 void cityPlayerClearTargetScene(CityRender& city, bool changeCamera)
 {
     city.payphoneTargetLocked = false;
-    const auto flags240 = [&] {
-        return (city.opening.vehicleCharacterClips ? city.scriptPlayerCar.flags240 : 0u) |
-               city.playback.playerCombat.movementFlags;
-    };
-    if (city.camera.manager.mode == 1 || (changeCamera && !(flags240() & 0xfeu)))
+    if (city.camera.manager.mode == 1 || (changeCamera && !(cityPlayerTestFlags240(city) & 0xfeu)))
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
@@ -19706,11 +19749,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                                   : !cityOg631LegacyOnFootReload());
                 if (playback.weaponReloadBeforeLock)
                     playback.checkPlayerWeaponReload(cityRender->opening, cityRender->terrain);
+                // OG-637: +336 (0x3051c2) sits between the reload and the lock block on the on-foot path, and the
+                // block's orientTowards 0x3056d0 reads it (700 * +336). So the pass stores it here
+                // (storeCityPlayerUnknown336BeforeLock) on every pass the split feed's move-to part runs (which then
+                // stores none) and every pass the lock block runs, and the block gets the turn (CityPlayerLockTurn:
+                // +0xf0, cityPlayerTestFlags240, and this +336).
+                // OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 (implied by the OG-639 toggle and every toggle implying it,
+                // the legacy control order among them, which alone runs the block in stepFrameControl) keeps +336 in the
+                // move-to part and the block without the turn.
+                const bool lockTurns = !cityOg637LegacyNoLockOrient();
+                if (lockTurns && (doorFeedSplit || reloadPass)) storeCityPlayerUnknown336BeforeLock(*cityRender, delta);
+                if (lockTurns && reloadPass && !cityRender->scriptPlayerUnknown336BeforeLock)
+                    throw std::logic_error("OG-637: PlayerTest::Update's lock block (0x3051f0) with no +336 store "
+                                           "(0x3051c2) before it in this pass.");
                 // OG-633: with the door feed split, this lock block precedes the feed's move-to block and +372 dispatch.
                 playback.doorFeedAfterLock = doorFeedSplit && reloadPass;
                 if (controlBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
-                                              cityRender->payphoneLockTarget);
+                                              cityRender->payphoneLockTarget,
+                                              lockTurns ? std::optional{CityPlayerLockTurn{
+                                                              cityPlayerTestFlags240(*cityRender),
+                                                              cityRender->scriptPlayerUnknown336}}
+                                                        : std::nullopt);
+                // OG-637: without the split feed's move-to part (no player car clips) nothing consumes the store's mark.
+                if (!doorFeedSplit) cityRender->scriptPlayerUnknown336BeforeLock.reset();
                 // OG-633: the split door feed's rest, the move-to block 0x3052c8 and the +372 dispatch 0x305354
                 // (updateCarInteraction 0x3054b2 / finishedStopDriving 0x30549e, both `b 0x30536c`), before updateAnim
                 // 0x30539a. OG-602: case 1's Vehicle::openDoor (the walk's arrival) plays the door's open sound.

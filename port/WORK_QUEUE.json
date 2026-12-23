@@ -11423,9 +11423,9 @@
     },
     {
       "id": "OG-622",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Port PlayerTest::move (0x3026b9, the stick run) and put the idle 165 on the clock, retiring cityPlayerOffClockRootCache and walk()'s constant 3 m/s.",
-      "notes": "From the OG-614c review. walk() speed is pinned in city_collision_fight.cpp and city_items.cpp tests; needs the start clips, per-move speed and flags; +150 is set for clips 188/148/149/150/154/155/180/200/202 (OG-618)."
+      "notes": "From the OG-614c review. walk() speed is pinned in city_collision_fight.cpp and city_items.cpp tests; needs the start clips, per-move speed and flags; +150 is set for clips 188/148/149/150/154/155/180/200/202 (OG-618). From OG-637's review: also store PlayerTest::move's mode 0x202 / 0x204 and stopMoving's mode 1 (0x3019e8) into +0xf0, so the lock block does not turn a walking player (2 of 18 turns in the retry smoke)."
     },
     {
       "id": "OG-623",
@@ -11513,9 +11513,9 @@
     },
     {
       "id": "OG-637",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Port the lock block's orientTowards call (0x3056d0), which reads the +336 destination, and with it move the split door feed's +336 store (0x3051c2) ahead of the lock block; fix the stale \"0x304fa8\" +336 address in retail_player.h.",
-      "notes": "From the OG-633 review (COMBAT.md OG-633 note)."
+      "notes": "Landed in BATCH241. The lock block turns the player toward the held target (PlayerTest::orientTowards 0x302241, called at 0x3056d0), and the +336 store (0x3051c2) runs before the lock block. Matrix cp25_2, cp26_3, cp27_4, cp28_5 and one death26 smoke line moved; OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 restores them. Open: a locked player who walks is still turned, because the walk stand-in stores no +0xf0 mode byte (OG-622); the attack press keeps OG-447's facing stand-in."
     },
     {
       "id": "OG-638",

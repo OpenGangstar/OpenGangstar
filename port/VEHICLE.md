@@ -4848,3 +4848,28 @@ and updateAnim does not run while it is set); tests/retail_character.cpp setAnim
 RetailCharacter::setAnimation body refuses -1, a new clip, the current one and a protected one, changing nothing;
 Character::init zeroes +0xec). Mutation: playerTestHideMesh without the playerTestMeshStore call fails
 testCityPlayerTestHideMesh.
+
+# OG-637: +336 stored ahead of the lock block (the door feed's side)
+
+COMBAT.md "OG-637" has the ARM and the lock block's turn. The door feed's side:
+- PlayerTest::Update stores +336 at 0x3051c2 (0x30519c..0x3051c2: getRealTime() - +332, __aeabi_ui2f, / 1000.0f). That
+  is after the reload 0x30510a and the 0x8000 turn, and before the stick moves and the lock block 0x3051f0, whose
+  orientTowards 0x3056d0 reads it. OG-602 above gives the store as "0x304fa8", and retail_player.h did too (now
+  0x3051c2). The store is 0x3051c2.
+- With the feed split (OG-633), the pass now stores +336 between the reload and the lock block
+  (storeCityPlayerUnknown336BeforeLock, vulkan.cpp). The feed's move-to part (feedCityPlayerDoorAnimation with
+  destinationChecked) stores none. It runs updateMoveTo and the dispatch on the value stored before the lock block.
+  storeCityPlayerUnknown336 is the one body of the store.
+- The store runs on every pass the move-to part runs (blocked passes too, as that part stored there) and on every pass
+  the lock block runs. Both are on the on-foot path only (playerTestMeshHidden, the test the move-to part asks), so the
+  set of passes that store, and the value stored, are as before. Only its place moved.
+- Guards (std::logic_error):
+  - a second store before the move-to part;
+  - a move-to part with no store before it, or with one under the legacy order;
+  - the whole feed after a store;
+  - the on-foot test changing between the store and the move-to part;
+  - the lock block with no store before it in the pass.
+- The whole feed, and the split under OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 (and the toggles implying it), store it
+  in the feed as before.
+- The move-to block and the dispatch read the same +336 as before, so the move alone moves no line. What moved comes
+  from the lock block's turn (COMBAT.md "OG-637").

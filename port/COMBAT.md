@@ -1480,3 +1480,96 @@ VEHICLE.md "OG-639" has the ARM and the car's side. The player's side:
 - Toggle OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 (implied by OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 and its
   implications, and by OPENGANGSTAR_OG532_NO_ARREST=1) keeps the driving half unstored and the native copy unwritten.
 - What moved: nothing (VEHICLE.md "OG-639").
+
+# OG-637: the lock block's orientTowards, at this pass's +336
+
+ARM (`build/reviews/OG-637/arm`, llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so, PlayerTest::Update 0x304ec9 and
+PlayerTest::orientTowards 0x302241):
+- The lock block 0x3051f0: +0x162 (targetLocked) and +0x108 (the target) both set, else `beq 0x3052c8`.
+  - vt+0x54 (isDead) true: onObjectKilled 0x305700, then `b 0x305224`: _SetTarget(0, !isInCinematic) 0x30523a.
+  - Else the target's scene node (+0x10) non-NULL and visible (vt+0x48 at 0x30521a): `b 0x30568a`. NULL or hidden:
+    0x305224, the same _SetTarget.
+- 0x30568a..0x3056d8, the turn: `tst +0xf0, #0xfe` (0x305690). Set: `b 0x30523e`, no call. Clear: GetPosition of the
+  player's Character (vt+0x30, 0x30569e) and of the target (vt+0x30, 0x3056a8), then three fsubs (0x3056ae / 0x3056b8 /
+  0x3056c2): x, y, z of player - target. Then PlayerTest::orientTowards 0x3056d0, strb of its result to +0x163
+  (0x3056d6), and `b 0x30523e`.
+- 0x30523e, the near-vertical test (cosf(0.2617994f), 0x3052b6), runs on the target still held. So the turn comes first.
+- orientTowards 0x302241: dot = GetRight . normalize(direction); angle = dot * (700.0f * +336) * -DEGTORAD
+  (0x3022a6..0x3022d2); the node rotation times quaternion(0, 0, angle) (vt+0xa8 / vt+0xac); facing (+0x3c..+0x44) =
+  GetFront (0x302300..0x302310); return |dot| < 0.01f. No +0xf0 bit is touched (no 0x8000 turn flag, no mode byte).
+- +0x163 is only ever stored: the PlayerTest ctor, _SetTarget, toggleLock (0) and this strb. No code in the .so reads it
+  (arm/literal_0x163_users.txt: every user of the 0x163 literal).
+- +336 is stored at 0x3051c2, before the stick moves and the lock block, so the turn reads this pass's value.
+
+Port before: CityPlayback::updatePlayerLock let a dead, hidden or near-vertical target go, with no turn
+(city_view.cpp "PlayerTest::Update's orientTowards is not ported"). The split door feed stored +336 in its move-to part,
+after the lock block (COMBAT.md "OG-633" review note).
+
+Port now:
+- updatePlayerLock / updateLocoLock take an optional CityPlayerLockTurn: +0xf0 and +336. For a held target that is
+  neither dead nor hidden, cityPlayerLockTurn runs before the near-vertical test. It applies to the fight Character
+  lock, the payphone attacker's body and WaitForLock's placement.
+  - The `& 0xfe` test, on the word cityPlayerClearTargetScene already reads for _SetTarget's 0x301322 test
+    (cityPlayerTestFlags240: the native PlayerTest's flags240 with the player car clips, ORed with
+    playerCombat.movementFlags).
+  - CityPlayback::orientPlayerTowards(player position - target position, +336): the one turn body. It is
+    retailPlayerOrientTurn (OG-625), then the yaw and the facing store.
+  - The result is counted (playerLockTurns / playerLockTurnsAligned). +0x163 has no reader, so no copy is kept.
+- CityRender passes the turn only from its per-pass lock call, and only when OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT is
+  off. +336 is stored ahead of that call (VEHICLE.md "OG-637"). A lock block with no +336 store before it in the pass
+  throws.
+- The OG-447 stand-in (the attack press faces its target, cityPlayerAttack) is kept. Its comment no longer says the
+  lock block's turn is unported.
+- Gap (open): CityRender's stick walk (walk(), PlayerTest::move's stand-in, OG-622) stores no +0xf0 mode byte.
+  PlayerTest::move stores 0x202 / 0x204 (0x3028c2, 0x302c4a, 0x302ce8, 0x302d50), which stops the turn, until
+  PlayerTest::stopMoving stores mode 1 (0x3019e8..0x3019ee, which does not). So a locked player walking by the stick
+  turns here and not in the original. OG-637 review: the retry smoke reaches it: 2 of its 18 traced turns ran while
+  walking (walking 1), the first a 10.8 degree turn. No logged line depends on it (retry is unchanged).
+- Toggle OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 keeps the block without the turn, and +336 in the move-to part.
+  cityOg637LegacyNoLockOrient() is that variable or cityOg639LegacyNoMeshBit(), so every older legacy toggle implies it.
+  That includes the legacy control order, whose stepFrameControl lock calls pass no turn, and OG508_LEGACY_480 (through
+  OG527 / OG602 / OG623).
+
+What moved (logs in build/reviews/OG-637/logs). Under the toggle, all 34 smoke logs and all 20 matrix cases equal the
+references. The L matrix equals b229L (OG508_LEGACY_480 implies the toggle).
+- A scratch build traced every turn (instr/, not kept in the source). Turns happen only where a lock is held on foot,
+  never with +0xf0 & 0xfe set, and while walking (walking 1) only in retry (2 turns, above). Every turn in the moved
+  cases ran with walking 0.
+  - Matrix:
+    - cp25_2 1760 turns, 687 with a yaw change, the largest 11.2 degrees.
+    - cp26_3 1871 / 790.
+    - cp27_4 1539 / 557.
+    - cp28_5 862 / 255.
+    - cp18_gun 45, all aligned with no yaw change: the press's stand-in already faces the target.
+    - Every other case: 0.
+  - Smokes: death26 241 turns (111 with a change, up to 0.48 degrees), retry 18 (17), ped 69 (0). Every other smoke: 0.
+- Grouped by target position, the turns fall in script 25's lock (-30 k, -28 k: cp25_2, retry), script 26's chase fight
+  (-58 k, -42 k: 241 in cp25_2, cp26_3 and death26 alike), script 27's C2M501 fight (-38 k, -28 k) and script 28's guard
+  fight (-28 k, -32 k / -30 k).
+- So the moved lines are those cases' lines from script 26 on:
+  - script 26's "Cooper pursuit" (+344, distance);
+  - the script 27 and 28 "Verified ..." lines (fight frames, vitals lost, entry / title / closing frames);
+  - and the run totals that count those frames: OG-480 object passes and list-0 walks, OG-484 released-car checks,
+    OG-485 / OG-442 bodies, OG-482 FadeOut frames, OG-502 HUD passes, OG-477 fight frames.
+  The player now turns toward the held fight NPC between presses. That changes the punches' and NPCs' geometry, the
+  camera behind the player, and through the camera node the SpawnPoint centres (UpdateSpawnCenters 0x307101) and so
+  the traffic and pedestrians.
+- Script 25's turns (cp25_2, retry) moved no line: no logged value depends on the facing there.
+- death26: one line moved. The chase phase's harness setup now despawns 1 SpawnPoint object instead of 0. The 241 turns
+  in script 26's chase moved the camera, and with it the spawn centres. Every later line, the death, the failure and
+  the rewind, is unchanged. This is deterministic: 0 under the toggle, 1 in each of three runs without it.
+- New references: logs/matrix/og637m (cp25_2 / cp26_3 / cp27_4 / cp28_5 moved) and logs/smokes/new/death26.out.log.
+  Pins unchanged: opening, retail, Player, U, legacy, retry 207 cm, cp31.
+
+Tests: tests/retail_player.cpp testCityLockTurn covers:
+- no turn without CityPlayerLockTurn;
+- the turn equals orientPlayerTowards(GetPosition - target, +336) bit for bit, including the facing, and differs from
+  the reversed direction;
+- +336 sets the rate (0 does not turn);
+- +0xf0 0x2 / 0x4 / 0x202 / 0x204 / 0x80 stop it, and 0x1 / 0x800 / 0x1000 do not;
+- a hidden target gets no turn and is let go;
+- a near-vertical one is turned to, then let go;
+- repeated turns converge on facing the target;
+- the payphone placement, shown and hidden;
+- no turn on the hidden-mesh path.
+Mutation: cityPlayerLockTurn with target - GetPosition fails it.

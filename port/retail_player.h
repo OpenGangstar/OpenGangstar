@@ -357,9 +357,9 @@ struct RetailPlayerDoorObservation {
 
 // OG-602: PlayerTest::orientTowards 0x302241's arithmetic, shared by the hosts that own the player's scene node (each
 // applies the turn to its own node). `right` is GetRight (vt+0x38), `direction` the argument after
-// vector3d::normalize 0x20a2d1, `unknown336` PlayerTest +336 (the seconds since the last Update, 0x304fa8). dot =
-// (r.x * n.x + r.y * n.y) + r.z * n.z; angle = dot * (700.0f * +336) (0x3022a6..0x3022b0) * -DEGTORAD (0xbc8efa35),
-// the Z angle of the quaternion setRotation multiplies the node's rotation by; aligned = dot < 0.01f && dot > -0.01f
+// vector3d::normalize 0x20a2d1, `unknown336` PlayerTest +336 (the seconds since the last Update, stored at 0x3051c2).
+// dot = (r.x * n.x + r.y * n.y) + r.z * n.z; angle = dot * (700.0f * +336) (0x3022a6..0x3022b0) * -DEGTORAD
+// (0xbc8efa35), the Z angle of the quaternion setRotation multiplies the node's rotation by; aligned = dot < 0.01f && dot > -0.01f
 // (0x302312..0x302338), the return value.
 struct RetailPlayerOrientTurn {
     float dot = 0.f;

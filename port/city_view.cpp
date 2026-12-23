@@ -2646,6 +2646,17 @@ bool cityOg639LegacyNoMeshBit()
     return on || cityOg636LegacyHiddenMeshFeed() || cityOg532NoArrest();
 }
 
+bool cityOg637LegacyNoLockOrient()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy mesh bit (and every toggle implying it: the legacy hidden-mesh feed, door order, reloads and control
+    // order) keeps the lock block without orientTowards and +336 after it: each keeps its pre-OG-637 output.
+    return on || cityOg639LegacyNoMeshBit();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -10295,7 +10306,8 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
 // 2: 154; SoundManager::playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL), 0x2f71a8 / 0x2f721e / 0x2f72a0), and only
 // then tests its target (0x2f71b4: none lands nothing), isTargetInRange(range, cone), the victim and calls
 // Character::punched with the selected clip (93 / 94 -> 84, 92 -> 85, 95 -> 86, 144 -> 83) and the damage.
-// Deviation (as before OG-453): PlayerTest::Update's orientTowards is not ported; the press faces a locked target.
+// Deviation (as before OG-453): the press faces its target (the OG-447 stand-in, below). OG-637: PlayerTest::Update's
+// lock block orientTowards (0x3056d0) is ported in updatePlayerLock (cityPlayerLockTurn); this stand-in is kept.
 // OG-496: with a gun current in the Player's WeaponManager (WeaponManager::getCurrentWeapon 0x3314b9) the gun tail
 // retailPlayerAttackArmed (0x305a5a..0x305ae4) runs instead, over the same Character: without +240 0x04000000 and not
 // `first`, Character::ready(1.0f) 0x2f26ad; a held lock (`targetLocked`, +0x162) not faced (PlayerTest::isFacingTarget
@@ -10902,9 +10914,31 @@ static bool cityLockTargetNearVertical(const CityPlayerPose& player, const std::
     return std::fabs(normal[2]) > std::cos(0.2617994f);
 }
 
+// OG-637: the lock block's turn (0x30568a..0x3056d8), reached for a held target that is neither dead (vt+0x54,
+// 0x305204) nor hidden (its scene node +0x10 non-NULL and visible, vt+0x48 at 0x30521a): with PlayerTest +0xf0 & 0xfe
+// clear (0x30568a..0x305692; set, `b 0x30523e` with no call), PlayerTest::orientTowards 0x3056d0 of GetPosition (the
+// player's Character +4, vt+0x30, 0x305696) - the target's GetPosition (vt+0x30, 0x3056a0): x, y, z by one fsub each
+// (0x3056ae / 0x3056b8 / 0x3056c2), at this pass's +336. orientPlayerTowards is the one turn body (OG-625:
+// retailPlayerOrientTurn; the yaw, then facing = GetFront). Its result is stored to +0x163 (0x3056d6), which no code
+// reads (build/reviews/OG-637/arm/literal_0x163_users.txt): counted only. Then `b 0x30523e` (the near-vertical test).
+// No turn: the legacy orders (no CityPlayerLockTurn).
+static void cityPlayerLockTurn(CityPlayback& playback, const std::array<float, 3>& target,
+                               const std::optional<CityPlayerLockTurn>& turn)
+{
+    if (!turn || (turn->flags240 & 0xfeu)) return;
+    if (!playback.player) throw std::logic_error("OG-637: the lock block's orientTowards without the player pose.");
+    const auto& position = playback.player->position;
+    const std::array<float, 3> direction{position[0] - target[0], position[1] - target[1], position[2] - target[2]};
+    const bool aligned = playback.orientPlayerTowards(direction, turn->unknown336);
+    ++playback.playerLockTurns;
+    if (aligned) ++playback.playerLockTurnsAligned;
+}
+
 // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target) over the fight Character lock
 // (locoLockTarget); returns the target kept (end: none or let go). updatePlayerLock runs it and stores the lock.
-std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::updateLocoLock(const CityOpening& opening)
+// OG-637: `turn` as for updatePlayerLock.
+std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::updateLocoLock(
+    const CityOpening& opening, const std::optional<CityPlayerLockTurn>& turn)
 {
     auto target = locoLockTarget ? locoOpponents.find(*locoLockTarget) : locoOpponents.end();
     // OG-447: PlayerTest::Update 0x304ec9's lock block (targetLocked && target): a dead target (vt+0x54) is let go
@@ -10924,6 +10958,8 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
             cityPlayerOnNpcKilled(*this, actor->npcRecord->fields[0], locked.melee.flags4);
             ++playerLockKills;
         }
+        // OG-637: alive and shown, the turn (0x30568a), before the near-vertical test (0x30523e).
+        if (locked.health > 0 && !locked.disabled) cityPlayerLockTurn(*this, locked.pose.position, turn);
         const bool keep = !locked.disabled && locked.health > 0 && !cityLockTargetNearVertical(*player, locked.pose.position);
         if (!keep) target = locoOpponents.end();
     }
@@ -10939,7 +10975,8 @@ std::map<std::string, CityFightOpponent, std::less<>>::iterator CityPlayback::up
 // (walk, lock block, presses). The driving path (Character +0xec & 0x800, 0x304f92) skips the block, as an occupied
 // car does here; the player's death bits do not (0x30501e / 0x30505e both go on to 0x304f84).
 void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTargetLocked,
-                                    const CityCinematicPlacement* payphoneLock)
+                                    const CityCinematicPlacement* payphoneLock,
+                                    const std::optional<CityPlayerLockTurn>& turn)
 {
     // OG-630 / OG-631: on the on-foot path (0x305104) Character::checkForWeaponReload 0x30510a precedes this block
     // (0x3051f0).
@@ -10958,7 +10995,7 @@ void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTa
     // OG-504: the hidden-mesh branch (0x304f92) is also the sniping one (FPSCamera::enter's hideMesh).
     if (!playerTestOnFootPath(opening)) return;
     if (locoLockTarget) {
-        const auto target = updateLocoLock(opening);
+        const auto target = updateLocoLock(opening, turn);
         locoLockTarget = target != locoOpponents.end() ? std::optional{target->first} : std::nullopt;
     }
     // Lock +4 follows +0x108 again once the lock that Character::die cleared it for is gone (a dead target never stays).
@@ -10980,9 +11017,14 @@ void CityPlayback::updatePlayerLock(const CityOpening& opening, bool& payphoneTa
             cityPlayerOnNpcKilled(*this, actor->npcRecord->fields[0], payphoneMelee.flags4);
             ++playerLockKills;
         }
+        // OG-637: alive and shown, the turn (0x30568a), before the near-vertical test (0x30523e).
+        if (payphoneOpponentHealth > 0 && !payphoneOpponentDisabled)
+            cityPlayerLockTurn(*this, payphonePursuer->position, turn);
         keep = !payphoneOpponentDisabled && payphoneOpponentHealth > 0 &&
                !cityLockTargetNearVertical(*player, payphonePursuer->position);
     } else if (payphoneLock) {
+        // OG-637: WaitForLock's NPC is no Character here (alive: vt+0x54 false); shown, it gets the turn too.
+        if (payphoneLock->visible && !payphoneOpponentDisabled) cityPlayerLockTurn(*this, payphoneLock->position, turn);
         keep = payphoneLock->visible && !payphoneOpponentDisabled &&
                !cityLockTargetNearVertical(*player, payphoneLock->position);
     }

@@ -3380,6 +3380,111 @@ void testCityPlayerTestHideMesh()
     std::cout << "OG-639: PlayerTest::hideMesh / showMesh's +0xf0 0x800 on both copies: 0x304f92, setAnimation, updateAnim\n";
 }
 
+// OG-637: PlayerTest::Update's lock block 0x3051f0..0x30523a calls PlayerTest::orientTowards 0x3056d0 for a held target
+// that is neither dead (vt+0x54) nor hidden (scene node visible, vt+0x48), only when +0xf0 & 0xfe is clear
+// (0x30568a..0x305692), with GetPosition - the target's GetPosition (0x305696..0x3056ce), and reads the +336 the pass
+// stored at 0x3051c2 (orientTowards' 700 * +336). Then the near-vertical test 0x30523e. CityPlayback::updatePlayerLock
+// with a CityPlayerLockTurn runs it through orientPlayerTowards (the one turn body); without one (the legacy orders) no
+// turn runs.
+void testCityLockTurn()
+{
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    const auto make = [] {
+        auto playback = std::make_unique<CityPlayback>();
+        playback->player = CityPlayerPose{{0, 0, 0}, 0};
+        auto& target = playback->locoOpponents["Loco_00"];
+        target.pose = CityPlayerPose{{100, -30, 0}, 0};
+        target.health = 100;
+        playback->locoLockTarget = "Loco_00";
+        return playback;
+    };
+    const auto bits = [](float value) {
+        uint32_t word;
+        std::memcpy(&word, &value, 4);
+        return word;
+    };
+    bool locked = false;
+    // No turn: the yaw stays, nothing counted (the legacy orders).
+    auto playback = make();
+    playback->updatePlayerLock(*opening, locked);
+    require(playback->player->yaw == 0 && playback->playerLockTurns == 0, "OG-637: the legacy lock block turned");
+    require(playback->locoLockTarget.has_value(), "OG-637: the legacy lock block let a held target go");
+    // The turn: orientTowards(GetPosition - target, +336) on the pose, as orientPlayerTowards computes it.
+    const CityPlayerLockTurn turn{0x1u | 0x800u | 0x1000u, 0.05f}; // bits outside 0xfe do not stop it
+    playback->updatePlayerLock(*opening, locked, nullptr, turn);
+    auto twin = make();
+    const bool aligned = twin->orientPlayerTowards({0.f - 100.f, 0.f - -30.f, 0.f - 0.f}, 0.05f);
+    require(playback->playerLockTurns == 1 && playback->playerLockTurnsAligned == (aligned ? 1u : 0u),
+            "OG-637: the lock block's orientTowards was not counted once");
+    require(bits(playback->player->yaw) == bits(twin->player->yaw) && playback->player->yaw != 0,
+            "OG-637: the lock block's turn is not orientTowards(GetPosition - target GetPosition, +336)");
+    require(playback->playerFacing == twin->playerFacing, "OG-637: the lock block's turn did not store facing");
+    auto reversed = make();
+    reversed->orientPlayerTowards({100.f, -30.f, 0.f}, 0.05f);
+    require(bits(reversed->player->yaw) != bits(playback->player->yaw),
+            "OG-637: the turn's direction cannot tell GetPosition - target from target - GetPosition");
+    // +336 is the turn rate: a different +336 turns by a different angle; 0 does not turn.
+    auto slow = make();
+    slow->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 0.025f});
+    require(slow->player->yaw != 0 && bits(slow->player->yaw) != bits(playback->player->yaw),
+            "OG-637: the lock block's turn did not read +336");
+    auto still = make();
+    still->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 0.f});
+    require(still->player->yaw == 0 && still->playerLockTurns == 1, "OG-637: +336 0 still turned, or no call");
+    // +0xf0 & 0xfe set (PlayerTest::move's mode 2 / 4, 0x3028c2 / 0x302ce8): `b 0x30523e`, no call; the lock stays.
+    for (const uint32_t mode : {0x2u, 0x4u, 0x202u, 0x204u, 0x80u}) {
+        auto moving = make();
+        moving->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{mode, 0.05f});
+        require(moving->player->yaw == 0 && moving->playerLockTurns == 0 && moving->locoLockTarget,
+                "OG-637: the lock block turned with +0xf0 & 0xfe set");
+    }
+    // A hidden target (0x305224: _SetTarget(0, ...)) gets no call and is let go.
+    auto hidden = make();
+    hidden->locoOpponents.at("Loco_00").disabled = true;
+    hidden->updatePlayerLock(*opening, locked, nullptr, turn);
+    require(hidden->player->yaw == 0 && hidden->playerLockTurns == 0 && !hidden->locoLockTarget,
+            "OG-637: a hidden target got the turn or kept the lock");
+    // A near-vertical target: the turn first (0x3056d0), then the release (0x30523e..0x3056e0).
+    auto vertical = make();
+    vertical->locoOpponents.at("Loco_00").pose.position = {30, -50, 400};
+    vertical->updatePlayerLock(*opening, locked, nullptr, turn);
+    require(vertical->playerLockTurns == 1 && vertical->player->yaw != 0 && !vertical->locoLockTarget,
+            "OG-637: a near-vertical target was not turned to before it was let go");
+    // Repeated passes converge on the target (|dot| < 0.01: aligned), facing it as the attack's facing does
+    // (atan2(dx, -dy) of target - player).
+    auto converge = make();
+    for (int pass = 0; pass < 200 && !converge->playerLockTurnsAligned; ++pass)
+        converge->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 1.f / 30.f});
+    require(converge->playerLockTurnsAligned >= 1, "OG-637: the lock block's turns never reached aligned");
+    const float facing = std::atan2(100.f, 30.f) * 57.2957795f;
+    const float error = std::remainder(converge->player->yaw - facing, 360.f);
+    require(std::fabs(error) < 1.f, "OG-637: the lock block's turns did not converge on the target (yaw " +
+                                        std::to_string(converge->player->yaw) + ", target " + std::to_string(facing) +
+                                        ")");
+    // The payphone attacker's lock: WaitForLock's placement (shown: turned; hidden: no call, let go).
+    auto payphone = std::make_unique<CityPlayback>();
+    payphone->player = CityPlayerPose{{0, 0, 0}, 0};
+    CityCinematicPlacement placement{};
+    placement.position = {100, -30, 0};
+    placement.visible = true;
+    bool payphoneLocked = true;
+    payphone->updatePlayerLock(*opening, payphoneLocked, &placement, turn);
+    require(payphoneLocked && payphone->playerLockTurns == 1 && bits(payphone->player->yaw) == bits(twin->player->yaw),
+            "OG-637: the payphone placement lock was not turned to as a fight target is");
+    placement.visible = false;
+    const auto yaw = payphone->player->yaw;
+    payphone->updatePlayerLock(*opening, payphoneLocked, &placement, turn);
+    require(!payphoneLocked && payphone->playerLockTurns == 1 && payphone->player->yaw == yaw,
+            "OG-637: a hidden payphone placement got the turn or kept the lock");
+    // The hidden-mesh path (0x304f92) runs no lock block, so no turn.
+    auto sniping = make();
+    sniping->playerCombat.movementFlags |= 0x800u;
+    sniping->updatePlayerLock(*opening, locked, nullptr, turn);
+    require(sniping->playerLockTurns == 0 && sniping->player->yaw == 0, "OG-637: the hidden-mesh path turned");
+    std::cout << "OG-637: the lock block's orientTowards (0x3056d0) at the pass's +336 (0x3051c2)\n";
+}
+
 int main()
 {
     try {
@@ -3417,6 +3522,7 @@ int main()
         testCityPlayerTestMeshHidden();
         testDoorEntryMeshBit();
         testCityPlayerTestHideMesh();
+        testCityLockTurn();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
