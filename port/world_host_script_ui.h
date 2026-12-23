@@ -35,9 +35,8 @@
 //                          weaponSelector +0xb8 and weaponSelectorExtra +0xbc (RetailHudAnimatedButton::grayOut)
 //   hudSwitchWeapon        CHudManager::switchWeapon(int) 0x323d19: RetailWorldHud::switchWeapon(id)
 //   hudShowSpyGauge        CHudManager::showSpyGauge 0x323841 (CWalkingHud 0x325951 / CDrivingHud 0x322fa1: SpyGauge
-//                          +0x98 show / hide and IHud flag bit 25): RetailHud has no SpyGauge component nor a
-//                          writer of its IHud flag words: throws
-//   hudSetSpyGauge         CHudManager +0x98 Gauge::setPercentage 0x327f91: no native SpyGauge: throws
+//                          +0x98 show / hide and IHud flag bit 25): RetailWorldHud::showSpyGauge (OG-652)
+//   hudSetSpyGauge         CHudManager +0x98 Gauge::setPercentage 0x327f91: RetailHud::setSpyGaugePercentage (OG-652)
 //   hudBlink               CHudManager::blink 0x323705 (OG-277): RetailWorldHud::blink, element > 6 (unsigned)
 //                          returns, 0..6 HudElement::blink 0x328819 of the jump-table components (RetailHud's, and
 //                          the AnalogStick / Wheel / SlideControl of the HUD control binding)

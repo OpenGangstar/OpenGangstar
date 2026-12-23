@@ -6,11 +6,11 @@
 // GLMediaPlayer backend and the K12 RetailWorldSound) against the rows decoded from the original code
 // (tests/world_host_script_ui_original.inc, port/build/reviews/OG-225/og225_oracle.py): the dialogArrow
 // SetVisible, the MenuManager +0x1a0 read, the ScriptManager +0x28 / +0x38 AnimObjects, the SoundManager
-// stop / playEx / playPriorityAudio arguments; then the explicit-throw boundaries (MenuFX::GetState, the
-// SpyGauge, CHudManager::blink of the private buttons, the NULL owners).
+// stop / playEx / playPriorityAudio arguments; then the explicit-throw boundaries (MenuFX::GetState,
+// CHudManager::blink of the private buttons, the NULL owners).
 // --assets: the CHudManager methods over the real RetailHud (./huds.bsprite) and the K11 RetailWorldHud with a
-// real RetailWeaponManager: CHudManager::blink's jump table, limitToWeapon's grayOut predicate, show and
-// switchWeapon(int).
+// real RetailWeaponManager: CHudManager::blink's jump table, limitToWeapon's grayOut predicate, show,
+// switchWeapon(int) and the SpyGauge of script opcode 86 (OG-652, tests/world_host_spy_gauge_original.inc).
 #include "world_host_script_ui.h"
 
 #include "IFileStream.h"
@@ -501,8 +501,11 @@ void hudBoundaries() {
     RetailWorldScriptUi ui(o);
     require(hasRow("spyGauge", "CHudManager +0x98 Gauge::setPercentage +0x40 = (int)(+0x38 - +0x38 * f)"),
             "oracle spy gauge row");
-    rejects([&] { ui.hudShowSpyGauge(true); }, "CHudManager::showSpyGauge(true) 0x323841", "hudShowSpyGauge");
-    rejects([&] { ui.hudSetSpyGauge(0.5f); }, "Gauge::setPercentage 0x327f91", "hudSetSpyGauge");
+    // OG-652: both reach the K11 RetailWorldHud (absent here: the owner throws, reported with the callee's name).
+    for (const char *needle : {"CHudManager::showSpyGauge(true) 0x323841", "no CHudManager"})
+        rejects([&] { ui.hudShowSpyGauge(true); }, needle, "hudShowSpyGauge without a CHudManager");
+    for (const char *needle : {"Gauge::setPercentage 0x327f91", "no CHudManager"})
+        rejects([&] { ui.hudSetSpyGauge(0.5f); }, needle, "hudSetSpyGauge without a CHudManager");
     // CHudManager::blink: above 6 (unsigned) returns without reading anything (no HUD here: a read would throw).
     require(hasRow("blink", "above 6 return"), "oracle blink bound");
     ui.hudBlink(7);
@@ -603,6 +606,34 @@ void hud(const std::filesystem::path &root) {
     Owners o;
     o.worldHud = &world;
     RetailWorldScriptUi ui(o);
+
+    // ---- OG-652: CHudManager::showSpyGauge 0x323841 and Gauge::setPercentage 0x327f91 as opcode 86 calls them. The
+    // values are those the original code stored (tests/world_host_spy_gauge_original.inc, og242_oracle.py): the IHud +8
+    // words of CWalkingHud and CDrivingHud, the gauge's +8 flags and its fill +0x40 over width 171.
+    {
+        const auto state = [&](std::uint32_t walking, std::uint32_t driving, std::uint32_t gauge, std::int32_t fill) {
+            return retail.walkingFlags() == walking && retail.drivingFlags() == driving && retail.spyGauge.flags == gauge &&
+                   retail.spyGauge.fillRight == fill && retail.spyGauge.fillFrame == 141;
+        };
+        require(state(0x3000f1c1u, 0x19c0e198u, 8u, -1), "the CHudManager ctor's SpyGauge state");
+        ui.hudShowSpyGauge(true);
+        require(state(0x3200f1c1u, 0x1bc0e198u, 9u, -1), "hudShowSpyGauge(true): both IHud bits 25 and the gauge shown");
+        struct Fill {
+            std::uint32_t percentage;
+            std::int32_t fillRight;
+        };
+        for (const auto &fill : {Fill{0x00000000u, 171}, Fill{0x3e800000u, 128}, Fill{0x3f000000u, 85},
+                                 Fill{0x3eaaaaabu, 114}, Fill{0x3a83126fu, 170}, Fill{0x3f7fbe77u, 0},
+                                 Fill{0x3f800000u, 0}}) {
+            float percentage;
+            std::memcpy(&percentage, &fill.percentage, sizeof percentage);
+            ui.hudSetSpyGauge(percentage);
+            require(state(0x3200f1c1u, 0x1bc0e198u, 9u, fill.fillRight),
+                    fmt("hudSetSpyGauge(0x%08x) stores the original's +0x40 %d", fill.percentage, fill.fillRight));
+        }
+        ui.hudShowSpyGauge(false);
+        require(state(0x3000f1c1u, 0x19c0e198u, 8u, 0), "hudShowSpyGauge(false): bit 25 and the gauge cleared, the fill kept");
+    }
 
     // ---- CHudManager::blink's jump table (OG-277: every case), against the oracle's (offset, force) rows:
     // exactly the listed components change, each as HudElement::blink(true, force) of its prior state.

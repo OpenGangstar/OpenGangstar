@@ -1248,7 +1248,7 @@ class (the test passes strict or rig hosts):
 | `Vehicle::enable` 0x30bb65 (ported by OG-329; OG-336: the RetailVehicle vt+0x74 override) and `disable` 0x310fa9 (ported by OG-308; OG-336: the vt+0x78 override over the RetailVehicleDisableHost RetailCanonicalGameObjectFactory::createVehicle binds); `LevelObject::showHighlight` 0x316d09 (icon >= 0) | world_host_script_objects.cpp:120, 128, 140; retail_level_object.cpp:74; world_host_targets.cpp:91 | new |
 | `Character::goToVehicle` 0x2f2ed9 / `getOutOfVehicle` 0x2f4ead on the Player | world_host_script_npcs.cpp:118, 126 | OG-276 (goToVehicle; getOutOfVehicle on foot); new (positionInVehicle 0x2f4a79) |
 | `MissionConditionSetUsUpTheBomb` 0x337bc9 | world_host_script_flow.cpp:419 | OG-265 |
-| `MenuManager::getState` 0x2e4229, `CHudManager::showSpyGauge` 0x323841 / SpyGauge `setPercentage` 0x327f91, `CHudManager::blink` 0x323705 | world_host_script_ui.cpp:88-146 | OG-264 (SpyGauge); new |
+| `MenuManager::getState` 0x2e4229, `CHudManager::blink` 0x323705 (`CHudManager::showSpyGauge` 0x323841 and the SpyGauge's `Gauge::setPercentage` 0x327f91 are native: OG-652, HUD.md) | world_host_script_ui.cpp | new |
 | HUD steering / throttle words, ScriptManager +0x4e, orientation statics, `MenuManager::preloadGlyphs` 0x2e5e4d | world_host_save.cpp:161-234 | OG-254 (+0x4e); new |
 | MenuFX state stack and MenuManager widgets | menu_runtime.cpp:203-310 | new |
 | `pushState<GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu / GSCarRentalMenu>` | retail_state_machine.cpp:194-212 | new |

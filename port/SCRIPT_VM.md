@@ -1338,7 +1338,7 @@ There are three paths:
    23, 37, 64/105, 65 and a released checkpoint in 2 when the object is a Vehicle); `setManagerState` with a
    changed state (the K29 ScriptManager host has no owner for the state switch: 15, 16, 17, 18);
    `goToVehicle` for a Character that is not an NPC (38); `getOutOfVehicle` for the Player (39);
-   `hudShowSpyGauge` / `hudSetSpyGauge` (86); and `playerAttack` when the current weapon needs the
+   and `playerAttack` when the current weapon needs the
    unported snipe, photo or target-acquisition steps (29). The audit followed each part method into its
    named native owner; deeper host bindings are tracked in HOST_INVENTORY.md.
 

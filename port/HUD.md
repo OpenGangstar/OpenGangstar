@@ -1865,3 +1865,26 @@ reloaded at the next pass, so the pass in between ends with the clip at 0. Befor
 the attack, in the same pass. The ped smoke's OG-496 line now reports "lowest 0" (it reads the Weapon's clip after each
 pass). The Ammo HUD reads the same Weapon, so it can show 0 for that pass; no smoke checks the drawn digits.
 OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1 restores the same-pass reload.
+
+## OG-652: the session's spy gauge of script opcode 86
+
+Script opcode 86 (drive badly, `Script::executeCommand` 0x33a3a8) shows its score on the CHudManager +0x98 SpyGauge.
+`RetailWorldScriptUi`, the session's K38 script host part, threw for both of its HUD calls although their bodies were
+ported in OG-242. It now routes them:
+
+- `hudShowSpyGauge(show)`: `CHudManager::showSpyGauge` 0x323841, `RetailWorldHud::showSpyGauge`. The walking HUD's part
+  0x325951 runs before the driving HUD's 0x322fa1. Each shows or hides the gauge (+8 bit 0) and sets or clears bit 25 of
+  its own IHud +8 word.
+- `hudSetSpyGauge(f)`: `Gauge::setPercentage` 0x327f91, `RetailHud::setSpyGaugePercentage`. +0x40 becomes
+  `(int)(171.0f - 171.0f * f)`, so a full score is 0 and a score of 0 is 171.
+
+The opcode never selects another background: none of its five HUD calls (0x33a446, 0x33c274, 0x33c534, 0x33c55e,
+0x33c758) is `useDriveBadBGInSpyGauge` 0x323821. `Script::rewind` 0x3399f1 hides the gauge too (0x339a3e, when the score
+is above 0) and clears the score. The gauge keeps the fill frame it has (141 after the constructor).
+
+The retail script data uses the opcode twice in 106 scripts and 12450 records: script 0 record 113 (ProtectCar on
+aCadillac_00 comes before it) and script 55 record 142 (WaitStolen on aHummer_00 comes before it).
+
+Tests: `world_host_script_ui_assets` checks the flag words and fills that the original code stored
+(tests/world_host_spy_gauge_original.inc). `world_host_npc_assets` (`driveBadly`) runs the two retail records through the
+Script VM over the session's script host: first pass, damage, leaving the car, returning, and the end of the command.

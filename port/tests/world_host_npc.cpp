@@ -31,6 +31,7 @@
 #include "retail_material_renderer.h"
 #include "IFileStream.h"
 #include "retail_save.h"
+#include "retail_script_vm.h"
 #include "retail_loading_screen.h"
 #include "retail_sprite.h"
 #include "retail_vehicle.h"
@@ -143,8 +144,11 @@ struct StrictAiSound final : RetailWorldAiSound {
     void playCombatSfx(std::int32_t) override { strictAi("SoundManager::playEx 0x352b69 (NPC::triggerCombatSFX)"); }
 };
 struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
-    RetailVehicle &vehicle(RetailCharacterVehicle &) override {
-        retailWorldSessionReach("K20", "Vehicle of the Player's seat (K22 spawn)");
+    RetailWorldNpcVehicles *production = nullptr; // OG-652: the session's K20 seat views once driveBadly binds them
+    RetailVehicle &vehicle(RetailCharacterVehicle &seat) override {
+        if (!production)
+            retailWorldSessionReach("K20", "Vehicle of the Player's seat (K22 spawn)");
+        return production->vehicle(seat);
     }
 };
 // A RetailWorldAi whose owners and other-cluster callees are all strict (the synthetic world's K21
@@ -423,11 +427,20 @@ struct RigMedia final : StrictMediaBackend {
     void stopAll() override { RIG("native", "RetailMediaBackend::stopAll"); }
     // OG-380: strict before the session's teardown, recorded during it (teardownStopBig, below).
     void stopBig(unsigned id) override;
+    // OG-652: strict, but recorded while driveBadly runs (the objective's sound).
+    void playBig(unsigned id, float volume, bool loop) override;
 };
 // OG-380: the big-sound stops of the session's teardown (as tests/world_host_player.cpp: a NULL-driver Vehicle that
 // dies after `delete playerTest` stops sounds 123 / 106 in its D2's cleanupSounds). OG-384: here none does.
 bool teardownMedia = false;
 std::vector<unsigned> teardownStopBig;
+std::vector<unsigned> *objectivePlayBig = nullptr; // OG-652
+void RigMedia::playBig(unsigned id, float volume, bool loop) {
+    if (!objectivePlayBig)
+        StrictMediaBackend::playBig(id, volume, loop);
+    else
+        objectivePlayBig->push_back(id);
+}
 void RigMedia::stopBig(unsigned id) {
     if (!teardownMedia)
         StrictMediaBackend::stopBig(id);
@@ -799,6 +812,103 @@ void initializeDriver(Application &app, RetailWorldSession &session) {
                   << ", spawned, kept and Player drivers seated and shown\n";
     }
     require(heights.size() == 2, "OG-649: a low and a tall retail Vehicle");
+}
+
+// OG-652: script opcode 86 (drive badly, Script::executeCommand 0x33a3a8) of the retail scripts, run by the Script VM
+// over the session's own script host, Player, Vehicle and CHudManager.
+void driveBadly(Application &app, RetailWorldSession &session) {
+    // The retail records: ScriptManager::loadScript's program, whose only opcode 86 commands are these two.
+    const auto program = decodeRetailScriptProgram(loadCityScriptProgram(app.files));
+    std::vector<std::pair<std::size_t, std::size_t>> uses;
+    for (std::size_t script = 0; script < program.size(); ++script)
+        for (std::size_t record = 0; record < program[script].size(); ++record)
+            if (program[script][record].opcode == 86)
+                uses.emplace_back(script, record);
+    require(uses == std::vector<std::pair<std::size_t, std::size_t>>{{0, 113}, {55, 142}},
+            "OG-652: the retail scripts use opcode 86 at script 0 record 113 and script 55 record 142 only");
+
+    auto &manager = *session.loader().manager();
+    auto *player = session.player().get();
+    RetailVehicle *car = nullptr;
+    for (std::int32_t list = 0; list < 3 && !car; ++list)
+        for (auto *e = manager.lists().first(list); e && !car; e = e->next())
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(e); vehicle && vehicle->sceneNode() && vehicle->body())
+                car = vehicle;
+    require(car != nullptr, "OG-652: a retail Vehicle with a scene and a body");
+    // GS3DStuff::load step 11's ScriptManager::loadMissions 0x33e91d (the Mission), LevelObject::loadHighlights
+    // 0x316a85 and s_playerTest.
+    session.frontier().loadMissions("./Missions.gmap");
+    session.frontier().loadHighlights("./Highlights.array");
+    session.frontier().setScriptPlayer();
+    // A running mission (Mission +28 = 4) with an objective, as the records before the two commands leave it:
+    // Mission::getLastObjectiveText 0x335c35 answers -1 in every other state.
+    auto &mission = *session.host().mission();
+    const auto missionFields = mission.fields();
+    auto running = missionFields;
+    running.state = 4;
+    mission.setFields(running);
+    app.spawnSeats.production = &session.npcVehicles();
+    std::vector<unsigned> played;
+    objectivePlayBig = &played;
+    const auto kept = player->carState().vehicle;
+    player->carState().vehicle = player->objectWords().word(*car);
+    for (const auto &[script, record] : uses) {
+        RetailScriptVm vm({{program[script][record]}});
+        vm.bind(&session.scriptHost());
+        vm.setState(0, RetailScriptVm::State::running, RetailScriptVm::anyContext);
+        const std::string label = "OG-652 script " + std::to_string(script) + ": ";
+        auto &hud = app.hud;
+        const auto walking = hud.walkingFlags(), driving = hud.drivingFlags(), gauge = hud.spyGauge.flags;
+        require(!(walking & 0x02000000u) && !(driving & 0x02000000u) && !(gauge & 1u),
+                label + "the SpyGauge is hidden before the command");
+        const auto shown = [&](bool value, const std::string &when) {
+            const std::uint32_t bit = value ? 0x02000000u : 0u;
+            require(hud.walkingFlags() == (walking | bit) && hud.drivingFlags() == (driving | bit) &&
+                        hud.spyGauge.flags == (gauge | (value ? 1u : 0u)),
+                    label + when + (value ? ": showSpyGauge(true)" : ": showSpyGauge(false)") +
+                        " stores bit 25 of both IHud words and the gauge's bit 0");
+        };
+        // 0x33c534 with the score over 1000, then Gauge::setPercentage 0x327f91 over the fill width 171.
+        const auto filled = [&](const std::string &when) {
+            const float percentage = vm.driveBadPoints() / 1000.0f;
+            require(hud.spyGauge.fillRight == static_cast<std::int32_t>(171.0f - 171.0f * percentage),
+                    label + when + ": the gauge's +0x40 is " + std::to_string(hud.spyGauge.fillRight));
+            return hud.spyGauge.fillRight;
+        };
+        constexpr std::int32_t objective = 0x3000;
+        mission.objective(session.missionHost(), objective, true);
+        // First pass (0x33a446): the score starts at 1000 and the gauge appears.
+        vm.execute(0, 33);
+        shown(true, "the first pass");
+        const float first = vm.driveBadPoints();
+        require(first <= 1000.0f && first > 990.0f && filled("the first pass") <= 1, label + "the score starts at 1000");
+        // Losing health costs five points each: the gauge moves towards the end of the bar.
+        const auto health = car->getHealth();
+        car->setHealth(health - 100);
+        vm.execute(0, 33);
+        shown(true, "after damage");
+        require(vm.driveBadPoints() <= first - 500.0f && filled("after damage") > 80,
+                label + "100 health cost 500 points and moved the gauge");
+        car->setHealth(health);
+        // Out of the car (0x33c758): the gauge goes until the player is back (0x33c274).
+        player->carState().vehicle = RetailPlayerObjectWord{};
+        vm.execute(0, 33);
+        shown(false, "out of the car");
+        require(mission.getLastObjectiveText() == 0x3059, label + "out of the car: the objective is 0x3059");
+        player->carState().vehicle = player->objectWords().word(*car);
+        vm.execute(0, 33);
+        shown(true, "back in the car");
+        require(mission.getLastObjectiveText() == objective, label + "back in the car: the objective is restored");
+        // The end of the command (0x33c55e), here through the skipped blocking command: the gauge is hidden.
+        vm.skipBlockingCommands();
+        vm.execute(0, 33);
+        shown(false, "the end of the command");
+        require(vm.state(0) != RetailScriptVm::State::running, label + "the command finished");
+    }
+    std::cout << "opcode 86: scripts 0 and 55 drive the CHudManager SpyGauge\n";
+    mission.setFields(missionFields);
+    objectivePlayBig = nullptr;
+    player->carState().vehicle = kept;
 }
 
 void retail(const std::filesystem::path &directory) {
@@ -1320,6 +1430,7 @@ void retail(const std::filesystem::path &directory) {
                   << ", RemoveAndDestroy and Clear ok\n";
     }
     initializeDriver(*app, *session);
+    driveBadly(*app, *session);
     std::cout << "K17 assets checks passed\n";
     // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
     // then GS3DStuff::tearDown 0x2df419's steps), then the application (its K17 / K21 owners), then the AI's

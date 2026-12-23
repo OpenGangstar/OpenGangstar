@@ -15,8 +15,13 @@
 // owner; the strict stops throw before any side effect.
 
 namespace {
-[[noreturn]] void unported(const char *method, const std::string &callee) {
-    throw std::logic_error(std::string("RetailWorldScriptUi::") + method + ": " + callee + " has no native owner.");
+// Application +0x4c CHudManager for one HUD call; an owner that cannot answer is reported with the callee's name.
+RetailWorldHud &hudFor(RetailScriptUiOwners &owners, const std::string &callee) {
+    try {
+        return owners.hud();
+    } catch (const std::exception &error) {
+        throw std::logic_error("RetailWorldScriptUi: " + callee + ": " + error.what());
+    }
 }
 } // namespace
 
@@ -112,14 +117,14 @@ void RetailWorldScriptUi::hudLimitToWeapon(std::int32_t weapon) {
 void RetailWorldScriptUi::hudSwitchWeapon(std::int32_t weapon) { o.hud().switchWeapon(weapon); } // 0x323d19
 
 void RetailWorldScriptUi::hudShowSpyGauge(bool show) {
-    unported("hudShowSpyGauge", std::string("CHudManager::showSpyGauge(") + (show ? "true" : "false") +
-                                    ") 0x323841 (CWalkingHud::showSpyGauge 0x325951 / CDrivingHud::showSpyGauge 0x322fa1: CHudManager +0x98 "
-                                    "SpyGauge show / hide and the IHud +8 bit 25)");
+    // CHudManager::showSpyGauge 0x323841 (OG-652: RetailHud::showSpyGauge): CWalkingHud::showSpyGauge 0x325951, then
+    // CDrivingHud::showSpyGauge 0x322fa1.
+    hudFor(o, std::string("CHudManager::showSpyGauge(") + (show ? "true" : "false") + ") 0x323841").showSpyGauge(show);
 }
 
-void RetailWorldScriptUi::hudSetSpyGauge(float) {
-    unported("hudSetSpyGauge", "CHudManager +0x98 SpyGauge Gauge::setPercentage 0x327f91 (+0x40 = (int)(+0x38 - "
-                               "+0x38 * f))");
+void RetailWorldScriptUi::hudSetSpyGauge(float percentage) {
+    // The CHudManager +0x98 SpyGauge's Gauge::setPercentage 0x327f91 (OG-652): +0x40 = (int)(+0x38 - +0x38 * f).
+    hudFor(o, "Gauge::setPercentage 0x327f91 of the SpyGauge").hud().setSpyGaugePercentage(percentage);
 }
 
 // CHudManager::blink 0x323705 (OG-277: RetailWorldHud::blink, every jump-table case). Above 6 (unsigned) the
