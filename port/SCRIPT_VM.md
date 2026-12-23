@@ -412,14 +412,10 @@ Limitations:
   Script 31, 25 and 33 Continue runs now reach the seated path (see above).
 - The payphone cinematic waits for a door animation that is still running when
   the checkpoint is reached. The original continues the entry during the scene.
-- The single production vehicle means a car the player leaves by teleport stays
-  only until a mission vehicle replaces it, or until the player enters a parked
-  SpawnPoint car (OG-619, MISSIONS.md "OG-671"). A player who arrives seated in
-  another car is taken out of it as that car is replaced; the original keeps him
-  seated until the script's own MoveTo(Player), which runs in the same command
-  run (scripts 19, 26 and 31 through PlayScript 100 / 101). Only script 29 has
-  none there: 29 21 Enable(aPimpCarF_00) after Checkpoint40m_c2m7 leaves the
-  original's player in his car.
+- ~~The single production vehicle: a car the player leaves goes when another one
+  is enabled or entered.~~ Done in OG-579 (MISSIONS.md): the car stays the
+  Vehicle it is, and an Enable leaves the player seated in his own car until the
+  script's MoveTo(Player).
 
 ## Opcode table
 

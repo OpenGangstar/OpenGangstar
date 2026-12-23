@@ -420,6 +420,87 @@ void verifyScriptRetailVehicle(const CityActor& retailCar)
     slot.destroy();
 }
 
+// OG-579: a level car left beside the car the player drives stays the Vehicle it is: found by name with its pose, stepped by
+// the same world frame, hurt by its own Vehicle::applyDamage, never placed a second time, and untouched when the player's car
+// changes. A CityPlayback car that is not the rewound script's survives the rewind.
+void verifyLeftCar(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    CityActor parked = car;
+    parked.name = "Parked";
+    parked.payphoneOnly = true;
+    parked.position = {3000, 0, 0};
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    const std::string name = car.name;
+    world->actors.push_back(std::move(car));
+    world->actors.push_back(std::move(player));
+    world->actors.push_back(std::move(parked));
+    const auto terrain = cityVehicleFlatTerrain();
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->nextMissionVehicleActive = playback->postLcVehicleActive = true;
+    playback->drive(*world, terrain, {}, 16, false);
+    require(playback->vehicle.has_value(), "OG-579: the script's car was not placed.");
+    playback->playerCarVehicle(*world, terrain); // OG-602: creates the Vehicle
+    auto* const vehicle = &playback->vehicle->physics->vehicle();
+    playback->drive(*world, terrain, {}, 16, false);
+    const auto stood = playback->vehicle->position;
+    const auto health = playback->vehicle->health;
+
+    playback->leftCars.emplace(name, CityLeftCar{0, std::move(*playback->vehicle), false});
+    playback->vehicle.reset();
+    playback->drive(*world, terrain, {}, 16, false);
+    require(!playback->vehicle, "OG-579: a second car was placed beside the left one.");
+
+    world->vehicleActor = 2;
+    require(playback->spawnVehicle(world->actors[2], terrain, world->actors[2].position, 0), "OG-579: no second car.");
+    playback->playerCarVehicle(*world, terrain);
+    playback->vehicle->occupied = true;
+    const auto frame = [&](std::array<float, 2> input) {
+        playback->pushLeftCars(*world, terrain);
+        playback->drive(*world, terrain, input, 16, false);
+        playback->readLeftCars(terrain, 16);
+    };
+    for (int i = 0; i < 60; ++i) frame({0, 1});
+    const auto* left = playback->namedCar(*world, name);
+    require(left && left == &playback->leftCars.at(name).pose && playback->namedCar(*world, "Parked") == &*playback->vehicle &&
+                !playback->namedCar(*world, "nobody"),
+            "OG-579: namedCar does not find both cars by name.");
+    require(cityScriptRetailVehicle(*playback, *world, name) == vehicle &&
+                playback->scriptObjectPosition(*world, name) == std::optional{left->position},
+            "OG-579: the script's commands do not find the left car.");
+    require(std::hypot(left->position[0] - stood[0], left->position[1] - stood[1]) < 10 && left->health == health &&
+                std::hypot(playback->vehicle->position[0] - 3000, playback->vehicle->position[1]) > 100,
+            "OG-579: driving the other car moved the left one, or did not drive.");
+    vehicle->applyDamage(30);
+    frame({});
+    require(left->health == health - 30, "OG-579: the left car's own damage did not reach its pose.");
+
+    auto mission = std::make_unique<PlaybackMission>(*playback, *world);
+    playback->missionFailure = -1;
+    playback->failureAcknowledged = true;
+    require(playback->rewindFailedAttempt(*world, mission->mission, *mission, false, false) && playback->vehicle &&
+                playback->namedCar(*world, "Parked") && !playback->vehicle->rewindKept,
+            "OG-579: the rewind took a car that is not the script's.");
+    playback->missionFailure = -1;
+    playback->failureAcknowledged = true;
+    require(playback->rewindFailedAttempt(*world, mission->mission, *mission, false) && !playback->vehicle,
+            "OG-579: the rewind did not disable the script's car.");
+}
+
 // OG-472: without the release observer (a destruction path that skips RetailWorldDriveWellVehicles::release), the
 // tracked RetailVehicle (owned by CityVehiclePhysics' std::shared_ptr) makes the next DriveWell read throw instead of
 // reading freed memory.

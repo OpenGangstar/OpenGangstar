@@ -21,6 +21,7 @@ int wmain(int argc, wchar_t** argv)
             verifyDoorSounds(retailCar);
             verifyScriptRetailVehicle(retailCar);
             verifyUnreleasedDriveWellVehicle(retailCar);
+            verifyLeftCar(retailCar); // OG-579
             verifyLastUsedCarRelocation(retailCar);
             verifyPedestrianBodies(retailCar);
             verifyFightNpcCarHits(retailCar);

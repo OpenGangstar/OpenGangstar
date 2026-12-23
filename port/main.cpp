@@ -574,10 +574,10 @@ int wmain(int argc, wchar_t** argv)
                                  leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                  pedestrianHitTest || explosionVictimsTest || savedOptionsTest))
             throw std::runtime_error("--arrive-seated-smoke-test runs the City path's Continue alone.");
-        if (parkCarTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
+        if (parkCarTest && (retailSession || lostRaceTest || continueTest || continueFallbackEmpty ||
                             leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                             pedestrianHitTest || explosionVictimsTest || savedOptionsTest || arriveSeatedTest))
-            throw std::runtime_error("--park-car-smoke-test runs the City path's Continue alone.");
+            throw std::runtime_error("--park-car-smoke-test runs the City path's Continue or --opening-retry-smoke-test.");
         if (drivingControlsTest && (retailSession || openingRetryTest || lostRaceTest || continueTest ||
                                     continueFallbackEmpty || leaveCarTest))
             throw std::runtime_error("--driving-controls-smoke-test runs the City path's Continue alone.");

@@ -3610,20 +3610,14 @@ the rewinds ran the player branch and nothing ran cleanTargets, so a police NPC 
 replaced the car under him, which also ended the game (script 26 in a parked car, script 19 in the van) or left the door feed in
 a car he no longer held (script 29). `bindMissionVehicle` now takes him out first.
 
-**Deviations of the one-car limit** (the original keeps every car):
-
-- A player seated in another car is put on foot when the script enables its own car, not at the script's MoveTo(Player)
-  (`heldCarReplacements`). The two are in the same command run (scripts 19, 26 and 31 have theirs in PlayScript 100 / 101),
-  except after Checkpoint40m_c2m7 (29 21), where the original has no MoveTo and the player stays in his car.
-- A released car, or one whose mission is over, goes when the player enters a parked SpawnPoint car (`releasedCarsReplaced`).
-  Before, that press ended the game. It still does while the running script needs its car (OG-579).
-- Script 36 neither releases nor disables the wrecked aPickup_00, so the original's wreck stays; CityRender removes it at the
-  end of the closing. Script 33's aLincoln_00, also never released, stays until another car replaces it.
+The one-car limit's deviations listed here before (the seated player put on foot by Enable, a car that goes when another one is
+taken, script 36's wreck) are gone with OG-579 below.
 
 **Tests.** `--arrive-seated-smoke-test` (matrix suffix `+seated`) runs a Continue smoke with the player arriving in the car the
 script before leaves, and in the same car at the later WaitCheckpoints of scripts 29, 30 and 36. Script 19 ends seated. Its end
 also checks that a removal clears planted +312, +368, +260 and +0x8c words. Script 31 goes on, seated in the released van with
-police targeting it, into script 19. Scripts 20 and 33 end with the entry of a parked car. Script 32 has no such case: its
+police targeting it, into script 19. Scripts 20 and 33 end with the entry of a parked car, beside which the script's car
+stays (OG-579). Script 32 has no such case: its
 entrance is a CheckpointWalk, which refuses a seated player (message 0x3024).
 
 ## OG-579: a parked car before script 18
@@ -3640,3 +3634,53 @@ drawn again, and the end of script 18's intro stages the Hummer as before. A fai
 
 **Test.** `--park-car-smoke-test` (matrix suffix `+park`) at checkpoint 18 takes a parked car, drives it, arrives at the entrance
 seated in it and plays script 18.
+
+## OG-579: every script car lives on, whoever drives what
+
+**The original.** A car is a Vehicle in GameObjectManager's lists; the player's car is only a pointer (PlayerTest +0xc0, +312,
++316, +368). Taking a parked car changes nothing for the car a script enabled:
+
+- ProtectCar's evaluate 0x3376b9 reads its own Vehicle: it fails when isDead 0x307b71 (vt+0x54, health <= 0) and the
+  exploded byte +0x1a5 are both set.
+- WaitStolen (89, 0x33a2aa) compares the name (+0x1c) of the player's getVehicle with the command's. A SpawnPoint car has no
+  name, so the wait goes on. WaitCheckpointCar (105) compares the player's car with its own object (0x33c5ba); meanwhile it
+  highlights and marks that object (0x33c5c2, 0x33c5d0) and disables its checkpoint (0x33c5f8).
+- Release (23), Disable (22), Enable (21), MoveTo (24), StopObject (99), WaitKilled (87) and DestroyCar (106) use
+  `ScriptManager::findObject(name)`.
+- `GS3DStuff::checkForDespawn` removes a released car by distance only; Script 36's aPickup_00 and script 33's aLincoln_00 are
+  never released and stay.
+
+**Now.** `CityPlayback::vehicle` is the car the player drives, or the running script's car while he is on foot.
+`CityPlayback::leftCars` holds every other level car by name (`CityLeftCar`: its actor, its pose with the same Vehicle and body,
+and the released bit); a SpawnPoint car goes back to its slot. `CityPlayback::namedCar` finds a car by name wherever it is, and
+everything that names a script's car goes through it. `leaveCityCarInWorld` and `takeCityLeftCar` are the two moves between the
+places; neither touches the Vehicle. `settleCityScriptCar` makes the running script's car (`CityRender::scriptCar`) the
+CityPlayback car again when the player is on foot, because the scripts' stages move, stop and mark it there.
+`disableCityLevelCar` is OG-619's removal path for a car in either place. A left car is stepped, hit, damaged, burnt, exploded,
+drawn (each level car has its own geometry binding, `CityRender::levelCars`), marked on the minimap and entered like any other.
+Enable of a script's car while the player sits in another one places it beside him (`spawnCityScriptCar`): he keeps his car
+until the script's MoveTo(Player), or for good after 29 21, which has none. The car he is walking to (+368) and the one he is
+getting out of count as his too. An enter press during that walk only ends it (PlayerTest::initDriving 0x301911) and chooses
+no other car. A PlayerTest word that names a car which is no longer the CityPlayback car (+312, for the rest of the frame after
+he got out) resolves to that car's Vehicle, in `leftCars` or in its slot (`cityPlayerLevelObject`).
+
+Script 17 is covered too: from its Release(aLincoln_00) (49) on, the player can take a parked car in the payphone fight. Before
+that no SpawnPoint has spawned a car.
+
+**Open.**
+
+- After a Continue the original has every level car disabled (+4 0x244). CityRender still draws the opening car at checkpoint 18
+  until the player takes another one; then it goes (`openingCarDisabledAtLoad`).
+- When the player takes another car within about a second after the script's car exploded as the CityPlayback car, the
+  smoke and fire particles still in the air vanish at once. An exploded car emits no new ones, and the burst plays on.
+- Script 26's Cooper and script 33's rival are cars of their own owners and cannot be entered.
+- Without the Hummer the intro scenes of scripts 18 and 25 only draw it (OG-671).
+- A dead parked car that despawns while the player is still getting out of it stops the game (OG-617's
+  PlayerTest::setVehicle(NULL), older than this change).
+
+**Tests.** `+park` at 18, 19, 20, 25, 26, 27, 29, 30, 31, 33 and 36, and `--opening-retry-smoke-test --park-car-smoke-test` for
+script 17. With the script waiting for its car the player takes a parked one. Checked: the script's car is the same Vehicle
+where it stood, found by the commands' world calls, stopped and released alone, drawn, damaged and rammed by the player's car;
+WaitStolen goes on waiting; WaitKilled's marks stay (36). Script 19 then loses the car (ProtectCar fails the mission, the rewind
+disables it and leaves the player his own car) and starts again with a skipped intro; script 20's player dies in the parked car.
+In the other cases he gets out, takes the script's car and plays the mission to its end.

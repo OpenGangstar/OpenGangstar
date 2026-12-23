@@ -1156,6 +1156,18 @@ struct CityCinematicSkips {
     bool empty() const { return spans.empty(); }
 };
 
+// OG-579: a level car (a named Vehicle a script enabled, or the opening's) that is in the world while another car is the
+// CityPlayback car. In the original every car is a Vehicle in the GameObjectManager lists and PlayerTest +0xc0 only points at
+// one of them; CityPlayback::vehicle is the car the player drives (or the running script's car while the player is on foot),
+// and every other level car lives here with its own Vehicle. `pose` is the same CityVehiclePose (its physics included), so a
+// car changes places without losing a word. LevelObject +4 bit 0x400: `released` (Release, opcode 23) or pose.rewindKept.
+struct CityLeftCar {
+    size_t actor = 0; // opening.actors
+    CityVehiclePose pose;
+    bool released = false;
+    bool disposable() const { return released || pose.rewindKept; }
+};
+
 struct CityPlayback {
     double elapsedMs = 0;
     std::optional<CityRace> script33Race;
@@ -1882,6 +1894,20 @@ struct CityPlayback {
     // that names the opening car (script 17's MissionOver, or a Continue, whose load leaves every level car disabled), so
     // the parked car is the one drive() steps, without the opening's vehicle tutorial gate.
     bool openingCarLeft = false;
+    // OG-579: a checkpoint load disabled the opening car with every other level car (+4 0x244 at load).
+    bool openingCarDisabledAtLoad = false;
+    // OG-579: the level cars other than the CityPlayback car, by level name (one name is one Vehicle).
+    std::map<std::string, CityLeftCar, std::less<>> leftCars;
+    // The car of level name `name`: the CityPlayback car or a left one; NULL when it is not in the world.
+    CityVehiclePose* namedCar(const CityOpening& opening, std::string_view name);
+    const CityVehiclePose* namedCar(const CityOpening& opening, std::string_view name) const;
+    // Before the frame's world step: a left car's pose another owner changed (a script's MoveTo or Stop, a repair) goes to
+    // its Vehicle, as stepVehiclePhysics does for the CityPlayback car; a car without a Vehicle in this world gets it.
+    void pushLeftCars(const CityOpening& opening, const CityTerrain& terrain);
+    // After it: each left car's pose is its Vehicle's (it coasts, is hit, burns and explodes on its own Vehicle::Update).
+    void readLeftCars(const CityTerrain& terrain, double deltaMs);
+    void pushVehiclePose(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car);
+    void readVehicleFrame(const CityTerrain& terrain, CityVehiclePose& car, const CityVehicleFrame& frame, double deltaMs);
     bool nextMissionVehicleAcquired = false;
     RetailMissionConditions missionConditions;
     bool protectionRegistered = false;
@@ -1928,7 +1954,7 @@ struct CityPlayback {
     // (vt+0x78 at 0x339afa). Otherwise the playback is rebuilt from the opening handoff (the port's stand-in for the
     // rewound opening script; MISSIONS.md "OG-462").
     bool rewindFailedAttempt(const CityOpening& opening, RetailMission& mission, RetailMissionHost& missionHost,
-                             bool playerSeatedInCar);
+                             bool playerSeatedInCar, bool scriptCar = true);
     // OG-561: ScriptManager::rewindRunningScripts 0x33ec05 while no mission attempt runs (the route's main script at its
     // entrance WaitCheckpoint): the failure is over (GSFailure's press acknowledged it) and nothing of the playback is
     // rebuilt or dropped. Returns false without an acknowledged failure.
@@ -2150,6 +2176,10 @@ struct CityPlayback {
                             std::optional<CityNavigation::TriangleRef> ground);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
+    // OG-579: the enabled car's pose itself, wherever it is kept. `listZeroKept`: spawnVehicle's kept list-0 place.
+    std::optional<CityVehiclePose> enabledVehicle(const CityActor& actor, const CityTerrain& terrain,
+                                                  std::array<float, 3> position, float yaw,
+                                                  std::optional<std::uint64_t> listZeroKept);
     // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its
     // placed pose; drive() and activateNextMissionVehicle (vulkan.cpp) are its two callers.
     // openingVehicleRetired: after the LC mission's payout the parked car is gone until a later

@@ -2095,6 +2095,9 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
             if (const auto* cue = cinematicPlacement(missionScene->placements, actor.name, *missionMs))
                 return cue->visible;
         }
+        // OG-579: a level car beside the CityPlayback car is drawn at its own pose.
+        if (const auto left = playback.leftCars.find(actor.name);
+            left != playback.leftCars.end() && left->second.actor == *surface.payphoneActor) return true;
         const auto& next = opening.payphone->postFight.nextCheckpoint;
         if ((!missionScene || (next && (missionScene == &next->locoCooperIntro || missionScene == &next->elToroInterlude ||
                                       missionScene == &next->elToroDeparture || missionScene == &next->vanHandshake || missionScene == &next->vanPoliceReveal ||
@@ -2105,8 +2108,7 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
              actor.name == "aVan_00" || actor.name == "aLincoln_00" || actor.name == "aPickup_00"))
             return opening.vehicleActor == surface.payphoneActor && playback.vehicle.has_value();
         if (playback.nextMissionVehicleActive && next && actor.name == next->targetVehicle)
-            return (!opening.vehicleActor || !opening.actors[*opening.vehicleActor].payphoneOnly ||
-                    opening.vehicleActor == surface.payphoneActor) &&
+            return opening.vehicleActor == surface.payphoneActor && playback.vehicle &&
                 (!playback.openingMissionsPaid[1] || playback.postLcVehicleActive);
         const auto* placement = cityPayphonePlacement(*opening.payphone,
             actor.name, *payphoneMs);
@@ -2115,7 +2117,15 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
     if (playback.elapsedMs < surface.startMs || playback.elapsedMs >= surface.endMs) return false;
     const auto* vehicle = playback.vehicle ? &*playback.vehicle : nullptr;
     const bool doorMoving = vehicle && vehicle->doorAction.has_value();
-    if (surface.vehicle && playback.openingCarLeft) return false; // OG-579: the opening car is no longer in the world
+    if (surface.vehicle && opening.vehicleActor) {
+        // OG-579: the opening car: left beside the CityPlayback car, that car itself, or no longer in the world.
+        const bool bound = !opening.actors.at(*opening.vehicleActor).payphoneOnly;
+        const bool left = std::any_of(playback.leftCars.begin(), playback.leftCars.end(), [&](const auto& entry) {
+            return !opening.actors.at(entry.second.actor).payphoneOnly;
+        });
+        if (left) return !surface.vehicleInterior;
+        if ((playback.openingCarLeft || playback.nextMissionVehicleActive) && !(bound && vehicle)) return false;
+    }
     if (surface.vehicleInterior) return doorMoving && !playback.nextMissionVehicleActive;
     // OG-504: PlayerTest::hideMesh 0x300d85 on foot (FPSCamera::enter): the Player's scene node setVisible(false).
     if (surface.player && playback.playerMeshHidden() && !(vehicle && vehicle->occupied)) return false;
@@ -3053,22 +3063,68 @@ std::optional<CityPlayerPose> citySpawnPointPose(const CitySpawnPoint& point, co
 bool CityPlayback::spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                                 std::array<float, 3> position, float yaw)
 {
-    const auto hit = terrain.groundContact(position, std::nullopt, 120, 120);
-    if (!hit) return false;
-    position[2] = hit->height;
     // OG-484: the Enable's list-0 place (CityVehiclePose::listZeroAdded): a car still the playback car under the same
     // level name is enabled and keeps its place (LevelObject::enable returns at once); otherwise GameObjectManager::Add
     // appends it.
     const auto listZeroKept = vehicle && vehicle->listZeroActor == actor.name ? std::optional(vehicle->listZeroAdded)
                                                                                 : std::nullopt;
-    vehicle = CityVehiclePose{position, yaw};
-    vehicle->listZeroAdded = listZeroKept ? *listZeroKept : nextListZeroAdd();
-    vehicle->listZeroActor = actor.name;
-    vehicle->groundTriangle = hit->triangle;
-    vehicle->health = actor.vehicleHealth.value_or(0);
-    vehicle->maxHealth = actor.vehicleMaxHealth;
-    vehicle->damageEnabled = actor.vehicleDamageEnabled;
+    auto placed = enabledVehicle(actor, terrain, position, yaw, listZeroKept);
+    if (!placed) return false;
+    vehicle = std::move(*placed);
     return true;
+}
+
+std::optional<CityVehiclePose> CityPlayback::enabledVehicle(const CityActor& actor, const CityTerrain& terrain,
+                                                            std::array<float, 3> position, float yaw,
+                                                            std::optional<std::uint64_t> listZeroKept)
+{
+    const auto hit = terrain.groundContact(position, std::nullopt, 120, 120);
+    if (!hit) return std::nullopt;
+    position[2] = hit->height;
+    CityVehiclePose car{position, yaw};
+    car.listZeroAdded = listZeroKept ? *listZeroKept : nextListZeroAdd();
+    car.listZeroActor = actor.name;
+    car.groundTriangle = hit->triangle;
+    car.health = actor.vehicleHealth.value_or(0);
+    car.maxHealth = actor.vehicleMaxHealth;
+    car.damageEnabled = actor.vehicleDamageEnabled;
+    return car;
+}
+
+const CityVehiclePose* CityPlayback::namedCar(const CityOpening& opening, std::string_view name) const
+{
+    if (name.empty()) return nullptr;
+    if (vehicle && opening.vehicleActor && opening.actors.at(*opening.vehicleActor).name == name) return &*vehicle;
+    const auto left = leftCars.find(name);
+    return left == leftCars.end() ? nullptr : &left->second.pose;
+}
+
+CityVehiclePose* CityPlayback::namedCar(const CityOpening& opening, std::string_view name)
+{
+    return const_cast<CityVehiclePose*>(std::as_const(*this).namedCar(opening, name));
+}
+
+void CityPlayback::pushLeftCars(const CityOpening& opening, const CityTerrain& terrain)
+{
+    for (auto& [name, left] : leftCars) {
+        pushVehiclePose(opening.actors.at(left.actor), terrain, left.pose);
+        auto& physics = *left.pose.physics;
+        physics.setDriving(false);
+        physics.setFollowing(false);
+        // OG-509: a car that is not the CityPlayback car runs its own Vehicle::Update dead timer and explode, unless the
+        // CityPlayback path exploded it before it was left.
+        if (!left.pose.exploded && !left.pose.explosionFinished) physics.setOwnsExplosion(true);
+    }
+}
+
+void CityPlayback::readLeftCars(const CityTerrain& terrain, double deltaMs)
+{
+    for (auto& [name, left] : leftCars) {
+        if (!left.pose.physics) continue; // enabled in this frame after the world step
+        readVehicleFrame(terrain, left.pose, left.pose.physics->frame(), deltaMs);
+        const auto state = left.pose.physics->vehicle().state();
+        left.pose.exploded = left.pose.exploded || state.exploding || state.explosionFlag != 0; // +900 / +421
+    }
 }
 
 // OG-295: the car keeps a pose it already has; otherwise it is placed at the vehicle actor's level
@@ -3087,6 +3143,8 @@ bool CityPlayback::placeOpeningVehicle(const CityOpening& opening, const CityTer
 CityVehiclePose* CityPlayback::driveGatedCar(const CityOpening& opening, const CityTerrain& terrain)
 {
     if (!opening.vehicleActor || !opening.checkpoint || !player || openingVehicleRetired()) return nullptr;
+    // OG-579: the level car itself is left in the world (a wreck, or beside another car): no second one is placed.
+    if (!vehicle && leftCars.count(opening.actors[*opening.vehicleActor].name)) return nullptr;
     if (!placeOpeningVehicle(opening, terrain)) return nullptr;
     if (!nextMissionVehicleActive && !openingCarLeft &&
         (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return nullptr;
@@ -3365,6 +3423,10 @@ RetailMissionConditionSlots::Frame CityPlayback::missionConditionFrame(const Cit
         const auto npc = locoOpponents.find(name);
         if (npc != locoOpponents.end())
             return RetailMissionTargetState{npc->second.pose.position, npc->second.health <= 0};
+        // OG-579: a level car beside the CityPlayback car is the same named Vehicle (ProtectCar's target).
+        if (const auto left = leftCars.find(name); left != leftCars.end())
+            return RetailMissionTargetState{left->second.pose.position, left->second.pose.health <= 0,
+                                            left->second.pose.exploded};
         if (!actor || name != actor->name) return std::nullopt;
         return RetailMissionTargetState{vehicle ? vehicle->position : actor->position,
             (vehicle ? vehicle->health : actor->vehicleHealth.value_or(0)) <= 0, vehicle && vehicle->exploded};
@@ -3810,8 +3872,7 @@ struct CityPlaybackAiPlayer final : CityAiManager::Player {
 // OG-425: the CityPlayback car's original Vehicle. The pose words drive() wrote last frame tell another owner's
 // changes apart: a moved pose is a placement (SetRotation / SetPosition / Stop / PhysicAttributes::Init), a zeroed
 // speed Vehicle::Stop 0x309ead, a changed health or deformation another owner's damage or repair.
-void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
-                                      std::array<float, 2> input, double deltaMs)
+void CityPlayback::pushVehiclePose(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car)
 {
     if (!terrain.heightmap)
         throw std::runtime_error("unbound: Vehicle::UpdatePhysic 0x30d6c9 (the terrain has no retail heightmap: "
@@ -3819,7 +3880,6 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     if (!actor.vehicleRecord)
         throw std::runtime_error("unbound: Vehicle::Load 0x30ff41 (the vehicle actor " + actor.name +
                                  " has no Structs::Car record)");
-    auto& context = *terrain.heightmap;
     const auto ground = [&]() -> std::optional<CityNavigation::TriangleRef> {
         if (car.groundTriangle && *car.groundTriangle < terrain.groundNavigation.size())
             return terrain.groundNavigation[*car.groundTriangle];
@@ -3840,6 +3900,13 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
         if (car.frontDeformation != sync.frontDeformation || car.rearDeformation != sync.rearDeformation)
             car.physics->setDeformation({car.frontDeformation, car.rearDeformation});
     }
+}
+
+void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
+                                      std::array<float, 2> input, double deltaMs)
+{
+    pushVehiclePose(actor, terrain, car);
+    auto& context = *terrain.heightmap;
     auto& physics = *car.physics;
     physics.setDriving(car.occupied);
     CityVehicleStatistics statistics;
@@ -3868,6 +3935,13 @@ void CityPlayback::stepVehiclePhysics(const CityActor& actor, const CityTerrain&
     highestVehicleSpeedKmh = statistics.highestSpeedKmh;
     car.peakCollisionDamage = statistics.peakDamage;
     destroyedVehicles += statistics.destroyedVehicles;
+    readVehicleFrame(terrain, car, frame, deltaMs);
+}
+
+void CityPlayback::readVehicleFrame(const CityTerrain& terrain, CityVehiclePose& car, const CityVehicleFrame& frame,
+                                    double deltaMs)
+{
+    auto& physics = *car.physics;
     // The wheel meshes roll with the travel, backwards in reverse (frame.speed is signed by getVelDirec).
     car.wheelTravel += frame.speed * std::clamp(deltaMs, 0., 250.) * 0.001;
     car.position = frame.position;
@@ -9825,7 +9899,7 @@ std::optional<std::array<float, 3>> CityPlayback::scriptObjectPosition(const Cit
                                                                        std::string_view name) const
 {
     if (name == "Player") return player ? std::optional(player->position) : std::nullopt;
-    if (vehicle && opening.vehicleActor && name == opening.actors.at(*opening.vehicleActor).name) return vehicle->position;
+    if (const auto* car = namedCar(opening, name)) return car->position; // OG-579: left cars too
     if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end())
         return opponent->second.pose.position;
     return std::nullopt;
@@ -11677,7 +11751,7 @@ bool CityPlayback::acknowledgeFailure(double deltaMs, bool pressed)
 }
 
 bool CityPlayback::rewindFailedAttempt(const CityOpening& opening, RetailMission& mission,
-                                       RetailMissionHost& missionHost, bool playerSeatedInCar)
+                                       RetailMissionHost& missionHost, bool playerSeatedInCar, bool scriptCar)
 {
     if (!missionFailure || !failureAcknowledged) return false;
     // OG-149: the retry deletes the failed attempt's conditions through the Mission (a no-op after
@@ -11691,8 +11765,9 @@ bool CityPlayback::rewindFailedAttempt(const CityOpening& opening, RetailMission
         missionFailure.reset();
         failureAcknowledged = false;
         failureElapsedMs = 0;
-        if (!playerSeatedInCar) vehicle.reset();
-        else if (vehicle) vehicle->rewindKept = true; // OG-495 review: +4 |= 0x400 (0x339c32)
+        // OG-579: a CityPlayback car that is not the rewound script's (`scriptCar` false) is no action object of it.
+        if (scriptCar && !playerSeatedInCar) vehicle.reset();
+        else if (scriptCar && vehicle) vehicle->rewindKept = true; // OG-495 review: +4 |= 0x400 (0x339c32)
         nextMissionVehicleAcquired = false;
         return true;
     }
@@ -11967,17 +12042,16 @@ float cityVehicleGetSpeed(const CityVehiclePose& vehicle)
 CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& opening, const std::string& vehicle,
                                  const char* callee)
 {
-    if (!playback.vehicle || !opening.vehicleActor || opening.actors.at(*opening.vehicleActor).name != vehicle)
+    auto* car = playback.namedCar(opening, vehicle); // OG-579: left cars too
+    if (!car)
         throw RetailScriptError(std::string("unbound host: ") + callee + " (" + vehicle + " is not the production car)");
-    return *playback.vehicle;
+    return *car;
 }
 
 RetailVehicle* cityScriptRetailVehicle(CityPlayback& playback, const CityOpening& opening, std::string_view vehicle)
 {
-    if (!playback.vehicle || !playback.vehicle->physics || !opening.vehicleActor || vehicle.empty() ||
-        opening.actors.at(*opening.vehicleActor).name != vehicle)
-        return nullptr;
-    return &playback.vehicle->physics->vehicle();
+    auto* car = playback.namedCar(opening, vehicle); // OG-579: left cars too
+    return car && car->physics ? &car->physics->vehicle() : nullptr;
 }
 
 void cityBindVehicleReleased(const CityTerrain& terrain, std::function<void(RetailVehicle&)> released)

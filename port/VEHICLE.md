@@ -1319,8 +1319,8 @@ Differences that follow from it (documented, not fabricated):
 - A follower that hits a static Plane above 10 km/h is marked and held like any other car.
 - A spawn car destroyed by rams (health 0) is held and stays where it stopped: CityRender has no explosion for a
   SpawnPoint car (open; the player's car and the mission car keep theirs).
-- A SpawnPoint car that stops being the CityPlayback car because a mission car was bound gets a new Vehicle with
-  the record's health (CityPlayback holds one car).
+- ~~A SpawnPoint car that stops being the CityPlayback car because a mission car was bound gets a new Vehicle.~~ It
+  goes back to its slot with its Vehicle (OG-441); a level car is kept by name (OG-579, MISSIONS.md).
 - `~Vehicle` (CityVehicleBody reset) stands in for OnDespawn / disable's clean: both destroy the bodies.
 - Pedestrians are not bodies of this world (out of scope). In the original an NPC has its own PhysicAttributes
   body (Character::cleanPhysic 0x2f2fe1 destroys it) and ContactListener::Add's NPC branch runs for car hits.

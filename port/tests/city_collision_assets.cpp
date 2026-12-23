@@ -1630,6 +1630,16 @@ void retailDoorPayphone(RetailDoorContext& context)
         require(!citySurfaceVisible(surface, opening, resumed, route.cinematicDurationMs),
                 "LC mission actor appeared before the cinematic.");
         resumed.nextMissionVehicleActive = true;
+        // OG-579: the car is drawn while its Vehicle is in the world (here beside the CityPlayback car), by its own actor.
+        require(!citySurfaceVisible(surface, opening, resumed, route.cinematicDurationMs),
+                "A mission car without a Vehicle was drawn.");
+        const auto hummer = std::find_if(opening.actors.begin(), opening.actors.end(), [](const auto& entry) {
+            return entry.payphoneOnly && entry.name == "aHummer_00";
+        });
+        require(hummer != opening.actors.end(), "Script 18 lost the Hummer's actor.");
+        auto& left = resumed.leftCars["aHummer_00"];
+        left.actor = size_t(hummer - opening.actors.begin());
+        left.pose.position = hummer->position;
         require(citySurfaceVisible(surface, opening, resumed, route.cinematicDurationMs) == (name == "aHummer_00"),
                 "LC mission did not retain only the objective vehicle after the cinematic.");
         if (name == "aHummer_00") {
