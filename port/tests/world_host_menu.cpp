@@ -25,6 +25,8 @@
 #include "retail_sprite.h"
 #include "win32_touch.h"
 
+#include "base/utf8.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -33,6 +35,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <process.h>
 #include <stdexcept>
 #include <string>
@@ -460,6 +463,77 @@ void bustedMenu(MenuRuntime& menu, TestScreen& screen)
     }
 }
 
+// OG-640: MenuManager::enableAsianFont / preloadGlyphs at startup, over the retail newmenu.swf: Application::Init
+// 0x2d5732..0x2d57c2 and Preferences::LoadAndApply 0x343a39 block 2, run by MenuRuntime's constructor between
+// MenuManager::setup and the push of MainMenu.
+void startupGlyphs(const std::filesystem::path& root, const std::filesystem::path& saves)
+{
+    ResourceFileSystem files(root, saves);
+    // Which of the two calls ran, seen in the menu: +0x198, and preloadGlyphs' menu.<language>.labeltiny.glyph text in
+    // widgetMapLegend.group.txt0, a field no main-menu state writes.
+    struct Start {
+        bool asianFont, preloaded, titled;
+    };
+    const auto start = [&](int32_t pack, const std::optional<SaveBytes>& preferences) {
+        std::filesystem::remove(saves / retailPreferencesFilename);
+        if (preferences) files.replaceSaveFile(retailPreferencesFilename, *preferences);
+        RetailStringManager strings(files);
+        strings.loadPack(static_cast<unsigned>(pack));
+        strings.switchPack(static_cast<unsigned>(pack));
+        MenuRuntime menu(files, menuExports(files), strings);
+        RetailMenuHost& host = menu.menuHost();
+        const auto codes = [&](const char* field) {
+            const auto character = host.findText(field);
+            require(character != nullptr, std::string(field) + " is in newmenu.swf");
+            return host.menuFXStack().fx.textGlyphs(character).codes;
+        };
+        std::vector<uint16_t> glyphs;
+        if (pack != 5) {
+            const std::string name = std::string("menu.") + (pack == 0 ? "english" : "italian") + ".labeltiny.glyph";
+            const std::unique_ptr<IFileStream> file(files.openResource(name.c_str()));
+            require(file != nullptr, name + " is in the retail assets");
+            SaveBytes bytes(static_cast<size_t>(file->size()));
+            require(file->read(bytes.data(), bytes.size()) == bytes.size() && !bytes.empty(), "read " + name);
+            const std::string text(bytes.begin(), bytes.end());
+            const char* at = text.c_str();
+            while (const auto code = utf8::decode_next_unicode_character(&at)) glyphs.push_back(static_cast<uint16_t>(code));
+        }
+        require(strings.currentPack() == pack, "the startup keeps the application's pack");
+        require(host.depth() == 1 && host.currentStateName() == "MainMenu", "MainMenu is pushed after the preload");
+        const auto title = codes("widgetMainMenu.btnMain1.text");
+        return Start{menu.menuManager().asianFont, !glyphs.empty() && codes("widgetMapLegend.group.txt0") == glyphs,
+                     !title.empty()};
+    };
+    const auto blocks = [](const std::vector<std::pair<int32_t, int32_t>>& rows) {
+        SaveBytes file;
+        for (const auto& [id, value] : rows) writeRetailBlock(file, id, value);
+        return file;
+    };
+    const auto check = [&](const char* what, int32_t pack, const std::optional<SaveBytes>& preferences, bool asianFont,
+                           bool preloaded) {
+        const Start got = start(pack, preferences);
+        require(got.asianFont == asianFont, std::string(what) + ": MenuManager +0x198");
+        require(got.preloaded == preloaded, std::string(what) + ": the .glyph files");
+        require(got.titled, std::string(what) + ": MainMenu's texts are set after the preload");
+    };
+    // Application::Init 0x2d57a8: LoadAndApply returned false.
+    check("Init, no preferences, English", 0, std::nullopt, false, true);
+    check("Init, no preferences, Japanese", 5, std::nullopt, true, false);
+    check("Init, empty preferences, Japanese", 5, SaveBytes{}, true, false);
+    // Preferences::LoadAndApply block 2 returned true: Init's own calls are skipped.
+    check("LoadAndApply, Italian", 4, blocks({{-1, 0x30500}, {0, 0}, {1, 0}, {2, 4}, {3, 1}}), false, true);
+    check("LoadAndApply, Japanese", 5, blocks({{-1, 0x30500}, {2, 5}}), true, false);
+    // --language english over a Japanese file: the flag is the application pack's.
+    check("LoadAndApply, --language", 0, blocks({{-1, 0x30500}, {2, 5}}), false, true);
+    // A file that applies without a block 2: neither caller reaches the MenuManager.
+    check("LoadAndApply without block 2, English", 0, blocks({{-1, 0x30500}}), false, false);
+    check("LoadAndApply without block 2, Japanese", 5, blocks({{-1, 0x30500}}), false, false);
+    // A block ID outside -1..6, where the original never returns: reported, then Init's own calls.
+    check("LoadAndApply, unknown block, English", 0, blocks({{-1, 0x30500}, {99, 1}}), false, true);
+    check("LoadAndApply, unknown block, Japanese", 5, blocks({{-1, 0x30500}, {99, 1}, {2, 5}}), true, false);
+    std::filesystem::remove(saves / retailPreferencesFilename);
+}
+
 void menuHost(const std::filesystem::path& root)
 {
     // Per process: both configurations (and other worktrees) share the temporary directory.
@@ -467,6 +541,7 @@ void menuHost(const std::filesystem::path& root)
         std::filesystem::temp_directory_path() / ("opengangstar_world_host_menu_saves_" + std::to_string(_getpid()));
     std::filesystem::remove_all(saves);
     std::filesystem::create_directories(saves);
+    startupGlyphs(root, saves);
     ResourceFileSystem files(root, saves);
     // OG-398: the application whose StringManager (+0x44) the menu borrows, with its CHudManager (+0x4c, bindHud).
     TestScreen applicationScreen;

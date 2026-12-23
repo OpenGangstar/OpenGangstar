@@ -32,7 +32,11 @@
 //             0x2d5708  MenuManager::getInstance()->setup(+0x54 == 5) 0x2e574d: menu_runtime's
 //                                                       MenuRuntime (constructed by vulkan.cpp after the splash
 //                                                       fade; bound here with bindMenu)
-//             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp / vulkan.cpp
+//             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp (the language) / vulkan.cpp (the bus
+//                       volumes); OG-640: enableAsianFont / preloadGlyphs of LoadAndApply's block 2, or of Init's
+//                       own 0x2d57a8..0x2d57c2 when it returns false: MenuRuntime's constructor (menu_runtime.cpp)
+//                                                       Not ported: blocks 0 / 1 / 3 (steering, throttle, tutorials)
+//                                                       are saved but not restored (MENUS.md)
 //             0x2d573a  switchState<GSMoviePlayer> 0x2d456d: vulkan.cpp's startup frames on stateMachine()
 //             0x2d5750  s_materialRenderer = new CCustomMaterialRenderer_VERTEX_COLOR_ALPHA: not built here
 //   InitWin32 0x2d588c  orientation().initWin32(): SetOrientation(GetOrientation())

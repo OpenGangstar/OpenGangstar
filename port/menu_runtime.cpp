@@ -231,6 +231,61 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
         }
     }
 
+    // OG-640: the MenuManager part of Application::Init 0x2d5720..0x2d57c2, after MenuManager::setup and before the state
+    // machine starts: Preferences::LoadAndApply(GetDefaultFilename()) 0x343a39; when it returns false (no file, an empty
+    // file or a block cut short) enableAsianFont(+0x54 == 5) 0x2d57b8 and preloadGlyphs(true) 0x2d57c2.
+    // Deviation: on a block ID outside -1..6 the original never returns. The port reports the damaged file and goes on as
+    // for a false return, as main.cpp does for the language, so a damaged options file does not keep the game shut.
+    void applyInitPreferences()
+    {
+        const auto file = savedPreferences();
+        InitPreferences target(*this);
+        try {
+            if (file && retailPreferencesLoadAndApply(*file, target)) return;
+        } catch (const RetailSaveError& error) {
+            std::cerr << "The saved options file " << retailPreferencesFilename << " is damaged: " << error.what()
+                      << " The game starts without the damaged part. To reset the options, delete that file from the save "
+                         "folder.\n" << std::flush;
+        }
+        (void)menuManager.enableAsianFont(japanesePack());
+        preloadGlyphs(true);
+    }
+    // Preferences::LoadAndApply's block 2 (0x343c1a..0x343c4c) on this runtime's MenuManager. The other stores of the file
+    // belong to owners outside the menu runtime, which this pass leaves alone:
+    //   block 2 (loadPack / switchPack)   main.cpp read the pack (readRetailLanguagePreference) and the application's
+    //                                     StringManager already switched to it; --language, which the original does not
+    //                                     have, replaces it. enableAsianFont therefore tests that pack, not the block.
+    //   blocks 4 / 5                      vulkan.cpp sets the bus volumes right after this constructor.
+    //   blocks 0 / 1 / 3                  NOT PORTED: nothing restores the saved steering mode, throttle mode or tutorials
+    //                                     flag at startup, so they are lost here (MENUS.md, open).
+    //   block 6                           SetOrientation 0x2e7611 does not read its argument; RetailApplication's
+    //                                     constructor already made the same stores (initWin32).
+    struct InitPreferences final : RetailPreferencesTarget {
+        explicit InitPreferences(Runtime& runtime) : runtime(runtime) {}
+        void loadPack(uint32_t) override {}
+        void switchPack(uint32_t) override {}
+        void enableAsianFont(bool) override { (void)runtime.menuManager.enableAsianFont(runtime.japanesePack()); }
+        void preloadGlyphs(bool all) override { runtime.preloadGlyphs(all); }
+        void setSteeringMode(int32_t) override {}
+        void setThrottleMode(int32_t) override {}
+        void setScriptFlag4e(bool) override {}
+        void setSfxVolume(float) override {}
+        void setMusicVolume(float) override {}
+        void setOrientation(int32_t) override {}
+        Runtime& runtime;
+    };
+    bool japanesePack() const { return strings.currentPack() == 5; }
+    // FileStream(Preferences::GetDefaultFilename(), 1): nullopt when it is not valid.
+    std::optional<SaveBytes> savedPreferences() const
+    {
+        const std::unique_ptr<IFileStream> file(assets.openSavedFile(retailPreferencesFilename));
+        if (!file) return std::nullopt;
+        SaveBytes data(static_cast<size_t>(file->size()));
+        if (!data.empty() && file->read(data.data(), data.size()) != data.size())
+            throw std::runtime_error("Could not read Gangstar2.preferences.");
+        return data;
+    }
+
     // RenderFX::EventListener: MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275 (the state handler of the
     // event character, RetailMenuFX).
     void onEvent(RetailFxEvent& event) override { menuFX.onEvent(event); }
@@ -718,6 +773,8 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     // behaviour 4 (hit-test the root movie).
     for (auto& controller : runtime->renderFX.controllers) controller.enabled = true;
     runtime->renderFX.inputBehavior = 4;
+    // OG-640: Application::Init 0x2d5720..0x2d57c2, before any menu state is pushed: preloadGlyphs empties every edit text.
+    runtime->applyInitPreferences();
     // OG-398: GSMainMenu::ctor 0x2e2ff5: MenuManager::push("MainMenu" 0x413c7c, true) 0x2e64bd (Menus::MainMenu's
     // GotFocus 0x2e87f5 sets the four buttons; Continue is enabled when saveGameExists).
     runtime->menuManager.push("MainMenu", true);

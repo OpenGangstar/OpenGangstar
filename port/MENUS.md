@@ -508,10 +508,43 @@ Confirm, answered with btnNo).
 - **ClearFonts** clears the two glyph providers, then empties every edit text. Deviation: the first half has nothing to
   release in the port, whose provider holds no face entities or packed images between requests; the loaded font files
   and measured line heights stay.
-- **Callers.** In production only `Widgets::Language` (a switch to or from Japanese). Open: `Application::Init`
-  0x2d57a8..0x2d57c2 (after `enableAsianFont`), `Application::Resume` 0x2d4fa8 and `Preferences::LoadAndApply`
-  0x343c48 (ported in retail_save.cpp) also call `preloadGlyphs(true)`, but none of them runs in production yet. A start
-  in Japanese therefore leaves the Asian-font flag off until the language is chosen in the menu.
+- **Callers.** `Widgets::Language` (a switch to or from Japanese) and, at startup (OG-640), `Preferences::LoadAndApply`
+  and `Application::Init` (next section). `Application::Resume` 0x2d4fa8 has no production caller.
+
+## Asian font and glyph preload at startup (OG-640)
+
+`MenuRuntime`'s constructor runs this part of `Application::Init` between `MenuManager::setup` (0x2d5718) and the push of
+MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must come before the first menu state.
+
+- `Preferences::LoadAndApply` 0x343a39 of `Gangstar2.preferences` runs first (0x2d5732). Its block 2 calls `loadPack`,
+  `switchPack`, `enableAsianFont(pack == 5)` 0x343c3e and `preloadGlyphs(true)` 0x343c48, without testing the changed
+  flag. Block 1 falls into the block 2 code.
+- When it returns false (no file, an empty file, or a block cut short), `Application::Init` calls
+  `enableAsianFont(+0x54 == 5)` 0x2d57b8 and `preloadGlyphs(true)` 0x2d57c2.
+- When it returns true without a block 2, neither runs and the flag stays off, whatever the default language is.
+- Deviation: main.cpp reads the pack before the menu exists and `--language` replaces it, so the flag follows the
+  StringManager's current pack, not the block's value or `Application` +0x54. Without `--language` they are the same for
+  the files the game writes.
+- **Not ported (open): blocks 0 / 1 (steering and throttle modes) and 3 (tutorials) are saved but never restored.** The
+  options screens write them, the next start ignores them and uses the defaults, and the next save overwrites them with
+  those defaults. main.cpp restores the language and vulkan.cpp the volumes. Block 6 loses nothing:
+  `OptionGameSettings::SetOrientation` 0x2e7611 does not read its argument, and `RetailApplication`'s constructor makes
+  the same stores (`Application::InitWin32`).
+- Damaged file. On a block ID outside -1..6 the original peeks at the same block forever. The port prints that
+  `Gangstar2.preferences` is damaged and how to reset it, then continues as for a false return.
+- Open: a file that is empty or cut inside a block still stops the start. The original returns false there and goes on;
+  here vulkan.cpp's volume read (`readRetailAudioPreferences`, not caught at the two menu starts) ends the program with
+  `Invalid retail save size.` or `Invalid retail save block at byte N.` right after this step.
+- `Application::Resume` 0x2d4e89 is not ported. Except on its first call, and only while `needInterruptReload` is set, it
+  unloads every texture, reinitializes the driver and starts the global resume screen; it then calls
+  `preloadGlyphs(true)` 0x2d4fae when the top state is a GSSplash (`isKindOf(0x15)`). `needInterruptReload` is set by the
+  Android renderer's `nativeInit` when the activity returns with a new GL surface. It never calls `enableAsianFont`.
+  Every call then stops the player (HUD unlocked only), clears the touches, wakes the state machine and opens the
+  in-game menu when the minimap is visible and the HUD unlocked (0x2d4ea0..0x2d4fa6).
+- The Windows port has no event for that reload: the window keeps its Vulkan device and textures while it is in the
+  background, and it has no minimize button (`WS_CAPTION | WS_SYSMENU`). A lost device or an out-of-date swapchain is not
+  recovered: vulkan.cpp's `check` ends the program with the VkResult. On `WM_KILLFOCUS`, win32_touch.cpp releases the
+  held keys, gamepad and touches; nothing runs when the focus returns, and the game does not pause or save.
 
 ## Limitations
 
