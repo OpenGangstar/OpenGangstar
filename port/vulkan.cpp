@@ -8562,8 +8562,12 @@ void cityPlaybackCarEntry(CityRender& city)
     // OG-619: a car no running script still needs (released: LevelObject +4 bit 0x400 by Release or Script::rewind; or left
     // by a mission that is over, as script 33's aLincoln_00, which nothing releases) makes room for the parked car. The
     // original keeps both until GS3DStuff::checkForDespawn's distance; CityPlayback holds one (SCRIPT_VM.md).
+    // OG-579: so does the opening car once script 17 is over (openingMissionsPaid[0]: its MissionOver, or a Continue at a
+    // later script) and until script 18's intro ends: the running script waits at its entrance WaitCheckpoint and names no
+    // car, and the opening's vehicle tutorial is past.
+    const bool openingCarFree = !playback.nextMissionVehicleActive && playback.openingMissionsPaid[0];
     if (playback.vehicle && !spawnCarBound && !playback.vehicle->occupied && !playback.vehicle->doorAction &&
-        (city.hummerRemovalPending || playback.vehicle->rewindKept || city.missionCarOver)) {
+        (city.hummerRemovalPending || playback.vehicle->rewindKept || city.missionCarOver || openingCarFree)) {
         disableCityPlaybackCar(city);
         ++city.releasedCarsReplaced;
     }
@@ -8571,9 +8575,10 @@ void cityPlaybackCarEntry(CityRender& city)
         throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car while the "
                                 "production mission car exists: CityPlayback holds one car, and the mission car has no "
                                 "other production owner");
-    if (!playback.nextMissionVehicleActive)
+    if (!playback.nextMissionVehicleActive && !openingCarFree && !playback.openingCarLeft)
         throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car during the "
                                 "opening car tutorial (CityPlayback::drive gates the opening car on its checkpoint)");
+    if (openingCarFree) city.playback.openingCarLeft = true;
     bindCitySpawnPlaybackCar(city, *spawn);
     // OG-602: with the walk on PlayerTest the press's initDriving reads +312 as the last checkVehicleProximity stored it.
     // The original's covers every GameObjectManager car, so it held this nearest parked car; CityRender's (the door
@@ -8908,6 +8913,34 @@ void citySmokeArriveSeated(CityRender& render, uint32_t script, const std::array
     std::cout << "OG-671: the player arrives at script " << script << "'s entrance seated in "
               << render.opening.actors.at(*render.opening.vehicleActor).name << (render.spawnPlaybackCar ? " (parked car)" : "")
               << ".\n" << std::flush;
+}
+
+// OG-579 (--park-car-smoke-test, checkpoint 18): the player continues before script 18's entrance, where no mission runs,
+// takes a parked SpawnPoint car, drives it and arrives at the entrance seated in it.
+void citySmokeParkedCarBeforeScript18(CityRender& render, const std::array<float, 3>& entrance,
+                                      const std::function<void(double)>& update, const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto fail = [](const std::string& what) { throw std::runtime_error("OG-579 smoke, before script 18: " + what); };
+    if (playback.nextMissionVehicleActive || !render.routeEntranceWaiting) fail("a mission already runs.");
+    citySmokeEnterParkedCar(render, update, key);
+    const auto seated = [&] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    for (int step = 0; step < 600 && !seated(); ++step) update(16);
+    if (!seated() || !playback.openingCarLeft || !render.spawnPlaybackCar || !playback.vehicle || !playback.vehicle->occupied)
+        fail("the player is not seated in the parked car.");
+    // The parked car is driven like any other: the throttle key moves it on its own Vehicle.
+    const auto from = playback.vehicle->position;
+    const auto drivenBefore = playback.drivenCentimeters;
+    key('W', true);
+    for (int step = 0; step < 90; ++step) update(16);
+    key('W', false);
+    const auto& car = *playback.vehicle;
+    const auto moved = std::hypot(car.position[0] - from[0], car.position[1] - from[1]);
+    if (!car.physics || moved < 50 || !(playback.drivenCentimeters > drivenBefore)) fail("the parked car does not drive.");
+    if (selectCityCaptions(render).objective) fail("a mission objective shows while no mission runs.");
+    std::cout << "OG-579: the player drove the parked " << render.opening.actors.at(*render.opening.vehicleActor).name << " "
+              << "before script 18's entrance.\n" << std::flush;
+    citySmokeDriveSeatedTo(render, entrance, update);
 }
 
 // OG-489 (--pedestrian-hit-smoke-test): the player's car driven into SpawnPoint pedestrians on the real assets after the
@@ -16116,7 +16149,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const auto wheelOffsets = updateVehicle
         ? cityVehicleWheelOffsets(city.opening.actors.at(*city.opening.vehicleActor), *vehicle,
                                   city.wheels, city.terrain) : std::vector<float>{};
-    const auto lights = vehicle && !city.playback.nextMissionVehicleActive && !vehicle->exploded && !city.vehicleLights.empty() &&
+    const auto lights = vehicle && !spawnPlaybackCar && !city.playback.nextMissionVehicleActive && !vehicle->exploded && !city.vehicleLights.empty() &&
             (vehicle->lightEffects[0] || vehicle->lightEffects[1])
         ? cityVehicleLightFrames(city.opening.actors.at(*city.opening.vehicleActor), *vehicle,
                                  city.wheels, wheelOffsets) : std::nullopt;
@@ -19520,7 +19553,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
-                   bool arriveSeatedTest = false, bool skipAimTest = false)
+                   bool arriveSeatedTest = false, bool skipAimTest = false,
+                   bool parkCarTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -25625,6 +25659,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                  "checkpoint (matrix case 18+gun or 18+snipe).");
                     // OG-671: the entrance the player walks to, or (--arrive-seated-smoke-test) drives to.
                     const auto arriveAtEntrance = [&](CityRender& render, const std::array<float, 3>& entrance) {
+                        if (parkCarTest && script == windowsOpeningCheckpointScript) {
+                            // OG-579: before script 18's entrance no mission runs; the player takes a parked car there and
+                            // arrives in it.
+                            citySmokeParkedCarBeforeScript18(render, entrance, [&](double ms) { update(ms); },
+                                                             [&](WPARAM key, bool down) {
+                                                                 touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                                             });
+                            return;
+                        }
                         if (!arriveSeatedTest) {
                             placeSmokePlayer(render, entrance);
                             return;
@@ -31514,13 +31557,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
-                    bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest)
+                    bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest);
+                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest);
 }
 
 bool retailSessionRequested()

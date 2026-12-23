@@ -3616,9 +3616,7 @@ a car he no longer held (script 29). `bindMissionVehicle` now takes him out firs
   (`heldCarReplacements`). The two are in the same command run (scripts 19, 26 and 31 have theirs in PlayScript 100 / 101),
   except after Checkpoint40m_c2m7 (29 21), where the original has no MoveTo and the player stays in his car.
 - A released car, or one whose mission is over, goes when the player enters a parked SpawnPoint car (`releasedCarsReplaced`).
-  Before, that press ended the game. It still does while the running script needs its car, and at any time before script 18's
-  intro: a Continue there has the opening car as the one playback car, and after the payphone mission the opening tutorial's
-  car gate (`nextMissionVehicleActive`) is still closed (OG-579).
+  Before, that press ended the game. It still does while the running script needs its car (OG-579).
 - Script 36 neither releases nor disables the wrecked aPickup_00, so the original's wreck stays; CityRender removes it at the
   end of the closing. Script 33's aLincoln_00, also never released, stays until another car replaces it.
 
@@ -3627,3 +3625,18 @@ script before leaves, and in the same car at the later WaitCheckpoints of script
 also checks that a removal clears planted +312, +368, +260 and +0x8c words. Script 31 goes on, seated in the released van with
 police targeting it, into script 19. Scripts 20 and 33 end with the entry of a parked car. Script 32 has no such case: its
 entrance is a CheckpointWalk, which refuses a seated player (message 0x3024).
+
+## OG-579: a parked car before script 18
+
+**The stop.** After a Continue at script 18, or after the payphone mission, taking a parked SpawnPoint car ended the game: first
+because CityPlayback already held the opening car, and with that car out of the way because `CityPlayback::drive` still waited
+for the opening's vehicle tutorial (`nextMissionVehicleActive` is only set when script 18's intro ends).
+
+**Now.** No script needs a car there. Script 17 is over (`openingMissionsPaid[0]`) and script 18 waits at its entrance
+WaitCheckpoint, which names no car. `cityPlaybackCarEntry` therefore lets the opening car go and sets
+`CityPlayback::openingCarLeft`: `drive()` steps the parked car without the tutorial gate, the opening car is neither placed nor
+drawn again, and the end of script 18's intro stages the Hummer as before. A failure at the entrance wait keeps the parked car
+(OG-561).
+
+**Test.** `--park-car-smoke-test` (matrix suffix `+park`) at checkpoint 18 takes a parked car, drives it, arrives at the entrance
+seated in it and plays script 18.

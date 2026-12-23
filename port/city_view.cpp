@@ -2115,6 +2115,7 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
     if (playback.elapsedMs < surface.startMs || playback.elapsedMs >= surface.endMs) return false;
     const auto* vehicle = playback.vehicle ? &*playback.vehicle : nullptr;
     const bool doorMoving = vehicle && vehicle->doorAction.has_value();
+    if (surface.vehicle && playback.openingCarLeft) return false; // OG-579: the opening car is no longer in the world
     if (surface.vehicleInterior) return doorMoving && !playback.nextMissionVehicleActive;
     // OG-504: PlayerTest::hideMesh 0x300d85 on foot (FPSCamera::enter): the Player's scene node setVisible(false).
     if (surface.player && playback.playerMeshHidden() && !(vehicle && vehicle->occupied)) return false;
@@ -3087,7 +3088,7 @@ CityVehiclePose* CityPlayback::driveGatedCar(const CityOpening& opening, const C
 {
     if (!opening.vehicleActor || !opening.checkpoint || !player || openingVehicleRetired()) return nullptr;
     if (!placeOpeningVehicle(opening, terrain)) return nullptr;
-    if (!nextMissionVehicleActive &&
+    if (!nextMissionVehicleActive && !openingCarLeft &&
         (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return nullptr;
     auto& car = *vehicle;
     if (car.exploded) return nullptr;

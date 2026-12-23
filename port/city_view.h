@@ -1878,6 +1878,10 @@ struct CityPlayback {
     bool payphoneOpponentDisabled = false;
     bool nextMissionVehicleActive = false;
     bool postLcVehicleActive = false;
+    // OG-579: between the payphone mission and script 18's intro the player took a parked SpawnPoint car. No script runs
+    // that names the opening car (script 17's MissionOver, or a Continue, whose load leaves every level car disabled), so
+    // the parked car is the one drive() steps, without the opening's vehicle tutorial gate.
+    bool openingCarLeft = false;
     bool nextMissionVehicleAcquired = false;
     RetailMissionConditions missionConditions;
     bool protectionRegistered = false;
@@ -2149,10 +2153,12 @@ struct CityPlayback {
     // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its
     // placed pose; drive() and activateNextMissionVehicle (vulkan.cpp) are its two callers.
     // openingVehicleRetired: after the LC mission's payout the parked car is gone until a later
-    // mission's own staging (postLcVehicleActive).
+    // mission's own staging (postLcVehicleActive). OG-579: and the opening car once the player left it for a parked
+    // SpawnPoint car (openingCarLeft), until script 18's intro stages its own car.
     bool openingVehicleRetired() const
     {
-        return nextMissionVehicleActive && openingMissionsPaid[1] && !postLcVehicleActive;
+        if (postLcVehicleActive) return false;
+        return nextMissionVehicleActive ? openingMissionsPaid[1] : openingCarLeft;
     }
     bool placeOpeningVehicle(const CityOpening& opening, const CityTerrain& terrain);
     void advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
