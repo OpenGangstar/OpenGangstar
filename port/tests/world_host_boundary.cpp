@@ -17,6 +17,7 @@
 
 #include "IFileStream.h"
 #include "filesystem.h"
+#include "retail_material_renderer.h"
 #include "retail_player_object.h"
 #include "retail_scene.h"
 #include "retail_visibility.h"
@@ -980,11 +981,163 @@ void textureIdentities() {
     std::cout << "OG-535 texture identity checks passed\n";
 }
 
+// OG-651: a visible Trail's CMeshSceneNode over the production drawAll: OnRegisterSceneNode 0x259c31, the transparent
+// list and render 0x25a551's record.
+void trailNodes() {
+    MemoryFiles files;
+    files.memory["trail.tga"] = tga();
+    Owners w(files);
+    RetailMaterialRendererRegistry renderers;
+    retailCreateMaterialRenderers(renderers);
+    auto owners = w.owners();
+    owners.materialRenderers = &renderers;
+    RetailWorldSessionBoundary b(owners);
+    RetailTrailManager trails;
+    retailLoadGs3dTrailManager(trails);
+    for (std::size_t i = 0; i < trails.size(); ++i)
+        b.createTrailMesh(trails.trail(i));
+    b.addCameraNode();
+    b.applyOrientation(0, 0);
+    w.camera.node.position = {30, -400, 300};
+    auto &scene = b.sceneManager();
+    struct Frame {
+        std::vector<RetailWorldSessionBoundary::Registration> registered;
+        std::vector<RetailVideoDriverVertexDraw> draws;
+        std::vector<RetailVideoDriverCall> calls;
+    };
+    std::uint32_t time = 0;
+    const auto frame = [&] {
+        trails.update();
+        w.graph.animateRoot(++time);
+        w.graph.collectAllNodes();
+        w.driver.transforms.calls.clear();
+        scene.drawAll(b.sceneDrawAllHost());
+        Frame f;
+        for (const auto &r : b.registrations())
+            if (r.node == RetailWorldSessionBoundary::RenderNode::trail)
+                f.registered.push_back(r);
+        f.draws = b.takeVertexDraws();
+        f.calls = b.takeDriverCalls();
+        return f;
+    };
+    const auto matches = [&](const RetailVideoDriverVertexDraw &draw, const RetailTrailMeshNode &node) {
+        const auto &trail = *node.trail;
+        bool same = draw.source == RetailVideoDriverVertexDraw::Source::trail && draw.world == retailSceneIdentity &&
+                    draw.material.type == 25 && draw.material.state.flags == 0x285u &&
+                    draw.material.textures == node.material.textures && draw.material.textures[0] != 0 &&
+                    draw.vertices.size() == 120 && trail.vertices().size() == 120 &&
+                    draw.indices.size() == trail.indexCount() && draw.primitiveCount * 3 == trail.indexCount();
+        for (std::size_t i = 0; same && i < draw.vertices.size(); ++i) {
+            const auto &a = draw.vertices[i];
+            const auto &v = trail.vertices()[i];
+            same = a.position == v.position && a.normal == v.normal && a.color == v.color && a.texture == v.uv;
+        }
+        for (std::size_t i = 0; same && i < draw.indices.size(); ++i)
+            same = draw.indices[i] == trail.indices()[i];
+        return same;
+    };
+
+    auto f = frame();
+    require(f.registered.empty() && f.draws.empty(), "OG-651: hidden trail meshes neither register nor draw");
+
+    // Four points along +x on the ground: three segments.
+    auto *first = trails.allocTrail();
+    first->setColor(0, 0, 0, 192);
+    for (int i = 0; i < 4; ++i)
+        first->update({40.f * float(i), 0.f, 5.f}, {0.f, 0.f, 1.f}, false);
+    f = frame();
+    require(f.registered.size() == 1 && f.registered[0].pass == 6 && f.registered[0].data == 0 &&
+                !f.registered[0].material && f.registered[0].accepted == 1,
+            "OG-651: CMeshSceneNode::OnRegisterSceneNode 0x259c31 registers (this, NULL, NULL, ESNRP_TRANSPARENT) once");
+    require(f.draws.size() == 1 && f.draws[0].primitiveCount == 6 && matches(f.draws[0], b.trailMeshes()[0]),
+            "OG-651: render 0x25a551 draws the trail's 2N vertices and its used indices with its one SMaterial");
+    require(w.driver.transforms.calls == std::vector<std::int32_t>{2, 0, 1, 1} &&
+                *w.driver.transforms.matrices[1] == retailSceneIdentity,
+            "OG-651: the camera's PROJECTION and VIEW, then setTransform(ETS_WORLD, +0x24) before and after the buffer");
+    // setBasicRenderStates 0x2c6661 culls GL_BACK (flag 0x200) with GL's default counterclockwise front: a mark on the
+    // ground shows its front to a camera above it.
+    for (std::size_t i = 0; i + 2 < f.draws[0].indices.size(); i += 3) {
+        const auto &p = f.draws[0].vertices[f.draws[0].indices[i]].position;
+        const auto &q = f.draws[0].vertices[f.draws[0].indices[i + 1]].position;
+        const auto &r = f.draws[0].vertices[f.draws[0].indices[i + 2]].position;
+        require((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0.f,
+                "OG-651: every trail triangle is counterclockwise seen from above");
+    }
+    // The transparent list's position: after the depth range and camera, before drawAll's sky-box range.
+    using Kind = RetailVideoDriverCall::Kind;
+    require(f.calls.size() == 6 && f.calls[0].kind == Kind::depthRange && f.calls[1].kind == Kind::projection &&
+                f.calls[2].kind == Kind::view && f.calls[3].kind == Kind::depthRange &&
+                f.calls[4].kind == Kind::depthRange && f.calls[5].kind == Kind::vertexDraw && f.calls[5].index == 0,
+            "OG-651: the trail draws in the transparent pass, after the sky box's depth range is put back");
+
+    // EAC_OFF: a camera looking the other way still draws it.
+    auto &node = b.trailRenderNode(0);
+    require(node.automaticCulling() == 0 && node.cameraOffset() == 0.f && node.renderingLayer() == 0 &&
+                node.renderVertexCount(nullptr) == -1 && node.absoluteTranslation() == RetailBatchVector{0.f, 0.f, 0.f},
+            "OG-651: the trail node's ISceneNode words");
+    const auto target = w.camera.node.target;
+    w.camera.node.target = {30, -4000, 300};
+    require(frame().draws.size() == 1, "OG-651: a trail behind the camera is not culled (EAC_OFF)");
+    w.camera.node.target = target;
+
+    // 0x25a598: outside pass 6 the transparent buffer is skipped; both setTransform calls stay.
+    w.driver.transforms.calls.clear();
+    node.render(nullptr);
+    require(b.takeVertexDraws().empty() && b.takeDriverCalls().empty() &&
+                w.driver.transforms.calls == std::vector<std::int32_t>{1, 1},
+            "OG-651: a transparent buffer is not drawn outside ESNRP_TRANSPARENT");
+
+    // Every trail of the manager at once, and no fifth.
+    for (int k = 1; k < 4; ++k) {
+        auto *trail = trails.allocTrail();
+        require(trail != nullptr, "OG-651: the manager holds four trails");
+        for (int i = 0; i < 2 + k; ++i)
+            trail->update({40.f * float(i), 100.f * float(k), 5.f}, {0.f, 0.f, 1.f}, false);
+    }
+    require(!trails.allocTrail(), "OG-651: a fifth trail is refused");
+    f = frame();
+    bool all = f.registered.size() == 4 && f.draws.size() == 4;
+    for (std::size_t i = 0; all && i < 4; ++i)
+        all = std::count_if(f.draws.begin(), f.draws.end(),
+                            [&](const auto &draw) { return matches(draw, b.trailMeshes()[i]); }) == 1;
+    require(all, "OG-651: four visible trails register and draw once each");
+
+    // Freed, a trail keeps fading: its alpha falls to 0 over the 600 frames, then it hides and leaves the frame.
+    trails.freeTrail(first);
+    int shown = 0;
+    std::uint32_t last = 256;
+    bool falling = true;
+    while (first->visible() && shown < 700) {
+        f = frame();
+        for (const auto &draw : f.draws)
+            if (matches(draw, b.trailMeshes()[0])) {
+                ++shown;
+                const auto alpha = draw.vertices[0].color >> 24;
+                falling = falling && alpha <= last;
+                last = alpha;
+            }
+    }
+    f = frame();
+    require(shown == 596 && falling && last == 0 && !first->visible() && f.registered.size() == 3 &&
+                f.draws.size() == 3 && std::none_of(f.draws.begin(), f.draws.end(), [&](const auto &draw) {
+                    return matches(draw, b.trailMeshes()[0]);
+                }),
+            "OG-651: the trail fades to nothing and then no longer draws: " + std::to_string(shown) + " frames");
+
+    // Another SMaterial has no pipeline; it stops instead of drawing something else.
+    auto other = b.trailMeshes()[0];
+    other.material.state.setFlag(512, false);
+    require(rejection([&] { retailTrailVertexDraw(other, retailSceneIdentity); }).find("0x25a551") != std::string::npos,
+            "OG-651: a TrailMesh SMaterial other than CreateMeshSceneNode's is refused");
+    std::cout << "OG-651 trail node checks passed (" << shown << " fading frames)\n";
+}
+
 int main(int argc, char **argv) {
     try {
         cameraRegisterOracle();
         storedProjection();
         synthetic();
+        trailNodes();
         textureIdentities();
         if (argc >= 3 && std::string(argv[1]) == "--assets")
             retail(argv[2]);

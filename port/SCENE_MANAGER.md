@@ -258,7 +258,7 @@ decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0
 | 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495 (ported, OG-387); render 0x2f9591 ported (OG-391) |
 | 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** while a root child (no walk reaches it there) | 'bill' listed | 0x2521f1 and render 0x252759 ported (OG-391) |
 | 12 | BulletTraceManager (0x4a9d48) | root addChild 0x2e03a0, after its ctor's 8 impact scenes (actor scenes) | 0x2f064d (ported) | 'unkn' listed | 0x2f035d (ported) |
-| 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: stores +0x24 | 'mesh' listed | 0x259c31: returns while hidden; visible: **throws** |
+| 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: stores +0x24 | 'mesh' listed | 0x259c31: returns while hidden; visible: registers pass 6 (ported, OG-651) |
 
 Steps 0, 1, 2, 6, 9, 10, 11 and 13 add no root child outside the actor scenes (step 6's heightmap scene is not
 attached; step 9's Player and step 2's pools are actor scenes). OG-373 correction: OctTreeAABB::BuildRootNodes
@@ -351,7 +351,7 @@ billboard, impacts, then the lights):
 * the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it registers
   (OG-391) its ISceneNode (`sunGlowRenderNode()`) with its SMaterial image (`sunGlowMaterial()`, type 13), data 1,
   pass 3: isCulled on EAC_BOX with getTransformedBoundingBox 0x272b05, then a transparent entry at layer -1;
-* the bullet manager: BulletTraceManager's (below); a hidden trail returns (0x259c31), a visible one **throws**;
+* the bullet manager: BulletTraceManager's (below); a hidden trail returns (0x259c31), a visible one registers (OG-651);
 * an actor node (OG-390): its own vt+0x10 through `retailActorOnRegisterSceneNode` (retail_actor_scene_draw.h), the
   ONE owner of actor registration, onto the session's scene manager (`ActorRegistrationHost`: getVideoDriver,
   isCulled, registerNodeForRendering 0x2d7b99, the node's scene's deformation pipeline). Per class:
@@ -931,3 +931,31 @@ CCustomSceneManager::drawAll 0x2d87a9's sorts compare an actor entry's CMaterial
 0x29f205's tie reads the actor node's getRenderVertexCount 0x2a26cd (`RetailActorSceneRenderNode::renderVertexCount`).
 The retail session's gate reads sWindowWidth 854, so both lists sort every frame. `RetailSceneManager::sortObserver`
 (diagnostic only) records each sort for the og515 drawAll sort oracle. Details, evidence and pins: HUD.md "OG-515".
+
+## OG-651: the tire trails' nodes
+
+A visible Trail registers and draws in the retail session.
+
+* **The node.** Trail::CreateMeshSceneNode 0x348cfd (`retailTrailCreateMeshSceneNode`) makes one CMeshSceneNode per Trail
+  at load step 12: one mesh buffer of 2N S3DVertex vertices, one SMaterial of type 25 with texture `./trail.tga`, EAC_OFF,
+  hidden. Its setMaterialFlag calls turn the SMaterial ctor's flags 0x387 into 0x285.
+* **Registration** (`trailOnRegisterSceneNode`, both walks). CMeshSceneNode::OnRegisterSceneNode 0x259c31 returns while
+  the node is hidden. It counts the Materials by getMaterialRenderer(type)->isTransparent() and registers
+  (this, NULL, NULL, 4) for a solid one and (this, NULL, NULL, 6) for a transparent one. Type 25 is transparent, so a trail
+  has one ESNRP_TRANSPARENT entry. It calls no isCulled, and the registration's own call never culls EAC_OFF.
+* **Order.** The entry's distance is the camera's to the node's +0x24 translation, which is always the root's origin: the
+  vertices are world space and nothing moves the node. Layer 0, camera offset 0. STransparentNodeEntry::operator<
+  0x29f005 puts the higher layer first, so the cars' shadow meshes (layer 1) draw before the trails, and the trails before
+  the nearer layer-0 transparent actor entries. All of them draw after every solid entry.
+* **Render** (`TrailRenderNode::render`, `retailTrailVertexDraw`). CMeshSceneNode::render 0x25a551: setTransform(ETS_WORLD,
+  +0x24), then the buffer when its material's transparency matches the pass (setMaterial, drawMeshBuffer), then the same
+  setTransform again (0x25a71c). The record (`RetailVideoDriverVertexDraw`, Source::trail) holds all 2N vertices and the
+  used indices. drawMeshBuffer reaches drawVertexPrimitiveList, so the draw batches as the sun glow's does.
+* **Render state.** setBasicRenderStates 0x2c6661 for flags 0x285: depth test LEQUAL, depth mask off, GL_BACK faces culled
+  (0x200 set, 0x400 clear), no fog, no lighting. It issues no glPolygonOffset: a mark lies at the wheel contact
+  height, which the vehicle clamps to the ground, so it is nearly coplanar with the road. Every triangle is
+  counterclockwise seen from above, so culling hides a mark only from below.
+* **Lifetime.** GS3DStuff::updateVisibility lists a trail through its vehicle (+796..+808). After FreeTrail 0x349051
+  (~Vehicle, or the Player's stopDriving 0x309189) the Trail keeps fading in the manager, but no list names it, so it
+  disappears from the screen at once. That is the original's behaviour.
+* Tests: `trailNodes` (world_host_boundary.cpp) and the braking cars in `retailStealOccupiedCar` (world_session.cpp).

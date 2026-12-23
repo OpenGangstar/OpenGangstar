@@ -56,17 +56,16 @@ Vehicle (`RetailVehicleHost`, retail_vehicle.* owner):
 * Status (OG-161): the vehicle side is native. `RetailVehicle` owns wheelTrails (`tireTrails()`) and
   runs the four items below itself over `RetailVehicleHost::trailManager()` (GS3DStuff::GetTrailMgr).
   `retailLoadGs3dTrailManager` is the GS3DStuff::load init. Both production paths create the
-  manager and update it. Neither draws the trails: the session stops at a visible Trail mesh
-  (OG-651), CityRender skips them (OG-654). The owner creates it, calls `update()` after the vehicles each frame, and draws a trail
-  like a `CityVehicleEffect` (own vertex range sized for `RetailTrail` capacity, `CitySurface` with
-  `cull = false`), except that it is indexed.
+  manager and call `update()` after the vehicles each frame. The session draws the trails (OG-651,
+  SCENE_MANAGER.md "OG-651: the tire trails' nodes"); CityRender skips them (OG-654).
 * `updateTireTrail(vehicle, wheel, alpha, p)`: `auto*& t = trails[wheel]; if (!t) t = manager.allocTrail();
   if (!t) return; t->setColor(0, 0, 0, alpha); t->update(p, {0, 0, 1}, false);`
 * `stopTrails`: `t->stop()` on every present wheel trail. `freeTrails` (and `stopDriving` 0x3091c2):
   `manager.freeTrail(t); t = nullptr;`. `startDriving` 0x3111bc: `manager.setSegmentWidth(float(vehicle +0xe0))`.
 * Draw each trail with `visible()`: `vertices()` and the first `indexCount()` of `indices()` as a
-  triangle list, material type 25, flags 0x100 off, 0x80 on, 0x10 off, 0x2 off, no culling,
-  texture `./trail.tga` (CreateMeshSceneNode).
+  triangle list, material type 25, flags 0x100 off, 0x80 on, 0x10 off, 0x2 off (SMaterial flags
+  0x285: GL_BACK faces are culled), texture `./trail.tga` (CreateMeshSceneNode). The node is not
+  frustum culled (EAC_OFF).
 
 Weapon effects (`RetailExplosionHost`, retail_weapon_effects.* owner):
 
@@ -168,7 +167,7 @@ oracle); the behavioural change is the integer time argument.
   billboard material color is the decoded material's color84; whether the scene timeline also
   animates that material color is not established (it only matters for `p_fire_00`, whose
   AnimOffset/AnimLength are 0).
-* Trails are not drawn yet (OG-651 for the session, OG-654 for CityRender).
+* CityRender does not draw the trails yet (OG-654). The session does (OG-651).
 
 OG-161: the OG-108/OG-109/OG-142 vehicle fixture now runs the original `TrailMgr` (Init, AllocTrail,
 Trail::Update, the +0x4c stop, FreeTrail, SetSegmentWidth, Update) inside the original vehicle

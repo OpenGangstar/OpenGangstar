@@ -4835,7 +4835,9 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     std::vector<unsigned> played;
     auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
     app->audio.attachRadio(loadRetailRadio(app->files), app->randomizer);
-    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    auto owners = app->owners();
+    owners.diagnosticDrawAllWindowWidth = 854; // OG-651: drawAll sorts its lists, as at the retail width
+    auto session = std::make_unique<RetailWorldSession>(owners);
     app->session = session.get();
     app->hosts.bind(*session);
     session->enterLoading();
@@ -4862,6 +4864,75 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     // OG-663: collada::CParticleSystemSceneNode::render 0x2ab179's records (setTransform(WORLD, identity),
     // setMaterial, drawVertexPrimitiveList of 4N vertices and 6N indices).
     std::size_t particleDraws = 0;
+    // OG-651: the last drawAll's trail draws by trail manager index, checked against the trails and the call order.
+    std::map<std::size_t, RetailVideoDriverVertexDraw> trailDraws;
+    std::vector<RetailVideoDriverMeshDraw> lastMeshDraws;
+    std::set<const RetailActorSceneNode *> beforeTrails, afterTrails; // the transparent actor nodes of that drawAll
+    const auto checkTrails = [&] {
+        auto &boundary = session->boundary();
+        const auto &trails = *session->host().trailManager();
+        const auto vertexDraws = boundary.takeVertexDraws();
+        const auto calls = boundary.takeDriverCalls();
+        trailDraws.clear();
+        beforeTrails.clear();
+        afterTrails.clear();
+        std::size_t listed = 0, registered = 0;
+        for (const auto &entry : session->visibilityPass()->frame().renderables)
+            if (entry && session->visibilityHost().nodeClass(*entry) == RetailWorldVisibilityHost::NodeClass::trail)
+                listed += session->visibilityHost().trailNode(*entry)->trail->visible();
+        std::set<const RetailActorSceneNode *> transparentOnly;
+        for (const auto &r : boundary.registrations())
+            if (r.actor && r.pass == 6)
+                transparentOnly.insert(r.actor);
+        for (const auto &r : boundary.registrations())
+            if (r.actor && r.pass != 6)
+                transparentOnly.erase(r.actor);
+        for (const auto &r : boundary.registrations())
+            if (r.node == RetailWorldSessionBoundary::RenderNode::trail) {
+                ++registered;
+                require(r.pass == 6 && !r.data && !r.material && r.accepted == 1, "OG-651: a trail's registration");
+            }
+        std::size_t lastSolid = 0, firstTrail = calls.size();
+        for (std::size_t c = 0; c < calls.size(); ++c) {
+            const auto &call = calls[c];
+            if (call.kind == RetailVideoDriverCall::Kind::batchDraw)
+                lastSolid = c;
+            if (call.kind == RetailVideoDriverCall::Kind::meshDraw) {
+                const auto *actor = lastMeshDraws.at(call.index).actor;
+                if (transparentOnly.count(actor))
+                    (firstTrail == calls.size() ? beforeTrails : afterTrails).insert(actor);
+            }
+            if (call.kind != RetailVideoDriverCall::Kind::vertexDraw)
+                continue;
+            const auto &draw = vertexDraws.at(call.index);
+            if (draw.source != RetailVideoDriverVertexDraw::Source::trail)
+                continue;
+            firstTrail = std::min(firstTrail, c);
+            std::size_t found = trails.size();
+            for (std::size_t t = 0; t < trails.size(); ++t) {
+                const auto &trail = trails.trail(t);
+                bool same = trail.visible() && !trailDraws.count(t) && draw.indices.size() == trail.indexCount() &&
+                            draw.primitiveCount * 3 == trail.indexCount() &&
+                            draw.vertices.size() == trail.vertices().size() &&
+                            std::equal(draw.indices.begin(), draw.indices.end(), trail.indices().begin());
+                for (std::size_t i = 0; same && i < draw.vertices.size(); ++i)
+                    same = draw.vertices[i].position == trail.vertices()[i].position &&
+                           draw.vertices[i].color == trail.vertices()[i].color &&
+                           draw.vertices[i].texture == trail.vertices()[i].uv;
+                if (same)
+                    found = t;
+            }
+            const auto *texture = boundary.driver().textures.texture(draw.material.textures[0]);
+            require(found < trails.size() && draw.world == retailSceneIdentity && draw.material.type == 25 &&
+                        draw.material.state.flags == 0x285u && texture && texture->name == "trail.tga",
+                    "OG-651: a trail draw is one visible trail's mesh with trail.tga's SMaterial");
+            trailDraws.emplace(found, draw);
+        }
+        require(registered == listed && trailDraws.size() == listed && lastSolid < firstTrail,
+                "OG-651: each listed visible trail registers and draws once, after the city's solid batches: " +
+                    std::to_string(listed) + " listed, " + std::to_string(registered) + " registered, " +
+                    std::to_string(trailDraws.size()) + " drawn");
+    };
     const auto frame = [&] {
         // The first wanted star's tutorial (GSBlockingTutorial) waits for a press; this stands in for it.
         if (session->blockingTutorialState())
@@ -4872,9 +4943,15 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         app->menu.update();
         session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
         if (app->drawAll) {
+            // The records and the call order below are this drawAll's alone.
+            (void)session->boundary().takeDriverCalls();
+            (void)session->boundary().takeVertexDraws();
+            (void)session->boundary().takeMeshDraws();
             session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
             (void)session->boundary().takeBatchDraws();
-            for (const auto &draw : session->boundary().takeMeshDraws()) {
+            lastMeshDraws = session->boundary().takeMeshDraws();
+            checkTrails();
+            for (const auto &draw : lastMeshDraws) {
                 if (draw.source != RetailVideoDriverMeshDraw::Source::actorParticles)
                     continue;
                 ++particleDraws;
@@ -5031,6 +5108,66 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         std::cout << label << "metatype " << static_cast<int>(car->cachedMetatype()) << " stolen, driver " << driver->metatype()
                   << " thrown out and up again\n";
     }
+    // OG-651: two level cars brake hard from speed in front of the camera: Vehicle::UpdateCarTireTrails 0x309601 marks the
+    // road under both rear wheels of each, which is every trail the manager has.
+    const auto &trailManager = *session->host().trailManager();
+    const auto trailOf = [&](const RetailTrail *trail) { return std::size_t(trailManager.index(trail)); };
+    const auto marked = og661Cars(*session, 2);
+    const auto &cameraNode = app->camera.node;
+    const float ahead = std::atan2(cameraNode.target[1] - cameraNode.position[1], cameraNode.target[0] - cameraNode.position[0]);
+    const auto stand = player->getPosition();
+    for (std::size_t k = 0; k < 2; ++k) {
+        const float side = k ? 200.f : -200.f;
+        marked[k]->setPosition({stand[0] + 300.f * std::cos(ahead) - side * std::sin(ahead),
+                                stand[1] + 300.f * std::sin(ahead) + side * std::cos(ahead), stand[2]});
+    }
+    for (int i = 0; i < 20; ++i) {
+        for (auto *car : marked) {
+            const auto front = car->getFront();
+            const float speed = 6.f - 0.2f * float(i);
+            for (auto *body : {car->body(), car->frontWheelBody(), car->rearWheelBody()}) {
+                body->WakeUp();
+                body->SetLinearVelocity({front[0] * speed, front[1] * speed});
+            }
+            car->brake(1.f);
+        }
+        frame();
+    }
+    for (auto *car : marked) {
+        const auto &own = car->tireTrails();
+        require(!own[0] && !own[1] && own[2] && own[3] && trailDraws.count(trailOf(own[2])) &&
+                    trailDraws.count(trailOf(own[3])),
+                "OG-651: a braking car's two rear trails are drawn, and its front wheels have none");
+    }
+    require(trailDraws.size() == 4, "OG-651: all four trails of the manager are drawn at once");
+    // STransparentNodeEntry::operator< 0x29f005: the higher layer first (Vehicle::Load gives the car's shadow mesh layer 1),
+    // then the farther entry. A trail is layer 0 at the root's origin, far beyond every car here.
+    const auto layered = [](const RetailActorSceneNode *node) { return node->renderingLayer() > 0; };
+    for (auto *car : marked)
+        require(std::any_of(beforeTrails.begin(), beforeTrails.end(), [&](const RetailActorSceneNode *node) {
+                    while (node && node != car->pooledScene().shadow)
+                        node = node->parent();
+                    return node != nullptr;
+                }), "OG-651: the car's shadow is drawn before the trails");
+    require(std::all_of(beforeTrails.begin(), beforeTrails.end(), layered) &&
+                std::none_of(afterTrails.begin(), afterTrails.end(), layered),
+            "OG-651: only layer-1 transparent actor nodes are drawn before the trails, and none after them");
+    // ~Vehicle's FreeTrail 0x349051 of a car destroyed while its trails fade: the slots are free, the trails go on fading
+    // in the manager, and GS3DStuff::updateVisibility, which lists trails through their car, lists them no more.
+    const std::array<std::size_t, 2> freed{trailOf(marked[0]->tireTrails()[2]), trailOf(marked[0]->tireTrails()[3])};
+    const std::array<std::size_t, 2> kept{trailOf(marked[1]->tireTrails()[2]), trailOf(marked[1]->tireTrails()[3])};
+    const auto life = trailManager.trail(freed[0]).headLife();
+    manager.lists().removeAndDestroy(marked[0]);
+    for (int i = 0; i < 10; ++i)
+        frame();
+    for (const auto t : freed)
+        require(!trailManager.used(t) && trailManager.trail(t).visible() && !trailDraws.count(t),
+                "OG-651: a destroyed car's trail is free, still fading and no longer drawn");
+    require(trailManager.trail(freed[0]).headLife() == life - 10, "OG-651: the freed trail lost ten frames of life");
+    for (const auto t : kept)
+        require(trailManager.used(t) && trailManager.trail(t).visible() && trailDraws.count(t),
+                "OG-651: the other car's trails are still drawn");
+    std::cout << "OG-651: trails drawn under two braking cars; one car destroyed while its trails fade\n";
     // OG-663: a traffic car beside the Player burns for 5 s and explodes: its emitters in the camera's view are drawn.
     RetailVehicle *victim = nullptr;
     float nearest = 0.f;
@@ -5050,6 +5187,9 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     require(particleDraws > 0, "OG-663: the exploding car's particle nodes were drawn");
     std::cout << "OG-663: " << particleDraws << " particle draws in the 200 frames of a car's 5 s fire and its explosion\n";
     og670UsedCarCategory(*session, manager);
+    // The session ends with trails still fading: ~GS3DStuff's vehicles free them and the manager goes with the session.
+    require(trailManager.trail(kept[0]).visible() && trailManager.trail(kept[1]).visible(),
+            "OG-651: two trails are live at the session's teardown");
     session.reset();
     app->session = nullptr;
 }

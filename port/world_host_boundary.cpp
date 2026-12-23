@@ -257,6 +257,39 @@ RetailVideoDriverVertexDraw retailBulletTraceVertexDraw(const RetailBulletTraceD
     return draw;
 }
 
+// OG-651: the trail draw both frames can submit.
+RetailVideoDriverVertexDraw retailTrailVertexDraw(const RetailTrailMeshNode &node, const RetailSceneMatrix &world) {
+    if (!node.trail)
+        throw std::logic_error("CMeshSceneNode::render 0x25a551 on a TrailMesh node without its Trail.");
+    // Trail::CreateMeshSceneNode 0x348cfd leaves flags 0x285 of the SMaterial ctor's 0x387 (16 is clear already).
+    // setBasicRenderStates 0x2c6661 reads them as: depth test on (0x80) with LEQUAL, depth mask off (type 25 is
+    // transparent and option 0x40 is clear), GL_CULL_FACE with GL_BACK (0x200 without 0x400), fog (0x10) and lighting
+    // (2) off. It issues no glPolygonOffset.
+    if (node.material.type != 25u || node.material.state.flags != 0x285u)
+        throw std::logic_error("CMeshSceneNode::render 0x25a551: a TrailMesh SMaterial of type " +
+                               std::to_string(node.material.type) + ", flags " +
+                               std::to_string(node.material.state.flags) +
+                               " (Trail::CreateMeshSceneNode's are type 25, flags 0x285).");
+    const auto &trail = *node.trail;
+    const auto used = trail.indexCount();
+    if (used > trail.indices().size() || used % 3 != 0)
+        throw std::logic_error("CMeshSceneNode::render 0x25a551: a Trail's used index count " + std::to_string(used) +
+                               " is not whole triangles of its index pattern.");
+    RetailVideoDriverVertexDraw draw;
+    draw.source = RetailVideoDriverVertexDraw::Source::trail;
+    draw.world = world;
+    draw.material = node.material;
+    draw.primitiveCount = used / 3;
+    draw.vertices.reserve(trail.vertices().size());
+    for (const auto &v : trail.vertices())
+        draw.vertices.push_back({v.position, v.normal, v.color, v.uv});
+    draw.indices.assign(trail.indices().begin(), trail.indices().begin() + used);
+    for (const auto index : draw.indices)
+        if (index >= draw.vertices.size())
+            throw std::logic_error("CMeshSceneNode::render 0x25a551: a Trail index past its mesh.");
+    return draw;
+}
+
 // ---------------------------------------------------------------- the bullet trace host
 struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceSceneHost {
     RetailWorldSessionBoundary &b;
@@ -747,6 +780,55 @@ RetailSceneMatrix retailRootChildRelative(const std::array<float, 3> &position) 
 }
 } // namespace
 
+// OG-651: Trail::CreateMeshSceneNode's irr::scene::CMeshSceneNode (vtable 0x48b4c0) as the scene manager's node. +0x120
+// is the EAC_OFF CreateMeshSceneNode sets, so the pass-4 / pass-6 isCulled call never culls it. getCameraOffset +0x140
+// and getRenderingLayer +0x144 are the ISceneNode ctor's 0, getRenderVertexCount is ISceneNode's -1 (0x2172fd).
+struct RetailWorldSessionBoundary::TrailRenderNode final : RetailSceneRenderNode {
+    RetailWorldSessionBoundary &b;
+    std::size_t index;
+    TrailRenderNode(RetailWorldSessionBoundary &boundary, std::size_t i) : b(boundary), index(i) {}
+    const RetailTrailMeshNode &node() const { return b.trails.at(index); }
+    // +0x24: the root walk's (RootChild::onAnimate), or the ISceneNode ctor's before the first visible one.
+    RetailSceneMatrix absolute() const {
+        return node().absolute.value_or(retailRootChildRelative({0.f, 0.f, 0.f}));
+    }
+    // 0x259d62 / 0x25a664: getMaterialRenderer(Materials[0].MaterialType) (vt+0x154), then renderer && isTransparent().
+    bool transparent(const char *caller) const {
+        const auto *renderers = b.scene.materialRenderers();
+        if (!renderers)
+            throw std::logic_error(std::string(caller) + " on a Trail mesh node: the session's scene manager has no "
+                                                         "material renderers (getMaterialRenderer vt+0x154).");
+        const auto *renderer = renderers->getMaterialRenderer(node().material.type);
+        return renderer && renderer->record().transparent;
+    }
+    std::int32_t automaticCulling() override { return static_cast<std::int32_t>(node().automaticCulling); }
+    RetailBatchVector absoluteTranslation() override {
+        const auto m = absolute();
+        return {m[12], m[13], m[14]};
+    }
+    float cameraOffset() override { return 0.f; }
+    std::int32_t renderingLayer() override { return 0; }
+    std::int32_t renderVertexCount(void *) override { return -1; }
+    // CMeshSceneNode::render 0x25a551. The driver and the mesh are never NULL here. isTransparentPass is
+    // getSceneNodeRenderPass() (vt+0x124) == ESNRP_TRANSPARENT (6). setTransform(ETS_WORLD, +0x24) (vt+0x3c), then the
+    // one mesh buffer when its material's transparency is the pass's: setMaterial(Materials[0]) (vt+0x44) and
+    // drawMeshBuffer (vt+0xe4), then setTransform(ETS_WORLD, +0x24) again (0x25a71c). DebugDataVisible is the ctor's 0.
+    // PassCount and Box are written and never read for this node.
+    void render(void *) override {
+        const bool transparentPass = b.scene.currentRenderPass() == RetailSceneRenderPass::transparent;
+        const auto world = absolute();
+        auto &driver = b.o.driver;
+        driver.transforms.setTransform(RetailVideoDriverTransforms::world, world);
+        if (transparent("irr::scene::CMeshSceneNode::render 0x25a551") == transparentPass) {
+            auto draw = retailTrailVertexDraw(node(), world);
+            driver.callOrder.push_back(
+                {RetailVideoDriverCall::Kind::vertexDraw, static_cast<std::uint32_t>(driver.vertexDraws.size())});
+            driver.vertexDraws.push_back(std::move(draw));
+        }
+        driver.transforms.setTransform(RetailVideoDriverTransforms::world, world);
+    }
+};
+
 // ---------------------------------------------------------------- the root children (OG-366)
 // A root child this boundary owns, as RetailActorGraph's root Children list holds it. Each method is that node's
 // own virtual (vtable slots from libsanangeles.so: OnAnimate vt+0x14, OnRegisterSceneNode vt+0x10, getType
@@ -896,11 +978,8 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
             throw std::logic_error("irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow "
                                    "billboard: no native RetailSceneRenderNode.");
         case RetailSessionRootChild::trailMesh:
-            // CMeshSceneNode::OnRegisterSceneNode 0x259c31: 0x259c3c..0x259c46 return while +0x12c is clear.
-            if (!b.trails.at(index).trail->visible())
-                return;
-            throw std::logic_error("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31 on a visible Trail mesh "
-                                   "node: its per-material registration has no native RetailSceneRenderNode.");
+            b.trailOnRegisterSceneNode(index, 0); // OG-651: CMeshSceneNode::OnRegisterSceneNode 0x259c31
+            return;
         case RetailSessionRootChild::bulletManager:
             b.bulletManagerOnRegisterSceneNode(); // BulletTraceManager::OnRegisterSceneNode 0x2f035d
             return;
@@ -1438,6 +1517,27 @@ void RetailWorldSessionBoundary::sunGlowOnRegisterSceneNode(std::uint32_t identi
     }
 }
 
+RetailSceneRenderNode &RetailWorldSessionBoundary::trailRenderNode(std::size_t i) {
+    if (i >= trailRenders.size())
+        throw std::logic_error("Trail mesh node " + std::to_string(i) + " before Trail::CreateMeshSceneNode made it.");
+    return *trailRenders[i];
+}
+
+void RetailWorldSessionBoundary::trailOnRegisterSceneNode(std::size_t index, std::uint32_t identity) {
+    // irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31: +0x12c (IsVisible: the Trail's own setVisible) clear
+    // returns (0x259c3c..0x259c46). ReadOnlyMaterials is the ctor's 0, so the Materials array (+0x148: the one trail
+    // material) is counted: a transparent renderer counts one transparent material, any other one solid. A solid count
+    // registers (this, NULL, NULL, ESNRP_SOLID), a transparent one (this, NULL, NULL, ESNRP_TRANSPARENT). It calls no
+    // isCulled itself. ISceneNode::OnRegisterSceneNode 0x272871 is `bx lr`.
+    if (!trails.at(index).trail->visible())
+        return;
+    auto &node = *trailRenders.at(index);
+    const bool transparent = node.transparent("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31");
+    registerNode(RenderNode::trail, identity, node, nullptr, nullptr,
+                 static_cast<std::int32_t>(transparent ? RetailSceneRenderPass::transparent
+                                                       : RetailSceneRenderPass::solid));
+}
+
 RetailSceneRenderNode &RetailWorldSessionBoundary::cityLightRenderNode(std::size_t i) {
     if (i >= lightRenders.size())
         throw std::logic_error("collada::CLightSceneNode " + std::to_string(i) + " before load step 4 listed it "
@@ -1853,12 +1953,15 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
         sunGlowOnRegisterSceneNode(id, i);
         return;
     case NodeClass::trail: {
-        // irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31: 0x259c3c..0x259c46 return while +0x12c is clear.
+        // OG-651: the entry names one of this boundary's trail meshes (Trail +0x48's CMeshSceneNode).
         const auto *trail = nodes->trailNode(id);
-        if (!trail->trail->visible())
-            return;
-        throw std::logic_error("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31 on a visible Trail mesh "
-                               "node: its per-material registration has no native RetailSceneRenderNode.");
+        for (std::size_t t = 0; t < trails.size(); ++t)
+            if (&trails[t] == trail) {
+                trailOnRegisterSceneNode(t, id);
+                return;
+            }
+        throw std::logic_error("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31 on a trail renderable entry "
+                               "that names none of the session's Trail mesh nodes.");
     }
     case NodeClass::actor: {
         // OG-390: the entry's own vt+0x10 by its class (retailActorOnRegisterSceneNode), registering onto this
@@ -2027,9 +2130,11 @@ void RetailWorldSessionBoundary::createTrailMesh(const RetailTrail &trail) {
     const auto trailTexture = o.driver.textures.getTexture(retailTrailTexturePath);
     trails.push_back(retailTrailCreateMeshSceneNode(trail, trailTexture));
     try {
+        trailRenders.push_back(std::make_unique<TrailRenderNode>(*this, trails.size() - 1)); // OG-651
         addRootChild(RetailSessionRootChild::trailMesh, trails.size() - 1); // addMeshSceneNode(mesh, NULL, ...)
     } catch (...) {
         trails.pop_back();
+        trailRenders.resize(trails.size());
         throw;
     }
 }

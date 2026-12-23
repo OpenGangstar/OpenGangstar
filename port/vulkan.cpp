@@ -17642,6 +17642,7 @@ SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& file
     options.fog = &fog;
     options.sky = true;
     options.dynamicViewport = true;
+    options.vehicleExterior = true; // OG-651: the culled pipelines (materialPipelines[type][1], a trail's type 25)
     prepareCityPipeline(*this, extent, options);
     buffer(readback, readbackMemory, VkDeviceSize(extent.width) * extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
@@ -17941,12 +17942,24 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
         place(vertexCommand(draw, surface, pipelineFor(CityMaterialMode::additive), false), 6);
     };
+    // OG-651: a trail's CMeshSceneNode::render 0x25a551 (retailTrailVertexDraw checked type 25 and flags 0x285): the
+    // type-25 pipeline with GL_BACK culling, depth tested and unwritten. drawMeshBuffer batches as the glow's draw does.
+    const auto submitTrail = [&](const RetailVideoDriverVertexDraw& record) {
+        CitySurface surface{};
+        surface.texture = textureNameOf(record.material.textures[0]);
+        surface.materialMode = CityMaterialMode::textureVertexAlpha;
+        surface.material = record.material.state;
+        surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
+        place(vertexCommand(record, surface, materialPipelines[record.material.type][1], false), 8);
+    };
     // CCommonGLDriver::flush 0x2c5fa1: the batched draws, in call order.
     const auto flushPendingBatch = [&] {
         const auto batch = std::move(pendingBatch);
         pendingBatch.clear();
         for (const auto& [kind, index] : batch) {
-            if (kind == RetailVideoDriverCall::Kind::vertexDraw) submitGlow(vertexDraws[index]);
+            if (kind == RetailVideoDriverCall::Kind::vertexDraw)
+                vertexDraws[index].source == RetailVideoDriverVertexDraw::Source::trail
+                    ? submitTrail(vertexDraws[index]) : submitGlow(vertexDraws[index]);
             else submitBulletTrace(bulletDraws[index]);
         }
     };

@@ -298,6 +298,9 @@ struct RetailVideoDriverVertexDraw {
         // OG-431: BulletTraceManager::render 0x2f09c5 (0x2f0c44: 3 vertices and 1 primitive per active trace), made by
         // retailBulletTraceVertexDraw; never in the driver's vertex draw list (RetailBulletTraceDraw is).
         bulletTrace,
+        // OG-651: a Trail's CMeshSceneNode::render 0x25a551 (drawMeshBuffer, vt+0xe4: the trail's 2N vertices and its
+        // used indices), made by retailTrailVertexDraw.
+        trail,
     };
     Source source = Source::sunGlow;
     RetailSceneMatrix world = retailSceneIdentity;
@@ -366,8 +369,8 @@ struct RetailVideoDriverState {
     RetailVideoDriverDynamicBatch dynamicBatch; // OG-381
     // OG-381: the batch grid's draws since the last take (drawn by vulkan.cpp's switch-on 3D frame, OG-286b).
     std::vector<RetailVideoDriverBatchDraw> batchDraws;
-    // OG-391: the sun glow's and the sky box's draws since the last take (drawn by the switch-on 3D frame, OG-286b;
-    // the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
+    // OG-391: the sun glow's, the sky box's and (OG-651) the trails' draws since the last take (drawn by the switch-on 3D
+    // frame, OG-286b; the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).
     std::vector<RetailVideoDriverVertexDraw> vertexDraws;
     // OG-397: the CColladaMeshSceneNode renders' draws since the last take (the switch-on 3D frame draws the city ones
     // and stops on an actor one, OG-286b; the switch-off CityRender draws the same meshes through city_view /
@@ -399,6 +402,12 @@ struct RetailTrailMeshNode {
 inline constexpr const char *retailTrailTexturePath = "./trail.tga";
 // The node statements over the texture `trailTexture` (the getTexture result, 0 = NULL).
 RetailTrailMeshNode retailTrailCreateMeshSceneNode(const RetailTrail &, std::uint64_t trailTexture);
+// OG-651: the node's CMeshSceneNode::render 0x25a551 submission under the world transform `world` (its +0x24):
+// setMaterial (vt+0x44) with the node's one material and drawMeshBuffer (vt+0xe4) of the trail's mesh buffer: all 2N
+// S3DVertex vertices, the used indices (RetailTrail::indexCount), EPT_TRIANGLES, 16-bit. Shared body: it needs the node
+// only, no session. Throws for a node without a trail, for an SMaterial other than CreateMeshSceneNode's (type 25, flags
+// 0x285: depth tested LEQUAL, depth mask off, GL_BACK faces culled, no fog, no lighting) and for an index past the mesh.
+RetailVideoDriverVertexDraw retailTrailVertexDraw(const RetailTrailMeshNode &, const RetailSceneMatrix &world);
 
 // OG-431: retailBulletTraceMaterial, retailBulletImpactPath / Count, retailWepaonAnimCallback, RetailBulletTraceDraw and
 // the impact / driver body (RetailBulletTraceSceneHost) are retail_weapon_effects.h's, shared with CityRender.
@@ -626,7 +635,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // (RenderNode::cityLight: NULL material, pass 1).
     // OG-399: a city graph CColladaMeshSceneNode's (RenderNode::cityMesh: its K23 identity, data i + 1, the SMaterial
     // image copied into `material`, and `cityMaterial` the node's own image the scene manager entry points at).
-    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor, sunGlow, cityLight, cityMesh };
+    // OG-651: a visible Trail's CMeshSceneNode (RenderNode::trail: NULL material, data 0, pass 6 or 4).
+    enum class RenderNode : std::uint8_t {
+        batchGrid, bulletManager, skyBox, actor, sunGlow, cityLight, cityMesh, trail
+    };
     struct Registration {
         RenderNode node = RenderNode::batchGrid;
         std::uint32_t identity = 0;
@@ -682,7 +694,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // OG-391: the SMaterial image the glow's registration passes (the node's +0x168 SMaterial, ISceneNode-relative;
     // rebuilt from the glow's RetailBillboardMaterial at each registration). Unset before the first one.
     const std::optional<RetailBatchMaterial> &sunGlowMaterial() const { return glowMaterial; }
-    // OG-391: the S3DVertex draws (sun glow, sky box) recorded since the last take (driver().vertexDraws).
+    // OG-651: trailMeshes()[i]'s CMeshSceneNode as the scene manager's node. Throws past the created trail meshes.
+    RetailSceneRenderNode &trailRenderNode(std::size_t i);
+    // OG-391: the S3DVertex draws (sun glow, sky box, OG-651: trails) recorded since the last take
+    // (driver().vertexDraws).
     std::vector<RetailVideoDriverVertexDraw> takeVertexDraws();
     // OG-397: the CColladaMeshSceneNode::render 0x2a2f5d draws (city and actor mesh nodes) recorded since the last take
     // (driver().meshDraws).
@@ -854,6 +869,13 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct CityLightRenderNode;
     // The step-4 lights as the scene manager's nodes (buildCityRoot; the +0x174 entries point here), light order.
     std::vector<std::unique_ptr<CityLightRenderNode>> lightRenders;
+    // ---- OG-651
+    struct TrailRenderNode;
+    // The trail meshes' nodes as the scene manager's (createTrailMesh; its entries point here), trailMeshes() order.
+    std::vector<std::unique_ptr<TrailRenderNode>> trailRenders;
+    // CMeshSceneNode::OnRegisterSceneNode 0x259c31 on trailMeshes()[index] (`identity`: its renderable entry's; 0 for a
+    // collectAllNodes snapshot entry).
+    void trailOnRegisterSceneNode(std::size_t index, std::uint32_t identity);
     // ---- OG-399
     struct CityMeshRenderNode;
     struct CityMeshRegistration;
