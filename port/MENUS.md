@@ -199,9 +199,7 @@ centre.
     and `missionState` keep their throws: Android JNI calls, and a ScriptManager the main menu does not
     have.
   Unported paths throw at their original: Menus::InfoAchievements (btnInfo), OptionControls,
-  OptionGameSettings, and the Japanese pack (Widgets::Language's preloadGlyphs(true) reaches
-  RenderFX::ClearFonts 0x3eee95). GSMainMenu::update 0x2e2fa9's MenuManager::enableAnims is not
-  ported (no anim gate exists in the port's MenuManager).
+  OptionGameSettings.
 - **Listener.** `OnEvent` / `CanHandleEvent` are MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275
   (the state handler of the event character) on the main menu and in game. Unhandled events reach
   the AS callbacks through `InvokeASCallback` 0x3eefad (the member function called with no
@@ -491,12 +489,35 @@ retail session; the CityRender start keeps its bindings. The pause smoke presses
 (type 1), the Applications key under GS3DStuff (type 2: GSInGameMenu) and Esc at the Map (type 3: the quit
 Confirm, answered with btnNo).
 
+## Glyph preloading and RenderFX::Find (OG-285)
+
+- **RenderFX::Find** (`RetailRenderFX::find`): `Find(path, parent)` 0x3ed6e5 takes, for each dotted component, the
+  shallowest character under the parent (the parent included, depth 0) with exactly that name; at equal depth the first
+  in `FindCharacters` order. `Find(path)` 0x3edf1d tries the RenderFX context (+0x20), then the root movie, then
+  `find_target` 0x3c0839 of the root movie. `RenderFX::Load` 0x3edeac leaves the root movie as the context, so
+  MenuRuntime does too. A component over 255 bytes overruns the original's buffer: it throws.
+- **MenuManager::preloadGlyphs** 0x2e5e4d (`retailMenuPreloadGlyphs`): `RenderFX::ClearFonts` 0x3eee95 with `all`; the
+  Asian font returns there; every edit text is emptied; the 14 `s_GlypOptimizerData` files
+  `<sheet>.<language>.<style>.glyph` (for example `init.english.default.glyph`) go into their fields;
+  `RenderFX::PreloadGlyphs()` 0x3edc7d; `setText(slot, -1, NULL)` hides the 17 text slots. A missing file, or one over
+  1024 bytes (the original's buffer), throws.
+- **PreloadGlyphs** asks the glyph provider for every character of every edit text at `(int)(height / 20.0f)`.
+  Deviation: the original packs each image into the provider's 512 x 512 `glyph_texture_cache` (`MenuManager::setup`
+  0x2e589c..0x2e58ae always creates it). That cache is not ported (GAMESWF.md), so the port requests the glyph, stores
+  nothing and warms nothing. The per-filter repeats only select a cache region and are not made.
+- **ClearFonts** clears the two glyph providers, then empties every edit text. Deviation: the first half has nothing to
+  release in the port, whose provider holds no face entities or packed images between requests; the loaded font files
+  and measured line heights stay.
+- **Callers.** In production only `Widgets::Language` (a switch to or from Japanese). Open: `Application::Init`
+  0x2d57a8..0x2d57c2 (after `enableAsianFont`), `Application::Resume` 0x2d4fa8 and `Preferences::LoadAndApply`
+  0x343c48 (ported in retail_save.cpp) also call `preloadGlyphs(true)`, but none of them runs in production yet. A start
+  in Japanese therefore leaves the Asian-font flag off until the language is chosen in the menu.
+
 ## Limitations
 
 - `MenuFX` itself is an endpoint: the state objects, `GetCurrentState`, `GetState`, the
   `MenuState`/`Widgets::*::OnEvent` listeners and the state vtables. In production, menu_runtime
-  implements `InvokeASCallback`, `RenderFX::Find` (dotted members, else the first exact name in
-  pre-order; the original goes through its search index) and `RenderFX::SetText`.
+  implements `InvokeASCallback` and `RenderFX::SetText`; `RenderFX::Find` is the original's (OG-285 above).
 - The pause, busted, failure and map menus exist here only through the stack, texts and map code
   above. Their widget `OnEvent` handlers and `GS*Menu` states are not ported. OG-388 (menu_runtime_fx.cpp): the
   Confirm / CarRepair / CopBribe dialog states (Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus

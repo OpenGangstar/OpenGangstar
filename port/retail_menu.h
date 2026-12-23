@@ -4,7 +4,8 @@
 //   RenderFX (menufx.cpp, the Gameloft layer between the game and GameSWF):
 //     Load 0x3edde5, Update 0x3f0041, UpdateCursor 0x3ef511, UpdateInput 0x3efced, SetFocus 0x3ef201,
 //     ResetFocus 0x3ef365, SendEvent 0x3ef139, GotoFrame 0x3ec219, PlayAnim 0x3ec261,
-//     SetEnabled 0x3ec271, CanHandleMouseEvent 0x3eca0d, GetLocalPosition 0x3eccd9.
+//     SetEnabled 0x3ec271, CanHandleMouseEvent 0x3eca0d, GetLocalPosition 0x3eccd9,
+//     Find 0x3ed6e5 / 0x3edf1d, ClearFonts 0x3eee95, PreloadGlyphs 0x3edc7d (OG-285).
 //   MenuManager (MenuManager.cpp): update 0x2e4e7d, updateWidgetVisibility 0x2e49ad, getTextId 0x2e3f31,
 //     getText 0x2e3f49, setText 0x2e51fd / 0x2e564d, setMenuFXText 0x2e45c5, getDepth 0x2e465d,
 //     push 0x2e64bd, pop 0x2e6371, popTo 0x2e6419, popAll 0x2e6461, switchTo 0x2e62cd,
@@ -77,6 +78,16 @@ struct RetailFxRect {
     float xMin = 0, xMax = 0, yMin = 0, yMax = 0;
 };
 
+// OG-285: what RenderFX::PreloadGlyphs() 0x3edc7d reads of one edit text (edit_text_character +0x180 text, +0x1b8
+// text height in twips, +0x1bc font: +0x30 name, +0x48 italic, +0x49 bold) for PreloadGlyphs(const char*, const char*,
+// int, bool, bool, filter*) 0x3edbd9: the text as the unsigned shorts of decode_next_unicode_character.
+struct RetailFxTextGlyphs {
+    std::vector<uint16_t> codes;
+    std::string font;
+    float textHeight = 0;
+    bool bold = false, italic = false;
+};
+
 class RetailRenderFXHost {
 public:
     virtual ~RetailRenderFXHost() = default;
@@ -126,6 +137,50 @@ public:
         throw RetailMenuError("RetailRenderFXHost::onFSCommand: RenderFX +0xc8 EventListener vt+0x4 (OnFSCommand) has "
                               "no owner on this host.");
     }
+    // OG-285: the endpoints of RenderFX::Find, ClearFonts and PreloadGlyphs. A host without the GameSWF characters or
+    // the glyph providers keeps these explicit throws.
+    virtual RetailFxRef parent(RetailFxRef)                               // character +0x84 (weak, proxy +0x80)
+    {
+        throw RetailMenuError("RetailRenderFXHost::parent: gameswf::character +0x84 (the weak parent RenderFX::Find "
+                              "0x3ed6e5 walks) has no owner on this host.");
+    }
+    // root::get_root_movie 0x3cdd71 -> as_object::find_target(as_value(path)) 0x3c0839, NULL unless it is(1)
+    // (AS_CHARACTER): 0x3edf6e..0x3edfa4.
+    virtual RetailFxRef findTarget(const char*)
+    {
+        throw RetailMenuError("RetailRenderFXHost::findTarget: gameswf::as_object::find_target 0x3c0839 has no owner "
+                              "on this host.");
+    }
+    virtual bool isEditText(RetailFxRef)                                  // as_object vt+0x8 is(0x1e)
+    {
+        throw RetailMenuError("RetailRenderFXHost::isEditText: gameswf::as_object vt+0x8 is(0x1e) has no owner on "
+                              "this host.");
+    }
+    // player_context +0xc glyph_provider::clear 0x3b2ddd and +0x10 bitmap_glyph_provider::clear 0x3a650d: the face
+    // entities and, when there is one, the texture_cache::reset 0x3dded9 of their glyph images.
+    virtual void clearGlyphProviders()
+    {
+        throw RetailMenuError("RetailRenderFXHost::clearGlyphProviders: RenderFX::ClearFonts 0x3eee95 "
+                              "(gameswf::glyph_provider::clear 0x3b2ddd, bitmap_glyph_provider::clear 0x3a650d) has no "
+                              "owner on this host.");
+    }
+    virtual void setEditText(RetailFxRef, const char*, bool)              // edit_text_character::set_text_value 0x3dc339
+    {
+        throw RetailMenuError("RetailRenderFXHost::setEditText: gameswf::edit_text_character::set_text_value 0x3dc339 "
+                              "has no owner on this host.");
+    }
+    virtual RetailFxTextGlyphs textGlyphs(RetailFxRef)
+    {
+        throw RetailMenuError("RetailRenderFXHost::textGlyphs: the edit text RenderFX::PreloadGlyphs 0x3edc7d reads has "
+                              "no owner on this host.");
+    }
+    // RenderFX::PreloadGlyphs(unsigned short*, int, const char*, int, bool, bool, filter*) 0x3ed9ed: a new font with the
+    // name / bold / italic, then font::get_glyph 0x3b1e41 of each code at `size`; the glyphs handled (the count).
+    virtual int32_t preloadGlyphs(const std::vector<uint16_t>&, const char*, int32_t, bool, bool)
+    {
+        throw RetailMenuError("RetailRenderFXHost::preloadGlyphs: RenderFX::PreloadGlyphs 0x3ed9ed (gameswf::font::"
+                              "get_glyph 0x3b1e41) has no owner on this host.");
+    }
 };
 
 // RenderFX::SetInputBehavior flags (+0xc4): 1 keep focus outside, 4 hit-test the root movie,
@@ -152,6 +207,13 @@ public:
     void setEnabled(RetailFxRef character, bool enabled);    // 0x3ec271
     bool canHandleMouseEvent(RetailFxRef character);         // 0x3eca0d
     std::array<float, 2> localPosition(RetailFxRef character, float x, float y); // 0x3eccd9
+    // OG-285: Find(const char*, character*) 0x3ed6e5: each dotted component is the shallowest character under `parent`
+    // (parent included) of exactly that name, the first in FindCharacters order among equals. Find(const char*)
+    // 0x3edf1d: under the context (+0x20), else under the root movie, else the root movie's find_target.
+    RetailFxRef find(const char* path, RetailFxRef parent);  // 0x3ed6e5
+    RetailFxRef find(const char* path);                      // 0x3edf1d
+    void clearFonts();                                       // 0x3eee95 (context 0: the default player_context)
+    int32_t preloadGlyphs();                                 // 0x3edc7d
 
     std::array<RetailFxController, 4> controllers{};
     RetailFxRef context = nullptr;                           // +0x20 (SetContext)

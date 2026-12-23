@@ -237,8 +237,8 @@ void RetailWorldPreferences::enableAsianFont(bool enabled) {
 }
 
 // MenuManager::preloadGlyphs 0x2e5e4d (block 2, `all` true) on the menu's host (OG-285a,
-// menu_runtime_fx.h retailMenuPreloadGlyphs): RenderFX::ClearFonts 0x3eee95 and RenderFX::PreloadGlyphs
-// 0x3edc7d (the gameswf glyph caches) have no native owner there, so `all` throws at ClearFonts.
+// menu_runtime_fx.h retailMenuPreloadGlyphs): RenderFX::ClearFonts 0x3eee95 with `all`, the .glyph files and
+// RenderFX::PreloadGlyphs 0x3edc7d (OG-285).
 void RetailWorldPreferences::preloadGlyphs(bool all) {
     menu("MenuManager::preloadGlyphs 0x2e5e4d").renderFx().preloadGlyphs(all);
 }

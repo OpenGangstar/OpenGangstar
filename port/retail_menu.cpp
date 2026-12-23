@@ -123,6 +123,81 @@ std::array<float, 2> RetailRenderFX::localPosition(RetailFxRef character, float 
     return retailFxTransform(inverse, x * 20.f, y * 20.f);
 }
 
+// OG-285: RenderFX::Find(const char*, gameswf::character*) 0x3ed6e5. A component of `path` ends at the next '.', or at the
+// end of the path; it is copied to a char[256] (0x3ed75c), which a longer one would overrun, so that stops here. Of
+// FindCharacters(parent, component, 0) (a substring match, pre-order, parent included) only a non-empty name equal to
+// the component counts (strstr(part, name) == part and strlen(name) == length). Its depth is the number of +0x84 parent
+// steps up to `parent` (0 for parent itself; the walk also ends at a NULL parent), and a depth below the best so far
+// (1000 at first) wins. No match is NULL; a path that ends with '.' returns the component before it (0x3ed830).
+RetailFxRef RetailRenderFX::find(const char* path, RetailFxRef parent) // 0x3ed6e5
+{
+    if (!path) return nullptr;
+    const char* const end = path + std::strlen(path);
+    const char* part = path;
+    for (;;) {
+        const char* dot = std::strchr(part, '.');
+        if (!dot) dot = end;
+        const std::string component(part, dot);
+        if (component.size() > 255)
+            throw RetailMenuError("RenderFX::Find 0x3ed6e5: the " + std::to_string(component.size()) +
+                                  "-byte component \"" + component + "\" overruns the original's char[256].");
+        RetailFxRef result = nullptr;
+        int32_t best = 1000;
+        for (const auto candidate : host.findCharacters(parent, component.c_str(), 0)) {
+            const std::string name = host.name(candidate);
+            if (name.empty() || name != component) continue;
+            int32_t depth = 0;
+            if (candidate != parent) {
+                for (auto at = candidate;;) {
+                    ++depth;
+                    at = host.parent(at);
+                    if (at == parent || !at) break;
+                }
+            }
+            if (depth < best) {
+                best = depth;
+                result = candidate;
+            }
+        }
+        if (!result) return nullptr;
+        parent = result;
+        part = dot + 1;
+        if (part >= end) return result;
+    }
+}
+
+RetailFxRef RetailRenderFX::find(const char* path) // 0x3edf1d
+{
+    if (const auto found = find(path, context)) return found;
+    if (const auto found = find(path, host.rootMovie())) return found;
+    return host.findTarget(path);
+}
+
+// OG-285: RenderFX::ClearFonts(player_context*) 0x3eee95: both glyph providers are cleared, then every edit text under
+// each movie of the context is emptied with set_text_value("", false). The context's movie list (+0x14 / +0x18) is the
+// one menu movie: this RenderFX is the port's only one.
+void RetailRenderFX::clearFonts() // 0x3eee95
+{
+    host.clearGlyphProviders();
+    for (const auto character : host.findCharacters(host.rootMovie(), nullptr, 0))
+        if (host.isEditText(character)) host.setEditText(character, "", false);
+}
+
+// OG-285: RenderFX::PreloadGlyphs() 0x3edc7d: every edit text under the root movie, its text at size
+// (int)(text height / 20.0f). PreloadGlyphs(const char*, ...) 0x3edbd9 returns before the font for an empty text. The
+// original first repeats the call for each of the text's filters (+0x11c, 44 bytes each): the filter only selects the
+// glyph_texture_cache region (filter_info, 0x3edb02..0x3edb30), and the port's edit texts carry none.
+int32_t RetailRenderFX::preloadGlyphs() // 0x3edc7d
+{
+    for (const auto character : host.findCharacters(host.rootMovie(), nullptr, 0)) {
+        if (!host.isEditText(character)) continue;
+        const auto text = host.textGlyphs(character);
+        if (text.codes.empty()) continue;
+        host.preloadGlyphs(text.codes, text.font.c_str(), retailF2iz(text.textHeight / 20.0f), text.bold, text.italic);
+    }
+    return 1;
+}
+
 void RetailRenderFX::sendEvent(RetailFxEvent& event) // 0x3ef139
 {
     static constexpr std::array<const char*, 10> callbacks{

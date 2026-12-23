@@ -75,13 +75,6 @@ MenuFileOpener::MenuFileOpener(std::vector<unsigned char>& bytes, FileSystemBase
 
 MenuFileOpener::~MenuFileOpener() { loadingMenu = nullptr; }
 
-gameswf::character* findClip(gameswf::as_object& owner, const char* name)
-{
-    gameswf::as_value value;
-    if (!owner.get_member(name, &value)) return nullptr;
-    return gameswf::cast_to<gameswf::character>(value.to_object());
-}
-
 gameswf::rect screenBounds(gameswf::character& button)
 {
     gameswf::rect bounds{};
@@ -447,23 +440,8 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
                                    "(empty state stack) and the original calls its vt+0x30.");
         state->updateLocalization();
     }
-    // RenderFX::Find 0x3edf1d resolves each dotted component through the search index
-    // (FindCharacters, then an exact name); here a component is the named member of the previous
-    // one, or else the first character of that exact name in display-list pre-order.
-    RetailFxRef findText(const char* path) override
-    {
-        gameswf::character* at = root->get_root_movie();
-        std::string rest = path;
-        while (at && !rest.empty()) {
-            const auto dot = rest.find('.');
-            const std::string component = rest.substr(0, dot);
-            gameswf::character* next = findClip(*at, component.c_str());
-            if (!next) next = findNamed(at, component.c_str());
-            at = next;
-            rest = dot == std::string::npos ? std::string() : rest.substr(dot + 1);
-        }
-        return ref(at);
-    }
+    // OG-285: RenderFX::Find 0x3edf1d (RetailRenderFX::find).
+    RetailFxRef findText(const char* path) override { return renderFX.find(path); }
     bool textVisible(RetailFxRef field) override { return fx(field)->get_visible(); }
     void setTextVisible(RetailFxRef field, bool visible) override { fx(field)->set_visible(visible); }
     // RenderFX::SetText(character*, const char*, bool) 0x3eebd1: set_text_value(text, html) on an
@@ -498,15 +476,11 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     }
 
     // ---- RetailMenuFXHost (OG-285a): the MenuFX layer's GameSWF and application endpoints.
-    RetailFxRef find(const char* path) override { return findText(path); } // RenderFX::Find 0x3edf1d
-    // character +0x84 weak parent (+0x80 proxy): character::get_parent.
-    RetailFxRef parent(RetailFxRef character) override { return ref(fx(character)->get_parent()); }
+    RetailFxRef find(const char* path) override { return renderFX.find(path); } // RenderFX::Find 0x3edf1d
+    RetailFxRef parent(RetailFxRef character) override { return fxHost.parent(character); } // character +0x84
     bool visible(RetailFxRef character) override { return fx(character)->get_visible(); }       // vt+0x148
     void setVisible(RetailFxRef character, bool shown) override { fx(character)->set_visible(shown); } // vt+0x144
-    bool isEditText(RetailFxRef character) override // as_object vt+0x8 is(0x1e) AS_EDIT_TEXT
-    {
-        return gameswf::cast_to<gameswf::edit_text_character>(fx(character)) != nullptr;
-    }
+    bool isEditText(RetailFxRef character) override { return fxHost.isEditText(character); } // vt+0x8 is(0x1e)
     // ResStream / fopen of a retail resource (the working directory is the asset root).
     std::optional<std::vector<uint8_t>> resource(const char* name) override
     {
@@ -691,16 +665,6 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
         if (!state) throw std::logic_error("MenuRuntime: MenuManager::getState(\"MainMenu\") is NULL.");
         return state->byte(0x68) != 0;
     }
-
-    gameswf::character* findNamed(gameswf::character* from, const char* name, int flags = 0) const
-    {
-        std::vector<gameswf::character*> all;
-        gameswf::gameloft_find_characters(from, name, flags, all);
-        for (auto* ch : all) {
-            if (std::strcmp(ch->get_name().c_str(), name) == 0) return ch;
-        }
-        return nullptr;
-    }
 };
 
 namespace {
@@ -735,6 +699,8 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     runtime->root->advance(1.f / 30);
     auto* movie = gameswf::cast_to<gameswf::sprite_instance>(runtime->root->get_root_movie());
     if (!movie) throw std::runtime_error("GameSWF did not initialize the retail menu timeline.");
+    // OG-285: RenderFX::Load 0x3edeac: SetContext(root +0x10); RenderFX::Find searches the context first.
+    runtime->renderFX.context = runtime->fxHost.rootMovie();
     // The retail host selects a widget before drawing. The SWF itself places all screens together.
     // Texts (the MenuManager text fields) is not a widget and stays.
     for (int i = 0; auto* widget = movie->get_character(i); ++i) {

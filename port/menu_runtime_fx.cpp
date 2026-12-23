@@ -4448,15 +4448,13 @@ bool retailMenuTutorialCursorPressed(const RetailMenuWidget& tutorial)
 void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all)
 {
     const char* language = menu.host.languageName(); // StringManager::LANGUAGES[Application +0x44 +0x4]
-    if (all)
-        throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::ClearFonts 0x3eee95 "
-                              "(gameswf::glyph_provider::clear 0x3b2ddd, bitmap_glyph_provider::clear 0x3a650d) "
-                              "has no native owner.");
+    if (all) menu.renderFX.clearFonts(); // 0x2e5fde: RenderFX::ClearFonts(NULL) 0x3eee95
     if (menu.manager.asianFont) return; // +0x198
     // Every edit text under the root movie (FindCharacters(root movie, NULL, 0), is(0x1e)) is emptied.
     for (const auto character : menu.fx.findCharacters(menu.fx.rootMovie(), nullptr, 0))
         if (menu.host.isEditText(character)) menu.manager.setMenuFXText(character, "", false, false);
-    // s_GlypOptimizerData 0x47afcc: "%s.%s.%s.glyph" read whole into the named field.
+    // s_GlypOptimizerData 0x47afcc {sheet +0, style +4, field +8}: sprintf("%s.%s.%s.glyph" 0x419004, sheet,
+    // language, style) (0x2e5f80..0x2e5f8a: r2 = +0, r3 = the language, [sp] = +4), read whole into the named field.
     static const char* const glyphs[14][3] = {
         {"init", "default", "Texts.txtLoadingPerc"},
         {"menu", "button", "widgetMainMenu.btnMain0.text"},
@@ -4474,17 +4472,21 @@ void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all)
         {"global", "tutorialtitle", "widgetTutorial.group.txtTitle"},
     };
     for (const auto& entry : glyphs) {
-        const std::string file = std::string(entry[0]) + "." + entry[1] + "." + language + ".glyph";
+        const std::string file = std::string(entry[0]) + "." + language + "." + entry[1] + ".glyph";
         const auto bytes = menu.host.resource(file.c_str());
         if (!bytes)
             throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: fopen(\"" + file +
                                   "\") failed and the original reads the NULL FILE (fseek 0x2e5f3c).");
+        if (bytes->size() > 1024)
+            throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: \"" + file + "\" has " +
+                                  std::to_string(bytes->size()) + " bytes and the original's buffer is char[1025].");
         const std::string text(bytes->begin(), bytes->end());
         // MenuManager::setMenuFXText(const char*, ...) 0x2e462d: RenderFX::Find, then the character form.
         menu.manager.setMenuFXText(menu.host.find(entry[2]), text.c_str(), false, false);
     }
-    throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::PreloadGlyphs() 0x3edc7d "
-                          "(gameswf::glyph_texture_cache::get_glyph_region 0x3b3491) has no native owner.");
+    menu.renderFX.preloadGlyphs(); // 0x2e5fb0: RenderFX::PreloadGlyphs() 0x3edc7d
+    // 0x2e5fb4..0x2e5fd8: setText(slot, -1, NULL) 0x2e564d of the 17 slots.
+    for (int32_t slot = 0; slot < retailMenuTextSlots; ++slot) menu.manager.setText(slot, -1, nullptr);
 }
 
 // ---------------------------------------------------------------- OG-285b: the GS* menu callees

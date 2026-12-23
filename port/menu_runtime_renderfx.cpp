@@ -4,10 +4,14 @@
 
 #include "gameswf/gameswf_action.h"
 #include "gameswf/gameswf_environment.h"
+#include "gameswf/gameswf_font.h"
 #include "gameswf/gameswf_player.h"
 #include "gameswf/gameswf_render.h"
 #include "gameswf/gameswf_root.h"
 #include "gameswf/gameswf_sprite.h"
+#include "gameswf/gameswf_text.h"
+
+#include "base/utf8.h"
 
 #include <stdexcept>
 #include <string>
@@ -207,6 +211,83 @@ RetailFxRect RetailMenuRenderFXHost::bound(RetailFxRef character) {
     gameswf::rect bounds{};
     live(character, "bound").get_bound(&bounds);
     return {bounds.m_x_min, bounds.m_x_max, bounds.m_y_min, bounds.m_y_max};
+}
+
+// OG-285: character +0x84 weak parent (+0x80 proxy).
+RetailFxRef RetailMenuRenderFXHost::parent(RetailFxRef character) {
+    return ref(live(character, "parent").get_parent());
+}
+
+// OG-285: RenderFX::Find 0x3edf6e..0x3edfa4: find_target of the root movie; NULL unless it is(1).
+RetailFxRef RetailMenuRenderFXHost::findTarget(const char *path) {
+    auto *target = movie("findTarget").get_root_movie()->find_target(gameswf::as_value(path));
+    return ref(gameswf::cast_to<gameswf::character>(target));
+}
+
+bool RetailMenuRenderFXHost::isEditText(RetailFxRef character) {
+    return live(character, "isEditText").is(gameswf::AS_EDIT_TEXT);
+}
+
+namespace {
+gameswf::edit_text_character &editText(RetailFxRef character, const char *read) {
+    if (auto *edit = gameswf::cast_to<gameswf::edit_text_character>(&live(character, read)))
+        return *edit;
+    throw std::logic_error(std::string("RetailRenderFXHost::") + read + " of a character that is not an edit text "
+                                                                        "(RenderFX tests is(0x1e) first).");
+}
+} // namespace
+
+// OG-285: RenderFX::ClearFonts 0x3eee95's provider clears drop the face entities (+0x4 hash) and, with a texture cache,
+// the packed glyph images, which the next get_glyph loads again. The port's provider (menu_font.cpp MenuFont) makes a new
+// face and a new image for each request and holds neither, so there is nothing to release here. Deviation: it keeps the
+// loaded font files and the measured line heights, which the original would read again from the same files.
+void RetailMenuRenderFXHost::clearGlyphProviders() { movie("clearGlyphProviders"); }
+
+void RetailMenuRenderFXHost::setEditText(RetailFxRef character, const char *text, bool html) {
+    editText(character, "setEditText").set_text_value(tu_string(text), html);
+}
+
+// RenderFX::PreloadGlyphs() 0x3edc7d's reads, and 0x3edbd9's loop: decode_next_unicode_character until 0, each code
+// stored as an unsigned short.
+RetailFxTextGlyphs RetailMenuRenderFXHost::textGlyphs(RetailFxRef character) {
+    auto &edit = editText(character, "textGlyphs");
+    RetailFxTextGlyphs out;
+    const char *at = edit.m_text.c_str();
+    while (const Uint32 code = utf8::decode_next_unicode_character(&at))
+        out.codes.push_back(static_cast<uint16_t>(code));
+    if (out.codes.empty())
+        return out;
+    auto *font = edit.m_font.get_ptr();
+    if (!font)
+        throw std::logic_error("RetailRenderFXHost::textGlyphs: the edit text's font +0x1bc is NULL (RenderFX::"
+                               "PreloadGlyphs 0x3edc7d reads its name).");
+    out.font = font->get_name().c_str();
+    out.textHeight = edit.m_text_height;
+    out.bold = font->is_bold();
+    out.italic = font->is_italic();
+    return out;
+}
+
+// RenderFX::PreloadGlyphs 0x3ed9ed: a fresh font (no SWF glyph table) asks the glyph provider for every code. The
+// original then packs the image into the provider's texture cache (glyph_texture_cache::get_glyph_region 0x3b3491), which
+// retail always has: MenuManager::setup 0x2e589c..0x2e58ae asks RenderFX::Initialize for 512 x 512. Deviation: that store
+// is not ported (GAMESWF.md: the raster caches), because the port's glyph images live in the text records that show them.
+// What is left is the code path of a context without a cache (0x3edaf6 / 0x3edb3a), which retail never takes; the images
+// requested here are dropped, so this preload warms nothing.
+int32_t RetailMenuRenderFXHost::preloadGlyphs(const std::vector<uint16_t> &codes, const char *name, int32_t size,
+                                              bool bold, bool italic) {
+    auto *player = movie("preloadGlyphs").m_player.get_ptr();
+    if (!player)
+        throw std::logic_error("RetailRenderFXHost::preloadGlyphs: RenderFX +0x18 (the gameswf::player) is NULL.");
+    gameswf::gc_ptr<gameswf::font> font(new gameswf::font(player));
+    font->set_bold(bold);
+    font->set_italic(italic);
+    font->set_name(name);
+    for (const auto code : codes) {
+        gameswf::glyph glyph;
+        font->get_glyph(&glyph, code, size);
+    }
+    return static_cast<int32_t>(codes.size());
 }
 
 void RetailMenuRenderFXHost::onEvent(RetailFxEvent &event) { listener.onEvent(event); }

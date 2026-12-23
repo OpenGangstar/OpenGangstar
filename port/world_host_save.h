@@ -43,10 +43,10 @@
 //   enableAsianFont      MenuManager::enableAsianFont 0x2e3f61 (+0x198 byte, RetailMenuManager::asianFont)
 //   setSfxVolume / setMusicVolume  SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29
 //   preloadGlyphs        MenuManager::preloadGlyphs 0x2e5e4d on the menu's host (RetailMenuHost::
-//                        preloadGlyphs; OG-285a menu_runtime_fx.h retailMenuPreloadGlyphs). That body
-//                        throws RetailMenuError at RenderFX::ClearFonts 0x3eee95 (`all`) or
-//                        RenderFX::PreloadGlyphs 0x3edc7d: the gameswf glyph caches have no native
-//                        owner. A host without the MenuFX layer keeps the default throw.
+//                        preloadGlyphs; OG-285a menu_runtime_fx.h retailMenuPreloadGlyphs). OG-285:
+//                        RenderFX::ClearFonts 0x3eee95 with `all`, then the .glyph files and
+//                        RenderFX::PreloadGlyphs 0x3edc7d. A host without the MenuFX layer keeps the
+//                        default throw.
 //   steeringMode / throttleMode        (OG-277) CHudManager +0x18 / +0x1c (Application +0x4c): the
 //                                      RetailHudModes words (RetailHud::steeringMode / throttleMode)
 //   setSteeringMode / setThrottleMode  (OG-277) CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode

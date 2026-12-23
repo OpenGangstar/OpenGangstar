@@ -202,8 +202,7 @@ mission playthroughs for discovery or verification.
   arrow keys, Enter and the D-pad select nothing there (the states' RenderFX
   context is the original "dummy" character and the original never calls
   RenderFX::UpdateInput); Esc / pad B is the Android back key (the btnBack
-  touch above the root, nothing at the root). The Japanese language pack
-  stops at RenderFX::ClearFonts 0x3eee95 (not ported) when it is selected.
+  touch above the root, nothing at the root).
   The smoke test touches Options, mutes and saves the effects volume,
   switches the language and back, uses the back key and starts New Game.
 - [ ] Port the AI, spawn systems, state transitions, and pedestrian and vehicle

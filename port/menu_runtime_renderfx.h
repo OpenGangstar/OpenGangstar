@@ -37,6 +37,15 @@
 //   advance            gameswf::root::advance(float, bool) 0x3cea71, the bool RenderFX::Update passes
 //   bound              (OG-392) character vt+0x120 get_bound(rect*) (character::get_bound 0x3a9779; sprite_instance
 //                      0x3d2ce1): the fork's character::get_bound; NULL throws
+//   parent             (OG-285) character +0x84 (weak, proxy +0x80): character::get_parent
+//   findTarget         (OG-285) root::get_root_movie 0x3cdd71 -> as_object::find_target 0x3c0839, is(1) AS_CHARACTER
+//   isEditText         (OG-285) as_object vt+0x8 is(0x1e): AS_EDIT_TEXT
+//   setEditText        (OG-285) edit_text_character::set_text_value(const tu_string&, bool) 0x3dc339
+//   textGlyphs / preloadGlyphs   (OG-285) RenderFX::PreloadGlyphs 0x3edc7d / 0x3edbd9 / 0x3ed9ed over the fork's
+//                      edit text and font::get_glyph 0x3b1e41 (the installed glyph provider, menu_font.cpp)
+//   clearGlyphProviders   (OG-285) glyph_provider::clear 0x3b2ddd / bitmap_glyph_provider::clear 0x3a650d: the port's
+//                      provider (menu_font.cpp) keeps no face entity or glyph image between requests, so there is
+//                      nothing to release (MENUS.md, OG-285: a recorded deviation, like the texture-cache store)
 //   onEvent / canHandleEvent   RenderFX +0xc8 EventListener vt+0x0 / vt+0x8: the listener given at
 //                      construction (retail: MenuFX::OnEvent 0x3f02a9 / MenuFX::CanHandleEvent 0x3f0275)
 
@@ -93,6 +102,14 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     void advance(float seconds, bool wholeFrames) override;
     RetailFxRect bound(RetailFxRef character) override;
     int32_t currentFrame(RetailFxRef character) override;
+    RetailFxRef parent(RetailFxRef character) override;
+    RetailFxRef findTarget(const char *path) override;
+    bool isEditText(RetailFxRef character) override;
+    void clearGlyphProviders() override;
+    void setEditText(RetailFxRef character, const char *text, bool html) override;
+    RetailFxTextGlyphs textGlyphs(RetailFxRef character) override;
+    int32_t preloadGlyphs(const std::vector<uint16_t> &codes, const char *font, int32_t size, bool bold,
+                          bool italic) override;
     void onEvent(RetailFxEvent &event) override;
     bool canHandleEvent(RetailFxEvent &event) override;
     void onFSCommand(const char *command, const char *arguments) override; // OG-481: the listener's vt+0x4

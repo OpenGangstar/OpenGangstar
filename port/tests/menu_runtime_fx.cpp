@@ -19,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -154,6 +155,7 @@ public:
     // The +0x88 name of a character RenderFX::Find interned (OG-342: Widgets::Tutorial's "%s%s" parts).
     std::string name(RetailFxRef c) override
     {
+        if (tree) return node(c).name;
         const int i = w.index(c);
         if (const auto built = w.names.find(i); built != w.names.end()) return built->second;
         for (const auto& [path, at] : w.named)
@@ -161,7 +163,64 @@ public:
         unexpected("name");
     }
     void setCursorMatrix(RetailFxRef, const RetailFxMatrix&) override { unexpected("setCursorMatrix"); }
-    std::vector<RetailFxRef> findCharacters(RetailFxRef, const char*, int32_t) override { return {}; }
+    // OG-285: the characters of `tree` (World storage index = node index, in pre-order); unset, none.
+    struct Node {
+        bool editText;
+        std::string name;
+        int parent;
+    };
+    const std::vector<Node>* tree = nullptr;
+    std::map<int, RetailFxTextGlyphs> glyphs;
+    std::function<void()> onClear;
+    std::function<RetailFxRef(const std::string&)> target;
+    const Node& node(RetailFxRef c)
+    {
+        if (!tree) unexpected("tree");
+        return tree->at(static_cast<size_t>(w.index(c)));
+    }
+    std::vector<RetailFxRef> findCharacters(RetailFxRef from, const char* pattern, int32_t flags) override
+    {
+        if (!tree) return {};
+        if (flags) unexpected("findCharacters flags");
+        std::vector<RetailFxRef> found;
+        const std::function<void(int)> collect = [&](int at) {
+            if (!pattern || (*tree)[static_cast<size_t>(at)].name.find(pattern) != std::string::npos)
+                found.push_back(w.ref(at));
+            for (size_t i = 0; i < tree->size(); ++i)
+                if ((*tree)[i].parent == at) collect(static_cast<int>(i));
+        };
+        collect(w.index(from));
+        return found;
+    }
+    RetailFxRef parent(RetailFxRef c) override
+    {
+        const int at = node(c).parent;
+        return at < 0 ? nullptr : w.ref(at);
+    }
+    RetailFxRef findTarget(const char* path) override
+    {
+        if (!target) unexpected("findTarget");
+        return target(path);
+    }
+    bool isEditText(RetailFxRef c) override { return node(c).editText; }
+    void clearGlyphProviders() override
+    {
+        if (!onClear) return RetailRenderFXHost::clearGlyphProviders();
+        onClear();
+    }
+    void setEditText(RetailFxRef c, const char* text, bool html) override
+    {
+        w.log.push_back("fonts text " + std::to_string(w.index(c)) + " \"" + text + "\" " + (html ? "1" : "0"));
+    }
+    RetailFxTextGlyphs textGlyphs(RetailFxRef c) override { return glyphs[w.index(c)]; }
+    int32_t preloadGlyphs(const std::vector<uint16_t>& codes, const char* font, int32_t size, bool bold, bool italic) override
+    {
+        std::string text;
+        for (const auto code : codes) text += static_cast<char>(code);
+        w.log.push_back("glyphs \"" + text + "\" " + font + " " + std::to_string(size) +
+                        " " + (bold ? "1" : "0") + " " + (italic ? "1" : "0"));
+        return static_cast<int32_t>(codes.size());
+    }
     void invokeASCallback(RetailFxRef c, const char* callback) override
     {
         if (!listener) unexpected("invokeASCallback");
@@ -227,7 +286,7 @@ public:
     {
         w.log.push_back("visible " + std::to_string(w.index(c)) + " " + (v ? "1" : "0"));
     }
-    bool isEditText(RetailFxRef) override { return editTexts; }
+    bool isEditText(RetailFxRef c) override { return editTextOf ? editTextOf(c) : editTexts; }
     std::optional<std::vector<uint8_t>> resource(const char* name) override
     {
         w.log.push_back(std::string("resource ") + name);
@@ -241,6 +300,7 @@ public:
     std::set<std::string> missing;
     bool loaded = false;
     bool logFinds = false;  // OG-342: "find <path>" rows like the oracle's RenderFX::Find endpoint
+    std::function<bool(RetailFxRef)> editTextOf; // OG-285: per character (FakeRenderFX::tree)
     bool editTexts = false; // every found character is an edit text (is(0x1e))
 
 private:
@@ -1042,7 +1102,7 @@ void setupAndCallees()
     retailMenuPreloadGlyphs(ok.menu, false);
     require(log.empty(), "preloadGlyphs returns with the Asian font");
     ok.manager.asianFont = false;
-    rejects([&] { retailMenuPreloadGlyphs(ok.menu, false); }, "fopen(\"init.default.en.glyph\")");
+    rejects([&] { retailMenuPreloadGlyphs(ok.menu, false); }, "fopen(\"init.en.default.glyph\")");
 }
 // ---------------------------------------------------------------- OG-342: the Tutorial state
 
@@ -3549,6 +3609,290 @@ void og522Rows()
     require(menu.depth() == 0, "HideTutorial with no Tutorial on the stack pops every state");
 }
 
+// ---------------------------------------------------------------- OG-285: RenderFX::Find, ClearFonts, PreloadGlyphs
+
+// Rows of port/build/reviews/OG-285/w2/og285w2_oracle.py: the original RenderFX::Find 0x3ed6e5 / 0x3edf1d, ClearFonts
+// 0x3eee95, PreloadGlyphs() 0x3edc7d and MenuManager::preloadGlyphs 0x2e5e4d run in unicorn.
+//   "tree <s|e>:<name>:<parent> ..."                  sprites and edit texts in pre-order (0 is the root movie);
+//   "<path> | <parent>><found> ... | <context>><found> <n>"  Find(path, parent) of each parent, then Find(path) with the
+//                                                     context and the number of find_target 0x3c0839 calls (-1: NULL).
+const char* const findOriginal[] = {
+    "tree s::-1 s:widgetA:0 s:group:1 e:txt:2 e:txt:1 e:txt0:1 s:widgetB:0 s:widgetA:6 e:txt:7 e:atxt:0 s:dummy:0 s:widgetLongerThanFifteen:0 e:txt:11",
+    "txt | 0>4 1>4 2>3 6>8 | 10>4 0",
+    "widgetA | 0>1 1>1 2>-1 6>7 | 10>1 0",
+    "widgetA.txt | 0>4 1>4 2>-1 6>8 | 10>4 0",
+    "widgetA.group.txt | 0>3 1>3 2>-1 6>-1 | 10>3 0",
+    "widgetB.txt | 0>8 1>-1 2>-1 6>8 | 10>8 0",
+    "widgetB.widgetA.txt | 0>8 1>-1 2>-1 6>8 | 10>8 0",
+    "group | 0>2 1>2 2>2 6>-1 | 10>2 0",
+    "group.txt | 0>3 1>3 2>3 6>-1 | 10>3 0",
+    "widgetA. | 0>1 1>1 2>-1 6>7 | 10>1 0",
+    ".txt | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    " | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "widget | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "widgetA.missing | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "widgetLongerThanFifteen.txt | 0>12 1>-1 2>-1 6>-1 | 10>12 0",
+    "atxt | 0>9 1>-1 2>-1 6>-1 | 10>9 0",
+    "txt0 | 0>5 1>5 2>-1 6>-1 | 10>5 0",
+    "clip | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "clip.text | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "root | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "root.text | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "text | 0>-1 1>-1 2>-1 6>-1 | 10>12 1",
+    "clip.root.text | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "widgetA..txt | 0>-1 1>-1 2>-1 6>-1 | 10>-1 1",
+    "dummy | 0>10 1>-1 2>-1 6>-1 | 10>10 0",
+    "tree s:root:-1 s:clip:0 s:clip:0 e:text:2 s:root:1 e:text:4",
+    "txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetA | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetA.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetA.group.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetB.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetB.widgetA.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "group | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "group.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetA. | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    ".txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    " | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widget | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetA.missing | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "widgetLongerThanFifteen.txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "atxt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "txt0 | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "clip | 0>1 1>1 2>2 4>-1 | 4>1 0",
+    "clip.text | 0>5 1>5 2>3 4>-1 | 4>5 0",
+    "root | 0>0 1>4 2>-1 4>4 | 4>4 0",
+    "root.text | 0>3 1>5 2>-1 4>5 | 4>5 0",
+    "text | 0>3 1>5 2>3 4>5 | 4>5 0",
+    "clip.root.text | 0>5 1>5 2>-1 4>-1 | 4>5 0",
+    "widgetA..txt | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "dummy | 0>-1 1>-1 2>-1 4>-1 | 4>-1 1",
+    "tree s:a:-1 s:ab:0 s:b:1 s:c:0 s:c:1 e:abc:1 s:c:0 s:b:6 e:b:7 s:a:7 s:b:0 s:c:2 e:c:3 e:abc:1 s:c:10",
+    "a | 0>0 1>-1 | 3>0 0",
+    "b | 0>10 1>2 | 3>10 0",
+    "c | 0>3 1>4 | 3>3 0",
+    "ab | 0>1 1>1 | 3>1 0",
+    "abc | 0>5 1>5 | 3>5 0",
+    "a.b | 0>10 1>-1 | 3>10 0",
+    "b.a | 0>-1 1>-1 | 3>-1 1",
+    "a.a | 0>0 1>-1 | 3>0 0",
+    "c.ab | 0>-1 1>-1 | 3>-1 1",
+    "ab.c | 0>4 1>4 | 3>4 0",
+    "a.b.c | 0>14 1>-1 | 3>14 0",
+    "abc.a | 0>-1 1>-1 | 3>-1 1",
+    "b.b.b | 0>10 1>2 | 3>10 0",
+};
+// The tree of the rows below: 1 "one" ("AB", Arial, 359 twips), 3 "two" ("txt", GROBOLDpro bold, 400), 4 "empty" ("",
+// Arial italic, 240). The "glyphs" rows are the PreloadGlyphs(const char*, ...) 0x3edbd9 calls.
+const char* const fontsOriginal[] = {
+    "fonts clear 0x3b2ddd",
+    "fonts clear 0x3a650d",
+    "fonts text 1 \"\" 0",
+    "fonts text 3 \"\" 0",
+    "fonts text 4 \"\" 0",
+    "glyphs \"AB\" Arial 17 0 0",
+    "glyphs \"txt\" GROBOLDpro 20 1 0",
+    "glyphs \"\" Arial 12 0 1",
+    "glyphs result 1",
+};
+// MenuManager::preloadGlyphs(true), French, no Asian font; "G<n>" is the n-th file's text.
+const char* const preloadOriginal[] = {
+    "clear 0",
+    "char 1 \"\" 0 0",
+    "char 3 \"\" 0 0",
+    "char 4 \"\" 0 0",
+    "open init.french.default.glyph",
+    "field Texts.txtLoadingPerc \"G1\" 0 0",
+    "open menu.french.button.glyph",
+    "field widgetMainMenu.btnMain0.text \"G2\" 0 0",
+    "open menu.french.labelmedium.glyph",
+    "field widgetMission.txtMessage \"G3\" 0 0",
+    "open menu.french.labelsmall.glyph",
+    "field widgetMission.txtLocationTitle \"G4\" 0 0",
+    "open menu.french.labeltiny.glyph",
+    "field widgetMapLegend.group.txt0 \"G5\" 0 0",
+    "open menu.french.title.glyph",
+    "field widgetIGMenu.txtTitle.text \"G6\" 0 0",
+    "open global.french.carname.glyph",
+    "field Texts.txtCarName \"G7\" 0 0",
+    "open global.french.dialog.glyph",
+    "field Texts.txtCutsceneDialog \"G8\" 0 0",
+    "open global.french.labelbig.glyph",
+    "field Texts.txtMissionCompleted \"G9\" 0 0",
+    "open global.french.labelmedium.glyph",
+    "field Texts.txtFailureCause \"G10\" 0 0",
+    "open global.french.labelsmall.glyph",
+    "field Texts.txtTimer \"G11\" 0 0",
+    "open global.french.labeltiny.glyph",
+    "field Texts.txtCopyright \"G12\" 0 0",
+    "open global.french.tutorialcontent.glyph",
+    "field widgetTutorial.group.btnScroll.txtContent \"G13\" 0 0",
+    "open global.french.tutorialtitle.glyph",
+    "field widgetTutorial.group.txtTitle \"G14\" 0 0",
+    "preload",
+    "slot 0 -1 0",
+    "slot 1 -1 0",
+    "slot 2 -1 0",
+    "slot 3 -1 0",
+    "slot 4 -1 0",
+    "slot 5 -1 0",
+    "slot 6 -1 0",
+    "slot 7 -1 0",
+    "slot 8 -1 0",
+    "slot 9 -1 0",
+    "slot 10 -1 0",
+    "slot 11 -1 0",
+    "slot 12 -1 0",
+    "slot 13 -1 0",
+    "slot 14 -1 0",
+    "slot 15 -1 0",
+    "slot 16 -1 0",
+};
+
+void og285FindRows()
+{
+    World world;
+    world.storage.resize(256);
+    FakeRenderFX host(world);
+    RetailRenderFX renderFX(host);
+    std::vector<FakeRenderFX::Node> tree;
+    int32_t targets = 0;
+    host.target = [&](const std::string& path) {
+        ++targets;
+        return path == "text" ? world.ref(static_cast<int>(tree.size()) - 1) : nullptr; // the oracle's endpoint
+    };
+    const auto found = [&](RetailFxRef c) { return c ? world.index(c) : -1; };
+    int rows = 0;
+    for (const std::string row : findOriginal) {
+        if (row.rfind("tree ", 0) == 0) {
+            tree.clear();
+            std::istringstream in(row.substr(5));
+            for (std::string node; in >> node;) {
+                const auto a = node.find(':'), b = node.rfind(':');
+                tree.push_back({node[0] == 'e', node.substr(a + 1, b - a - 1), std::stoi(node.substr(b + 1))});
+            }
+            host.tree = &tree;
+            continue;
+        }
+        const auto a = row.find(" | "), b = row.rfind(" | ");
+        const std::string path = row.substr(0, a);
+        std::istringstream in(row.substr(a + 3, b - a - 3));
+        for (std::string cell; in >> cell; ++rows) {
+            const auto arrow = cell.find('>');
+            const int parent = std::stoi(cell), expected = std::stoi(cell.substr(arrow + 1));
+            require(found(renderFX.find(path.c_str(), world.ref(parent))) == expected,
+                    "RenderFX::Find 0x3ed6e5 \"" + path + "\" under " + std::to_string(parent) + ": " + row);
+        }
+        std::istringstream last(row.substr(b + 3));
+        std::string cell;
+        int32_t calls = 0;
+        last >> cell >> calls;
+        renderFX.context = world.ref(std::stoi(cell));
+        targets = 0;
+        require(found(renderFX.find(path.c_str())) == std::stoi(cell.substr(cell.find('>') + 1)) && targets == calls,
+                "RenderFX::Find 0x3edf1d \"" + path + "\": " + row);
+        ++rows;
+    }
+    require(rows > 150, "the RenderFX::Find rows were replayed");
+    require(!renderFX.find(nullptr, world.ref(0)), "RenderFX::Find of a NULL path is NULL (0x3ed6f6)");
+    const std::string longest(255, 'x'), over(256, 'x');
+    require(!renderFX.find(longest.c_str(), world.ref(0)), "a 255-byte component fits the original's buffer");
+    rejects([&] { renderFX.find(over.c_str(), world.ref(0)); }, "overruns the original's char[256]");
+}
+
+void og285GlyphRows()
+{
+    std::vector<FakeRenderFX::Node> tree{{false, "", -1}, {true, "one", 0}, {false, "clip", 0}, {true, "two", 2},
+                                         {true, "empty", 2}};
+    {
+        World world;
+        world.storage.resize(64);
+        FakeRenderFX host(world);
+        RetailRenderFX renderFX(host);
+        host.tree = &tree;
+        // The two clears are one endpoint: this host logs the original's two rows.
+        host.onClear = [&] {
+            world.log.push_back("fonts clear 0x3b2ddd");
+            world.log.push_back("fonts clear 0x3a650d");
+        };
+        host.glyphs[1] = {{'A', 'B'}, "Arial", 359.0f, false, false};
+        host.glyphs[3] = {{'t', 'x', 't'}, "GROBOLDpro", 400.0f, true, false};
+        host.glyphs[4] = {{}, "Arial", 240.0f, false, true};
+        renderFX.clearFonts();
+        world.log.push_back("glyphs result " + std::to_string(renderFX.preloadGlyphs()));
+        std::vector<std::string> expected;
+        // PreloadGlyphs(const char*, ...) 0x3edbd9 returns before the font for the empty text.
+        for (const std::string row : fontsOriginal)
+            if (row.rfind("glyphs \"\"", 0) != 0) expected.push_back(row);
+        require(world.log == expected, "RenderFX::ClearFonts 0x3eee95 and PreloadGlyphs 0x3edc7d");
+    }
+    // MenuManager::preloadGlyphs 0x2e5e4d.
+    Rig rig;
+    World& world = rig.world;
+    world.storage.resize(512);
+    auto& log = world.log;
+    int files = 0;
+    std::vector<std::string> names;
+    for (const std::string row : preloadOriginal)
+        if (row.rfind("open ", 0) == 0) {
+            const std::string text = "G" + std::to_string(++files);
+            names.push_back(row.substr(5));
+            world.resources[names.back()] = std::vector<uint8_t>(text.begin(), text.end());
+        }
+    require(files == 14, "s_GlypOptimizerData has 14 entries");
+    world.language = "french";
+    rig.renderHost.tree = &tree;
+    rig.fxHost.editTextOf = [&](RetailFxRef c) { return rig.renderHost.isEditText(c); };
+    rig.renderHost.onClear = [&] { log.push_back("clear 0"); };
+    rig.renderHost.glyphs[1] = {{'A'}, "Arial", 240.0f, false, false};
+    rig.menuHost.onText = [&](RetailFxRef field, const char* text, bool html) {
+        const int i = world.index(field);
+        std::string path;
+        for (const auto& [name, at] : world.named)
+            if (at == i) path = name;
+        log.push_back((path.empty() ? "char " + std::to_string(i) : "field " + path) + " \"" + text + "\" " +
+                      (html ? "1" : "0") + " 0");
+    };
+    std::vector<std::string> slots;
+    rig.menuHost.finder = [&](const char* path) {
+        log.push_back("slot " + std::to_string(slots.size()) + " -1 0");
+        slots.push_back(path);
+        return world.ref(static_cast<int>(200 + slots.size()));
+    };
+    const std::vector<std::string> expected(std::begin(preloadOriginal), std::end(preloadOriginal));
+    const auto run = [&](bool all) {
+        log.clear();
+        retailMenuPreloadGlyphs(rig.menu, all);
+        std::vector<std::string> out;
+        for (auto row : log) {
+            if (row.rfind("fonts text", 0) == 0) continue; // ClearFonts' own loop, replayed above
+            if (row.rfind("glyphs ", 0) == 0) row = "preload"; // the one text of the tree
+            if (row.rfind("resource ", 0) == 0) row = "open " + row.substr(9);
+            out.push_back(row);
+        }
+        return out;
+    };
+    const auto got = run(true);
+    for (size_t i = 0; i < std::min(got.size(), expected.size()); ++i)
+        require(got[i] == expected[i], "MenuManager::preloadGlyphs row " + std::to_string(i) + ": " + got[i] +
+                                           ", original " + expected[i]);
+    require(got.size() == expected.size(), "MenuManager::preloadGlyphs has the original's calls");
+    for (size_t i = 0; i < slots.size(); ++i)
+        require(slots[i] == retailMenuTextFields[i], "preloadGlyphs hides the text slots in order");
+    // Without `all` nothing is cleared; the text slots are resolved by now.
+    const auto again = run(false);
+    require(!again.empty() && again[0] == "char 1 \"\" 0 0" && again.size() == expected.size() - 1 - slots.size(),
+            "preloadGlyphs(false) does not clear the fonts");
+    rig.manager.asianFont = true;
+    require(run(true) == std::vector<std::string>{"clear 0"} && run(false).empty(),
+            "preloadGlyphs returns after ClearFonts with the Asian font");
+    rig.manager.asianFont = false;
+    world.resources[names[3]].assign(1024, 'x');
+    run(false);
+    world.resources[names[3]].assign(1025, 'x');
+    rejects([&] { run(false); }, "the original's buffer is char[1025]");
+}
+
 int main()
 {
     try {
@@ -3569,6 +3913,8 @@ int main()
         og483Rows();
         og401Rows();
         og522Rows();
+        og285FindRows();
+        og285GlyphRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

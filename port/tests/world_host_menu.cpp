@@ -541,14 +541,13 @@ void menuHost(const std::filesystem::path& root)
     menu.bindGameLoaded(gameLoaded);
     host.refreshOptionSettings();
     require(!host.widgetCharacterVisible(0x12), "Refresh with no loaded game: one page, widgetArrows hidden");
-    // MenuManager::preloadGlyphs(true): RenderFX::ClearFonts has no native owner.
-    bool clearFonts = false;
-    try {
-        host.preloadGlyphs(true);
-    } catch (const RetailMenuError& error) {
-        clearFonts = std::string(error.what()).find("RenderFX::ClearFonts 0x3eee95") != std::string::npos;
-    }
-    require(clearFonts, "preloadGlyphs(true) throws at RenderFX::ClearFonts");
+    // OG-285: MenuManager::preloadGlyphs(true) 0x2e5e4d: the 14 retail .glyph files, then the text slots are hidden.
+    require(menu.menuManager().setText(16, "shown", nullptr) && host.textVisible(host.findText(retailMenuTextFields[16])),
+            "Texts.txtWarning is shown before preloadGlyphs");
+    host.preloadGlyphs(true);
+    require(!menu.menuManager().getText(16), "preloadGlyphs leaves slot 16 without a text");
+    for (const char* field : retailMenuTextFields)
+        require(!host.textVisible(host.findText(field)), std::string("preloadGlyphs hides ") + field);
 
     // Bound owners: the original TouchScreenBase and the StateMachine.
     TestScreen screen;
