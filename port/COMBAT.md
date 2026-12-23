@@ -1520,11 +1520,10 @@ Port now:
   throws.
 - The OG-447 stand-in (the attack press faces its target, cityPlayerAttack) is kept. Its comment no longer says the
   lock block's turn is unported.
-- Gap (open): CityRender's stick walk (walk(), PlayerTest::move's stand-in, OG-622) stores no +0xf0 mode byte.
-  PlayerTest::move stores 0x202 / 0x204 (0x3028c2, 0x302c4a, 0x302ce8, 0x302d50), which stops the turn, until
-  PlayerTest::stopMoving stores mode 1 (0x3019e8..0x3019ee, which does not). So a locked player walking by the stick
-  turns here and not in the original. OG-637 review: the retry smoke reaches it: 2 of its 18 traced turns ran while
-  walking (walking 1), the first a 10.8 degree turn. No logged line depends on it (retry is unchanged).
+- Gap closed by OG-622: CityRender's stick walk stored no +0xf0 mode byte. PlayerTest::move now runs on the clock and stores
+  0x202 / 0x204 (0x3028c2, 0x302c4a, 0x302ce8, 0x302d50), which stops the turn until PlayerTest::stopMoving stores mode 1
+  (0x3019e8..0x3019ee, which does not). Under OPENGANGSTAR_OG622_LEGACY_WALK=1 the gap is back: a locked player walking by
+  the stick turns (2 of the retry smoke's 18 traced turns, the first of 10.8 degrees).
 - Toggle OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 keeps the block without the turn, and +336 in the move-to part.
   cityOg637LegacyNoLockOrient() is that variable or cityOg639LegacyNoMeshBit(), so every older legacy toggle implies it.
   That includes the legacy control order, whose stepFrameControl lock calls pass no turn, and OG508_LEGACY_480 (through
@@ -1573,3 +1572,82 @@ Tests: tests/retail_player.cpp testCityLockTurn covers:
 - the payphone placement, shown and hidden;
 - no turn on the hidden-mesh path.
 Mutation: cityPlayerLockTurn with target - GetPosition fails it.
+
+## OG-622: PlayerTest::move and the idle on the player's Character clock
+
+CityRender's stick walk was a stand-in: a constant 3 m/s, no start or stop clip, no movement mode in +0xf0, and the idle
+165 shown as -1 off the clock. The stick now runs PlayerTest::move 0x3026b9, and the idle is an ordinary clip on the clock.
+
+- One body: retailPlayerMove (retail_player.cpp) over RetailPlayerMoveHost, statement by statement from 0x3026b9..0x302f6a.
+  - It returns over a clip Character::canAnimationBeInterrupted refuses, and with +372 14 / 15.
+  - The animation rate is magnitude * (high - low) + low: 0.3..2.5 for a walk (magnitude up to 0.5), 0.75..1.25 for a
+    run, each times +0x9c. Water limits the magnitude to the walk's.
+  - The start clips are 179 / 180 (from standing), 0 (walk to run) and 200 (run to walk), then the loops 188 / 202. With a
+    locked target the clips take the +150 flag, and 173 / 156 / 148 / 150 / 154 go backwards.
+  - The mode byte: 0x204 for a run and 0x202 for a walk, with playCurAnimFromStart. 0x200 stays until the start clip ends.
+  - The turn, the facing (Character +0x38), +308 and the camera offset (Character +0x50) are the original's for each branch.
+- retailPlayerStopMoving is PlayerTest::stopMoving 0x3019c9 for both of the port's players: 198 after a run, 212 after a
+  walk, neither while standing, then mode 1. The attack press uses speed 2, EvStickReleased speed 1.
+- Character::Stop 0x2f1d3d (PlayerTest::Stop, StopObject) stores mode 1 and selects 212 without root motion.
+- PlayerTest::switchAnim's case for 190 / 193 / 198 / 204 / 207 / 212 selects the idle, then Character::ready in combat or
+  with a locked target.
+- cityPlayerSetAnim is PlayerTest::setAnim 0x3018d1. When Character::setAnimation accepts, it stores the root node's X / Y
+  (0, 0 after updateAnimation) into the root cache +0x44 / +0x48 (0x3018fa..0x301908). Without it the body jumps back by the
+  previous clip's whole travel at each handover (41 cm from 179 to 188). A plain setAnimation leaves the cache alone.
+- PlayerTest::Respawn's tail setAnimation(-1), setAnimation(165) and +0xf8 = -1 (0x304bbc..0x304bd6) are
+  CityPlayback::playerRespawnAnimation (OG-622 review). Without them the get-up 164 an arrest came in stayed on the clock
+  and refused the 212 of GSFailure's PlayerTest::Stop (0x2e1fce).
+- The mode byte blocks the lock block's turn (0x305690, `& 0xfe`) while the player walks. This closes the gap OG-637 lists
+  as open. cityPlayerClearTargetScene and the camera test of CityPlayerCarHost::setTarget read both copies of +0xf0
+  (cityPlayerTestFlags240).
+- CityPlayback::playerMoveOnClock selects all of this; CityRender sets it. cityPlayerOffClockRootCache and the 3 m/s step
+  remain only for a playback without it: the toggle, and unit fixtures no CityRender drives.
+- OPENGANGSTAR_OG622_LEGACY_WALK=1 restores the stand-in. cityOg637LegacyNoLockOrient() implies it.
+
+CityRender's own parts, not the original's:
+- cityPlayerGuardStickRun: CityRender has no wall shapes for a Character, so a step that leaves the ground or crosses a
+  wall keeps its X or Y part alone, or stops.
+- A stick release is handled in the control part after updateAnim, one step later than the original's event pump.
+- The camera direction handed to move has no Z. The turn uses its horizontal part only.
+- The rocket launcher's clips (149, 155 and the type 7 variants) are selected but not loaded: the player never carries one.
+  Selecting one throws.
+- RetailPlayerObject::move (retail_player_object.cpp) is still a second body of 0x3026b9. It should delegate to
+  retailPlayerMove.
+- The player's +0xf0 is held in two words: RetailPlayer::flags240 (the door machine) and playerCombat.movementFlags (the
+  Character clock). cityPlayerTestFlags240 reads both ORed. The first never holds a mode of 2 or 4, so the OR adds no false
+  0xfe. They can still disagree: a stopMoving on the door machine's word leaves the clock's mode and picks no stop clip.
+  One shared word needs the door machine to bind the clock's; that is open.
+
+What moved, from a per-frame trace of the player against the toggle:
+- cp18_gun, cp18_snipe, cp19_leave and ped: the first difference is the second frame of PlayerTest::moveTo's run 188, by
+  0.006 to 0.008 cm. Its setAnim now zeroes the root cache; the stand-in measured from the idle's root. The run ends a
+  frame or two apart, which moves the HUD pass, traffic step and pedestrian totals.
+- cp25_2: the first difference is the second frame of the first punch in script 27's fight (0.02 cm). The punch measures its
+  root from the idle's last sample, now at the clock's cursor and no longer at the pose's own clip time. The fight's later
+  geometry and frame counts follow.
+- cp26_3 and cp27_4 (traced in the review): the same cause. The first punch 144 starts from the root 0.167 cm that the
+  clock's idle left; the stand-in's was 0.005 cm. The second frame of the punch is 0.17 cm off, and the enemies'
+  distances, the hits and the frame counts of the fight follow. Before that, moveTo's run is 0.01 cm off as above.
+- ped's 11 further HUD passes (traced in the review): the moveTo's run 188 back to the Hummer replaces the clip 59. With the
+  root cache cleared its first frame goes 17 cm; from 59's last sample it went 28 cm. The run takes 6 frames, not 4,
+  and ends 2.3 degrees further round than the yaw the turn at the car stops at; the stand-in's run ended inside that turn's
+  tolerance. The turn takes the other 9 frames.
+- arrest, arrest18, arrestR, arrestT, death18 and death26: the idle prints as 165 and no longer as -1, and +0xf0 after the
+  respawn is 1 (Character::Stop's mode) and no longer 0.
+  In the four arrest runs Respawn's idle now replaces the get-up 164 two frames in; without playerRespawnAnimation 164 ran
+  its 80 frames. This moves the pedestrian counts, and in arrest18 the later arrest's frame number.
+- retry: 30 frames of W now cover 180 cm, not 207. The body moves 29 times (one 16 ms frame has no 1/60 s physics step),
+  each by the frame's root travel * (1000 / 60) / 16. That is 53.2 cm of 179 (rate 1.25 from its second frame) and 119.8 cm
+  of 188: 173.0 * 1.0417 = 180.2 cm. The stand-in moved 7.15 cm 29 times.
+- retry's stick then stays off for 174 frames, not 15. The payphone attacker hits the player during the punch clip. The
+  flinch replaces the clip without its end, so +240 0x10000000 stays set, and CControlManager::update returns before its
+  unknown12 store (0x32d7ca). The flinch ends in goToCombatIdle (0x2f5264, 89 looped), which keeps the bit; only
+  switchCombatAnimation's default (0x2f5192) at 89's first loop end clears it. After 13 frames of punch come flinch 84 (24
+  frames), 89 (50), a second flinch 85 (24) and one whole 89 (63): 161. This is the original's behaviour, not a missing
+  unlock. The smoke checks each frame that the stick is off exactly while the bit is set, and that the punch, a flinch or
+  the one pass of 89 after it is what holds it.
+- No other smoke or matrix line moved.
+
+Tests: tests/retail_player.cpp testPlayerMoveBody (clips, rates, mode byte, turn, +308, facing, refusals) and
+testCityPlayerStickMove (the run, walk and stops on the clock, the handover's velocity, the blocked and allowed lock turn,
+Character::Stop, a dead player's -1, Respawn's idle). Mutation: cityPlayerSetAnim without the cache store fails the second.

@@ -369,6 +369,53 @@ struct RetailPlayerOrientTurn {
 RetailPlayerOrientTurn retailPlayerOrientTurn(const std::array<float, 3>& right, const std::array<float, 3>& direction,
                                               float unknown336);
 
+// OG-622: PlayerTest::move 0x3026b9 (the stick's run) over its words and callees. PlayerTest is a Character at +4, so the
+// ARM's PlayerTest offsets are Character's + 4 (+0xf0 is Character +0xec, movementFlags).
+// Host inventory: K07 (the player's animation side; vulkan.cpp's CityRender answers it through CityPlayback).
+class RetailPlayerMoveHost {
+public:
+    using Vector = std::array<float, 3>;
+    virtual ~RetailPlayerMoveHost() = default;
+    virtual int32_t currentAnimation() = 0;          // +0x80
+    virtual int32_t carState() = 0;                  // +372
+    virtual int32_t speedMultiplier() = 0;           // +0x9c, the int Character::setAnimation 0x2f1e14 multiplies too
+    virtual void setAnimationRate(float rate) = 0;   // +0x94
+    virtual bool groundIsWater() = 0;                // the PhysicInfo's buffer == PhysicAttributes::MATERIAL_TYPE_WATER
+    virtual bool weaponIsRocket() = 0;               // getWeapon() && getWeaponType() == 7
+    virtual bool targetLocked() = 0;                 // +0x162
+    virtual std::optional<Vector> targetPosition() = 0; // +0x108's GetPosition; none: NULL
+    virtual Vector position() = 0;                   // GetPosition
+    // GetPosition() - CameraManager::getPosition(), or target - GetPosition() with +0x108 set (locked or not).
+    virtual Vector moveBasis() = 0;
+    virtual Vector front() = 0;                      // LevelObject::GetFront 0x31782d
+    virtual Vector right() = 0;                      // LevelObject::GetRight 0x317855
+    // The scene math is the host's (retail_scene.h, retail_actor_heading.h, retail_vehicle.h: their headers need Box2D,
+    // which this library is built without).
+    // Scene node vt+0xac setRotation(vt+0xa8 getRotation() * quaternion(0, 0, radians)) (0x2185c9, 0x24eb35).
+    virtual void turnNode(float radians) = 0;
+    // quaternion(0, 0, radians) * GetFront() (0x2185c9, 0x251d99).
+    virtual Vector turnedFront(float radians) = 0;
+    virtual Vector normalize(const Vector& vector) = 0; // vector3d::normalize 0x20a2d1
+    virtual int32_t specificAnimation(int32_t request) = 0; // Character::getSpecificAnimation 0x2f1a31
+    // PlayerTest::setAnim 0x3018d1.
+    virtual void setAnim(int32_t id, bool loop, bool rootMotion, bool mirror, float speed) = 0;
+    virtual void playCurAnimFromStart() = 0;         // 0x3010d5: the cursor (+0x90) = 0
+    virtual uint32_t& flags240() = 0;                // +0xf0
+    virtual float& unknown308() = 0;                 // +308 (0x134): the camera offset's weight, up to 200 / 625
+    virtual float unknown336() = 0;                  // +336 (0x150): the last Update's seconds
+    virtual Vector& cameraOffset() = 0;              // +0x54
+    virtual Vector& facing() = 0;                    // +0x3c
+};
+// The stick's move: `direction` in radians (0 forward, counterclockwise), `magnitude` 0..1. False: 0x3026d4 / 0x3026e6
+// returned before anything was stored (an animation canAnimationBeInterrupted refuses, or +372 14 / 15).
+bool retailPlayerMove(RetailPlayerMoveHost& host, float direction, float magnitude);
+// PlayerTest::stopMoving 0x3019c9's body, RetailPlayer::stopMoving's too (OG-545): `specific` is getSpecificAnimation,
+// `setAnim` PlayerTest::setAnim (id, loop, root motion, mirror, speed).
+void retailPlayerStopMoving(uint32_t& flags240, bool fast, const std::function<int32_t(int32_t)>& specific,
+                            const std::function<void(int32_t, bool, bool, bool, float)>& setAnim);
+// The mode byte store of stopMoving (0x3019e0) and Character::Stop 0x2f1d3d: +0xf0 = ((int)+0xf0 >> 8) << 8 | mode.
+uint32_t retailPlayerMovementMode(uint32_t flags240, uint32_t mode);
+
 // One GS3DStuff::update 0x2e078d frame, in its order (GS3DStuff.cpp:2614-2644):
 //   PlayerTest::Update: the +372 dispatch (update), then updateAnim -> switchAnim when an
 //   animation ends (a phase change), then CControlManager::update input (initDriving on the

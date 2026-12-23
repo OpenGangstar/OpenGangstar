@@ -422,6 +422,13 @@ struct CityPlayerPose {
     bool physicInfoInit = false;
 };
 
+// OG-622: what PlayerTest::move 0x3026b9 reads outside CityPlayback, for CityPlayback::walk.
+struct CityPlayerMove {
+    float unknown336 = 0;                       // PlayerTest +336 (0x150): the last Update's seconds
+    int32_t carState = 0;                       // PlayerTest +372 (14 / 15: move returns)
+    std::optional<std::array<float, 3>> target; // PlayerTest +0x108's position while +0x162 is set; none: no lock
+};
+
 // OG-442: `body` (the pedestrian's CityCharacterBody, NULL: none) takes the step as Character::updateAnimation 0x2f3489's
 // root-motion velocity (the step per second, m/s; 0 for a 0 ms frame) for the world frame to integrate; the pose moves
 // only when its NPC::Update reads the body back (CityPlayback::pedestrianBodyUpdate). The ground and wall guards and
@@ -524,6 +531,13 @@ bool cityOg639LegacyNoMeshBit();
 // block turns the player toward a held target. Also under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 and every toggle
 // implying it: their smokes and matrices stay the pre-OG-637 ones.
 bool cityOg637LegacyNoLockOrient();
+// OG-622 review diagnostic only: OPENGANGSTAR_OG622_LEGACY_WALK=1 keeps the stick walk's stand-in as before OG-622: the
+// pose faces the stick at once and runs at CityOpening::runSpeed from its first frame, PlayerTest's own idle and run stay
+// off the Character clock (its -1), and no +0xf0 mode byte is stored for them. Without it CityRender runs PlayerTest::move
+// 0x3026b9 / stopMoving 0x3019c9 and keeps the idle 165 on the clock (CityPlayback::playerMoveOnClock). Also under
+// OPENGANGSTAR_OG637_LEGACY_NO_LOCK_ORIENT=1 and every toggle implying it: their smokes and matrices stay the pre-OG-622
+// ones.
+bool cityOg622LegacyWalk();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1154,6 +1168,8 @@ struct CityPlayback {
     // (storeTeleportedPlayerFacing). OG-618: Character::updateAnimation's +150 directional branch reads its X / Y
     // (CityPlayerAnimationHost::animationStoredDirection); the pose yaw still drives the walk.
     std::array<float, 3> playerFacing{0, 0, 0};
+    // OG-622: PlayerTest +308 (0x134; the ctor's 0): PlayerTest::move's camera offset weight.
+    float playerUnknown308 = 0;
     // Explosion::s_cameraShakeTimer (ms). drawExplosion sets 1000; CameraManager::update decays it.
     float cameraShakeTimer = 0;
     bool enteredVehicle = false;
@@ -1915,8 +1931,23 @@ struct CityPlayback {
                         uint32_t durationMs, double deltaMs, bool pressed, const CityTimelineRelease& released);
     // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()
     // (or target - player with a target); cityCameraMoveForward supplies it.
+    // OG-622: with `move` (CityRender, playerMoveOnClock set) a held stick is PlayerTest::move 0x3026b9: the turn, the clip
+    // and its rate on the Character clock and the +0xf0 mode byte; updatePlayerAnimation's root motion then moves the
+    // body. A frame without a stick stores nothing: the run goes on until playerStopMoving or playerCharacterStop, as in
+    // the original. Without `move` (a playback no CityRender drives, or OPENGANGSTAR_OG622_LEGACY_WALK=1) it is the
+    // pre-OG-622 stand-in: the pose faces the stick and runs at CityOpening::runSpeed.
     void walk(const CityOpening& opening, const CityTerrain& terrain,
-              std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward);
+              std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward,
+              const std::optional<CityPlayerMove>& move = std::nullopt);
+    // OG-622: PlayerTest::stopMoving 0x3019c9 on the player's Character clock (COnFootControlHandler::handleStickReleased
+    // 0x32e5ed): the run's or the walk's stop clip and mode 1. Without playerMoveOnClock only the pose's walk ends.
+    void playerStopMoving(const CityOpening& opening, bool fast);
+    // OG-622: Character::Stop 0x2f1d3d on it: mode 1, then setAnimation(getSpecificAnimation(212), 1.0f, false, false,
+    // false). Without playerMoveOnClock only the pose's walk ends.
+    void playerCharacterStop(const CityOpening& opening);
+    // OG-622 review: PlayerTest::Respawn's tail 0x304ba4..0x304bd6 on it: setAnimation(-1), setAnimation(165, 1.0f, false,
+    // false, false), +0xf8 (the next animation) = -1. Nothing without playerMoveOnClock (the clock kept its clip before).
+    void playerRespawnAnimation(const CityOpening& opening);
     // OG-465: the shop button (COnFootControlHandler::onEvent 0x32ed5d, button released -> handleEnterShopPressed
     // 0x32e5bd -> Shop::trigger(true) of PlayerTest's closest shop): on foot, alive, inside the entrance marker and no
     // CControlManager lock (onEvent drops every button but the skip under one). A punch does not refuse it.
@@ -2036,6 +2067,14 @@ struct CityPlayback {
     // leaves it. False (a playback no CityRender drives, or OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1): updatePlayerFight
     // runs it after the world step, as before OG-614.
     bool playerAnimationBeforeWorldStep = false;
+    // OG-622: PlayerTest's own idle and run are on the player's Character clock, as every other animation: walk's `move`,
+    // playerStopMoving and playerCharacterStop select them, goToIdle's 165 (166) is kept, and updatePlayerAnimation takes
+    // a live player's -1 (CityRender's door and seat clips, which it draws itself, and a new playback) to the idle. False
+    // (a playback no CityRender drives, or OPENGANGSTAR_OG622_LEGACY_WALK=1): the clock's -1 stands for them. Set by
+    // CityRender each frame with playerTargetLocked, PlayerTest +0x162 of the payphone attacker's lock, which
+    // PlayerTest::switchAnim reads at a stop clip's end (the fight lock is locoLockTarget).
+    bool playerMoveOnClock = false;
+    bool playerTargetLocked = false;
     // OG-614: PlayerTest::updateAnim 0x303fe9 on the on-foot branch (not with hideMesh's +0xec 0x800, OG-504), with the
     // opening's player Character (CityOpening::payphone): updatePlayerReaction.
     void updatePlayerAnimation(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);

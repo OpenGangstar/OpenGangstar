@@ -6901,6 +6901,7 @@ void bindCitySniping(CityRender& city, Win32TouchInput* touch, std::function<boo
 }
 
 void cityPlayerClearTargetScene(CityRender& city, bool changeCamera = false);
+uint32_t cityPlayerTestFlags240(const CityRender& city);
 
 // OG-532: NPC::_arrest 0x2fd6c1's PlayerTest::_SetTarget(NULL, true) 0x301261 (0x2fd6de), the CityRender part after
 // CityPlayback::clearPlayerTarget: cityPlayerClearTargetScene with changeCamera true (the payphone attacker's lock and the
@@ -6923,8 +6924,22 @@ void cityLoadPlayerJumpOutClips(CityOpening& opening, CityAnimationLibraries& li
                                      [](const CityActor& actor) { return actor.name == "Player"; });
     if (player == opening.actors.end()) return; // no Player actor: no PlayerTest car interaction to answer
     const auto& library = *libraries.require(retailActorAnimationResource);
-    static constexpr std::array<std::pair<int32_t, const char*>, 2> clips{{{7, "car_eject_low_left"},
-                                                                          {8, "car_eject_low_right"}}};
+    std::vector<std::pair<int32_t, const char*>> clips{{7, "car_eject_low_left"}, {8, "car_eject_low_right"}};
+    // OG-622: PlayerTest::move 0x3026b9's and stopMoving 0x3019c9's clips beside cityMeleeClipNames' 165, 166, 188, 189 and
+    // 202: the unarmed starts, stops and backward runs, and getSpecificAnimation 0x2f1a31's two-handed 167, 168, 190, 191
+    // and 203..205. The rocket launcher's (149, 155, 170 ...) are not reached: CityRender's player carries no type 7 gun
+    // (cityPlayerGunCarried), and Character::setAnimation refuses an unloaded clip loudly (meleeSetAnimation).
+    if (!cityOg622LegacyWalk())
+        for (const auto& clip : std::initializer_list<std::pair<int32_t, const char*>>{
+                 {0, "move_walk_to_run"}, {148, "move_backrun"}, {150, "move_backrun_to_backwalk"},
+                 {154, "move_backwalk"}, {156, "move_backwalk_to_backrun"},
+                 {167, "move_idle_armed2handed_to_run_armed2handed"}, {168, "move_idle_armed2handed_to_walk_armed2handed"},
+                 {173, "move_idle_to_backrun"}, {179, "move_idle_to_run"}, {180, "move_idle_to_walk"},
+                 {190, "move_run_armed2handed_to_idle_armed2handed"}, {191, "move_run_armed2handed_to_walk_armed2handed"},
+                 {198, "move_run_to_idle"}, {200, "move_run_to_walk"}, {203, "move_walk_armed2handed"},
+                 {204, "move_walk_armed2handed_to_idle_armed2handed"}, {205, "move_walk_armed2handed_to_run_armed2handed"},
+                 {212, "move_walk_to_idle"}})
+            clips.push_back(clip);
     for (const auto& [id, name] : clips) {
         if (static_cast<size_t>(id) >= library.clips.size() ||
             _stricmp(library.clips[static_cast<size_t>(id)].name.c_str(), name) != 0)
@@ -7205,7 +7220,8 @@ public:
         // sites; the camera part (OG-148) returns to follow in mode 1, or with changeCamera when
         // flags240 & 0xfe is clear: enterMode(0, player, 0.3, 0).
         auto& manager = city.camera.manager;
-        if (manager.mode == 1 || (changeCamera && !(city.scriptPlayerCar.flags240 & 0xfeu)))
+        // OG-622: +0xf0 with the stick move's mode byte (cityPlayerTestFlags240).
+        if (manager.mode == 1 || (changeCamera && !(cityPlayerTestFlags240(city) & 0xfeu)))
             cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
     }
     int32_t ambientSound() override { return 101; } // PlayerTest::getAmbientSound: context 0 (every script site passes 0)
@@ -11905,6 +11921,38 @@ uint32_t cityPlayerTestFlags240(const CityRender& city)
            city.playback.playerCombat.movementFlags;
 }
 
+// OG-622: whether this frame's player keeps PlayerTest's own idle and run on the Character clock, and the words
+// CityPlayback reads for it (CityPlayback::playerMoveOnClock / playerTargetLocked). The payphone route holds the player's
+// combat context; every opening CityRender steps on foot has it.
+bool prepareCityPlayerMove(CityRender& city)
+{
+    auto& playback = city.playback;
+    playback.playerMoveOnClock = !cityOg622LegacyWalk() && city.opening.payphone.has_value();
+    playback.playerTargetLocked = city.payphoneTargetLocked;
+    return playback.playerMoveOnClock;
+}
+
+// OG-622: PlayerTest::move's words for CityPlayback::walk; none for its pre-OG-622 stand-in. The stick's move comes from the
+// event pump, before this frame's PlayerTest::Update, so +336 is the last Update's store (0x3051c2). +0x162 and +0x108 are
+// the lock the lock block reads: the camera's target, or WaitForLock's NPC before ActorAttack made its body.
+std::optional<CityPlayerMove> cityPlayerMoveWords(CityRender& city)
+{
+    if (!prepareCityPlayerMove(city)) return std::nullopt;
+    CityPlayerMove move;
+    move.unknown336 = city.scriptPlayerUnknown336;
+    move.carState = city.opening.vehicleCharacterClips ? city.scriptPlayerCar.carState : 0;
+    const auto& playback = city.playback;
+    if (playback.locoLockTarget) {
+        if (const auto found = playback.locoOpponents.find(*playback.locoLockTarget);
+            found != playback.locoOpponents.end())
+            move.target = found->second.pose.position;
+    } else if (city.payphoneTargetLocked) {
+        if (playback.payphonePursuer) move.target = playback.payphonePursuer->position;
+        else if (city.payphoneLockTarget) move.target = city.payphoneLockTarget->position;
+    }
+    return move;
+}
+
 void cityPlayerClearTargetScene(CityRender& city, bool changeCamera)
 {
     city.payphoneTargetLocked = false;
@@ -11951,7 +11999,7 @@ void cityPlayerClearTarget(CityRender& city)
 //     places the player at the handoff; in a scripted mission (no rebuild) he stays at the marker;
 //   vt+0x20 getWeapon, Weapon::show and switchWeapon(true) (0x304b88 / 0x304b90): no production weapon (open);
 //   CControlManager::unlock (0x304b96); clearPhotoTargets (no photo targets on this path); Factions::init (0x304ba0);
-//   setAnimation(-1) and setAnimation(165), +0xf8 = -1 (no production reader).
+//   setAnimation(-1) and setAnimation(165), +0xf8 = -1 (OG-622 review: CityPlayback::playerRespawnAnimation).
 // Without the player car clips there is no native PlayerTest and the car's occupancy is the word
 // (cityPlayerHoldsVehicleWord): setVehicle(NULL) clears it, so the next update's rewind (Script::rewind's seat test,
 // cityRewindPlayerSeatedInCar) disables the car of a scripted mission as it does with the clips (OG-462 review).
@@ -11962,7 +12010,8 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
     if (!cityOg532NoArrest()) {
         // OG-532: the same flags240 store (0x304a2e) is the player's Character clock word (CityPlayback::playerCombat:
         // bit 31 of the 164 get-up an arrest came in), and byte +0x1a8 = 0 (0x304a36) is CityPlayback::playerArrested.
-        // Respawn's setAnimation(-1) / setAnimation(165) (vt+0xa0 at 0x304bbc / 0x304bd0) do not reach the clock (unchanged here).
+        // Respawn's setAnimation(-1) / setAnimation(165) (vt+0xa0 at 0x304bbc / 0x304bd0) are at the end
+        // (playerRespawnAnimation, OG-622 review).
         city.playback.playerCombat.movementFlags = 0;
         city.playback.playerArrested = false;
     }
@@ -12026,6 +12075,7 @@ void cityRespawnPlayer(CityRender& city, bool vehicleWord)
     }
     city.playback.controlUnlock();
     city.factions.init();
+    city.playback.playerRespawnAnimation(city.opening);
 }
 
 // OG-471: the callees of retailGSFailureStartCutscene (GSFailure::update 0x2e2168..0x2e22f6) on the City Play path's
@@ -14072,12 +14122,12 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
             return playback.vehicle->exploded || playback.vehicle->explosionFinished;
         throw RetailScriptError("unbound host: Vehicle +421 exploding (" + std::string(name) + ")");
     };
-    travel.stopObject = [&playback, vehicleName](std::string_view name) {
+    travel.stopObject = [&city, &playback, vehicleName](std::string_view name) {
         // PlayerTest::Stop 0x301a3d stops the character and its vehicle; Vehicle::Stop and the
         // NPC Character::Stop clear the speed / walk state the playback keeps.
         if (name == "Player") {
             if (playback.vehicle && playback.vehicle->occupied) playback.vehicle->speed = 0;
-            if (playback.player) playback.player->walking = false;
+            playback.playerCharacterStop(city.opening); // Character::Stop 0x301a42 (OG-622: mode 1 and clip 212)
             return;
         }
         if (playback.vehicle && name == vehicleName()) {
@@ -19725,6 +19775,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // the door feed and updateAnim (a +372 11 that switchAnim stores is consumed by the same frame's door feed).
                 // updatePlayerFight leaves the clock alone.
                 playback.playerAnimationBeforeWorldStep = !cityOg614LegacyRootMotion();
+                prepareCityPlayerMove(*cityRender); // OG-622
                 const bool controlBeforeWorldStep = !cityOg626LegacyControlOrder();
                 playback.controlUpdateBeforeWorldStep = controlBeforeWorldStep;
                 // OG-626 review: PlayerTest::Update's lock block (0x3051f0..0x305224, _SetTarget 0x30523a) precedes updateAnim
@@ -19780,6 +19831,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     feedCityPlayerDoorAnimation(*cityRender, inCinematic, playback.carEnterPressed, delta, true).opening)
                     feedDoorSounds.opening = true;
                 playback.doorFeedAfterLock = false;
+                // OG-622: the lock block may have let the payphone attacker go: +0x162 as switchAnim reads it.
+                playback.playerTargetLocked = cityRender->payphoneTargetLocked;
                 if (playback.playerAnimationBeforeWorldStep && !cityGs3dUpdateBlocked(*cityRender))
                     playback.updatePlayerAnimation(cityRender->opening, cityRender->terrain, delta);
                 // OG-626: CControlManager::update 0x304fc2 is PlayerTest::Update's last call (updateAnim 0x30539a reaches it
@@ -20054,7 +20107,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!startScriptedArrival && !cityGs3dUpdateBlocked(*cityRender) && !startOccupied &&
                     playback.playerHealth > 0 && playback.playerStickAccepted())
                     playback.walk(cityRender->opening, cityRender->terrain, startInput, delta,
-                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
+                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)),
+                                  cityPlayerMoveWords(*cityRender));
                 // OG-404: Shop::trigger(true) 0x305e29 pushes GSWeaponShopMenu from this PlayerTest::Update; the port's
                 // menu frames hold the whole frame loop, which would freeze the cinematic this frame starts.
                 // OG-611: Shop::Update looks for the player only on an enabled Shop: the lock (weaponShopLock), not the stage.
@@ -21478,7 +21532,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!sceneEnded && !scriptedArrival && !cityGs3dUpdateBlocked(*cityRender) && !occupied &&
                     playback.playerHealth > 0 && playback.playerStickAccepted())
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
-                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
+                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)),
+                                  cityPlayerMoveWords(*cityRender));
                 // OG-611: the press reaches Shop::trigger only through an enabled Shop (Shop::Update 0x305f5d needs +4 & 2):
                 // the weapon shop's lock (weaponShopLock), not script 18's stage. The marker stays on the stage.
                 const bool shopEnterable = cityOg611LegacyShopLock() ? cityRender->weaponShopUnlocked
@@ -29890,11 +29945,33 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("OG-465 smoke: the F press after the unlock did not punch.");
                         // A frame after the punch clip with unknown12 still clear (the combat idle 89 until the
                         // update's 0x32d856) tells the stick gate from the old punch-clip stand-in (playerPunching).
+                        // OG-622: a flinch 83..85 (the payphone attacker reaches the player where PlayerTest::move's start
+                        // clip left it) replaces the punch clip without its end, so +240 0x10000000 stays (0x32d7cc: no
+                        // unknown12). The flinch's end is goToCombatIdle (0x2f5264, 89 looped), which keeps the bit; only
+                        // Character::switchCombatAnimation's default 0x2f5192 at 89's first loop end clears it. So a
+                        // refused idle frame needs that bit, the flinch or that one pass of 89 on the clock, and the stick
+                        // back in the frame that clears it (unknown12 set by the same Update's 0x32d856).
                         int disabledFrames = 0, disabledIdleFrames = 0, resumedFrame = -1;
+                        bool punchFlinched = false;
+                        const auto& punchClock = playback.playerCombat.clock;
+                        const auto flinchClip = [&] { return punchClock.animation >= 83 && punchClock.animation <= 85; };
                         for (int frame = 0; frame < 300; ++frame) {
                             const bool enabled = playback.attackControl.stickEnabled; // as this frame's walk sees it
                             const bool punching = playback.playerPunching();
                             update(16);
+                            if (!cityOg622LegacyWalk()) {
+                                punchFlinched = punchFlinched || flinchClip();
+                                const bool attackBit = playback.playerCombat.movementFlags & 0x10000000u;
+                                const bool stickBack = playback.attackControl.stickEnabled;
+                                const bool flinchHolds = punchFlinched &&
+                                    (flinchClip() || (punchClock.animation == 89 && punchClock.loop &&
+                                                      punchClock.cursor <= float(punchClock.endMs - punchClock.startMs)));
+                                if (attackBit == stickBack || (!stickBack && !playback.playerPunching() && !flinchHolds))
+                                    throw std::runtime_error("OG-622 smoke: the stick stayed off without a punch, its flinch "
+                                                             "or the one pass of 89 after it, or against +240 0x10000000 "
+                                                             "(frame " + std::to_string(frame) + ", animation " +
+                                                             std::to_string(punchClock.animation) + ").");
+                            }
                             if (!enabled) {
                                 ++disabledFrames;
                                 disabledIdleFrames += !punching;
@@ -29914,7 +29991,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-614 (OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1) the clip ended after the frame's presses, one
                         // frame late, and that frame was the one this smoke counted.
                         const bool idleFramesExpected = cityOg614LegacyRootMotion();
-                        if ((idleFramesExpected ? !disabledIdleFrames : disabledIdleFrames != 0) || resumedFrame < 0)
+                        if ((!punchFlinched && (idleFramesExpected ? !disabledIdleFrames : disabledIdleFrames != 0)) ||
+                            resumedFrame < 0)
                             throw std::runtime_error(idleFramesExpected
                                 ? "OG-465 smoke: no frame had unknown12 clear after the punch clip, or the walk did not "
                                   "come back once it was set again."
@@ -29925,7 +30003,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << " frames: the held W did not walk and " << lockedPresses
                                   << " F presses did not punch; after its unlock W walked " << int(walked)
                                   << " cm, F punched, and the walk stayed off for " << disabledFrames
-                                  << " frames with unknown12 clear (" << disabledIdleFrames << " after the punch clip).\n"
+                                  << " frames with unknown12 clear (" << disabledIdleFrames << " after the punch clip"
+                                  << (punchFlinched ? ", which a flinch cut short" : "") << ").\n"
                                   << std::flush;
                     }
                 };

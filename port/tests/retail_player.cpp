@@ -3485,6 +3485,285 @@ void testCityLockTurn()
     std::cout << "OG-637: the lock block's orientTowards (0x3056d0) at the pass's +336 (0x3051c2)\n";
 }
 
+// OG-622: PlayerTest::move 0x3026b9's one body (retailPlayerMove) over a recording host: the clip, its flags, the rate, the
+// mode byte, +308, the turn and the facing of each branch, hand-computed from the ARM's constants.
+void testPlayerMoveBody()
+{
+    struct Host final : RetailPlayerMoveHost {
+        int32_t animation = 165, state = 0, multiplier = 1, restarts = 0;
+        float rate = -1, weight = 0, seconds = 0.016f, yaw = 0; // yaw: front (sin yaw, -cos yaw), radians
+        bool water = false, rocket = false, locked = false;
+        std::optional<Vector> target;
+        uint32_t flags = 0x10000001u;
+        Vector basis{0, -1, 0}, offset{0, 1, 0}, face{0, 0, 0};
+        std::string set;
+        std::vector<float> turns;
+        int32_t currentAnimation() override { return animation; }
+        int32_t carState() override { return state; }
+        int32_t speedMultiplier() override { return multiplier; }
+        void setAnimationRate(float r) override { rate = r; }
+        bool groundIsWater() override { return water; }
+        bool weaponIsRocket() override { return rocket; }
+        bool targetLocked() override { return locked; }
+        std::optional<Vector> targetPosition() override { return target; }
+        Vector position() override { return {0, 0, 0}; }
+        Vector moveBasis() override { return basis; }
+        Vector front() override { return {std::sin(yaw), -std::cos(yaw), 0}; }
+        Vector right() override { return {std::cos(yaw), std::sin(yaw), 0}; } // LevelObject::GetRight: the actor's left
+        // The game's quaternion(0, 0, a) turns both the node and a vector (0x251d99) clockwise: the yaw drops by a.
+        void turnNode(float a) override { turns.push_back(a); yaw -= a; }
+        Vector turnedFront(float a) override { return {std::sin(yaw - a), -std::cos(yaw - a), 0}; }
+        Vector normalize(const Vector& v) override
+        {
+            const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            return l == 0 ? v : Vector{v[0] / l, v[1] / l, v[2] / l};
+        }
+        int32_t specificAnimation(int32_t id) override { return id + 1000; }
+        void setAnim(int32_t id, bool loop, bool root, bool mirror, float speed) override
+        {
+            set = std::to_string(id) + (loop ? "L" : "") + (root ? "R" : "") + (mirror ? "M" : "") + "@" + num(speed);
+        }
+        void playCurAnimFromStart() override { ++restarts; }
+        uint32_t& flags240() override { return flags; }
+        float& unknown308() override { return weight; }
+        float unknown336() override { return seconds; }
+        Vector& cameraOffset() override { return offset; }
+        Vector& facing() override { return face; }
+    };
+    const auto one = num(1.f);
+    const auto choose = [&](uint32_t flags, float magnitude, bool locked, float direction, bool rocket = false) {
+        Host host;
+        host.flags = 0x10000000u | flags;
+        host.locked = locked;
+        host.rocket = rocket;
+        if (locked) host.target = RetailPlayerMoveHost::Vector{0, -500, 0};
+        require(retailPlayerMove(host, direction, magnitude), "PlayerTest::move returned over the idle");
+        const bool starts = !(flags & (magnitude <= 0.5f ? 2u : 4u));
+        const uint32_t expected = !starts ? 0x10000000u | flags : 0x10000000u | (magnitude <= 0.5f ? 0x202u : 0x204u) |
+                                                                      (flags & 0x100u);
+        require(host.flags == expected && host.restarts == int(starts), "the mode byte or playCurAnimFromStart (flags " +
+                                                                            std::to_string(flags) + ")");
+        return host.set;
+    };
+    struct Row { uint32_t flags; float magnitude; bool locked; float direction; const char* clip; bool rocket = false; };
+    for (const auto& row : {Row{1, 1, false, 0, "1179R"}, Row{2, 1, false, 0, "1000R"}, Row{4, 1, false, 0, "1188LR"},
+                            Row{0x204, 1, false, 0, ""}, Row{1, .5f, false, 0, "1180R"}, Row{4, .5f, false, 0, "1200R"},
+                            Row{2, .5f, false, 0, "1202LR"}, Row{0x202, .5f, false, 0, ""},
+                            Row{1, 1, true, 0, "1179RM"}, Row{2, 1, true, 0, "1000RM"}, Row{4, 1, true, 0, "1188LRM"},
+                            Row{1, 1, true, 3, "173RM"}, Row{2, 1, true, 3, "156RM"}, Row{4, 1, true, 3, "148LRM"},
+                            Row{4, 1, true, 3, "149LRM", true}, Row{1, .5f, true, 0, "1180RM"},
+                            Row{4, .5f, true, 0, "1200RM"}, Row{2, .5f, true, 0, "1202LRM"}, Row{1, .5f, true, 3, "150RM"},
+                            Row{4, .5f, true, 3, "150RM"}, Row{2, .5f, true, 3, "154LRM"},
+                            Row{2, .5f, true, 3, "155LRM", true}}) {
+        const auto got = choose(row.flags, row.magnitude, row.locked, row.direction, row.rocket);
+        require(got == (*row.clip ? row.clip + ("@" + one) : std::string()),
+                std::string("PlayerTest::move's clip: expected ") + row.clip + ", got " + got);
+    }
+    const auto rate = [](float magnitude, int32_t multiplier, bool water = false) {
+        Host host;
+        host.multiplier = multiplier;
+        host.water = water;
+        retailPlayerMove(host, 0, magnitude);
+        return host.rate;
+    };
+    // walk 0.3..2.5, run 0.75..1.25, each times the multiplier; water clamps to the walk's 0.5.
+    require(std::abs(rate(1, 1) - 1.25f) < 1e-6f && std::abs(rate(.5f, 1) - 1.4f) < 1e-6f &&
+                std::abs(rate(.6f, 1) - 1.05f) < 1e-6f && std::abs(rate(1, 2) - 5.f) < 1e-5f &&
+                std::abs(rate(1, 1, true) - 1.4f) < 1e-6f,
+            "PlayerTest::move's animation rate");
+    {
+        Host refused;
+        refused.animation = 164;
+        require(!retailPlayerMove(refused, 0, 1) && refused.rate == -1 && refused.set.empty(), "move over the get-up 164");
+        refused.animation = 165;
+        refused.state = 14;
+        require(!retailPlayerMove(refused, 0, 1) && refused.rate == -1, "move with +372 14");
+    }
+    {
+        // Unlocked, the camera behind the front, the stick at 90 degrees left: |dot| 1, turn (1 - 0.1) * 90 = 81 degrees.
+        Host host;
+        retailPlayerMove(host, 1.5707964f, 1);
+        require(host.turns.size() == 1 && std::abs(std::abs(host.turns[0]) - 81.f * 0.0174532925f) < 1e-5f,
+                "the stick's turn (81 degrees)");
+        require(std::abs(host.yaw - 81.f * 0.0174532925f) < 1e-5f, "the turn goes to the stick's side");
+        require(host.face == host.front(), "the unlocked facing is GetFront");
+        // +308 100, * 1/600 * 0.016 along -front, normalized.
+        const auto f = host.front();
+        const RetailPlayerMoveHost::Vector want =
+            host.normalize({-f[0] * (100.f / 600.f) * .016f, 1 - f[1] * (100.f / 600.f) * .016f, 0});
+        require(host.weight == 100 && std::abs(host.offset[0] - want[0]) < 1e-6f && std::abs(host.offset[1] - want[1]) < 1e-6f,
+                "the camera offset's step");
+        for (int i = 0; i < 10; ++i) retailPlayerMove(host, 1.5707964f, 1);
+        require(host.weight == 625, "+308 stops at 625 for a run");
+        retailPlayerMove(host, 1.5707964f, .4f);
+        require(host.weight == 200, "+308 drops to 200 for a walk");
+    }
+    {
+        // Within |dot| 0.1: dot * 700 * magnitude * +336 degrees.
+        Host host;
+        host.yaw = 0.05f;
+        retailPlayerMove(host, 0, 1);
+        const float want = std::sin(.05f) * 700 * .016f * 0.0174532925f;
+        require(std::abs(std::abs(host.turns.at(0)) - want) < 1e-6f && host.yaw < 0.05f, "the small turn, toward the stick");
+    }
+    {
+        // Locked: the front snaps to the target; the facing is the stick's way, and within 100 cm only its side part.
+        Host host;
+        host.locked = true;
+        host.target = RetailPlayerMoveHost::Vector{0, -500, 0};
+        retailPlayerMove(host, 0, 1);
+        require(std::abs(host.face[1] + 1) < 1e-6f && host.offset == RetailPlayerMoveHost::Vector{0, 1, 0},
+                "the locked facing ahead, no camera offset step");
+        host.target = RetailPlayerMoveHost::Vector{0, -50, 0};
+        retailPlayerMove(host, 0, 1);
+        require(std::hypot(host.face[0], host.face[1]) < 1e-6f, "a locked move into a target within 100 cm");
+        retailPlayerMove(host, 3.1415927f, 1);
+        require(std::abs(host.face[1] - 1) < 1e-6f, "a locked move back from a target within 100 cm");
+    }
+    std::cout << "OG-622: PlayerTest::move's clips, rates, mode byte, turn, +308 and facing\n";
+}
+
+// OG-622: the stick move, its stop and the idle on CityRender's player clock (CityPlayback::playerMoveOnClock).
+void testCityPlayerStickMove()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto& actor = opening->actors.emplace_back();
+    actor.name = "Player";
+    actor.scale = {1, 1, 1};
+    CityNode root{};
+    root.name = "Bip01-node";
+    root.parent = -1;
+    root.rotation = {0, 0, 0, 1};
+    root.scale = {1, 1, 1};
+    actor.model.nodes.push_back(root);
+    // Each clip's root runs `speed` cm/s along the model's front (-Y) from 0.
+    const auto clip = [&](int32_t id, int32_t length, float speed) {
+        CityAnimationChannel channel{};
+        channel.node = 0;
+        channel.transform = CityAnimationTransform::translation;
+        channel.target = "Bip01-node";
+        channel.clipStartMs = id * 10000;
+        channel.keys = CityAnimationKeys{{channel.clipStartMs, {0, 0, 0, 0}},
+                                         {channel.clipStartMs + length, {0, -speed * float(length) / 1000.f, 0, 0}}};
+        actor.combatClips.emplace(id, CityAnimationClip{"clip", uint32_t(length), {channel},
+                                                        CityAnimationSource{uint32_t(id), channel.clipStartMs,
+                                                                            channel.clipStartMs + length}});
+    };
+    clip(165, 2000, 0);
+    clip(179, 320, 200);
+    clip(188, 800, 400);
+    clip(198, 400, 100);
+    clip(180, 320, 100);
+    clip(202, 800, 150);
+    clip(212, 400, 50);
+    clip(143, 300, 0);
+    auto playback = std::make_unique<CityPlayback>();
+    auto& p = *playback;
+    p.player = CityPlayerPose{{0, 0, 0}, 0};
+    p.playerAnimationBeforeWorldStep = true;
+    p.playerMoveOnClock = true;
+    p.prepareCharacterBodies(*opening, *terrain);
+    const auto& clock = p.playerCombat.clock;
+    const auto& flags = p.playerCombat.movementFlags;
+    const auto frame = [&](std::array<float, 2> stick) {
+        CityPlayerMove move;
+        move.unknown336 = 0.016f;
+        p.walk(*opening, *terrain, stick, 16, {0, -1, 0}, move);
+        p.updatePlayerAnimation(*opening, *terrain, 16);
+        const auto speed = p.characterBody("Player")->linearVelocity();
+        const auto frames = p.characterWorldFrames(*terrain);
+        p.stepCharacterWorld(*opening, *terrain, 16, frames);
+        return speed;
+    };
+    frame({0, 0});
+    require(clock.animation == 165 && clock.loop && !clock.rootMotion && clock.cursor == 16.f,
+            "PlayerTest's idle is not on the clock");
+    auto v = frame({0, 1});
+    require(clock.animation == 179 && (flags & 0x2ffu) == 0x204u && p.player->walking && !clock.loop && clock.rootMotion,
+            "the first move did not start the run with 179 and mode 0x204");
+    require(std::abs(v[1] + 2.f) < 1e-3f && std::abs(v[0]) < 1e-3f, "179's root velocity (2 m/s at rate 1), got " + num(v[1]));
+    v = frame({0, 1});
+    require(std::abs(v[1] + 2.5f) < 1e-3f, "the stick's rate 1.25 on 179 (2.5 m/s), got " + num(v[1]));
+    int guard = 0;
+    while (clock.animation == 179 && ++guard < 40) v = frame({0, 1});
+    require(clock.animation == 188 && clock.loop && (flags & 0x2ffu) == 4u,
+            "179's end did not clear 0x200 and hand over to the loop 188");
+    // 0x301902..0x301908: setAnim takes the root node's X / Y (0, 0) as the cache, so 188's first 16 ms go 6.4 cm ahead
+    // (4 m/s at rate 1); from 179's last sample (64 cm) the body would jump back 36 m/s.
+    require(std::abs(v[1] + 4.f) < 1e-3f, "188's first frame does not start from its own root, got " + num(v[1]));
+    v = frame({0, 1});
+    require(std::abs(v[1] + 5.f) < 1e-3f, "188 at rate 1.25 (5 m/s), got " + num(v[1]));
+    // The lock block's turn is blocked while the mode byte has 0xfe (0x305690).
+    p.payphoneOpponentDisabled = false;
+    CityCinematicPlacement placement{0, "Loco_00", {500, 0, 0}, {0, 0, 0}, true};
+    bool locked = true;
+    p.updatePlayerLock(*opening, locked, &placement, CityPlayerLockTurn{flags, 0.016f});
+    require(p.playerLockTurns == 0, "the lock block turned a running player");
+    // No stick event: the run goes on (PlayerTest keeps its clip and mode until stopMoving or Stop).
+    v = frame({0, 0});
+    require(clock.animation == 188 && std::abs(v[1] + 5.f) < 1e-3f, "a frame without a stick event ended the run");
+    p.playerStopMoving(*opening, false);
+    require(clock.animation == 198 && clock.rate == 1.f && !clock.loop && (flags & 0xffu) == 1u && !p.player->walking,
+            "stopMoving did not select 198 with mode 1");
+    p.updatePlayerLock(*opening, locked, &placement, CityPlayerLockTurn{flags, 0.016f});
+    require(p.playerLockTurns == 1, "the lock block did not turn the stopped player");
+    p.player->yaw = 0;
+    guard = 0;
+    while (clock.animation == 198 && ++guard < 40) frame({0, 0});
+    require(clock.animation == 165, "198's end did not go back to the idle, got " + std::to_string(clock.animation));
+    v = frame({0, 0});
+    require(v[0] == 0 && v[1] == 0, "the idle moves the body");
+    // The stick to the left of the camera's -Y way: the front turns to +X (yaw 90) and the run goes there.
+    for (int i = 0; i < 60; ++i) v = frame({-1, 0});
+    require(std::abs(p.player->yaw - 90.f) < 1.f && v[0] > 4.9f, "the stick's left is not the camera's left (yaw " +
+                                                                    num(p.player->yaw) + ")");
+    require(std::abs(p.playerFacing[0] - 1) < 1e-2f && p.playerCameraOffset[0] < -.5f, "the facing and the camera offset");
+    p.playerStopMoving(*opening, false);
+    while (clock.animation == 198) frame({0, 0});
+    p.player->yaw = 0;
+    // A walk (magnitude 0.4), its fast stop and, in combat, Character::ready's 143 after the stop clip.
+    frame({0, .4f});
+    require(clock.animation == 180 && (flags & 0x2ffu) == 0x202u, "the walk's start 180 and mode 0x202");
+    p.playerStopMoving(*opening, true);
+    require(clock.animation == 212 && clock.rate == 2.f, "the walk's fast stop 212 at speed 2");
+    p.attackControl.combatMode = true;
+    guard = 0;
+    while (clock.animation == 212 && ++guard < 40) frame({0, 0});
+    require(clock.animation == 143, "switchAnim's Character::ready in combat, got " + std::to_string(clock.animation));
+    // Character::Stop: mode 1 and 212 without root motion.
+    frame({0, 1});
+    p.playerCharacterStop(*opening);
+    require(clock.animation == 212 && !clock.rootMotion && (flags & 0xffu) == 1u, "Character::Stop's 212 and mode 1");
+    // A dead player's -1 stays.
+    p.playerCombat.clock.animation = -1;
+    p.playerHealth = 0;
+    p.updatePlayerAnimation(*opening, *terrain, 16);
+    require(clock.animation == -1, "a dead player went back to the idle");
+    // PlayerTest::Respawn's -1 and 165 (0x304bbc / 0x304bd0) replace the get-up 164 an arrest came in, which refuses
+    // GSFailure's Character::Stop.
+    p.playerHealth = 300;
+    p.playerCombat.clock.animation = 164;
+    p.playerCombat.clock.nextAnimation = 143;
+    p.playerCharacterStop(*opening);
+    require(clock.animation == 164, "the get-up 164 did not refuse Character::Stop's 212");
+    p.playerRespawnAnimation(*opening);
+    require(clock.animation == 165 && clock.nextAnimation == -1 && !clock.loop && !clock.rootMotion && clock.cursor == 0,
+            "Respawn's idle is not on the clock, got " + std::to_string(clock.animation));
+    p.playerCharacterStop(*opening);
+    require(clock.animation == 212, "Character::Stop after Respawn did not select 212");
+    // walk's words and playerMoveOnClock go together.
+    bool threw = false;
+    try {
+        p.walk(*opening, *terrain, {0, 1}, 16, {0, -1, 0});
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "walk without PlayerTest::move's words ran on the clock");
+    std::cout << "OG-622: the stick's run, walk and stops, the idle and the mode byte on the player's Character clock\n";
+}
+
 int main()
 {
     try {
@@ -3523,6 +3802,8 @@ int main()
         testDoorEntryMeshBit();
         testCityPlayerTestHideMesh();
         testCityLockTurn();
+        testPlayerMoveBody();
+        testCityPlayerStickMove();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1,5 +1,8 @@
 #include "retail_player.h"
 
+#include "retail_animation.h"
+
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -502,14 +505,132 @@ void RetailPlayer::initMoveTo(RetailPlayerObjectWord target)
 
 void RetailPlayer::stopMoving(RetailPlayerHost& host, bool fast)
 {
+    retailPlayerStopMoving(flags240, fast, [&](int32_t request) { return host.specificAnimation(request); },
+                           [&](int32_t id, bool loop, bool rootMotion, bool mirror, float speed) {
+                               host.setAnim(id, loop, rootMotion, mirror, speed);
+                           });
+}
+
+uint32_t retailPlayerMovementMode(uint32_t flags240, uint32_t mode)
+{
+    return static_cast<uint32_t>(static_cast<int32_t>(flags240) >> 8) << 8 | mode;
+}
+
+void retailPlayerStopMoving(uint32_t& flags240, bool fast, const std::function<int32_t(int32_t)>& specific,
+                            const std::function<void(int32_t, bool, bool, bool, float)>& setAnim)
+{
     // PlayerTest::stopMoving 0x3019c9 (PlayerTest.cpp:539).
     const float speed = fast ? 2.f : 1.f; // 0x40000000 / 0x3f800000
     if (flags240 & 4u)                    // lsls #29; bmi
-        host.setAnim(host.specificAnimation(198), false, true, false, speed);
+        setAnim(specific(198), false, true, false, speed);
     else if (flags240 & 2u)               // lsls #30; bmi
-        host.setAnim(host.specificAnimation(212), false, true, false, speed);
+        setAnim(specific(212), false, true, false, speed);
     // 0x3019e0: +0xf0 re-read after setAnim, asrs #8, lsls #8, orrs 1 (Character::Stop's mode update).
-    flags240 = static_cast<uint32_t>(static_cast<int32_t>(flags240) >> 8) << 8 | 1u;
+    flags240 = retailPlayerMovementMode(flags240, 1u);
+}
+
+namespace {
+using MoveVector = RetailPlayerMoveHost::Vector;
+MoveVector moveScale(const MoveVector& v, float s) { return {v[0] * s, v[1] * s, v[2] * s}; }
+// +308's step (0x3028b0 / 0x302cf0 / 0x302d80 / 0x302e46): + 100 below the limit, the limit above it.
+void moveWeight(float& weight, float limit)
+{
+    if (weight < limit)
+        weight += 100.f;
+    else if (weight > limit)
+        weight = limit;
+}
+} // namespace
+
+bool retailPlayerMove(RetailPlayerMoveHost& host, float direction, float magnitude)
+{
+    // PlayerTest::move 0x3026b9 (PlayerTest.cpp:1740; ARM: port/build/reviews/OG-622/arm/PlayerTest_move_0x3026b9.txt).
+    if (!retailAnimationCanBeInterrupted(host.currentAnimation())) return false; // 1..23, 86, 164, 175
+    if (host.carState() == 14 || host.carState() == 15) return false;
+    // +0x165 = 0: its only stores are this one and the constructor's; nothing reads it.
+    const float multiplier = static_cast<float>(host.speedMultiplier());
+    const float walkLimit = multiplier * 0.5f;
+    if (host.groundIsWater()) magnitude = magnitude < 0.f ? 0.f : magnitude > walkLimit ? walkLimit : magnitude;
+    const bool walk = magnitude <= walkLimit;
+    // +0x94: the rate of the clip on the clock from here on. A setAnim that changes the clip stores speed * multiplier
+    // over it (0x2f1e20), so a start clip's and a loop's first frame play at 1 and the loop then follows the stick.
+    const float low = multiplier * (walk ? 0.3f : 0.75000006f), high = multiplier * (walk ? 2.5f : 1.25f);
+    host.setAnimationRate(magnitude * (high - low) + low);
+    auto& flags = host.flags240();
+    const auto target = host.targetPosition();
+    // One clip choice for both halves: `mirror` (+150, the root motion along the stored direction) and the back clips are
+    // the locked half's. The mode byte is stored after setAnim (0x302c4a / 0x302ce8 / 0x302d50) with bit 0x200, the start
+    // clip's, which switchAnim's tail 0x303cac clears at that clip's end: the loop follows on the next move.
+    const auto select = [&](bool forward, bool mirror) {
+        const uint32_t held = flags;
+        const auto start = [&](int32_t id, uint32_t mode) {
+            host.setAnim(id, false, true, mirror, 1.f);
+            flags = retailPlayerMovementMode(flags, mode);
+            host.playCurAnimFromStart();
+        };
+        if (walk) {
+            if (!(held & 2u))
+                start(!forward ? 150 : host.specificAnimation(held & 4u ? 200 : 180), 0x202u);
+            else if (!(held & 0x200u))
+                host.setAnim(forward ? host.specificAnimation(202) : host.weaponIsRocket() ? 155 : 154, true, true,
+                             mirror, 1.f);
+            moveWeight(host.unknown308(), 200.f);
+        } else {
+            if (!(held & 4u))
+                start(!forward ? (held & 2u ? 156 : 173) : host.specificAnimation(held & 2u ? 0 : 179), 0x204u);
+            else if (!(held & 0x200u))
+                host.setAnim(forward ? host.specificAnimation(188) : host.weaponIsRocket() ? 149 : 148, true, true,
+                             mirror, 1.f);
+            moveWeight(host.unknown308(), 625.f);
+        }
+    };
+    if (host.targetLocked() && target) {
+        const auto position = host.position();
+        const auto aim = host.normalize(
+            {(*target)[0] - position[0], (*target)[1] - position[1], (*target)[2] - position[2]});
+        const auto before = host.front();
+        const float frontAngle = std::atan2(before[1], before[0]);
+        const float aimAngle = std::atan2(aim[1], aim[0]);
+        host.turnNode(frontAngle - aimAngle);
+        const auto front = host.front();
+        const auto right = host.right();
+        select(std::fabs(direction) < 1.5707964f, true);
+        const float angle = -direction;
+        const MoveVector offset{position[0] - (*target)[0], position[1] - (*target)[1], position[2] - (*target)[2]};
+        const float distance = static_cast<float>(
+            std::sqrt(static_cast<double>((offset[0] * offset[0] + offset[1] * offset[1]) + offset[2] * offset[2])));
+        const auto strafe = moveScale(right, std::sin(angle));
+        if (!(distance >= 100.f) && !(std::cos(angle) < 0.f)) {
+            host.facing() = strafe; // 0x302eee: within 100 cm of the target only sideways or back
+            return true;
+        }
+        const auto ahead = moveScale(front, std::cos(angle));
+        host.facing() = {ahead[0] + strafe[0], ahead[1] + strafe[1], ahead[2] + strafe[2]};
+        return true;
+    }
+    const auto toCamera = host.normalize(host.moveBasis());
+    // up (0, 0, 1) x toCamera.
+    const auto side = host.normalize({0.f * toCamera[2] - 1.f * toCamera[1], 1.f * toCamera[0] - 0.f * toCamera[2],
+                                      0.f * toCamera[1] - 0.f * toCamera[0]});
+    const auto heading = host.turnedFront(direction);
+    const float dot = side[0] * heading[0] + side[1] * heading[1] + side[2] * heading[2];
+    float turn; // degrees, 0x302b9e..0x302bb4 / 0x302c8e..0x302ca4 / 0x302d5a..0x302d76
+    if (dot > 0.1f)
+        turn = (dot - 0.1f) * -90.f * magnitude;
+    else if (dot < -0.1f)
+        turn = (dot + 0.1f) * -90.f * magnitude;
+    else
+        turn = dot * (-700.f * magnitude * host.unknown336());
+    host.turnNode(turn * -0.017453292519943295f);
+    select(true, false);
+    // 0x302d9e..0x302e3c.
+    const auto front = host.front();
+    const auto delta = moveScale(moveScale({-front[0], -front[1], -front[2]}, host.unknown308() / 600.f),
+                                 host.unknown336());
+    auto& offset = host.cameraOffset();
+    offset = host.normalize({offset[0] + delta[0], offset[1] + delta[1], offset[2] + delta[2]});
+    host.facing() = front;
+    return true;
 }
 
 void RetailPlayer::stopMovingTo(RetailPlayerHost& host)

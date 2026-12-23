@@ -2657,6 +2657,17 @@ bool cityOg637LegacyNoLockOrient()
     return on || cityOg639LegacyNoMeshBit();
 }
 
+bool cityOg622LegacyWalk()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG622_LEGACY_WALK");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy lock block (and every toggle implying it) keeps the stick walk's stand-in: each keeps its pre-OG-622
+    // output. The legacy root motion among them: the run's root motion needs updateAnim before the world step.
+    return on || cityOg637LegacyNoLockOrient();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -2918,9 +2929,17 @@ static bool cityPlayerRunStep(const CityTerrain& terrain, CityPlayerPose& pose, 
     return true;
 }
 
+// OG-622: PlayerTest::move over the player's pose, Character clock and playback words; defined with the melee body.
+static bool cityPlayerStickMove(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                std::array<float, 2> input, const std::array<float, 3>& forward,
+                                const CityPlayerMove& move);
+
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
-                        std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
+                        std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward,
+                        const std::optional<CityPlayerMove>& move)
 {
+    if (move.has_value() != playerMoveOnClock)
+        throw std::logic_error("OG-622: CityPlayback::walk's PlayerTest::move words do not match playerMoveOnClock.");
     const auto& actor = openingPlayer(opening);
     if (!player) {
         player = CityPlayerPose{actor.position, actor.rotationDegrees[2]};
@@ -2936,11 +2955,14 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
     const auto length = std::hypot(input[0], input[1]);
     const auto elapsed = std::clamp(deltaMs, 0., 50.);
     bool moving = false;
+    // OG-622: PlayerTest::move itself (handleStickMove 0x32e615: only a magnitude above 0); the frame's
+    // updatePlayerAnimation moves the body.
+    if (move && length > 0 && cityPlayerStickMove(*this, opening, terrain, input, forward, *move)) pose.walking = true;
     // OG-148: PlayerTest::move's basis is the direction from CameraManager::getPosition() to the
     // player (from the player to its target with a target): forward along it and screen right
     // cross(forward, +Z), the same cross(forward, up) basis cityCameraMatrix renders with.
     const auto planar = std::hypot(forward[0], forward[1]);
-    if (length > 0 && planar > 0.001f) {
+    if (!move && length > 0 && planar > 0.001f) {
         const auto fx = forward[0] / planar, fy = forward[1] / planar;
         const auto x = (fy * input[0] + fx * input[1]) / length;
         const auto y = (-fx * input[0] + fy * input[1]) / length;
@@ -2954,7 +2976,7 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
     }
     // OG-602: while PlayerTest::moveTo's run moves the player (runPlayerMoveTo, the door feed's), a frame without a stick
     // step leaves the run clip to it.
-    if (moving || !playerMoveToRun) {
+    if (!move && (moving || !playerMoveToRun)) {
         pose.clipTimeMs = (pose.walking == moving ? pose.clipTimeMs : 0) + elapsed;
         pose.walking = moving;
     }
@@ -4330,6 +4352,20 @@ bool meleeSetAnimation(MeleeBody& body, int32_t id, float speed, bool loop, bool
     return result.selection == RetailAnimationSelection::accepted;
 }
 
+// OG-622: PlayerTest::setAnim 0x3018d1 on CityRender's player: Character::setAnimation and, when it accepts, the root
+// cache's X / Y (Character +0x44 / +0x48) = the Bip01-node's getPosition (0x3018fa..0x301908): (0, 0) after
+// updateAnimation's setPosition(0, 0, 0), so a clip chosen here measures its root from its own origin and not from the
+// previous clip's last sample (a plain setAnimation, vt+0xa0, leaves the cache). Z stays. Without a root (+168 NULL, or no
+// updateAnimation yet: the clock has no sample to replace) the cache stays.
+void cityPlayerSetAnim(MeleeBody& player, int32_t id, bool loop, bool rootMotion, bool directional, float speed)
+{
+    if (!meleeSetAnimation(player, id, speed, loop, rootMotion, directional)) return;
+    auto& melee = *player.melee;
+    if (!melee.rootPosition) return;
+    melee.clock.cachedRoot[0] = melee.rootPosition->at(0);
+    melee.clock.cachedRoot[1] = melee.rootPosition->at(1);
+}
+
 // The Fists weapon (WeaponManager::createWeapon(0), metatype 50): the scalar reads the melee code makes.
 class MeleeFists final : public RetailCombatWeapon {
 public:
@@ -4934,7 +4970,8 @@ public:
         // Character::setAnimation 0x2f1d91's guards for 165 (a punched reaction it may not interrupt defers it).
         // OG-498: likewise the two-handed idle 166 getSpecificAnimation(165) gives a carried two-handed gun (the
         // switchCombatAnimation returns 80 / 164 / 96, goToIdle): PlayerTest's own idle, drawn from its 166 clip.
-        if (self.player && (id == 165 || id == combatSpecificAnimation(165))) {
+        // OG-622: with playerMoveOnClock the idle is on the clock like any other animation.
+        if (self.player && !playback.playerMoveOnClock && (id == 165 || id == combatSpecificAnimation(165))) {
             auto& melee = *self.melee;
             if (guardRetailAnimationSelection(melee.clock, {id, speed, loop, root, directional}, melee.movementFlags,
                                               false) != RetailAnimationSelection::accepted)
@@ -6358,6 +6395,8 @@ private:
 // CityRender plays them off the clock (the -1, drawn from the pose's walk and clipTimeMs), so the cache is set here to
 // what their updateAnimation leaves: the Bip01-node root of the clip the pose draws at the clock's integer time (start +
 // cursor % length). Without it a clip started from -1 would measure from a stale sample and jump on its first frame.
+// OG-622: only for a playback without playerMoveOnClock; with it the idle and the run are on the clock and leave the
+// cache themselves.
 void cityPlayerOffClockRootCache(CityPlayback& playback, const CityOpening& opening)
 {
     const auto& actor = openingPlayer(opening);
@@ -6387,8 +6426,20 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
     auto& clock = playback.playerCombat.clock;
     // PlayerTest::updateAnim 0x303fe9: Character::updateAnimation only with +0x7c != -1 (0x303ffa; the animator +164 at
     // 0x304000 is the Player model's, always there), then switchAnim on its true (0x30400e).
-    if (playback.player && clock.animation == -1 && !cityOg614LegacyRootMotion())
+    if (playback.player && clock.animation == -1 && playback.playerMoveOnClock) {
+        // OG-622: a live player's -1 here is CityRender's (its door and seat clips are not on this clock; a new playback
+        // has selected nothing yet): the original selected 165 there (switchAnim's 13..16 case, the Player's load). The
+        // original's own -1 of a live player (17..21, 7 / 8, 87 / 88 / 162) becomes 164 below, in the frame it is stored.
+        // A dead player's -1 (86 / 175) stays (0x3053f6: health).
+        if (playback.playerHealth > 0) {
+            MeleeNpc self(playback, opening, terrain,
+                          MeleeBody{&playback.playerCombat, &*playback.player, &playback.playerHealth,
+                                    &openingPlayer(opening), nullptr, "Player", true});
+            self.combatSetAnimation(self.combatSpecificAnimation(165), 1.f, true, false, false);
+        }
+    } else if (playback.player && clock.animation == -1 && !cityOg614LegacyRootMotion()) {
         cityPlayerOffClockRootCache(playback, opening);
+    }
     if (!playback.player || clock.animation == -1) return;
     MeleeBody player{&playback.playerCombat, &*playback.player, &playback.playerHealth, &openingPlayer(opening),
                      nullptr, "Player", true};
@@ -6447,6 +6498,15 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             if (clock.animation == -1 && playback.playerHealth > 0)
                 meleeSetAnimation(player, 164, 1.f, false, false, false);
             return;
+        case 190: case 193: case 198: case 204: case 207: case 212:
+            // OG-622: the stop clips of PlayerTest::stopMoving and Character::Stop (190 / 193 and 204 / 207 are 198's and
+            // 212's two-handed and rocket clips; PlayerTest.cpp:791): getSpecificAnimation(165), then Character::ready
+            // 0x2f26ad with combatMode (+0x164) or targetLocked (+0x162); then the common tail.
+            self.combatSetAnimation(self.combatSpecificAnimation(165), 1.f, true, false, false);
+            if (playback.attackControl.combatMode || playback.playerTargetLocked || playback.locoLockTarget)
+                retailCharacterReady(self.context().characterContext(), 1.f);
+            playback.playerCombat.movementFlags &= ~0x200u;
+            return;
         // OG-504 (the OG-498 latent): every animation whose jump table word is the common tail's 0x303cac, and every
         // animation above 0xd4 (`cmp r3, #0xd4; bhi 0x303cac` at 0x303c0c), takes that tail alone: the combat idles 50 /
         // 55 / 59 / 64 / 73 / 89 (OG-496), and the idles and runs a deferred Character::goToIdle stored (OG-498: 166 /
@@ -6469,7 +6529,159 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
     default: break;
     }
 }
+
+// OG-622: CityRender's player as PlayerTest::move 0x3026b9's host: the Character clock and +0xf0 are playerCombat's, the
+// scene node is the pose (its yaw), the camera words are the renderer's (walk's `forward`, CityPlayerMove).
+class CityPlayerMoveHost final : public RetailPlayerMoveHost {
+public:
+    CityPlayerMoveHost(CityPlayback& p, const CityOpening& opening, const CityTerrain& t, const Vector& basis,
+                       const CityPlayerMove& m)
+        : playback(p), terrain(t), actor(openingPlayer(opening)), forward(basis), move(m),
+          npc(p, opening, t,
+              MeleeBody{&p.playerCombat, &*p.player, &p.playerHealth, &openingPlayer(opening), nullptr, "Player", true})
+    {
+    }
+    int32_t currentAnimation() override { return npc.combatAnimation(); }
+    int32_t carState() override { return move.carState; }
+    int32_t speedMultiplier() override { return playback.playerCombat.clock.speedMultiplier; }
+    void setAnimationRate(float rate) override { playback.playerCombat.clock.rate = rate; }
+    bool groundIsWater() override
+    {
+        // The PhysicInfo's buffer is the ground triangle's under the pose; a terrain without navigation has no materials.
+        const auto& triangle = playback.player->groundTriangle;
+        if (!terrain.heightmap || !triangle || *triangle >= terrain.groundNavigation.size()) return false;
+        return terrain.groundNavigation[*triangle].buffer ==
+               static_cast<std::uint16_t>(
+                   terrain.heightmap->navigation.materialBuffers[static_cast<size_t>(CityNavigation::Material::water)]);
+    }
+    bool weaponIsRocket() override { return npc.weapon().weaponType() == 7; }
+    bool targetLocked() override { return move.target.has_value(); }
+    std::optional<Vector> targetPosition() override { return move.target; }
+    Vector position() override { return playback.player->position; }
+    Vector moveBasis() override { return forward; }
+    Vector front() override { return npc.combatFront(); }
+    Vector right() override { return npc.combatRight(); }
+    void turnNode(float radians) override
+    {
+        npc.combatSetRotation(retailActorQuaternionMultiply(npc.combatRotation(), retailSceneYawQuaternion(radians)));
+    }
+    Vector turnedFront(float radians) override
+    {
+        return retailVehicleRotate(retailSceneYawQuaternion(radians), front());
+    }
+    Vector normalize(const Vector& vector) override { return retailSceneNormalizeVector(vector); }
+    int32_t specificAnimation(int32_t request) override { return npc.combatSpecificAnimation(request); }
+    void setAnim(int32_t id, bool loop, bool rootMotion, bool mirror, float speed) override
+    {
+        MeleeBody self{&playback.playerCombat, &*playback.player, &playback.playerHealth, &actor, nullptr, "Player", true};
+        cityPlayerSetAnim(self, id, loop, rootMotion, mirror, speed);
+    }
+    void playCurAnimFromStart() override { playback.playerCombat.clock.cursor = 0; }
+    uint32_t& flags240() override { return playback.playerCombat.movementFlags; }
+    float& unknown308() override { return playback.playerUnknown308; }
+    float unknown336() override { return move.unknown336; }
+    Vector& cameraOffset() override { return playback.playerCameraOffset; }
+    Vector& facing() override { return playback.playerFacing; }
+
+private:
+    CityPlayback& playback;
+    const CityTerrain& terrain;
+    const CityActor& actor;
+    Vector forward;
+    const CityPlayerMove& move;
+    MeleeNpc npc;
+};
+
+// The clips PlayerTest::move and stopMoving select with root motion (getSpecificAnimation's variants included).
+bool cityPlayerStickClip(int32_t animation)
+{
+    switch (animation) {
+    case 0: case 205: case 208:                       // walk to run
+    case 148: case 149: case 150: case 154: case 155: case 156: case 173: // backwards
+    case 179: case 167: case 170: case 180: case 168: case 171: // idle to run, to walk
+    case 188: case 189: case 192: case 202: case 203: case 206: // run, walk
+    case 198: case 190: case 193: case 200: case 191: case 194: // run to idle, to walk
+    case 212: case 204: case 207: return true;        // walk to idle
+    default: return false;
+    }
+}
+
+// CityRender's ground and wall guards on the stick's root velocity (cityPlayerRunStep's, OG-485: its world has no wall
+// shapes for a Character): the frame's step of `elapsed` ms must end on ground and cross no wall; else its X or its Y part
+// alone; else the body stands. An allowed step keeps updateAnimation's velocity as stored.
+void cityPlayerGuardStickRun(CityPlayback& playback, const CityTerrain& terrain, int32_t elapsed)
+{
+    const auto& clock = playback.playerCombat.clock;
+    if (!playback.playerMoveOnClock || !playback.player || elapsed <= 0 || playback.playerMoveToRun ||
+        !clock.rootMotion || !cityPlayerStickClip(clock.animation))
+        return;
+    auto* const body = cityPlayerWalkBody(playback);
+    if (!body) return;
+    const auto velocity = body->linearVelocity();
+    const float seconds = float(elapsed) * 0.001f;
+    const auto clear = [&](float x, float y) {
+        if (x == 0 && y == 0) return false;
+        const auto& pose = *playback.player;
+        auto next = add(pose.position, {x * 100.f * seconds, y * 100.f * seconds, 0});
+        const auto hit = terrain.groundContact(next, pose.groundTriangle);
+        if (!hit) return false;
+        next[2] = hit->height;
+        return !crossesWall(terrain, pose.position, next, 28);
+    };
+    if ((velocity[0] == 0 && velocity[1] == 0) || clear(velocity[0], velocity[1])) return;
+    if (clear(velocity[0], 0)) body->setLinearVelocity(velocity[0], 0);
+    else if (clear(0, velocity[1])) body->setLinearVelocity(0, velocity[1]);
+    else body->setLinearVelocity(0, 0);
+}
 } // namespace
+
+static bool cityPlayerStickMove(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,
+                                std::array<float, 2> input, const std::array<float, 3>& forward,
+                                const CityPlayerMove& move)
+{
+    // The virtual stick's EvStickMove (AnalogStick.cpp): direction = -atan2(x, y) with y up (0 or pi with no x),
+    // magnitude the length up to 1.
+    const float x = input[0], y = input[1];
+    const float direction = x == 0 ? (y > 0 ? 0.f : 3.1415927f)
+                                   : -static_cast<float>(std::atan2(static_cast<double>(x), static_cast<double>(y)));
+    CityPlayerMoveHost host(playback, opening, terrain, forward, move);
+    return retailPlayerMove(host, direction, std::min(std::hypot(x, y), 1.f));
+}
+
+void CityPlayback::playerStopMoving(const CityOpening& opening, bool fast)
+{
+    if (!player) return;
+    player->walking = false;
+    if (!playerMoveOnClock) return;
+    const auto& actor = openingPlayer(opening);
+    MeleeBody self{&playerCombat, &*player, &playerHealth, &actor, nullptr, "Player", true};
+    retailPlayerStopMoving(
+        playerCombat.movementFlags, fast,
+        [&](int32_t request) { return cityPlayerSpecificAnimation(*this, actor, request); },
+        [&](int32_t id, bool loop, bool rootMotion, bool mirror, float speed) {
+            cityPlayerSetAnim(self, id, loop, rootMotion, mirror, speed);
+        });
+}
+
+void CityPlayback::playerCharacterStop(const CityOpening& opening)
+{
+    if (!player) return;
+    player->walking = false;
+    if (!playerMoveOnClock) return;
+    const auto& actor = openingPlayer(opening);
+    MeleeBody self{&playerCombat, &*player, &playerHealth, &actor, nullptr, "Player", true};
+    playerCombat.movementFlags = retailPlayerMovementMode(playerCombat.movementFlags, 1u); // 0x2f1d42..0x2f1d50
+    meleeSetAnimation(self, cityPlayerSpecificAnimation(*this, actor, 212), 1.f, false, false, false);
+}
+
+void CityPlayback::playerRespawnAnimation(const CityOpening& opening)
+{
+    if (!player || !playerMoveOnClock) return;
+    MeleeBody self{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
+    meleeSetAnimation(self, -1, 1.f, false, false, false);  // 0x304bbc
+    meleeSetAnimation(self, 165, 1.f, false, false, false); // 0x304bd0
+    playerCombat.clock.nextAnimation = -1;                  // 0x304bd6
+}
 
 // ---------------------------------------------------------------- OG-485: the Characters' bodies
 namespace {
@@ -9055,7 +9267,9 @@ void CityPlayback::playerMoveToRunAnimation(const CityOpening& opening, bool run
         MeleeBody self{&playerCombat, &*player, &playerHealth, &actor, nullptr, "Player", true};
         // Character::setAnimation 0x2f1d91: the same animation returns at 0x2f1dc0; an unfinished clip it may not
         // interrupt keeps the clock (CityPlayback's selectRetailAnimation, as for every other clip on it).
-        meleeSetAnimation(self, id, speed, loop, rootMotion, directional);
+        // OG-622: moveTo's is PlayerTest::setAnim 0x3018d1 (0x3024a2), so it takes the root's X / Y as the cache.
+        if (playerMoveOnClock) cityPlayerSetAnim(self, id, loop, rootMotion, directional, speed);
+        else meleeSetAnimation(self, id, speed, loop, rootMotion, directional);
         playerMoveToRun = clock.animation == id;
         if (playerMoveToRun) player->walking = false; // the clock's clip is drawn (cityPlayerCombatClip)
         return;
@@ -9216,13 +9430,16 @@ void CityPlayback::failureScreenDestroyed(bool holdsVehicleWord)
 void CityPlayback::playerTestStop(const CityOpening& opening, const CityTerrain& terrain, bool holdsVehicleWord,
                                   bool payphoneTargetLocked)
 {
-    if (player) player->walking = false;                           // Character::Stop 0x301a42
+    playerCharacterStop(opening);                                  // Character::Stop 0x301a42
     if (holdsVehicleWord && vehicle) vehicle->speed = 0;              // Vehicle::Stop 0x301a52
     clearPlayerTarget(opening, terrain, payphoneTargetLocked); // _SetTarget(NULL, false) 0x301a68
 }
 
 void CityPlayback::playerTestStop(bool holdsVehicleWord)
 {
+    if (playerMoveOnClock)
+        throw std::logic_error("OG-622: PlayerTest::Stop 0x301a3d without the CityRender scene: Character::Stop's "
+                               "setAnimation(212) needs the opening's Player.");
     if (player) player->walking = false;              // Character::Stop 0x301a42
     if (holdsVehicleWord && vehicle) vehicle->speed = 0; // Vehicle::Stop 0x301a52
     // _SetTarget(NULL, false) 0x301a68 with no CityRender scene: NPC::notifyTargeted(false) of a fight Character lock
@@ -10048,7 +10265,9 @@ void CityPlayback::updatePlayerAnimation(const CityOpening& opening, const CityT
     animationWorldFrames = terrain.heightmap ? std::optional{terrain.heightmap->vehicleWorld().frames()} : std::nullopt;
     // OG-639: not on the hidden-mesh path, sniping or (startDriving's hideMesh, playerTestHideMesh) seated.
     if (!player || !opening.payphone || playerMeshHidden()) return;
-    updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
+    const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
+    updatePlayerReaction(*this, opening, terrain, elapsed);
+    cityPlayerGuardStickRun(*this, terrain, elapsed); // OG-622
 }
 
 void CityPlayback::requireControlUpdateBeforeWorldStep(const CityTerrain& terrain)
@@ -10727,8 +10946,8 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
     const bool locked = playback.controlsLocked();
     const bool gun = cityPlayerCarriedGun(playback, opening);
     // handleStickReleased 0x32e5ed: PlayerTest::stopMoving(fast), resumeAttacking in combat (0x32e604), unknown13 = 0.
-    const auto stickRelease = [&] {
-        playback.player->walking = false;
+    const auto stickRelease = [&](bool fast) {
+        playback.playerStopMoving(opening, fast); // OG-622: the pose's walk alone before
         if (control.combatMode) retailPlayerResumeAttacking(playback.playerResumeAttack, playback.playerCombat.movementFlags);
     };
     const auto release = [&] {
@@ -10751,7 +10970,7 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
             control.buffered = true;
         }
         control.combatMs = now;
-        stickRelease(); // handleStickReleased(true)
+        stickRelease(true); // handleStickReleased(true)
         attack(!control.combo, buffered);
         control.stickEnabled = false;
         control.combatMode = true; // CControlManager::enterCombat
@@ -10762,7 +10981,7 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
         control.combatMs = now;
         if (now >= control.previousCombatMs.value_or(0) + 500u) control.heldLong = true;
         if (control.stickEnabled) {
-            stickRelease(); // handleStickReleased(true)
+            stickRelease(true); // handleStickReleased(true)
             control.stickEnabled = false;
             attack(true, false);
         } else {
@@ -10771,7 +10990,7 @@ static void cityPlayerAttackInput(CityPlayback& playback, const CityOpening& ope
     };
     if (!locked) {
         if (stickMoved && control.stickEnabled) control.releaseMs.reset();
-        if (stickReleased && control.stickEnabled) stickRelease(); // EvStickReleased: handleStickReleased(false)
+        if (stickReleased && control.stickEnabled) stickRelease(false); // EvStickReleased: handleStickReleased(false)
         if (released) release();
         if (const auto type = cityPlayerWeaponType(playback); pressed && (type == 8 || type == 9))
             cityPlayerEnterSniping(playback, opening, terrain); // OG-504
@@ -11849,7 +12068,11 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             clip = time < animation.first.durationMs ? &animation.first : &animation.loop;
             clipTime = time < animation.first.durationMs ? time :
                 std::fmod(time - animation.first.durationMs, animation.loop.durationMs);
-        } else if (player && cityPlayerCombatClip(actor, playback).first) {
+        } else if (player && cityPlayerCombatClip(actor, playback).first &&
+                   // OG-622: PlayerTest's idle on the clock stays under the payphone staging's own player clips (script
+                   // SetAnimation words CityRender keeps on the staging timeline, not on this clock), as its -1 did.
+                   !(!missionPlacement && staging && staging->visible && playback.playerMoveOnClock &&
+                     (playback.playerCombat.clock.animation == 165 || playback.playerCombat.clock.animation == 166))) {
             // OG-453: the clip Character::punch / kick selected on the player's clock (its root motion ignored).
             // OG-457: any clip there: the punched reactions, 89 and 96 too (cityPlayerCombatClip).
             std::tie(clip, clipTime) = cityPlayerCombatClip(actor, playback);
