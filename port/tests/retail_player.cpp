@@ -1606,8 +1606,13 @@ void testCheckpointDuringDoorAnimation()
     seated.position = {150, 250, 0};
     seated.host.log.clear();
     seated.tick();
+    // OG-635: WaitCheckpoint's vt+0xbc calls (0x33bec8 on) are PlayerTest::getVehicle 0x301231, whose only callee outside
+    // a cinematic is the isInCinematic query.
+    const bool onlyGetVehicle = std::all_of(seated.host.log.begin(), seated.host.log.end(), [](const std::string& line) {
+        return line == "ScriptManager::isInCinematic()";
+    });
     require(seated.scripts->state(0) == RetailScriptState::locked && seated.player.carState == 0 &&
-                (seated.player.flags240 & RetailPlayer::inVehicleFlag) && seated.host.log.empty(),
+                (seated.player.flags240 & RetailPlayer::inVehicleFlag) && onlyGetVehicle,
             "a seated checkpoint completion must only store +372 = 0");
 
     // The original's one-frame window: the tail clears +312 in the frame before the open-door
@@ -2811,6 +2816,41 @@ void testCityCheckVehicleProximityGuard()
     std::cout << "OG-628: checkVehicleProximity's guard: +372 == 0 and not (0x400 and PlayerTest::getVehicle)\n";
 }
 
+// OG-635: ScriptManager::moveObject 0x33f0f9's vehicle branch: +0xf0 0x400 (0x33f1a4), then vt+0xbc getVehicle (0x33f1ca).
+// NULL (a cinematic, +0x178 clear, blocking commands not skipped) skips stopDriving(7, true) / finishedStopDriving
+// (0x33f1d6 / 0x33f1dc); setVehicle, +0x138 and +0x174 = 5 (0x33f1a8..0x33f1be) follow either way.
+void testMoveIntoVehicleGetVehicle()
+{
+    struct Case {
+        const char* what;
+        std::map<std::string, std::string> config;
+        bool visible178, flag, leaves;
+    };
+    const Case cases[] = {
+        {"outside a cinematic", {{"cinematic", "0"}}, false, true, true},
+        {"a cinematic, +0x178 set", {{"cinematic", "1"}}, true, true, true},
+        {"a cinematic, +0x178 clear", {{"cinematic", "1"}}, false, true, false},
+        {"a cinematic, +0x178 clear, skipped", {{"cinematic", "1"}, {"skipped", "1"}}, false, true, true},
+        {"0x400 clear", {{"cinematic", "0"}}, true, false, false},
+    };
+    for (const auto& c : cases) {
+        RetailPlayerScriptState script;
+        RetailPlayer player;
+        player.script = &script;
+        player.vehicle = testWord("car");
+        player.vehicleVisibleInCinematic = c.visible178;
+        if (c.flag) player.flags240 |= RetailPlayer::inVehicleFlag;
+        RecordingHost host(c.config);
+        player.moveIntoVehicle(host, testWord("car"));
+        const bool left = std::find(host.log.begin(), host.log.end(), "PlayerTest::getAmbientSound()") != host.log.end();
+        require(left == c.leaves, std::string("OG-635: moveObject's getVehicle (0x33f1ca), ") + c.what +
+                                      (c.leaves ? ": no stopDriving" : ": stopDriving"));
+        require(player.vehicle == testWord("car") && script.nearVehicle == testWord("car") &&
+                    player.carState == RetailPlayerCarState::entered,
+                std::string("OG-635: moveObject's vehicle stores, ") + c.what);
+    }
+}
+
 // OG-632: GSFailure::update's camera test (vt+0xbc at 0x2e21dc, also PlayerTest::Update's death test 0x30570c) and
 // Script::rewind's keep test (vt+0xbc at 0x339c26) call the thunk 0x30121c to PlayerTest::getVehicle 0x301231, after
 // flags240 & 0x400 (0x2e21ce / 0x339c1a). getVehicle is NULL in a cinematic while +376 is clear and no blocking commands
@@ -3793,6 +3833,7 @@ int main()
         testDoorFeedCallerChecksVehicleProximity();
         testCityCheckVehicleProximityGuard();
         testCitySniperReloadBeforeLock();
+        testMoveIntoVehicleGetVehicle();
         testCityFailureAndRewindGetVehicle();
         testDoorFeedProximityGuardGetVehicle();
         testCityOnFootReloadBeforeLock();

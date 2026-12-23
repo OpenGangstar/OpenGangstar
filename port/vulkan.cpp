@@ -5529,7 +5529,7 @@ CityItemFrame cityItemFrame(const CityRender& city)
     if (city.spawnFrame) frame.outerCenterCivilian = city.spawnFrame->centers.outerCenter(15);
     const bool seated = city.playback.vehicle && city.playback.vehicle->occupied;
     frame.playerFlags240 = seated ? 0x400u : 0u;
-    frame.playerHasVehicle = seated;
+    frame.playerHasVehicle = city.playback.playerSeatedInHeldCar(); // OG-635: getVehicle 0x301231 (0x2debcc)
     if (city.playback.player) frame.playerPosition = city.playback.player->position;
     if (seated) frame.playerVehiclePosition = city.playback.vehicle->position;
     frame.weaponManagerBound = city.playerWeapons && city.playerWeapons->loaded(); // OG-493
@@ -5666,7 +5666,7 @@ public:
     void toggleWeaponSelector(bool show) override { hud("CHudManager::toggleWeaponSelector 0x3236e9").toggleWeaponSelector(show); }
     // PlayerTest +0xf0: bit 0x400 (seated in a car) is the only bit WeaponManager::isWeaponUsable 0x33119d reads.
     std::uint32_t playerFlags240() override { return seated() ? 0x400u : 0u; }
-    bool playerVehicle() override { return seated(); }
+    bool playerVehicle() override { return city.playback.playerSeatedInHeldCar(); } // OG-635: getVehicle (0x3311c0)
     std::int32_t playerContextArmor(std::int32_t context) override
     {
         if (context != 0) throw std::logic_error("OG-493: PlayerTest +0x1fc of context " + std::to_string(context) +
@@ -6413,12 +6413,12 @@ void updateCityHud(CityRender& city, double deltaMs)
                 if (city.opening.vehicleCharacterClips) return city.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag;
                 return city.playback.vehicle && city.playback.vehicle->occupied;
             }
-            // SavePrimaryInterface getVehicle (Character +0xbc's vehicle word, else the occupancy) and its Vehicle
+            // SavePrimaryInterface getVehicle (OG-635: PlayerTest::getVehicle 0x301231, 0x327758) and its Vehicle
             // getHealth / getMaxHealth: the CityPlayback car (Vehicle +0x398 / +0x394, CityVehiclePose health /
             // maxHealth as the car's Vehicle leaves them).
             const CityVehiclePose* vehicle() const
             {
-                return cityPlayerHoldsVehicleWord(city) && city.playback.vehicle ? &*city.playback.vehicle : nullptr;
+                return cityPlayerVehicleIsPlaybackCar(city) ? &*city.playback.vehicle : nullptr;
             }
             RetailHudBar& carBar() { return city.hud->carBar; }
             void zeroMaxHealth() { ++city.carBarZeroMaxHealth; }
@@ -14077,9 +14077,11 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     if (!travel.occupiedVehicle) travel.occupiedVehicle = playerVehicle;
     travel.objectPosition = [&city, &playback, vehicleName, playerVehicle](std::string_view name)
         -> std::optional<std::array<float, 3>> {
-        // PlayerTest position on foot (the VM reads the vehicle's position while driving).
+        // PlayerTest position on foot (the VM reads the vehicle's position while driving). OG-635: also while
+        // PlayerTest::getVehicle is NULL for a seated player (a cinematic with +0x178 clear), as the VM measures then.
         if (name == "Player") {
-            if (playback.player && playerVehicle().empty()) return playback.player->position;
+            if (playback.player && (playerVehicle().empty() || !cityPlayerVehicleIsPlaybackCar(city)))
+                return playback.player->position;
             return std::nullopt;
         }
         if (playback.vehicle && name == vehicleName()) return playback.vehicle->position;

@@ -5211,7 +5211,7 @@ public:
             return car->live->getPosition();
         }
         const auto b = need(object);
-        if (b.player && playback.vehicle && playback.vehicle->occupied) return playback.vehicle->position;
+        if (b.player && playback.playerSeatedInHeldCar()) return playback.vehicle->position; // OG-635: else his own
         return b.pose->position;
     }
     std::int32_t objectAnimation(MeleeObject object) override { return objectAnimationOf(need(object)); }
@@ -5258,8 +5258,7 @@ public:
     // identity Character::shoot compares the hit with).
     MeleeObject playerVehicle() override
     {
-        return playback.vehicle && playback.vehicle->occupied ? reinterpret_cast<MeleeObject>(&*playback.vehicle)
-                                                              : nullptr;
+        return playback.playerSeatedInHeldCar() ? reinterpret_cast<MeleeObject>(&*playback.vehicle) : nullptr;
     }
     // PlayerTest +372: the door animation of the player's car entry or exit (feedCityPlayerDoorAnimation).
     std::int32_t playerUnknown372() override { return playback.vehicle && playback.vehicle->doorAction ? 1 : 0; }
@@ -5325,7 +5324,7 @@ public:
     MeleeObject objectVehicle(MeleeObject object) override
     {
         // The player's car stands for its seat; the NPC holds (npcGoToVehicle) while the player is in it.
-        return need(object).player && playback.vehicle && playback.vehicle->occupied ? playerObject() : nullptr;
+        return need(object).player && playback.playerSeatedInHeldCar() ? playerObject() : nullptr;
     }
     std::uint32_t objectMovementFlags(MeleeObject object) override
     {
@@ -6922,7 +6921,7 @@ void cityNpcSetTarget(CityPlayback& p, CityMeleeState& melee, std::int32_t metat
     // NULL target clears both bits; a car (s_type 3, not GetPlayer() + 4) leaves them; the player off his car and a
     // Character (s_type 5; no CityPlayback NPC rides) clear them.
     if (melee.flags356 & 0x2800u) {
-        const bool clear = !object || (character && (*character != "Player" || !(p.vehicle && p.vehicle->occupied)));
+        const bool clear = !object || (character && (*character != "Player" || !p.playerSeatedInHeldCar()));
         if (clear) melee.flags356 &= 0xffffd7ffu;
     }
 }
@@ -7287,6 +7286,10 @@ void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
     const auto clock = playback.playerCombat.clock.animation;
     const bool jumpOut = !cityOg614LegacyRootMotion() && playback.player && (clock == 7 || clock == 8);
     if (!player || (b.collisionsRemoved() && !jumpOut)) return;
+    // OG-635: the occupancy, not getVehicle (0x2e09dc). It is set from the entry's door placement on, frames before +0xf0
+    // 0x400, and in the first of them the body still collides (the original's case 1 removed its collisions first,
+    // 0x3041aa), so reading it back would move the player off the door by the car's push. Seated with getVehicle NULL,
+    // the collisions are removed and the test above has returned.
     if (playback.vehicle && playback.vehicle->occupied) return;
     const auto before = playback.player ? std::optional(playback.player->position) : std::nullopt;
     readBack();

@@ -9727,7 +9727,7 @@
       "id": "OG-355",
       "title": "Controls UI K44: hudSniping route + ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195 (held: retail_mission overlaps OG-354/OG-289)",
       "status": "AVAILABLE",
-      "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope."
+      "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope. OG-645: both remaining parts stop the retail session (skip button 0x33d3f1, sniper or camera aim 0x323abd); raise the priority."
     },
     {
       "id": "OG-356",
@@ -11424,9 +11424,9 @@
     },
     {
       "id": "OG-622",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Port PlayerTest::move (0x3026b9, the stick run) and put the idle 165 on the clock, retiring cityPlayerOffClockRootCache and walk()'s constant 3 m/s.",
-      "notes": "From the OG-614c review. walk() speed is pinned in city_collision_fight.cpp and city_items.cpp tests; needs the start clips, per-move speed and flags; +150 is set for clips 188/148/149/150/154/155/180/200/202 (OG-618). From OG-637's review: also store PlayerTest::move's mode 0x202 / 0x204 and stopMoving's mode 1 (0x3019e8) into +0xf0, so the lock block does not turn a walking player (2 of 18 turns in the retry smoke)."
+      "notes": "Landed in BATCH244. Open: RetailPlayerObject::move is a second body (OG-643); +0xf0 has two copies (OG-657); a stick release is handled one step late, as before; rocket launcher movement clips are not loaded."
     },
     {
       "id": "OG-623",
@@ -11502,9 +11502,9 @@
     },
     {
       "id": "OG-635",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Audit the remaining vt+0xbc (Character getVehicle) call sites that read the player (Script::executeCommand, Shop::Update, teleportTo, ScriptManager::moveObject and the rest of port/build/reviews/OG-632/review/logs/arm/vtbc_sites.txt) against the port's reads; switch any that read the plain vehicle word to RetailPlayer::getVehicle.",
-      "notes": "From the OG-632 review."
+      "notes": "Landed in BATCH244 with the review's fixes. 48 call sites audited; every CityRender site that can hold the player now follows PlayerTest::getVehicle's NULL. Script positions are OG-646."
     },
     {
       "id": "OG-636",
@@ -11532,15 +11532,15 @@
     },
     {
       "id": "OG-640",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Call enableAsianFont and preloadGlyphs from Application::Init (0x2d57a8..0x2d57c2) and Preferences::LoadAndApply (0x343a39) in production; record what Application::Resume (0x2d4e89) means on Windows.",
-      "notes": "From OG-285's review."
+      "notes": "Landed in BATCH244. Application::Resume has no Windows counterpart (MENUS.md). Preference restore is OG-647."
     },
     {
       "id": "OG-641",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CharacterBodyHost's 17 unbound methods (city_vehicle_physics.h:295-314): implement them for the retail session world's Character bodies, or record why the session does not bind the interface.",
-      "notes": "The only unbound rows in host_inventory.json."
+      "notes": "Landed in BATCH244. No missing work: the interface is CityRender's adapter; host_inventory status 'adapter'."
     },
     {
       "id": "OG-642",
@@ -11550,9 +11550,99 @@
     },
     {
       "id": "OG-643",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "RetailPlayerObject::move (retail_player_object.cpp:564) is a second body of PlayerTest::move 0x3026b9; delegate it to OG-622's retailPlayerMove.",
       "notes": "From OG-622; start after OG-622 lands."
+    },
+    {
+      "id": "OG-644",
+      "status": "IN_PROGRESS",
+      "description": "SetCurrentJumpShape 0x31ccf1 for Characters and Rockets: entering a Jump surface throws in the session (world_host_contacts.cpp:274) and in CityRender (city_vehicle_physics.cpp:759).",
+      "notes": "From OG-641's review; also OG-645 H1."
+    },
+    {
+      "id": "OG-645",
+      "status": "DONE",
+      "description": "Audit every partial and strict row of host_inventory.json against production bodies and the ARM.",
+      "notes": "257 complete, 15 real gaps (11 causes), 15 recorded deviations, 16 unreachable or not applicable. The CityRender side of 44 rows is unsettled (OG-655)."
+    },
+    {
+      "id": "OG-646",
+      "status": "IN_PROGRESS",
+      "description": "CityRender script positions: StayWithin measures from the car when the player is seated (0x338232..0x338294); MoveTo (24) of a seated Player, or on foot within 10 cm, throws unbound host.",
+      "notes": "From OG-635's review."
+    },
+    {
+      "id": "OG-647",
+      "status": "TODO",
+      "description": "Restore preference blocks 0, 1 and 3 (steering, throttle, tutorials) at startup: they are saved, never loaded, and overwritten with defaults. Also survive an empty or cut-short Gangstar2.preferences (the vulkan.cpp volume read throws).",
+      "notes": "From OG-640's review. Needs vulkan.cpp."
+    },
+    {
+      "id": "OG-648",
+      "status": "TODO",
+      "description": "A lost Vulkan device or an out-of-date swapchain ends the program; recreate instead.",
+      "notes": "From OG-640's review (read in code, not run). Needs vulkan.cpp."
+    },
+    {
+      "id": "OG-649",
+      "status": "TODO",
+      "description": "Retail session: seat the NPC driver when the door of an occupied car is opened (Vehicle::initializeDriver 0x30a8bd; throws at world_host_gs3d.cpp:428). Reuse RetailWorldNpcCombatBindings::positionInVehicle.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game. Shares world_session.cpp with OG-650."
+    },
+    {
+      "id": "OG-650",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: ScriptManager::setState 0x33f1ed moves the last used car for a cinematic (0x33f2c0..0x33f48e; throws at world_host_script_manager.cpp:373), and ScriptManager::update's weapon tutorial (0x33f708..0x33f784; throws at :460).",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game."
+    },
+    {
+      "id": "OG-651",
+      "status": "TODO",
+      "description": "Retail session: register and draw visible tire trails (CMeshSceneNode::OnRegisterSceneNode 0x259c31; throws at world_host_boundary.cpp:1836).",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game. Needs vulkan.cpp."
+    },
+    {
+      "id": "OG-652",
+      "status": "TODO",
+      "description": "Retail session: script opcode 86 (drive badly) and its spy gauge (0x323841 / 0x327f91; throws at world_host_script_ui.cpp:114 and 120). The inventory lists it as routed.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game."
+    },
+    {
+      "id": "OG-653",
+      "status": "TODO",
+      "description": "Switch away from a weapon that cannot be used in a car on entering one (0x3042f4, vulkan.cpp:7214); do with OG-526.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+    },
+    {
+      "id": "OG-654",
+      "status": "TODO",
+      "description": "CityRender tire trails (cosmetic), after OG-651.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+    },
+    {
+      "id": "OG-655",
+      "status": "TODO",
+      "description": "Trace the callers of the 44 CityRender bodies that always throw and that OG-645 left unsettled.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+    },
+    {
+      "id": "OG-656",
+      "status": "TODO",
+      "description": "host_inventory.py: status per production path, guard throws apart from unported throws, follow forwarders, count noreturn helpers, list throws outside host virtuals, evidenced not-applicable mark; correct the stale deviation text listed in OG-645's audit.",
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+    },
+    {
+      "id": "OG-657",
+      "status": "TODO",
+      "description": "PlayerTest +0xf0 exists twice in CityRender (door machine word and Character clock); merge them.",
+      "notes": "From OG-622's review; recorded in COMBAT.md."
+    },
+    {
+      "id": "OG-658",
+      "status": "TODO",
+      "description": "CityRender never shows ScriptManager::update's weapon tutorial (0x33f708..0x33f784); the session does since OG-650. Do with OG-601.",
+      "notes": "From OG-650."
     }
   ],
   "orchestrator_resources": [

@@ -1439,3 +1439,37 @@ commands, which have their own classes. Counts of retail commands (opcode table)
 | 115 | strict | `setVehicleFlags`, `vehicleFlags` | - | - |
 | 116 | strict | `isPhotographed` | - | - |
 | 117 | mixed | - | `missionRegisterCondition` | - |
+
+## The Player's getVehicle in executeCommand (OG-635)
+
+Script::executeCommand 0x339cb9 calls the Character slot vt+0xbc (getVehicle) at ten places. For the Player the slot is
+the thunk 0x30121c to PlayerTest::getVehicle 0x301231: Character +0xc0, except NULL when ScriptManager::isInCinematic,
+byte +0x178 is 0 and areBlockingCommandsSkipped is 0. (Script::rewind's 0x339c26 is an eleventh, OG-632.)
+
+- The Player's calls: WaitEscape 0x33a136, MoveTo 0x33bb18 (its target may also be an NPC), VehicleChasePlayer 0x33bc58,
+  and WaitCheckpoint 0x33bec8 (which position to measure), 0x33ca32 (a metatype-23 checkpoint, in a car) and 0x33c070 (a
+  metatype-34 one, on foot). Each follows a +0xf0 / +0xec 0x400 test, and NULL takes the on-foot branch.
+- WaitEscape's other four (0x33b74e, 0x33b762, 0x33bf1e, 0x33c1d0) follow an s_type 5 test, so the receiver is an NPC.
+
+RetailMissionScriptHost::vehicle (retail_mission.cpp) is the production body of all of them. For the Player it returned
+RetailTravelHooks::occupiedVehicle, the plain word. With the native PlayerTest bound (playerCar and playerCarHost) it now
+returns NULL whenever RetailPlayer::getVehicle does. playerFlags and isEnabled keep the plain word: they do not call
+getVehicle. The VM's reads through PlayerTest's own slot, vt+0x1c, come through the same body: that slot is
+PlayerTest::getVehicle 0x301231 too (_ZTV10PlayerTest 0x4aaf30 + 8 + 0x1c), so they get the same NULL (CinematicEnd
+0x33c188, StartupCinematicEnd 0x33c134, DriveWell 0x33a772, Script::rewind 0x339c00 and the others).
+RetailWorldScriptNpcs::vehicle (world_host_script_npcs.cpp) already went through RetailPlayerObject::getVehicle.
+
+The two differ only while a cinematic runs with 0x400 and +0xc0 set and +0x178 clear: updateCarInteraction case 5 seated
+the Player before the last stopDriving finished, and PlayerTest::Update has not yet called finishedStopDriving. That is
+one Update long, and no smoke or matrix case reaches it, so no output moves.
+
+tests/retail_mission_wait_escape.cpp (verifyPlayerGetVehicle) runs WaitEscape and WaitCheckpoint 23 / 34 over five
+getVehicle states. The full table of vt+0xbc call sites, with the ones that live in other files, is in the OG-635 notes
+(port/build/reviews/OG-635/notes.md).
+
+Open: the host's isInCinematic is the frame's value (scriptPlayerCinematic, as OG-632 left it), not the state a
+CinematicStart of the same ScriptManager::update has just stored. While getVehicle is NULL here, CityRender's
+objectPosition("Player") answers the CityPlayback player's pose (bindRetailScriptWorld), so WaitEscape and WaitCheckpoint
+measure from it instead of throwing. Two things stay as they were before OG-635: that pose is not moved while the car
+drives, and with getVehicle non-NULL objectPosition("Player") still answers nothing, so a MoveTo (24) of a seated Player
+through this adapter throws `unbound host: LevelObject::GetPosition`.

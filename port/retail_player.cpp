@@ -442,8 +442,8 @@ void RetailPlayer::onTargetReached(RetailPlayerHost& host)
 
 void RetailPlayer::moveIntoVehicle(RetailPlayerHost& host, RetailPlayerObjectWord target)
 {
-    // ScriptManager::moveObject 0x33f0f9, vehicle target (ScriptManager.cpp:1888-1895).
-    if ((flags240 & inVehicleFlag) && vehicle) {
+    // ScriptManager::moveObject 0x33f0f9, vehicle target (ScriptManager.cpp:1888-1895); 0x33f1ca is vt+0xbc getVehicle.
+    if ((flags240 & inVehicleFlag) && getVehicle(host)) {
         stopDriving(host, RetailPlayerCarState::movingOut, true);
         finishedStopDriving(host);
     }

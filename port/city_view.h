@@ -1269,6 +1269,10 @@ struct CityPlayback {
     // OG-463: PlayerTest::getVehicle 0x301231 as the AI reads it (the CityPlayback car while it answers true). The
     // renderer binds the native PlayerTest's (cityPlayerVehicleIsPlaybackCar); empty: the car's occupancy.
     std::function<bool()> playerHoldsCar;
+    // OG-635: +0xf0 bit 0x400 (the car's occupancy) with PlayerTest::getVehicle non-NULL, the pair most vt+0xbc call sites
+    // test: false in a cinematic while +0x178 is clear, unless blocking commands are skipped, and during the entry clips,
+    // where the occupancy is already set and the native PlayerTest holds no vehicle yet.
+    bool playerSeatedInHeldCar() const { return vehicle && vehicle->occupied && (!playerHoldsCar || playerHoldsCar()); }
     // OG-485: PlayerTest +372 (the car-interaction state) as ContactListener::Add's player guard reads it (0x320404):
     // the renderer binds the native PlayerTest's. Empty: reached by a contact, throws.
     std::function<int32_t()> playerCarState372;

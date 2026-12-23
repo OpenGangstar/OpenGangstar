@@ -1980,7 +1980,15 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
     require(guard.melee.target == std::optional<std::string>("Player") && !guard.melee.vehicleTarget,
             "NPC::SetTarget of the player's held car did not name the player.");
     // A car the player does not hold (PlayerTest::getVehicle NULL): +260 is the Vehicle, with its maximum health.
+    // OG-635: CityPlayback::playerSeatedInHeldCar is the occupancy with PlayerTest::getVehicle non-NULL.
+    require(playback->vehicle->occupied && playback->playerSeatedInHeldCar(), "OG-635: the seated player's held car.");
+    playback->playerHoldsCar = [] { return true; };
+    playback->vehicle->occupied = false;
+    require(!playback->playerSeatedInHeldCar(), "OG-635: getVehicle without the seat is no seated car.");
+    playback->vehicle->occupied = true;
+    require(playback->playerSeatedInHeldCar(), "OG-635: the seat with getVehicle non-NULL.");
     playback->playerHoldsCar = [] { return false; };
+    require(!playback->playerSeatedInHeldCar(), "OG-635: the seat with getVehicle NULL must read as on foot.");
     guardBody->host()->setTarget(vehicle);
     require(guard.melee.vehicleTarget == &vehicle && !guard.melee.target &&
                 guard.melee.vehicleTargetMaxHealth == vehicle.getMaxHealth(),
@@ -2200,6 +2208,8 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
         const auto at = playback->vehicle->position;
         const float yaw = playback->vehicle->yaw * 3.14159265f / 180.f;
         const std::array<float, 2> front{std::sin(yaw), -std::cos(yaw)};
+        // OG-635: PlayerTest::getVehicle is the car again (the Guard_00 block above bound it to NULL).
+        playback->playerHoldsCar = [] { return true; };
         place("Shooter_00", {at[0] + front[0] * 900, at[1] + front[1] * 900, 0}, true); // ActorAttack(Player)
         auto& shooter = playback->locoOpponents.at("Shooter_00");
         // The seated player's body stays where the seat began (PlayerTest::UpdateSceneNode skipped while seated): the

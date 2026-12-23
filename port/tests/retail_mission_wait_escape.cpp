@@ -9,6 +9,7 @@
 // "= wait" or "= done". The same world facts feed the adapter here. Then the explicit-throw boundaries:
 // an object the playback does not hold, and each unset hook, stay "unbound host" naming the callee.
 #include "retail_mission.h"
+#include "retail_player.h"
 #include "retail_script_vm.h"
 
 #include <array>
@@ -322,6 +323,179 @@ void verifyUnbound()
                 "A playback object without Character state answered getVehicle: " + message);
     }
 }
+
+// OG-635: PlayerTest::getVehicle 0x301231 reads only the two ScriptManager states; no other callee is reached.
+class GetVehicleHost final : public RetailPlayerHost {
+public:
+    bool cinematic = false, skipped = false;
+    bool isInCinematic() override { return cinematic; }
+    bool areBlockingCommandsSkipped() override { return skipped; }
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override { unreached("vehicleFields"); }
+    void playerDrives(RetailPlayerObjectWord) override { unreached("playerDrives"); }
+    void lockControls() override { unreached("lockControls"); }
+    void unlockControls() override { unreached("unlockControls"); }
+    void enterCar(bool) override { unreached("enterCar"); }
+    void exitCar(bool) override { unreached("exitCar"); }
+    void switchHudWeapon() override { unreached("switchHudWeapon"); }
+    void cameraFollowPlayer() override { unreached("cameraFollowPlayer"); }
+    void cameraGoBehind(RetailPlayerObjectWord) override { unreached("cameraGoBehind"); }
+    void cameraGoToSide(bool) override { unreached("cameraGoToSide"); }
+    void setTouchScreenInputs(bool) override { unreached("setTouchScreenInputs"); }
+    void raisePlayerEvent(int32_t) override { unreached("raisePlayerEvent"); }
+    void playSound(int32_t, bool) override { unreached("playSound"); }
+    void stopSound(int32_t) override { unreached("stopSound"); }
+    void setDoorVehicle(RetailPlayerObjectWord) override { unreached("setDoorVehicle"); }
+    bool switchCombatAnimation() override { unreached("switchCombatAnimation"); }
+    bool isCurrentAnimation(int32_t) override { unreached("isCurrentAnimation"); }
+    int32_t specificAnimation(int32_t) override { unreached("specificAnimation"); }
+    void setAnimation(RetailPlayerObjectWord, int32_t, float, bool, bool, bool) override { unreached("setAnimation"); }
+    void setAnim(int32_t, bool, bool, bool, float) override { unreached("setAnim"); }
+    void removeCollisions() override { unreached("removeCollisions"); }
+    void resetCollisions() override { unreached("resetCollisions"); }
+    void positionInVehicle(bool) override { unreached("positionInVehicle"); }
+    void moveToDoor(RetailPlayerObjectWord, RetailPlayerDoor) override { unreached("moveToDoor"); }
+    void syncBodyToPosition() override { unreached("syncBodyToPosition"); }
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord) override { unreached("faceAwayFromVehicleRight"); }
+    void alignRotationToSceneUp() override { unreached("alignRotationToSceneUp"); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord) override { unreached("rotateSceneToVehicle"); }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord) override { unreached("copyVehiclePhysicInfo"); }
+    void setTarget(bool) override { unreached("setTarget"); }
+    int32_t ambientSound() override { unreached("ambientSound"); }
+    void showWeapon(bool) override { unreached("showWeapon"); }
+    bool weaponUsableFromVehicle() override { unreached("weaponUsableFromVehicle"); }
+    void hideMesh() override { unreached("hideMesh"); }
+    void showMesh() override { unreached("showMesh"); }
+    void justStoleCar(RetailPlayerObjectWord) override { unreached("justStoleCar"); }
+    void setVehicle(RetailPlayerObjectWord) override { unreached("setVehicle"); }
+    uint32_t lrand48() override { unreached("lrand48"); }
+    int32_t metatype(RetailPlayerObjectWord) override { unreached("metatype"); }
+    void immobilize(RetailPlayerObjectWord) override { unreached("immobilize"); }
+    void mobilize(RetailPlayerObjectWord) override { unreached("mobilize"); }
+    void openDoor(RetailPlayerObjectWord, bool) override { unreached("openDoor"); }
+    void openDoorFromInside(RetailPlayerObjectWord, bool) override { unreached("openDoorFromInside"); }
+    void closeDoor(RetailPlayerObjectWord, bool) override { unreached("closeDoor"); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord) override { unreached("nearestDoor"); }
+    void setDriverToPlayer(RetailPlayerObjectWord) override { unreached("setDriverToPlayer"); }
+    void vehicleStartDriving(RetailPlayerObjectWord) override { unreached("vehicleStartDriving"); }
+    void vehicleStopDriving(RetailPlayerObjectWord) override { unreached("vehicleStopDriving"); }
+    float vehicleSpeed(RetailPlayerObjectWord) override { unreached("vehicleSpeed"); }
+    void vehicleStop(RetailPlayerObjectWord) override { unreached("vehicleStop"); }
+    void clearDoorVehicle() override { unreached("clearDoorVehicle"); }
+    void storeFacingFromFront() override { unreached("storeFacingFromFront"); }
+    void setCameraOffset(const std::array<float, 3>&) override { unreached("setCameraOffset"); }
+    void hudWalking() override { unreached("hudWalking"); }
+    void setSceneRotation(const std::array<float, 4>&) override { unreached("setSceneRotation"); }
+    void setPosition(const std::array<float, 3>&) override { unreached("setPosition"); }
+    std::array<float, 3> position() override { unreached("position"); }
+    void initPhysicAttributes(uint16_t, uint16_t, const std::array<float, 3>&) override { unreached("initPhysicAttributes"); }
+
+private:
+    [[noreturn]] static void unreached(const char* callee)
+    {
+        throw std::logic_error(std::string("OG-635: getVehicle reached RetailPlayerHost::") + callee);
+    }
+};
+
+std::vector<uint8_t> text(const std::string& value)
+{
+    auto bytes = word(static_cast<int32_t>(value.size()));
+    bytes.insert(bytes.end(), value.begin(), value.end());
+    return bytes;
+}
+
+// OG-635: the executeCommand vt+0xbc sites whose receiver is the Player, through the production adapter with the native
+// PlayerTest bound: +0xf0 0x400 and +0xc0 stay set in every case, and only getVehicle's own tests decide which position
+// the command measures from. WaitEscape 101 (0x33a136) and WaitCheckpoint 64 (0x33bec8, and 0x33c070 for a metatype-34
+// checkpoint: on foot it completes, in a car it does not; 0x33ca32 for metatype 23: the reverse).
+void verifyPlayerGetVehicle()
+{
+    struct Case {
+        const char* name;
+        bool cinematic, visible178, skipped, seated;
+        bool vehicle; // getVehicle non-NULL
+    };
+    const Case cases[] = {
+        {"outside a cinematic, +0x178 clear", false, false, false, true, true},
+        {"a cinematic, +0x178 set", true, true, false, true, true},
+        {"a cinematic, +0x178 clear", true, false, false, true, false},
+        {"a cinematic, +0x178 clear, blocking commands skipped", true, false, true, true, true},
+        {"on foot", false, true, false, false, false},
+    };
+    for (const auto& c : cases) {
+        const std::string name = std::string("OG-635 ") + c.name + ": ";
+        RetailPlayer player;
+        GetVehicleHost host;
+        host.cinematic = c.cinematic;
+        host.skipped = c.skipped;
+        player.vehicleVisibleInCinematic = c.visible178;
+        if (c.seated) {
+            player.vehicle = RetailPlayerObjectWord(1);
+            player.flags240 |= RetailPlayer::inVehicleFlag;
+        }
+
+        RetailScriptObjectIndex index;
+        index.category.fill(-1);
+        index.category[0] = marker;
+        index.category[23] = index.category[34] = 6;
+        RetailScriptObjectRecord record;
+        record.tag = 10;
+        record.metatype = 0;
+        index.objects.emplace("Marker", record);
+        for (const int32_t metatype : {23, 34}) {
+            RetailScriptObjectRecord gate;
+            gate.tag = 6;
+            gate.metatype = metatype;
+            gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, false};
+            index.objects.emplace("Gate" + std::to_string(metatype), gate);
+        }
+        // The command at the origin; the car stands there and the Player elsewhere, or the reverse.
+        const auto done = [&](int32_t opcode, std::vector<uint8_t> payload, bool carAtTarget) {
+            RetailTravelHooks travel;
+            RetailPlayerScriptState state;
+            RetailMissionTextState missionText;
+            player.script = &state;
+            travel.objects = &index;
+            travel.missionText = &missionText;
+            travel.player = &state;
+            travel.playerCar = &player;
+            travel.playerCarHost = &host;
+            travel.occupiedVehicle = [&]() -> std::string_view { return c.seated ? "aCooper_00" : ""; };
+            travel.objectPosition = [&](std::string_view object) -> std::optional<std::array<float, 3>> {
+                if (object != "Player" && object != "aCooper_00") return std::nullopt;
+                return std::array<float, 3>{(object == "aCooper_00") == carAtTarget ? 0.f : 100000.f, 0, 0};
+            };
+            travel.playbackObject = [](std::string_view object) -> std::optional<RetailPlaybackObject> {
+                if (object != "Marker") return std::nullopt;
+                RetailPlaybackObject held;
+                held.enabled = true;
+                held.highlightVisible = true;
+                return held;
+            };
+            travel.playbackShowHighlight = [](std::string_view, int32_t) {};
+            travel.playbackDisplayOnMinimap = [](std::string_view, bool) {};
+            travel.setActive = [](std::string_view, bool) {};
+            travel.stopObject = [](std::string_view) {};
+            // The metatype's refusal (0x3023 / 0x3024) is a Mission::message, whose cue is 224.
+            const std::function<void(const CityAudioCue&)> playAudio = [](const CityAudioCue&) {};
+            RetailMissionHooks mission;
+            mission.wantedLevel = [] { return 0; };
+            RetailScriptExecution scripts({{{static_cast<uint32_t>(opcode), std::move(payload)}}});
+            scripts.unlock(0, 0, 0);
+            scripts.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                            &travel, playAudio, &mission);
+            player.script = nullptr;
+            return scripts.state(0) == RetailScriptState::locked;
+        };
+        // WaitEscape ends when the measured position is at least 4000 cm away from the Marker.
+        require(done(101, waitEscape("Marker", 4000), true) == !c.vehicle, name + "WaitEscape with the car at the target");
+        require(done(101, waitEscape("Marker", 4000), false) == c.vehicle, name + "WaitEscape with the Player at the target");
+        // WaitCheckpoint: the measured position inside the radius, and the metatype's in-car requirement.
+        require(done(64, text("Gate23"), true) == c.vehicle, name + "WaitCheckpoint 23 with the car at the gate");
+        require(!done(64, text("Gate23"), false), name + "WaitCheckpoint 23 with the Player at the gate");
+        require(!done(64, text("Gate34"), true), name + "WaitCheckpoint 34 with the car at the gate");
+        require(done(64, text("Gate34"), false) == !c.vehicle, name + "WaitCheckpoint 34 with the Player at the gate");
+    }
+}
 } // namespace
 
 int main()
@@ -329,6 +503,7 @@ int main()
     try {
         const auto sections = verifyOriginal();
         verifyUnbound();
+        verifyPlayerGetVehicle();
         std::cout << "retail_mission_wait_escape: " << sections << " original scenarios matched\n";
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_wait_escape: " << error.what() << '\n';

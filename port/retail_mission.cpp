@@ -329,7 +329,13 @@ public:
     // ---- Character ----
     Object vehicle(Object character) override
     {
-        if (character == player()) return occupiedVehicle();
+        if (character == player()) {
+            // OG-635: the Player's slot is the thunk 0x30121c to PlayerTest::getVehicle 0x301231, which is NULL in a
+            // cinematic while +0x178 is clear and blocking commands are not skipped. occupiedVehicle is the plain word
+            // (+0xc0 under +0xf0 0x400), as playerFlags and isEnabled still read it.
+            if (t().playerCar && t().playerCarHost && !t().playerCar->getVehicle(*t().playerCarHost)) return 0;
+            return occupiedVehicle();
+        }
         // OG-293: a playback Character's vehicle (Character::initInVehicle stores it with bit 0x400).
         if (const auto held = playbackObject(character); held && held->inVehicle)
             return held->vehicle.empty() ? 0 : handle(held->vehicle);
