@@ -57,8 +57,7 @@
 // notifyMaterialChanged of GS3DStuff::SetMaterialType 0x2dc0a5). The surface's material renderer
 // is the live type (RetailActorMaterial::type, the one SMaterial +4 word).
 // Unported branches throw: an ordinary mesh node over a morph resource, a material type whose registered renderer has
-// no city Vulkan path, a skin node with no RetailActorDeformationPipeline, ReadOnlyMaterials (+0x154) and the particle
-// render 0x2ab179. OG-402: the skin's 0x2b27ca transform branches (skinning disabled, no process buffers) are ported.
+// no city Vulkan path, a skin node with no RetailActorDeformationPipeline and ReadOnlyMaterials (+0x154). OG-402: the skin's 0x2b27ca transform branches (skinning disabled, no process buffers) are ported.
 
 #include "city_view.h"
 #include "retail_material_renderer.h"
@@ -76,6 +75,7 @@ class RetailActorScene;
 class RetailActorSceneNode;
 class RetailActorDeformationPipeline;
 class RetailDeformationView;
+struct RetailParticleVertex;
 struct RetailActorMaterialPasses;
 
 // OG-399: one CColladaMeshSceneNode (an actor scene's mesh / skin node or a city graph mesh node) as
@@ -192,10 +192,20 @@ class RetailActorMeshDriver {
     // OG-402: the skin node's +0x14c owner: its scene's live RetailActorDeformationPipeline (retailActorNodeDeformation
     // for the session; the switch-off list's own argument).
     virtual const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) = 0;
+    // OG-663: a 'daep' node's render 0x2ab179 makes setTransform(WORLD, identity) and setMaterial(getMaterial(0)), and,
+    // with particles, one drawVertexPrimitiveList (vt+0xa8, 0x2ab2a0). A driver that does not override the two below
+    // cannot draw a particle node: they throw a std::logic_error that names the node.
+    // The SceneManager's active camera (vt+0xac): the view matrix its frustum holds (vt+0x150 + 0x84), nullopt without
+    // a camera (0x2ab2ea: the identity).
+    virtual std::optional<RetailSceneMatrix> activeCameraView(const RetailActorSceneNode &node);
+    // The draw's arguments under the last setTransform and setMaterial: getRenderData's 4N vertices and 6N 16-bit
+    // indices (EPT_TRIANGLES, 2N primitives).
+    virtual void drawParticles(RetailActorSceneNode &node, std::vector<RetailParticleVertex> vertices,
+                               std::vector<std::uint16_t> indices);
 };
 // render vt+0x1c of an actor node a drawAll lists: an ordinary 'daem' (or 'emty' over a mesh) node runs
-// retailColladaMeshRender into `driver`; a 'daes' skin node (OG-402) runs retailSkinnedMeshRender into `driver`;
-// collada::CParticleSystemSceneNode::render 0x2ab179 has no session driver record: it throws.
+// retailColladaMeshRender into `driver`; a 'daes' skin node (OG-402) runs retailSkinnedMeshRender into `driver`; a 'daep'
+// node (OG-663) runs collada::CParticleSystemSceneNode::render 0x2ab179 into `driver`.
 void retailActorSceneNodeRender(RetailActorSceneNode &, void *data, RetailActorMeshDriver &driver);
 // OG-402: the live deformation composition of the scene an actor node belongs to: the nearest root above it (or the node
 // itself) whose rootScene() is set; NULL when that scene has none.
@@ -331,6 +341,11 @@ void retailActorDrawListMesh(RetailActorDrawList &list, const RetailMaterialRend
 void retailActorDrawListSkin(RetailActorDrawList &list, const RetailMaterialRendererRegistry &registry,
                              const RetailActorSceneNode &node, std::size_t buffer, const RetailDeformationView &view,
                              const RetailSceneMatrix &world, const RetailActorMaterial &material);
+// OG-663: the same for collada::CParticleSystemSceneNode::render 0x2ab179's drawVertexPrimitiveList: getRenderData's
+// `vertices` and `indices` (world space already: its setTransform(ETS_WORLD) is the identity) under setMaterial(`material`).
+void retailActorDrawListParticles(RetailActorDrawList &list, const RetailMaterialRendererRegistry &registry,
+                                  const RetailActorSceneNode &node, const std::vector<RetailParticleVertex> &vertices,
+                                  const std::vector<std::uint16_t> &indices, const RetailActorMaterial &material);
 
 // OG-231: the same list with the scene manager's active camera for collada::CParticleSystemSceneNode
 // (render 0x2ab179 copies the camera's view matrix (+0x84 of vt+0x150's result) to the

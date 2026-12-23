@@ -326,7 +326,7 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     std::int32_t unknown448Value() const { return unknown448; }
     std::int32_t waitDurationValue() const { return waitDuration; }
     std::int32_t waitElapsedValue() const { return waitElapsed; }
-    std::optional<std::int32_t> cleanTimerValue() const { return cleanTimer; }
+    std::int32_t cleanTimerValue() const { return cleanTimer; } // +420
     std::optional<std::int32_t> weaponTypeValue() const { return weaponType; }
     const void *leftHandNode() const { return leftHand; }
     const void *rightHandNode() const { return rightHand; }
@@ -389,7 +389,13 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     float searchRadiusScale = 1.f, searchRadiusSquared = 0.f; // +384/+388
     std::optional<std::int32_t> weaponType;         // +392
     std::int32_t unknown396 = 0, unknown400 = 0;
-    std::optional<std::int32_t> unknown404, unknown408, unknown412, cashDrop, cleanTimer, faction;
+    std::optional<std::int32_t> unknown404, unknown408, unknown412, cashDrop, faction;
+    // +420. OG-663, a recorded deviation (NPC.md "OG-663"): NPC::clean 0x2fd869 is the original's only writer besides
+    // NPC::Update's own count; neither NPC(int) 0x2fe3c9 nor NPC::Load 0x2fdcfd stores it. The spawn pool's NPCs are
+    // cleaned as they are made (0x3066c0), but those of spawnNPCInVehicle 0x316331 and SideMission::addNPC 0x346f05 are
+    // not: the original counts such an NPC's fade from whatever its malloc block held. An NPC starts here with the value
+    // clean stores, which is also what a block freed by another NPC still holds (~NPC runs clean).
+    std::int32_t cleanTimer = -5000;
     std::optional<std::int32_t> category428;        // +428
     float unknown432 = 10.f;
     bool unknown436 = true;

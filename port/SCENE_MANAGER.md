@@ -369,7 +369,7 @@ billboard, impacts, then the lights):
   CColladaMeshSceneNode::render 0x2a2f5d (`retailColladaMeshRender`, OG-397) into the application driver's
   `RetailVideoDriverMeshDraw` records; a 'daes' skin node runs CSkinnedMeshSceneNode::render 0x2b26c9
   (`retailSkinnedMeshRender`, OG-402) into the same records (`actorSkin`); CParticleSystemSceneNode::render
-  0x2ab179 **throws** on the session path (no particle driver records), and drawAll's
+  0x2ab179 runs into the same records too (`actorParticles`, OG-663), and drawAll's
   sorts **throw** when they would compare a CMaterial SMaterial (SDefaultNodeEntry::operator< 0x29f205 / the
   STransparentNodeEntry heapsort 0x29f149: no native SMaterial word image). The +0x120 construction values are
   modelled: geometry mesh 1 (ISceneNode ctor 0x274338), controller mesh / skin 2 (constructNode 0x296c60), particle 1.
@@ -474,7 +474,7 @@ switch-on 3D frame consumes the records (below) and the check is gone: the smoke
   compose the DefaultFactory pipeline (below), so the walk and the drawAll complete.
 * After the walk, drawAll's solid pass renders the actor entries first: an ordinary mesh node records its
   CColladaMeshSceneNode::render 0x2a2f5d draw (OG-397), a skin node its 0x2b26c9 draw (OG-402); the particle render
-  (0x2ab179) stops there (no particle driver records), before the sky box and the sun glow render. An actor entry also makes the
+  (0x2ab179) stopped there until OG-663 gave it a driver record, before the sky box and the sun glow render. An actor entry also makes the
   sorts throw (0x29f205 / 0x29f149 compare its CMaterial SMaterial, which has no word image) once the window is wider
   than 800; the smoke's lists hold no actor entry, so its order does not depend on them.
 * OG-286b: the batch grid's, the city mesh nodes' and the OG-391 sky box / sun glow records are drawn by the
@@ -571,8 +571,8 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
 * **Open items (OG-286c).** Actor mesh draws (`RetailVideoDriverMeshDraw::Source::actorMesh`: the deformed vertex
   streams and `RetailActorMaterial`), the skin / particle renders (they stop in drawAll first, OG-402) and the bullet
   traces throw in the renderer, naming the next owner. Scene brightness is 1 (the switch-off frame's fade and mission
-  cover terms have no switch-on owner yet). OG-286c closes these (below) except the particle render, which still stops
-  in drawAll.
+  cover terms have no switch-on owner yet). OG-286c closes these (below) except the particle render, which OG-663
+  closes.
 
 ## OG-286c: the switch-on 3D frame's actor, skin and bullet trace records
 
@@ -640,8 +640,8 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below). OG-407:
   the probe is retired (the smoke's natural frames now draw actor mesh and skin records, below) and
   `setActorCullingProbe` is removed; actor registration always answers CSceneManager::isCulled.
-* **Still open.** CParticleSystemSceneNode::render 0x2ab179 (no particle driver record; it stops in drawAll). The
-  readback (above) is still a CPU round trip. (OG-515: the drawAll sorts with an actor entry are ported, HUD.md
+* **Still open.** The readback (above) is still a CPU round trip. (OG-663: CParticleSystemSceneNode::render 0x2ab179 is
+  drawn, NPC.md "OG-663".) (OG-515: the drawAll sorts with an actor entry are ported, HUD.md
   "OG-515".)
 
 ## OG-405: the smoke's actor culling is the original's
@@ -780,8 +780,8 @@ driver / mesh / buffer vtables and CMaterial::get recorded; `tests/retail_actor_
 * **Rigs.** tests/world_session.cpp row 16's drawAll completes over 18 entries (1 sun glow, 5 mesh draws, 1 actor
   skin draw); the post-switch walk registers the pthug skin node and renders it in drawAll order with no stop
   (OG-387 block); tests/retail_script_manager_draw.cpp requires the pthug actorSkin draw.
-* **Still throws (reachability).** CParticleSystemSceneNode::render 0x2ab179: no particle entry is registered on
-  the session paths (the rigs' and smokes' drawAll complete with no particle registration). (OG-515: the drawAll
+* **Still throws (reachability).** CParticleSystemSceneNode::render 0x2ab179 was in this list; a burning or exploding
+  car and blood do register particle entries on the session paths, and OG-663 draws them. (OG-515: the drawAll
   sorts 0x29f205 / 0x29f149 / 0x29f005 over actor entries no longer throw: RetailSceneDrawAllHost::actorMaterialWords,
   HUD.md "OG-515".) ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
 * **Review.** The session's actor driver (a boundary member) holds a skin's scene composition for that render only,

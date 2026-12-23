@@ -17382,6 +17382,7 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
         bool drawn = false;
         uint64_t digest = 0;
         // OG-286c: the mesh records split by source (a skin's drawMeshBuffer is a mesh record too, OG-402).
+        size_t actorParticleDraws = 0; // OG-663
         size_t batchDraws = 0, cityMeshDraws = 0, actorMeshDraws = 0, actorSkinDraws = 0, vertexDraws = 0,
                bulletTraceDraws = 0;
     };
@@ -17649,7 +17650,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     for (const auto& record : meshDraws) {
         using Source = RetailVideoDriverMeshDraw::Source;
         ++(record.source == Source::cityMesh ? result.cityMeshDraws
-           : record.source == Source::actorMesh ? result.actorMeshDraws : result.actorSkinDraws);
+           : record.source == Source::actorMesh ? result.actorMeshDraws
+           : record.source == Source::actorParticles ? result.actorParticleDraws : result.actorSkinDraws);
     }
     result.vertexDraws = vertexDraws.size();
     result.bulletTraceDraws = bulletDraws.size();
@@ -17877,8 +17879,12 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                 // CMeshBufferProxy's process streams at the call, under the identity unless skinning is disabled with
                 // no process buffers), converted by the switch-off list's one conversion and drawn with the node's
                 // CMaterial through the same material pipelines and descriptors as CityRender's actor surfaces.
+                // OG-663: a particle node's drawVertexPrimitiveList (collada::CParticleSystemSceneNode::render 0x2ab2a0)
+                // goes through the same conversion; its batching rule is the mesh draws' above, so it is drawn in call
+                // order too.
                 const bool skin = record.source == RetailVideoDriverMeshDraw::Source::actorSkin;
-                if (!record.actor || !record.actorMaterial || !record.mesh || (skin && !record.skinBuffer))
+                const bool particles = record.source == RetailVideoDriverMeshDraw::Source::actorParticles;
+                if (!record.actor || !record.actorMaterial || (!particles && !record.mesh) || (skin && !record.skinBuffer))
                     throw std::logic_error(std::string(skin ? "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9"
                                                             : "CColladaMeshSceneNode::render 0x2a2f5d") +
                                            ": an actor mesh record without its node, CMaterial, mesh or proxy buffer.");
@@ -17889,6 +17895,9 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                 if (skin)
                     retailActorDrawListSkin(actorDraws, *actorRenderers, *record.actor, record.buffer,
                                             *record.skinBuffer, record.world, *record.actorMaterial);
+                else if (particles)
+                    retailActorDrawListParticles(actorDraws, *actorRenderers, *record.actor, record.particleVertices,
+                                                 record.particleIndices, *record.actorMaterial);
                 else
                     retailActorDrawListMesh(actorDraws, *actorRenderers, *record.actor, record.buffer, record.world,
                                             *record.actorMaterial);
@@ -17923,7 +17932,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                 }
                 sessionFrameDigest(digest, actorDraws.indices.data() + surface.firstIndex,
                                    size_t(surface.indexCount) * sizeof(uint32_t));
-                if (command.indexCount) place(command, skin ? 5 : 4);
+                if (command.indexCount) place(command, particles ? 7 : skin ? 5 : 4);
                 break;
             }
             const auto range = batches->billboardMesh(record.node);
@@ -24526,8 +24535,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                           << sessionFrameResult.actorMeshDraws << " actor mesh, "
                                           << sessionFrameResult.actorSkinDraws << " actor skin, "
                                           << sessionFrameResult.vertexDraws << " vertex, "
-                                          << sessionFrameResult.bulletTraceDraws << " bullet trace draws, digest 0x"
-                                          << std::hex
+                                          << sessionFrameResult.bulletTraceDraws << " bullet trace draws, ";
+                                if (sessionFrameResult.actorParticleDraws)
+                                    std::cout << sessionFrameResult.actorParticleDraws << " actor particle draws, ";
+                                std::cout << "digest 0x" << std::hex
                                           << sessionFrameResult.digest << std::dec << ".\n" << std::flush;
                             }
                         } catch (const std::exception& error) {

@@ -4758,6 +4758,9 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
                                                           session->scriptManagerHost(), session->missionManagerHost());
     session->bindScriptManager(&scriptManager);
 
+    // OG-663: collada::CParticleSystemSceneNode::render 0x2ab179's records (setTransform(WORLD, identity),
+    // setMaterial, drawVertexPrimitiveList of 4N vertices and 6N indices).
+    std::size_t particleDraws = 0;
     const auto frame = [&] {
         // The first wanted star's tutorial (GSBlockingTutorial) waits for a press; this stands in for it.
         if (session->blockingTutorialState())
@@ -4770,7 +4773,17 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         if (app->drawAll) {
             session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
             (void)session->boundary().takeBatchDraws();
-            (void)session->boundary().takeMeshDraws();
+            for (const auto &draw : session->boundary().takeMeshDraws()) {
+                if (draw.source != RetailVideoDriverMeshDraw::Source::actorParticles)
+                    continue;
+                ++particleDraws;
+                require(draw.actor && draw.actor->particleSystem() && draw.actorMaterial && !draw.mesh &&
+                            draw.world == retailSceneIdentity && !draw.particleVertices.empty() &&
+                            draw.particleVertices.size() ==
+                                draw.actor->particleSystem()->system().particles().size() * 4 &&
+                            draw.particleIndices.size() * 4 == draw.particleVertices.size() * 6,
+                        "OG-663: a particle node's draw record");
+            }
         }
         app->clock.now += 33;
     };
@@ -4875,6 +4888,26 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         require(driverClips.count(164) && !driver->getVehicle() && !driver->isDead(),
                 label + "Character::hijacked played clip 164 and cleared the driver's +188");
         require(driver->currentAnimationId() != 164, label + "the driver got up");
+        if (left) {
+            // OG-663: killed, the driver (spawnNPCInVehicle 0x316331: never cleaned) lies for 5 s, fades for 3 s and
+            // despawns (NPC::Update 0x3007f4), like the street's NPCs.
+            require(!driver->name() && driver->cleanTimerValue() == -5000, label + "the driver's +420 is -5000");
+            const std::weak_ptr<RetailLevelObject> held = driver->weak_from_this();
+            const auto gone = [&] { return held.expired() || !driver->sceneNode(); };
+            driver->applyDamage(100000, player, true);
+            int down = 0, lying = 0;
+            for (int i = 0; i < 600 && !gone(); ++i) {
+                frame();
+                if (!gone() && driver->isDead() && driver->isDown()) {
+                    ++down;
+                    lying += driver->cleanTimerValue() < 0;
+                }
+            }
+            // 33 ms frames: +420 reaches 0 in the 152nd and the alpha 0 in the 243rd (-5000 + 243 * 33 = 3019).
+            require(gone() && lying == 151 && down >= 240 && down <= 243,
+                    label + "the dead driver lay for 5 s and faded for 3 s before its despawn: " + std::to_string(lying) +
+                        " and " + std::to_string(down) + " frames");
+        }
         // Out again: CDrivingControlHandler's exit press. (retailSeatedTeardown, OG-661, ends the session
         // with the Player in a car.)
         player->stopDriving(RetailPlayerCarState::exitDoor, true);
@@ -4885,6 +4918,24 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         std::cout << label << "metatype " << static_cast<int>(car->cachedMetatype()) << " stolen, driver " << driver->metatype()
                   << " thrown out and up again\n";
     }
+    // OG-663: a traffic car beside the Player burns for 5 s and explodes: its emitters in the camera's view are drawn.
+    RetailVehicle *victim = nullptr;
+    float nearest = 0.f;
+    const auto at = player->getPosition();
+    for (auto *e = manager.lists().first(0); e; e = e->next())
+        if (auto *v = dynamic_cast<RetailVehicle *>(e); v && !v->name() && v->sceneNode() && v->body()) {
+            const auto q = v->getPosition();
+            const float distance = std::hypot(q[0] - at[0], q[1] - at[1]);
+            if (!victim || distance < nearest)
+                victim = v, nearest = distance;
+        }
+    require(victim != nullptr, "OG-663: a traffic car near the Player");
+    particleDraws = 0;
+    victim->applyDamage(100000);
+    for (int i = 0; i < 200; ++i)
+        frame();
+    require(particleDraws > 0, "OG-663: the exploding car's particle nodes were drawn");
+    std::cout << "OG-663: " << particleDraws << " particle draws in the 200 frames of a car's 5 s fire and its explosion\n";
     session.reset();
     app->session = nullptr;
 }

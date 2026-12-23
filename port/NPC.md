@@ -33,7 +33,8 @@ vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
   **currentWaypoint -1** (the `rsbs` at 0x2fe42e precedes the store at 0x2fe492; NPC_PATH.md's
   "currentWaypoint=1" and the `RetailNpcPathState` default of 1 do not describe the NPC ctor),
   +448 = 0, +452 = 0. Unwritten by the ctor (and therefore `std::optional`, rejecting a first
-  read): weaponType, +404/+408/+412, cash, cleanTimer, faction, word 428, hands.
+  read): weaponType, +404/+408/+412, cash, faction, word 428, hands. cleanTimer (+420) is unwritten by the
+  ctor too, but starts at -5000 here ("OG-663" below).
 * **Load 0x2fdcfd**: `LevelObject::Load(data, CGameFactory::getInstance())` (GOT+0x1070, not an
   argument), then `428 = w72`, `max = health = w96`, `+212 = w76`, `+240 = w92`, `weaponType = w112`,
   `cash = w80`, `faction = w88`, `+404 = w104`, `+408 = w100`, `+412 = w84`, `radius² = float(w108)`.
@@ -367,3 +368,44 @@ Composition into `RetailWorldSession` (OG-239 owners; `world_session.*` is not e
     outlive the loader (NPC D2 reaches the host).
   * `tests/world_host_npc.cpp` uses the first form; its K13 part is a facade-owned
     `RetailWorldAchievements` over the retail catalogue (the host exists before the session).
+
+## OG-663: a dead driver's fade, and the particle nodes drawn beside it
+
+**Recorded deviation: NPC +420 (`cleanTimer`) starts at -5000.** An unnamed NPC that is dead and down counts +420 up by
+the frame time and fades with `alpha = clamp(int(+420 / 3000 * -255 + 255))`; at alpha 0 `GS3DStuff::forceDespawn`
+removes it (`NPC::Update` 0x3007f4). From -5000 the corpse lies for 5 s and then fades for 3 s.
+
+* The only function that gives +420 an initial value is `NPC::clean` 0x2fd869 (-5000). `NPC(int)` 0x2fe3c9, the
+  Character and LevelObject constructors and `NPC::Load` 0x2fdcfd do not store it.
+* `SpawnPoint::CreateAllSpawnInstances` 0x3065e5 calls `clean` on every NPC it makes (0x3066c0), and so does every
+  return to the pool, so the street's NPCs always hold -5000 when they appear.
+* `GameObjectManager::spawnNPCInVehicle` 0x316331 (the driver a car gets when the Player opens its door) and
+  `SideMission::addNPC` 0x346f05 (through `spawnNPC` 0x316385) take a new object from `LoadGameObject` 0x315675 and never
+  call `clean`. The object is a 456 byte `operator new` block (0x315728), which is the system's malloc: nothing clears
+  it. The original therefore reads whatever the block held.
+
+What that makes the original do depends on the word: 0 (memory the process has not used yet) starts the fade at once, so
+the corpse is gone after 3 s; 3000 or more (a pointer or a float left in the block) removes it in its first frame; a
+large negative number keeps it until something else despawns it; and a block that another NPC freed still holds -5000,
+because `~NPC` runs `clean`. No value is the original's, so the port has to choose one. `RetailNpc` uses -5000: it is the
+only value the game ever starts the count from, it is what every other NPC on the street has, and it is what a reused NPC
+block holds. Before OG-663 the port stopped there with "NPC cleanTimer (+420) read before
+clean wrote it.".
+
+The other words that `RetailNpc` and `RetailCharacter` refuse to read before they are written (+240, +392, +404, +408,
++412, +416, +424, +428) are all stored by `NPC::Load`, and +268 by `LevelObject::Load` (0x3171e4), so an NPC that was
+never cleaned has them.
+
+**Particle nodes.** `collada::CParticleSystemSceneNode::render` 0x2ab179 is now one native function behind
+`retailActorSceneNodeRender`, for the switch-off draw list and for the session's video driver: the active camera's view
+matrix (the identity without a camera), `setTransform(WORLD, identity)`, `setMaterial(getMaterial(0))` and, only with
+particles, one `drawVertexPrimitiveList` of `getRenderData`'s quads (0x2ab2a0). `RetailActorMeshDriver` has two new calls
+for it, `activeCameraView` and `drawParticles`. A driver that does not implement them stops with an error that names the
+node. The retail session reaches this with a burning or exploding car and with blood; its driver
+(`RetailWorldSessionBoundary::ActorMeshDriver`) records the draw (`RetailVideoDriverMeshDraw::Source::actorParticles`) and
+the switch-on frame draws the record in call order through `retailActorDrawListParticles`.
+
+Tests: `retail_npc` (the constructor's value, and an uncleaned dead NPC: first faded frame after 5 s, despawn at 8 s),
+`world_host_npc_assets` (the driver that `Vehicle::initializeDriver` spawns) and `retail_actor_scene_particles_assets`
+(the driver calls, their order, the vertices with and without a camera, no draw without particles, and the conversion
+against the switch-off list, for every retail particle scene).

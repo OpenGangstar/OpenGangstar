@@ -34,6 +34,43 @@ template<class F> std::string rejects(F action, const std::string& what) {
     try { action(); } catch (const std::exception& error) { return error.what(); }
     throw std::runtime_error("Expected explicit rejection: " + what);
 }
+// OG-663: a video driver that records what collada::CParticleSystemSceneNode::render 0x2ab179 calls.
+struct ParticleDriver final : RetailActorMeshDriver {
+    std::optional<RetailSceneMatrix> camera;
+    std::vector<std::string> log;
+    std::optional<RetailSceneMatrix> world;
+    const RetailActorMaterial* material = nullptr;
+    std::vector<RetailParticleVertex> vertices;
+    std::vector<std::uint16_t> indices;
+    void setTransform(const RetailSceneMatrix& matrix) override { log.push_back("setTransform"); world = matrix; }
+    void setMaterial(const RetailActorMaterial& value) override { log.push_back("setMaterial"); material = &value; }
+    void drawMeshBuffer(RetailActorSceneNode&, std::size_t) override { log.push_back("drawMeshBuffer"); }
+    void drawSkinMeshBuffer(RetailActorSceneNode&, std::size_t, const RetailDeformationView&, std::uint32_t) override {
+        log.push_back("drawSkinMeshBuffer");
+    }
+    const RetailActorDeformationPipeline& deformation(RetailActorSceneNode&) override {
+        throw std::logic_error("no particle deformation");
+    }
+    std::optional<RetailSceneMatrix> activeCameraView(const RetailActorSceneNode&) override {
+        log.push_back("activeCameraView");
+        return camera;
+    }
+    void drawParticles(RetailActorSceneNode&, std::vector<RetailParticleVertex> v, std::vector<std::uint16_t> i) override {
+        log.push_back("drawParticles");
+        vertices = std::move(v);
+        indices = std::move(i);
+    }
+};
+// OG-663: a driver without the particle calls (the two defaults).
+struct NoParticleDriver final : RetailActorMeshDriver {
+    void setTransform(const RetailSceneMatrix&) override {}
+    void setMaterial(const RetailActorMaterial&) override {}
+    void drawMeshBuffer(RetailActorSceneNode&, std::size_t) override {}
+    void drawSkinMeshBuffer(RetailActorSceneNode&, std::size_t, const RetailDeformationView&, std::uint32_t) override {}
+    const RetailActorDeformationPipeline& deformation(RetailActorSceneNode&) override {
+        throw std::logic_error("no particle deformation");
+    }
+};
 std::uint32_t bits(float value) { std::uint32_t r; std::memcpy(&r, &value, 4); return r; }
 template<std::size_t N> bool same(const std::array<float, N>& a, const std::array<float, N>& b) {
     for (std::size_t i = 0; i < N; ++i) if (bits(a[i]) != bits(b[i])) return false;
@@ -235,6 +272,55 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
         if (!a.empty())
             rejects([&] { retailActorSceneDrawList(scene, nullptr, registry); }, path + ": a particle draw without camera information");
         const auto list = retailActorSceneDrawList(scene, nullptr, registry, view);
+        // OG-663: the one render 0x2ab179 into a driver's calls: the camera, setTransform(WORLD, identity),
+        // setMaterial(getMaterial(0)), and the draw only with particles (0x2ab260).
+        for (const bool camera : {true, false}) {
+            ParticleDriver driver;
+            if (camera) driver.camera = view;
+            retailActorSceneNodeRender(*node, nullptr, driver);
+            std::vector<std::string> calls{"activeCameraView", "setTransform", "setMaterial"};
+            if (!a.empty()) calls.push_back("drawParticles");
+            require(driver.log == calls && driver.world == retailSceneIdentity &&
+                        driver.material == node->materialOwner(0).get(),
+                    path + ": render 0x2ab179's driver calls");
+            std::vector<RetailParticleVertex> quads;
+            std::vector<std::uint16_t> quadIndices;
+            reference.renderData(camera ? view : retailSceneIdentity, decodedMaterial.state.diffuse, quads, quadIndices);
+            require(driver.vertices.size() == a.size() * 4 && driver.indices == quadIndices &&
+                        driver.vertices.size() == quads.size(),
+                    path + ": drawVertexPrimitiveList of 4N vertices and 6N indices");
+            for (std::size_t i = 0; i < quads.size(); ++i)
+                require(same(driver.vertices[i].position, quads[i].position) && same(driver.vertices[i].normal, quads[i].normal) &&
+                            same(driver.vertices[i].uv, quads[i].uv) && driver.vertices[i].color == quads[i].color,
+                        path + ": the drawn quads are getRenderData's over the camera's view");
+            if (a.empty()) continue;
+            // The conversion the switch-on frame uses is the switch-off list's.
+            RetailActorDrawList converted;
+            retailActorDrawListParticles(converted, registry, *node, driver.vertices, driver.indices, *driver.material);
+            const auto expected = retailActorSceneDrawList(scene, nullptr, registry, driver.camera);
+            require(converted.indices == expected.indices && converted.surfaces.size() == 1 &&
+                        converted.vertices.size() == expected.vertices.size() &&
+                        converted.surfaces[0].materialMode == expected.surfaces.at(0).materialMode &&
+                        converted.surfaces[0].texture == expected.surfaces[0].texture,
+                    path + ": retailActorDrawListParticles equals the switch-off list");
+            for (std::size_t i = 0; i < converted.vertices.size(); ++i)
+                require(vertexEqual(converted.vertices[i], expected.vertices[i]), path + ": converted particle vertex");
+            // A second system in the same list (the frame's other emitters): its indices address its own vertices.
+            retailActorDrawListParticles(converted, registry, *node, driver.vertices, driver.indices, *driver.material);
+            require(converted.surfaces.size() == 2 && converted.surfaces[1].firstIndex == quadIndices.size() &&
+                        converted.surfaces[1].indexCount == quadIndices.size() &&
+                        converted.indices.size() == 2 * quadIndices.size() && converted.vertices.size() == 2 * quads.size(),
+                    path + ": the second system's range");
+            for (std::size_t i = 0; i < quadIndices.size(); ++i)
+                require(converted.indices[quadIndices.size() + i] == quads.size() + quadIndices[i],
+                        path + ": the second system's indices");
+            NoParticleDriver none;
+            require(rejects([&] { retailActorSceneNodeRender(*node, nullptr, none); }, path + ": no particle calls")
+                            .find("0x2ab179") != std::string::npos &&
+                        rejects([&] { none.RetailActorMeshDriver::drawParticles(*node, {}, {}); }, path + ": no particle draw")
+                                .find("0x2ab2a0") != std::string::npos,
+                    path + ": a driver without the particle calls stops");
+        }
         std::vector<CityVertex> city(b.size() * 6);
         const auto written = poseCityParticles(reference, view, decodedMaterial.state.diffuse, city.data());
         if (a.empty()) { require(list.surfaces.empty() && written == 0, path + ": empty"); continue; }

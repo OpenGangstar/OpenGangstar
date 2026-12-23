@@ -762,6 +762,8 @@ void initializeDriver(Application &app, RetailWorldSession &session) {
         require(driver->getVehicle() && &session.npcVehicles().vehicle(*driver->getVehicle()) == &vehicle,
                 label + "the driver's +188 is the Vehicle");
         shown(*driver, "spawned driver");
+        // OG-663: spawnNPCInVehicle runs no NPC::clean; +420 has the value clean stores (NPC.md "OG-663").
+        require(driver->cleanTimerValue() == -5000, label + "the spawned driver's +420 is -5000");
 
         // A named Vehicle keeps its driver (0x30a8d0): the same Character is placed and shown again.
         vehicle.setName("og649");

@@ -4,6 +4,7 @@
 #include "retail_actor_scene.h"
 #include "retail_deformation.h"
 #include "retail_material.h"
+#include "retail_particles.h"
 
 #include <cmath>
 #include <cstring>
@@ -72,7 +73,7 @@ struct Builder {
     const RetailActorDeformationPipeline* deformation;
     const RetailMaterialRendererRegistry& registry;
     RetailActorDrawList list;
-    // Null: the caller gave no active-camera information (particle draws throw).
+    // Null: the caller gave no active-camera information (a node with particles throws).
     const std::optional<RetailSceneMatrix>* cameraView = nullptr;
 
     // CMaterial::get(+0x160[buffer]): the node's material for a mesh buffer.
@@ -220,21 +221,11 @@ struct Builder {
         emit(node, geometry, buffer, material, base, first, end, normals, worldIdentity, flags);
     }
 
-    // collada::CParticleSystemSceneNode::render 0x2ab179 (OG-231): the PRenderDataBillboardModel
-    // quads (RetailParticleSystem::renderData) over the active camera's view, WORLD = identity,
-    // drawn with getMaterial(0) (its SMaterial+0x54 color is getRenderData's material color).
-    void particle(const RetailActorSceneNode& node)
+    // collada::CParticleSystemSceneNode::render 0x2ab179 (OG-231, OG-663: retailActorSceneNodeRender)'s
+    // drawVertexPrimitiveList of the PRenderDataBillboardModel quads under WORLD = identity.
+    void particle(const RetailActorSceneNode& node, const std::vector<RetailParticleVertex>& quads,
+                  const std::vector<uint16_t>& quadIndices, const RetailActorMaterial& material)
     {
-        const auto& state = *node.particleSystem();
-        if (state.system().particles().empty()) return; // Only the transform/material are set.
-        if (!cameraView)
-            throw std::runtime_error("Actor particle node drawn without the active camera view "
-                                     "(retailActorSceneDrawList's activeCameraView).");
-        const auto view = cameraView->value_or(retailSceneIdentity);
-        const auto& material = node.materialOwner(0)->current();
-        std::vector<RetailParticleVertex> quads;
-        std::vector<uint16_t> quadIndices;
-        state.system().renderData(view, material.state.diffuse, quads, quadIndices);
         const auto base = static_cast<uint32_t>(list.vertices.size());
         for (const auto& source : quads) {
             CityVertex vertex{source.position, source.uv, retailMaterialRgba(source.color)};
@@ -243,7 +234,7 @@ struct Builder {
         }
         const auto firstIndex = static_cast<uint32_t>(list.indices.size());
         for (const auto index : quadIndices) list.indices.push_back(base + index);
-        auto drawn = surface(node, nullptr, nodeMaterial(node, 0), firstIndex,
+        auto drawn = surface(node, nullptr, material, firstIndex,
                              static_cast<uint32_t>(quadIndices.size()), true, true);
         if (reflectionMode(drawn.materialMode))
             throw std::runtime_error("Actor particle reflection material is not ported.");
@@ -345,11 +336,9 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
     {
         const auto value = reinterpret_cast<std::size_t>(data);
         builder.registerFlags = prepared.at({&node, value});
-        if (node.type() == retailActorParticleType)
-            builder.particle(node);
-        else // OG-397: 'daem', and 'emty' over a mesh (its database-path filter returns): the one 0x2a2f5d; OG-402: 'daes'
-             // through the one 0x2b26c9
-            retailActorSceneNodeRender(node, data, *this);
+        // OG-397: 'daem', and 'emty' over a mesh (its database-path filter returns): the one 0x2a2f5d; OG-402: 'daes'
+        // through the one 0x2b26c9; OG-663: 'daep' through the one 0x2ab179
+        retailActorSceneNodeRender(node, data, *this);
     }
 
     // OG-397: render 0x2a2f5d's driver calls into the draw list: the last setTransform(WORLD) and setMaterial are the
@@ -373,6 +362,23 @@ struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRender
             throw std::logic_error("irr::collada::CSkinnedMeshSceneNode::render 0x2b2772 drawMeshBuffer before its "
                                    "setTransform / setMaterial.");
         builder.skinned(node, *node.mesh(), buffer, view, *world, *world == retailSceneIdentity, *material, flags);
+    }
+    // OG-663: render 0x2ab179's active camera and drawVertexPrimitiveList.
+    std::optional<RetailSceneMatrix> activeCameraView(const RetailActorSceneNode& node) override
+    {
+        if (builder.cameraView) return *builder.cameraView;
+        if (!node.particleSystem()->system().particles().empty())
+            throw std::runtime_error("Actor particle node drawn without the active camera view "
+                                     "(retailActorSceneDrawList's activeCameraView).");
+        return std::nullopt; // nothing is drawn, so the view is not used
+    }
+    void drawParticles(RetailActorSceneNode& node, std::vector<RetailParticleVertex> vertices,
+                       std::vector<uint16_t> indices) override
+    {
+        if (!world || !material)
+            throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab2a0 drawVertexPrimitiveList before "
+                                   "its setTransform / setMaterial.");
+        builder.particle(node, vertices, indices, *material);
     }
 };
 
@@ -701,7 +707,39 @@ struct ActorSkinRender final : RetailSkinnedMeshRender {
     void releaseProcessBuffer(std::size_t buffer) override { process().release(buffer); }
 };
 
+// OG-663: collada::CParticleSystemSceneNode::render 0x2ab179 (the data is unused). `driver` is its SceneManager's video
+// driver (0x2ab198; NULL returns there, and both native drivers exist).
+void particleSystemRender(RetailActorSceneNode& node, RetailActorMeshDriver& driver)
+{
+    // 0x2ab1a0..0x2ab1c8 / 0x2ab2ea..0x2ab318: the camera's view, or the identity, into the render model (+0x160).
+    const auto view = driver.activeCameraView(node).value_or(retailSceneIdentity);
+    driver.setTransform(retailSceneIdentity); // 0x2ab1fc
+    // 0x2ab212 getRenderData: the billboard quads; the material color is getMaterial(0)'s SMaterial +0x54.
+    const auto& material = *node.materialOwner(0);
+    std::vector<RetailParticleVertex> vertices;
+    std::vector<uint16_t> indices;
+    node.particleSystem()->system().renderData(view, material.current().state.diffuse, vertices, indices);
+    // 0x2ab21c: +0x1ac (a TextureTransformTrack) is never set: constructing such a node throws (retail_actor_scene.cpp).
+    driver.setMaterial(material);  // 0x2ab236
+    if (vertices.empty()) return; // 0x2ab260: no particles
+    driver.drawParticles(node, std::move(vertices), std::move(indices)); // 0x2ab2a0
+}
+
 } // namespace
+
+std::optional<RetailSceneMatrix> RetailActorMeshDriver::activeCameraView(const RetailActorSceneNode& node)
+{
+    throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab179 (CCustomSceneManager::drawAll 0x2d87a9, "
+                           "render vt+0x1c) on actor node '" + node.uid() + "': this video driver has no particle draw "
+                           "record.");
+}
+
+void RetailActorMeshDriver::drawParticles(RetailActorSceneNode& node, std::vector<RetailParticleVertex>,
+                                          std::vector<std::uint16_t>)
+{
+    throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab2a0 drawVertexPrimitiveList on actor node '" +
+                           node.uid() + "': this video driver has no particle draw record.");
+}
 
 void retailActorSceneNodeRender(RetailActorSceneNode& node, void* data, RetailActorMeshDriver& driver)
 {
@@ -711,10 +749,10 @@ void retailActorSceneNodeRender(RetailActorSceneNode& node, void* data, RetailAc
         retailSkinnedMeshRender(render, data);
         return;
     }
-    if (type == retailActorParticleType)
-        throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab179 (CCustomSceneManager::drawAll "
-                               "0x2d87a9, render vt+0x1c) on actor node '" + node.uid() + "': the session's video "
-                               "driver has no particle draw record (the switch-off retailActorSceneDrawList draws it).");
+    if (type == retailActorParticleType) {
+        particleSystemRender(node, driver);
+        return;
+    }
     if (type != retailSceneMeshType && !(type == retailSceneEmptyType && node.mesh()))
         throw std::logic_error("render vt+0x1c on actor node '" + node.uid() + "': its class registers no drawAll entry.");
     ActorMeshRender render{node, driver};
@@ -822,6 +860,20 @@ void retailActorDrawListSkin(RetailActorDrawList& list, const RetailMaterialRend
     Builder builder{nullptr, registry, std::move(list), nullptr};
     try {
         builder.skinned(node, *node.mesh(), buffer, view, world, world == retailSceneIdentity, material, 0);
+    } catch (...) {
+        list = std::move(builder.list);
+        throw;
+    }
+    list = std::move(builder.list);
+}
+
+void retailActorDrawListParticles(RetailActorDrawList& list, const RetailMaterialRendererRegistry& registry,
+                                  const RetailActorSceneNode& node, const std::vector<RetailParticleVertex>& vertices,
+                                  const std::vector<std::uint16_t>& indices, const RetailActorMaterial& material)
+{
+    Builder builder{nullptr, registry, std::move(list), nullptr};
+    try {
+        builder.particle(node, vertices, indices, material);
     } catch (...) {
         list = std::move(builder.list);
         throw;

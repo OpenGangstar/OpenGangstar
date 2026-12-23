@@ -63,6 +63,7 @@
 #include "retail_collada_animator.h"
 #include "retail_deformation.h"
 #include "retail_mission_lifecycle.h"
+#include "retail_particles.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
 #include "retail_scene_manager.h"
@@ -319,11 +320,15 @@ struct RetailVideoDriverMeshDraw {
         // the same setTransform / setMaterial / drawMeshBuffer driver calls; the buffer is the skin's CMeshBufferProxy
         // (skinBuffer), world the identity unless skinning is disabled with no process buffers (+0x24 or +0x24 * bind).
         actorSkin,
+        // OG-663: an actor scene's 'daep' node (collada::CParticleSystemSceneNode::render 0x2ab179): setTransform(
+        // ETS_WORLD, identity), setMaterial(getMaterial(0)) and one drawVertexPrimitiveList (vt+0xa8, 0x2ab2a0) of the
+        // vertices and indices below; no mesh buffer.
+        actorParticles,
     };
     Source source = Source::cityMesh;
     std::uint32_t node = 0;                             // cityMesh: the K23 identity
     const RetailActorSceneNode *actor = nullptr;        // actorMesh: the node (borrowed)
-    const CityMesh *mesh = nullptr;                     // the mesh whose buffer `buffer` is drawn (borrowed)
+    const CityMesh *mesh = nullptr;                     // the mesh whose buffer `buffer` is drawn (borrowed; particles: NULL)
     std::size_t buffer = 0;                             // data - 1
     RetailSceneMatrix world = retailSceneIdentity;      // the setTransform(ETS_WORLD) matrix
     const RetailBatchMaterial *material = nullptr;      // cityMesh: the CMaterial's SMaterial image (borrowed)
@@ -331,6 +336,9 @@ struct RetailVideoDriverMeshDraw {
     // actorSkin: the drawn CMeshBufferProxy's current process streams at the call (retained storage; a persistent
     // buffer is rewritten by the next preparation, so the taker consumes it within the frame). `mesh` is its geometry.
     std::optional<RetailDeformationView> skinBuffer;
+    // actorParticles: getRenderData's quads at the call (the render model's buffer is rewritten by the next render).
+    std::vector<RetailParticleVertex> particleVertices;
+    std::vector<std::uint16_t> particleIndices;
 };
 
 // OG-286b: the recorded driver calls in the order they were made, across the separate record lists, so that a frame

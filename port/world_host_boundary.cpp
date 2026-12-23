@@ -1016,6 +1016,30 @@ struct RetailWorldSessionBoundary::ActorMeshDriver final : RetailActorSceneRende
             {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(b.o.driver.meshDraws.size())});
         b.o.driver.meshDraws.push_back(std::move(draw));
     }
+    // OG-663: collada::CParticleSystemSceneNode::render 0x2ab179: getActiveCamera (vt+0xac), its getViewFrustum
+    // (vt+0x150) +0x84.
+    std::optional<RetailSceneMatrix> activeCameraView(const RetailActorSceneNode &) override {
+        auto *active = b.scene.activeCamera();
+        if (!active)
+            return std::nullopt;
+        return active->viewFrustum().view;
+    }
+    void drawParticles(RetailActorSceneNode &node, std::vector<RetailParticleVertex> vertices,
+                       std::vector<std::uint16_t> indices) override { // 0x2ab2a0
+        if (!world || !material)
+            throw std::logic_error("collada::CParticleSystemSceneNode::render 0x2ab2a0 drawVertexPrimitiveList before "
+                                   "its setTransform / setMaterial.");
+        RetailVideoDriverMeshDraw draw;
+        draw.source = RetailVideoDriverMeshDraw::Source::actorParticles;
+        draw.actor = &node;
+        draw.world = *world;
+        draw.actorMaterial = material;
+        draw.particleVertices = std::move(vertices);
+        draw.particleIndices = std::move(indices);
+        b.o.driver.callOrder.push_back(
+            {RetailVideoDriverCall::Kind::meshDraw, static_cast<std::uint32_t>(b.o.driver.meshDraws.size())});
+        b.o.driver.meshDraws.push_back(std::move(draw));
+    }
     const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) override {
         // The skin's +0x14c CColladaSkinnedMesh: its scene's live composition, held for the render.
         pipeline = retailActorNodeDeformation(node);

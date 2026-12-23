@@ -6840,7 +6840,8 @@ struct Rig {
         c.setSearchRadiusSquared(float(cfg.real("radiusSq")));
         c.setCategory428(std::int32_t(cfg.num("cat428", 0)));
         c.setUnknown412(std::int32_t(cfg.num("u412", 2)));
-        c.setCleanTimer(std::int32_t(cfg.num("cleanTimer", -5000)));
+        if (!cfg.get("cleanTimer").empty()) // OG-663: else the word the NPC was made with
+            c.setCleanTimer(std::int32_t(cfg.num("cleanTimer")));
         c.setUnknown448(std::int32_t(cfg.num("u448", 0)));
         c.setAttackState452(cfg.num("attack452") != 0);
         w.host.cinematic = cfg.num("cinematic") != 0;
@@ -6970,7 +6971,7 @@ struct Rig {
         f["turnSpeed"] = fb(m.turnSpeed);
         f["u448"] = std::to_string(c.unknown448Value());
         f["waitElapsed"] = std::to_string(c.waitElapsedValue());
-        f["cleanTimer"] = std::to_string(c.cleanTimerValue().value_or(-5000));
+        f["cleanTimer"] = std::to_string(c.cleanTimerValue());
         f["activeWaypoint"] = std::to_string(c.pathState().activeWaypoint);
         f["currentWaypoint"] = std::to_string(c.pathState().currentWaypoint);
         f["activePath"] = c.pathState().activePath ? "path" : "0";
@@ -7227,8 +7228,10 @@ void constructorDefaults() {
                 c->waitDurationValue() == 0 && c->searchRadiusSquaredValue() == 0.f && !c->getWeapon() &&
                 c->unknown448Value() == 0 && !c->lastHitVehicle() && !c->avoidVehicle(),
             "NPC(int)0x2fe3c9 defaults (currentWaypoint -1, waitElapsed -1)");
-    require(!c->weaponTypeValue() && !c->cleanTimerValue() && rejected([&] { c->npcCategory428(); }),
+    require(!c->weaponTypeValue() && rejected([&] { c->npcCategory428(); }),
             "Load-written words are unwritten by the ctor");
+    // OG-663 (recorded deviation): the original's ctor leaves +420 as its malloc block had it.
+    require(c->cleanTimerValue() == -5000, "NPC +420 starts with the value NPC::clean 0x2fd869 stores");
     require(rejected([&] { c->setPlayerHitByCar(); }), "PlayerTest byte 384 is Player-only");
     // OG-272: NPC::disable 0x2fec29 returns at LevelObject::isEnabled for the never-enabled NPC (no
     // writes); NPC::OnDespawn 0x2fee69 reaches Character::OnDespawn, which rejects without physics / scene.
@@ -7236,6 +7239,30 @@ void constructorDefaults() {
                 rejected([&] { c->RetailNpc::onDespawn(); }) && rejected([&] { c->RetailNpc::grabSceneNode(0, nullptr); }),
             "NPC::disable of a disabled NPC returns at isEnabled; OnDespawn rejects here; a grab without pool words "
             "rejects (original NULL dereference)");
+}
+
+// OG-663: an unnamed dead NPC that no NPC::clean ran on (GameObjectManager::spawnNPCInVehicle 0x316331's thrown-out
+// driver) lies for the usual 5 s and then fades for 3 s (NPC::Update 0x3007f4..0x3008c6), as a SpawnPoint's does.
+void uncleanedNpcFade() {
+    World w{Config("anim=162;cat428=1;elapsed=100;flags240=16384;front=0,1,0;height=10;name=0;pos=10,20,0;right=1,0,0")};
+    Rig r(w);
+    int firstFade = 0, despawned = 0;
+    for (int frame = 1; frame <= 200 && !despawned; ++frame) {
+        w.logger.events.clear();
+        w.logger.recording = true;
+        r.c.update(100);
+        w.logger.recording = false;
+        for (const auto &event : w.logger.events) {
+            if (event.rfind("setAlpha", 0) == 0 && !firstFade)
+                firstFade = frame;
+            if (event == "forceDespawn")
+                despawned = frame;
+        }
+        require(r.c.cleanTimerValue() == -5000 + 100 * frame, "OG-663: NPC +420 counts the elapsed time from -5000");
+    }
+    require(firstFade == 51 && despawned == 80,
+            "OG-663: an uncleaned dead NPC starts to fade after 5 s and despawns at 8 s, got frames " +
+                std::to_string(firstFade) + " and " + std::to_string(despawned));
 }
 
 // ---- OG-161: NPC::grabSceneNode / dropSceneNode over the real scene pool,
@@ -7799,6 +7826,7 @@ int main(int argc, char **argv) {
         std::cout << "retail_npc: OG-560 vehicle approach (goToVehicle / re-walk / arrival): " << og560::run()
                   << " cases\n";
         constructorDefaults();
+        uncleanedNpcFade();
         checkedDomains();
         {
             const auto grabbed = npcgrab::run();

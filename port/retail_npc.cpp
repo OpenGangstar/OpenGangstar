@@ -905,10 +905,8 @@ void RetailNpc::update(std::int32_t elapsed) {
     }
     // 0x2fff34
     if (!name() && isDead() && isDown()) {
-        if (!cleanTimer)
-            throw std::logic_error("NPC cleanTimer (+420) read before clean wrote it.");
-        *cleanTimer += elapsed;
-        std::int32_t alpha = static_cast<std::int32_t>(static_cast<float>(*cleanTimer) / 3000.f * -255.f + 255.f);
+        cleanTimer += elapsed;
+        std::int32_t alpha = static_cast<std::int32_t>(static_cast<float>(cleanTimer) / 3000.f * -255.f + 255.f);
         if (alpha < 0) alpha = 0;
         if (alpha > 255) alpha = 255;
         if (alpha < 255) {

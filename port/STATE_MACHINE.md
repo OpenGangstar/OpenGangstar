@@ -508,9 +508,10 @@ Player pulls or ejects the driver, `Character::hijacked` 0x2f64b9 releases the d
 and becomes +696, and the driver gets up and reacts. No step of the theft stops, also when the driver is named, dies or
 is despawned before being pulled out.
 
-One stop is left after it. A driver that `spawnNPCInVehicle` spawned and that dies and lies down stops in `NPC::Update`
-0x3007f4: the fade reads NPC +420, which only `NPC::clean` 0x2fd869 writes. `spawnNPCInVehicle` never runs `clean`, so
-the original reads an uninitialised heap word there.
+A driver that `spawnNPCInVehicle` spawned and that then dies and lies down fades like any other NPC (OG-663). The fade
+in `NPC::Update` 0x3007f4 reads NPC +420, which only `NPC::clean` 0x2fd869 initialises, and `spawnNPCInVehicle` never runs
+`clean`: the original reads an uninitialised heap word there. The port starts +420 at -5000, a recorded deviation (NPC.md
+"OG-663").
 
 Tests: `world_host_npc_assets` (`initializeDriver`) checks a low and a tall retail Vehicle, with no driver, a spawned
 driver, a kept driver and the Player as driver: +696 / +968 / +972, +188, the body's XForm bit for bit against the
