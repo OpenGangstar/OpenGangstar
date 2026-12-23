@@ -1119,6 +1119,10 @@ function `matched`): `_attach` 0x00354665, `_detach` 0x00354725, `attach`
 - **Deferred changes.** `attach` and `detach` only queue (and always return
   true). `refresh` does nothing while `dispatchDepth > 0`. Otherwise it applies
   every pending detach first and then every pending attach, in queue order.
+  A living receiver attached and then detached before one `refresh` therefore
+  ends up attached, as in the original. A receiver destroyed in between is the
+  one difference: the original attaches the freed pointer (its destructor's
+  detach ran first and found nothing), and the port drops that attach.
 - **raise.** It calls `refresh`, increments `dispatchDepth`, and scans the
   groups. It calls `getEventID()` once per group visited. Only the first group
   with that id dispatches, to every receiver in order. Changes queued during

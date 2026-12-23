@@ -294,7 +294,7 @@ guard	cityrender	city_view.cpp	cityRenderBulletTraces::Registration::registerNod
 guard	cityrender	city_view.cpp	meleeRayWorld::Host::physicAttributes	4f5a89c1f98b	OG-656		CastRay reads the attributes of its own object only (retail_raycast.cpp passes self), here the shooter.
 guard	both	menu_runtime_fx.cpp	retailMenuPreloadGlyphs	9fc7f680b656	OG-656		Size check: a larger file overruns the 1025-byte buffer of the original.
 guard	both	retail_actor_graph.cpp	RetailActorGraph::append	d81bbc78d9ec	OG-656		A node cannot become the child of its own descendant; the original would loop.
-guard	session	retail_events.cpp	RetailEventManager::attach	f415ce5ec097	OG-645 rows.tsv RetailGS3DStuffHost::attachEvent		Guard throws only (NULL, missing owner, wrong type or ordering)
+guard	session	retail_events.cpp	RetailEventManager::attach	06c8e7ec835d	OG-645 rows.tsv RetailGS3DStuffHost::attachEvent		Guard throws only (NULL, missing owner, wrong type or ordering)
 guard	both	retail_events.cpp	RetailEventManager::detach	fe63ec54b51b	OG-656		The original writes past pendingDetaches[200] here.
 guard	both	retail_hud.cpp	RetailHudHitWarning::hit	5e680c65de88	OG-656		Index check of the four timers.
 guard	both	retail_level_object.cpp	RetailLevelObject::showHighlight	070734c6d820	OG-656		Index check of the highlight tables; the original reads past them.

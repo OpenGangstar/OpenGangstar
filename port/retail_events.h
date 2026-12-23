@@ -46,8 +46,15 @@ class RetailEventManager;
 // IEventReceiver: vtable slot +8 is onEvent(const IEvent*, const EventManager*).
 class RetailEventReceiver {
 public:
+    RetailEventReceiver() = default;
+    RetailEventReceiver(const RetailEventReceiver&) = delete;
+    RetailEventReceiver& operator=(const RetailEventReceiver&) = delete;
     virtual ~RetailEventReceiver() = default;
     virtual void onEvent(const RetailEvent& event, RetailEventManager& manager) = 0;
+
+private:
+    friend class RetailEventManager;
+    std::shared_ptr<const bool> life = std::make_shared<const bool>(true); // port state: ends with the receiver
 };
 
 class RetailEventManager {
@@ -61,7 +68,8 @@ public:
     // Retail has no direct caller.
     void raiseAsync(std::unique_ptr<const RetailEvent> event);
     // refresh 0x003548d9: no-op while dispatching; else apply every pending detach,
-    // then every pending attach, in queue order.
+    // then every pending attach, in queue order. Port: a pending attach whose receiver
+    // was destroyed since is dropped (the original attaches the freed pointer).
     void refresh();
     // raise 0x0035494d: refresh, then call onEvent on every receiver of the first
     // group whose event id equals event.eventId() (read once per group visited). An
@@ -106,6 +114,7 @@ private:
     int32_t queuedUsed = 0;
     std::array<Registration, capacity> attaches{};
     int32_t attachesUsed = 0;
+    std::vector<std::weak_ptr<const bool>> attachLives; // of each pending attach's receiver (port state)
     std::array<Registration, capacity> detaches{};
     int32_t detachesUsed = 0;
 };

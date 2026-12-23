@@ -9,6 +9,7 @@
 #include "retail_player_test_words.h"
 
 #include <functional>
+#include <new>
 #include <optional>
 #include <utility>
 #include <iostream>
@@ -210,6 +211,64 @@ void testThrowingReceiver()
                       "handled depth 1 groups 5:ad 7:c attach 0 detach 1 queued 0|onEvent d e5 1",
             "a handled inner error leaves the outer dispatch as it was");
     require(m->dispatchDepth() == 0, "the outer raise ends at depth 0");
+}
+
+// A receiver created and destroyed between two refreshes (an AI controller of an NPC that despawns before the next
+// raise). The oracle's order, detaches then attaches, would leave its freed pointer in the group.
+void testDestroyedPendingReceiver()
+{
+    struct Controller final : RetailEventReceiver {
+        RetailEventManager& events;
+        int& calls;
+        Controller(RetailEventManager& m, int& c) : events(m), calls(c)
+        {
+            events.attach(5, this);
+            events.attach(9, this);
+        }
+        ~Controller() override
+        {
+            events.detach(5, this);
+            events.detach(9, this);
+        }
+        void onEvent(const RetailEvent&, RetailEventManager&) override { ++calls; }
+    };
+    auto m = std::make_unique<RetailEventManager>();
+    TraceReceiver a("a"), b("b");
+    int calls = 0;
+    m->attachNow(5, &a);
+    alignas(Controller) unsigned char storage[sizeof(Controller)];
+    auto* gone = new (storage) Controller(*m, calls);
+    m->attach(5, &b);
+    gone->~Controller();
+    require(m->pendingAttachCount() == 3 && m->pendingDetachCount() == 2, "the queues keep the destroyed receiver");
+    m->refresh();
+    require(state(*m) == "depth 0 groups 5:ab attach 0 detach 0 queued 0", "destroyed receiver: " + state(*m));
+
+    // The next controller in the same memory is another receiver: only its own attaches count.
+    new (storage) Controller(*m, calls);
+    reinterpret_cast<Controller*>(storage)->~Controller();
+    auto* reused = new (storage) Controller(*m, calls);
+    m->raise(TraceEvent("e9", 9));
+    require(calls == 1 && m->groupCount() == 2 && m->receivers(1).size() == 1, "a receiver in reused memory is attached once");
+    reused->~Controller();
+    m->refresh();
+    require(state(*m) == "depth 0 groups 5:ab attach 0 detach 0 queued 0", "the reused memory's receiver leaves");
+
+    // Destroyed inside a dispatch: the queues wait for the next raise, which must not reach it.
+    take();
+    a.during = [&](RetailEventManager& manager) { Controller(manager, calls); };
+    m->raise(TraceEvent("e5", 5));
+    a.during = {};
+    m->raise(TraceEvent("e5", 5));
+    require(calls == 1 && take() == "getEventID e5|onEvent a e5 1|onEvent b e5 1|getEventID e5|onEvent a e5 1|onEvent b e5 1",
+            "a receiver destroyed during a dispatch is not called");
+
+    // A living receiver keeps the original's result: attach, then detach, ends attached.
+    TraceReceiver living("l");
+    m->attach(7, &living);
+    m->detach(7, &living);
+    m->refresh();
+    require(state(*m) == "depth 0 groups 5:ab 7:l attach 0 detach 0 queued 0", "living receiver: " + state(*m));
 }
 
 void testCapacity()
@@ -1065,6 +1124,7 @@ int main(int argc, char** argv)
     try {
         testOracleSequence();
         testThrowingReceiver();
+        testDestroyedPendingReceiver();
         testCapacity();
         testWaitTiming();
         testUnboundHost();

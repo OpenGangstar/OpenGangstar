@@ -104,6 +104,7 @@ namespace {
 bool RetailEventManager::attach(int32_t eventId, RetailEventReceiver* receiver)
 {
     if (attachesUsed >= capacity) overflow("attach", "pendingAttaches[200]");
+    attachLives.push_back(receiver ? receiver->life : nullptr);
     attaches[attachesUsed] = {eventId, receiver};
     ++attachesUsed;
     return true;
@@ -187,8 +188,14 @@ void RetailEventManager::refresh()
     if (depth > 0) return;
     for (int32_t i = 0; i < detachesUsed; ++i) detachNow(detaches[i].eventId, detaches[i].receiver);
     detachesUsed = 0;
-    for (int32_t i = 0; i < attachesUsed; ++i) attachNow(attaches[i].eventId, attaches[i].receiver);
+    for (int32_t i = 0; i < attachesUsed; ++i) {
+        // A receiver created and destroyed since the last refresh: its destructor's detach has run above and found
+        // nothing. The original attaches the freed pointer here, and the next raise calls through it.
+        if (attaches[i].receiver && attachLives[static_cast<size_t>(i)].expired()) continue;
+        attachNow(attaches[i].eventId, attaches[i].receiver);
+    }
     attachesUsed = 0;
+    attachLives.clear();
 }
 
 void RetailEventManager::raise(const RetailEvent& event)
