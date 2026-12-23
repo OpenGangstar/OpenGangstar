@@ -724,7 +724,7 @@ void retailDoorOpening(RetailDoorContext& context)
     require(!lightImage.bgra.empty(), "Retail light atlas could not be decoded.");
     auto& posedCar = *approach.vehicle;
     posedCar.position = car.position;
-    posedCar.yaw = car.rotationDegrees[2];
+    posedCar.yaw = authoredPoseYaw(car.rotationDegrees[2]);
     const auto lightFrames = cityVehicleLightFrames(car, posedCar);
     require(lightFrames && (*lightFrames)[0].origin != (*lightFrames)[1].origin,
             "Retail Lincoln lights shared a mount position.");
@@ -760,7 +760,7 @@ void retailDoorOpening(RetailDoorContext& context)
             std::abs(turnedNormal[1] - initialNormal[0]) < 0.001f &&
             std::abs(turnedNormal[2] - initialNormal[2]) < 0.001f,
             "Retail marker normal did not rotate with the vehicle.");
-    posedCar.yaw = car.rotationDegrees[2];
+    posedCar.yaw = authoredPoseYaw(car.rotationDegrees[2]);
     posedCar.position[0] += 100;
     require(std::abs(poseMarker(0)[0] - initial[0] - 100) < 0.1f,
             "Retail vehicle marker vertices did not follow the car.");
@@ -1013,7 +1013,7 @@ void retailDoorRetry(RetailDoorContext& context)
     require(protectedCar.protectionRegistered && !protectedCar.missionFailure &&
                 protectedMission.mission.registeredConditions() == 1 && protectedCar.missionConditions.size() == 1,
             "Vehicle protection did not register against the placed Lincoln.");
-    protectedCar.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
+    protectedCar.vehicle = CityVehiclePose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     auto& protectedPose = *protectedCar.vehicle;
     protectedPose.health = *actor.vehicleHealth;
     protectedPose.maxHealth = actor.vehicleMaxHealth;
@@ -1094,7 +1094,7 @@ void retailDoorRetry(RetailDoorContext& context)
     require(protectedGauge.fillFrame == protectedGauge.driveBadFrame,
             "The retried ProtectCar did not select the DriveBad spy gauge background.");
     require(protectedCar.missionFailureCount == 1, "Opening retry lost the mission failure count.");
-    protectedCar.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
+    protectedCar.vehicle = CityVehiclePose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     protectedCar.updateMission(opening, 5000, protectedMission.mission);
     protectedMission.update(16);
     require(protectedCar.missionFailureCount == 2 && protectedMission.mission.failureCount() == 2,
@@ -1643,7 +1643,7 @@ void retailDoorPayphone(RetailDoorContext& context)
             const auto begin = markerDraw.vertices.begin() + geometry.vehicleFirstVertex;
             const std::vector<CityVertex> source(begin, begin + geometry.vehicleVertexCount);
             auto posed = source;
-            CityVehiclePose shifted{actor->position, actor->rotationDegrees[2]};
+            CityVehiclePose shifted{actor->position, authoredPoseYaw(actor->rotationDegrees[2])};
             shifted.position[0] += 100;
             poseCityVehicle(*actor, shifted, source, geometry.wheels, geometry.vehicleMorphs, posed.data());
             require(std::abs(posed.front().position[0] - source.front().position[0] - 100) < 0.05f,
@@ -1822,7 +1822,7 @@ void retailDoorPayphone(RetailDoorContext& context)
     require(!departing.payphoneActive, "WaitEscape advanced below its authored distance.");
     departing.player->position[2] += 1;
     departing.advancePayphone(opening, 0, departingMission.mission, departingMission);
-    departing.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
+    departing.vehicle = CityVehiclePose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     departing.vehicle->exploded = true;
     departing.updateMission(opening, 0, departingMission.mission);
     departingMission.update(16);
@@ -1855,7 +1855,7 @@ void retailDoorVehicle(RetailDoorContext& context)
                         [](uint32_t pixel) { return pixel >> 24; }),
             "Retail failure artwork was not composed.");
     std::cout << "Opening ProtectCar command registered and gated failure on the explosion flag.\n";
-    CityVehiclePose anchored{actor.position, actor.rotationDegrees[2]};
+    CityVehiclePose anchored{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     const auto origin = cityVehicleSmokeFrame(actor, anchored);
     anchored.position[0] += 50;
     const auto movedOrigin = cityVehicleSmokeFrame(actor, anchored);
@@ -1934,7 +1934,7 @@ void retailDoorVehicle(RetailDoorContext& context)
             std::count_if(geometry.wheels.begin(), geometry.wheels.end(),
                           [](const CityWheelRange& wheel) { return wheel.steers; }) == 2,
             "Lincoln wheel geometry did not bind to two front and two rear wheels.");
-    CityVehiclePose wheelPose{actor.position, actor.rotationDegrees[2]};
+    CityVehiclePose wheelPose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     std::vector<CityVertex> posed(rest.size());
     {
         CityTerrain slope;
@@ -2036,7 +2036,7 @@ void retailDoorVehicle(RetailDoorContext& context)
     checkWheelPose(wheelPose, false);
     CityPlayback playback;
     playback.elapsedMs = actor.startMs;
-    playback.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
+    playback.vehicle = CityVehiclePose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     require(geometry.vehicleMorphs.size() == 1, "Retail Lincoln lost its body morph draw range.");
     const auto& bodyRange = geometry.vehicleMorphs.front();
     const auto& bodyMorph = actor.model.morphControllers.at(bodyRange.controller);
@@ -2142,7 +2142,7 @@ void retailDoorVehicle(RetailDoorContext& context)
     require(playerRange != geometry.skins.end(), "Opening player skin is missing.");
     const auto& player = opening.actors[playerRange->actor];
     playback.elapsedMs = std::max(player.startMs, actor.startMs);
-    playback.player = CityPlayerPose{actor.position, actor.rotationDegrees[2]};
+    playback.player = CityPlayerPose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
     for (const size_t side : {0u, 1u}) {
         const auto& clips = (*opening.vehicleCharacterClips)[side];
         const auto& skin = player.skins[playerRange->skin];
@@ -2248,118 +2248,207 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
         uint16_t category;
         bool jump, pushed;
     };
+    // OG-659: at their authored headings. With every yaw mirrored (before), points 189 and 2746, both named
+    // SpawnParkedCar_35, stood in the Plane of a building, and 709 was clear. The list covers the whole level.
     const std::map<size_t, Expected> expected{{175, {"SpawnParkedCar_21", 1, true, false}},
                                               {182, {"SpawnParkedCar_28", 0, false, false}},
                                               {183, {"SpawnParkedCar_29", 0, false, false}},
                                               {184, {"SpawnParkedCar_30", 0, false, false}},
                                               {185, {"SpawnParkedCar_31", 0, false, false}},
-                                              {189, {"SpawnParkedCar_35", 1, false, true}},
-                                              {2746, {"SpawnParkedCar_35", 1, false, true}}}; // OG-587, district 7
-    // OG-587: point 2746's district (scheduler indices count every district's points, in district order).
-    std::optional<size_t> farDistrict;
-    for (size_t d = 0, first = 0; d < context.city.districts.size(); ++d) {
-        const auto count = context.city.districts[d].spawnPoints.size();
-        if (2746 >= first && 2746 < first + count) farDistrict = d;
-        first += count;
-    }
-    require(farDistrict == 7u && opening.district == 2, "OG-587: point 2746 is not in district 7, or the opening "
-                                                        "district is not 2.");
-    std::set<size_t> inside;
+                                              {709, {"SpawnParkedCarBH_26", 0, false, false}}};
+    // The retail case of an accepted pair (OG-419, OG-587): a car turned to the mirrored heading at those two points is
+    // inside the Plane, and Box2D pushes it out.
+    const std::map<size_t, Expected> turned{{189, {"SpawnParkedCar_35", 1, false, true}},
+                                            {2746, {"SpawnParkedCar_35", 1, false, true}}};
+    require(opening.district == 2, "OG-419: the opening district is not 2.");
+    std::set<size_t> inside, turnedInside;
     std::map<size_t, size_t> parkedPoints, grounded;
     size_t index = 0;
     for (size_t districtIndex = 0; districtIndex < context.city.districts.size(); ++districtIndex) {
         const auto& district = context.city.districts[districtIndex];
         for (const auto& point : district.spawnPoints) {
             const auto here = index++; // CitySpawnScheduler's point index (every district's points, in district order)
-            if ((districtIndex != opening.district && districtIndex != *farDistrict) || point.objectType != 11)
-                continue;
+            if (point.objectType != 11) continue;
             ++parkedPoints[districtIndex];
-            auto origin = point.position;
-            const auto ground = terrain.groundContact(origin, std::nullopt, 300, 300);
-            if (!ground) continue; // vulkan.cpp's spawn callback refuses a point without ground
+            const auto pose = citySpawnPointPose(point, terrain);
+            if (!pose) continue; // vulkan.cpp's spawn callback refuses a point without ground
             ++grounded[districtIndex];
-            origin[2] = ground->height;
-            {
-                // The CollisionBodyDef bodies around the point exist before the spawn, as around the player (a first
-                // car's frame there: updateVisibility's half, no Box2D step; its Vehicle then goes).
-                CityVehicleBody before;
-                before.attach(actor, terrain, origin, point.rotation[2], ground->triangle, false);
-                before.physics->advance(0, 0, 0, callees, statistics);
+            const auto& origin = pose->position;
+            for (const bool mirrored : {false, true}) {
+                const auto& table = mirrored ? turned : expected;
+                if (mirrored && !table.count(here)) continue;
+                const float yaw = mirrored ? -pose->yaw : pose->yaw;
+                {
+                    // The CollisionBodyDef bodies around the point exist before the spawn, as around the player (a first
+                    // car's frame there: updateVisibility's half, no Box2D step; its Vehicle then goes).
+                    CityVehicleBody before;
+                    before.attach(actor, terrain, origin, yaw, pose->groundTriangle, false);
+                    before.physics->advance(0, 0, 0, callees, statistics);
+                }
+                CityVehicleBody parked;
+                parked.attach(actor, terrain, origin, yaw, pose->groundTriangle, false);
+                auto& physics = *parked.physics;
+                auto& chassis = *physics.vehicle().body();
+                const auto spawnBox = cityHullFilterBox(chassis);
+                auto f = physics.advance(0, 0, 0, callees, statistics); // no Box2D step
+                std::vector<CityStaticOverlap> every;
+                const auto initial = cityStaticOverlap(chassis, &every);
+                const auto known = table.find(here);
+                if (initial.separationCm == std::numeric_limits<float>::infinity()) {
+                    require(known == table.end(), ("OG-419: " + point.name + " starts clear.").c_str());
+                    continue;
+                }
+                (mirrored ? turnedInside : inside).insert(here);
+                require(known != table.end() && point.name == known->second.name,
+                        ("OG-419: " + point.name + " (point " + std::to_string(here) + ") starts inside a static body.")
+                            .c_str());
+                const auto start = f.position;
+                const float startYaw = f.yawDegrees;
+                // 300 frames of 16 ms (4.8 s).
+                for (int frame = 0; frame < 300; ++frame) f = physics.advance(16, 0, 0, callees, statistics);
+                const auto final = cityStaticOverlap(chassis);
+                const float radians = startYaw * 0.017453292f;
+                const std::array<float, 2> front{std::sin(radians), -std::cos(radians)};
+                const float dx = f.position[0] - start[0], dy = f.position[1] - start[1];
+                const float along = dx * front[0] + dy * front[1], across = dy * front[0] - dx * front[1];
+                std::cout << "OG-419: point " << here << " " << point.name << " (authored yaw " << point.rotation[2]
+                          << (mirrored ? ", turned to the mirrored heading" : "") << ", z "
+                          << origin[2] << "): inside a "
+                          << (initial.jump ? "Jump" : initial.category ? "Plane" : "local cliff")
+                          << " at (" << initial.staticPositionM[0] << ", " << initial.staticPositionM[1] << ") m (filter Z "
+                          << initial.filterCm.lowerCm << ".." << initial.filterCm.upperCm << " cm, hull filter box at the "
+                          << "spawn " << spawnBox.lowerCm << ".." << spawnBox.upperCm << " cm) by " << -initial.separationCm
+                          << " cm; after 300 frames " << final.separationCm << " cm, moved " << along
+                          << " cm along its front, " << across << " across, yaw " << f.yawDegrees - startYaw << "\n";
+                const auto& e = known->second;
+                require(initial.category == e.category && initial.jump == e.jump &&
+                            (e.category == 1 || initial.group == initial.chassisGroup) && initial.separationCm < -slopCm,
+                        ("OG-419: " + point.name + " is not inside its expected static body.").c_str());
+                // OG-587: every overlapping pair, not only the deepest, is of the expected kind (a point that is inside a
+                // Plane and also a Jump or a local cliff would have a refused pair beside the accepted one).
+                for (const auto& pair : every)
+                    require(pair.category == e.category && pair.jump == e.jump,
+                            ("OG-587: " + point.name + " also overlaps a static body of another kind.").c_str());
+                std::cout << "OG-587: point " << here << " (district " << districtIndex << "): " << every.size()
+                          << " overlapping shape pair(s), all " << (e.jump ? "Jump" : e.category ? "Plane" : "local cliff")
+                          << "\n";
+                // The vertical test the pair met at the spawn (the load pose's hull box against the body's Z words).
+                const bool met = spawnBox.lowerCm < initial.filterCm.upperCm && spawnBox.upperCm > initial.filterCm.lowerCm;
+                require(met == e.pushed, ("OG-419: " + point.name + "'s spawn filter boxes " +
+                                          (met ? "meet" : "miss") + " the static body's.").c_str());
+                // The solver aims each manifold point at -b2_linearSlop; this contact turns the car (two points, the wheel
+                // joints) and creeps there: within 2 slop after the 300 frames.
+                if (e.pushed)
+                    require(final.separationCm >= -2.f * slopCm,
+                            ("OG-419: Box2D did not push " + point.name + " out of its Plane (" +
+                             std::to_string(final.separationCm) + " cm).").c_str());
+                else
+                    require(std::abs(final.separationCm - initial.separationCm) < 0.05f && std::hypot(dx, dy) < 0.1f,
+                            ("OG-419: " + point.name + " moved out of a pair ShouldCollide refused.").c_str());
+                parked = {};
             }
-            CityVehicleBody parked;
-            parked.attach(actor, terrain, origin, point.rotation[2], ground->triangle, false);
-            auto& physics = *parked.physics;
-            auto& chassis = *physics.vehicle().body();
-            const auto spawnBox = cityHullFilterBox(chassis);
-            auto f = physics.advance(0, 0, 0, callees, statistics); // no Box2D step
-            std::vector<CityStaticOverlap> every;
-            const auto initial = cityStaticOverlap(chassis, &every);
-            const auto known = expected.find(here);
-            if (initial.separationCm == std::numeric_limits<float>::infinity()) {
-                require(known == expected.end(), ("OG-419: " + point.name + " starts clear.").c_str());
-                continue;
-            }
-            inside.insert(here);
-            require(known != expected.end() && point.name == known->second.name,
-                    ("OG-419: " + point.name + " (point " + std::to_string(here) + ") starts inside a static body.")
-                        .c_str());
-            const auto start = f.position;
-            const float startYaw = f.yawDegrees;
-            // 300 frames of 16 ms (4.8 s).
-            for (int frame = 0; frame < 300; ++frame) f = physics.advance(16, 0, 0, callees, statistics);
-            const auto final = cityStaticOverlap(chassis);
-            const float radians = startYaw * 0.017453292f;
-            const std::array<float, 2> front{std::sin(radians), -std::cos(radians)};
-            const float dx = f.position[0] - start[0], dy = f.position[1] - start[1];
-            const float along = dx * front[0] + dy * front[1], across = dy * front[0] - dx * front[1];
-            std::cout << "OG-419: point " << here << " " << point.name << " (yaw " << point.rotation[2] << ", z "
-                      << origin[2] << "): inside a "
-                      << (initial.jump ? "Jump" : initial.category ? "Plane" : "local cliff")
-                      << " at (" << initial.staticPositionM[0] << ", " << initial.staticPositionM[1] << ") m (filter Z "
-                      << initial.filterCm.lowerCm << ".." << initial.filterCm.upperCm << " cm, hull filter box at the "
-                      << "spawn " << spawnBox.lowerCm << ".." << spawnBox.upperCm << " cm) by " << -initial.separationCm
-                      << " cm; after 300 frames " << final.separationCm << " cm, moved " << along
-                      << " cm along its front, " << across << " across, yaw " << f.yawDegrees - startYaw << "\n";
-            const auto& e = known->second;
-            require(initial.category == e.category && initial.jump == e.jump &&
-                        (e.category == 1 || initial.group == initial.chassisGroup) && initial.separationCm < -slopCm,
-                    ("OG-419: " + point.name + " is not inside its expected static body.").c_str());
-            // OG-587: every overlapping pair, not only the deepest, is of the expected kind (a point that is inside a
-            // Plane and also a Jump or a local cliff would have a refused pair beside the accepted one).
-            for (const auto& pair : every)
-                require(pair.category == e.category && pair.jump == e.jump,
-                        ("OG-587: " + point.name + " also overlaps a static body of another kind.").c_str());
-            std::cout << "OG-587: point " << here << " (district " << districtIndex << "): " << every.size()
-                      << " overlapping shape pair(s), all " << (e.jump ? "Jump" : e.category ? "Plane" : "local cliff")
-                      << "\n";
-            // The vertical test the pair met at the spawn (the load pose's hull box against the body's Z words).
-            const bool met = spawnBox.lowerCm < initial.filterCm.upperCm && spawnBox.upperCm > initial.filterCm.lowerCm;
-            require(met == e.pushed, ("OG-419: " + point.name + "'s spawn filter boxes " +
-                                      (met ? "meet" : "miss") + " the static body's.").c_str());
-            // The solver aims each manifold point at -b2_linearSlop; this contact turns the car (two points, the wheel
-            // joints) and creeps there: within 2 slop after the 300 frames.
-            if (e.pushed)
-                require(final.separationCm >= -2.f * slopCm,
-                        ("OG-419: Box2D did not push " + point.name + " out of its Plane (" +
-                         std::to_string(final.separationCm) + " cm).").c_str());
-            else
-                require(std::abs(final.separationCm - initial.separationCm) < 0.05f && std::hypot(dx, dy) < 0.1f,
-                        ("OG-419: " + point.name + " moved out of a pair ShouldCollide refused.").c_str());
-            parked = {};
         }
     }
-    require(inside.size() == expected.size(),
-            ("OG-419: " + std::to_string(inside.size()) + " of the opening and point 2746's districts' parked points "
-             "start inside a static body, expected " + std::to_string(expected.size()) + ".").c_str());
-    const auto insideOf = [&](bool far) {
-        return std::count_if(inside.begin(), inside.end(), [&](size_t i) { return (i == 2746) == far; });
+    require(inside.size() == expected.size() && turnedInside.size() == turned.size(),
+            ("OG-419: " + std::to_string(inside.size()) + " of the level's parked points start inside a static body, "
+             "expected " + std::to_string(expected.size()) + ".").c_str());
+    size_t parkedCount = 0, groundedCount = 0;
+    for (const auto& [d, count] : parkedPoints) parkedCount += count;
+    for (const auto& [d, count] : grounded) groundedCount += count;
+    require(parkedCount == 182, "OG-419: the level does not have 182 parked points.");
+    std::cout << "OG-419: " << inside.size() << " of the level's " << parkedCount << " parked points (" << groundedCount
+              << " with ground) start inside the collision, one in a Jump and the others in the car's own local cliff; the "
+              << "ContactFilter refuses each spawn pair, so Box2D leaves them.\n";
+}
+
+// OG-659: diagonal retail records against the heightmap's own material borders (kerbs, parking and building edges; the
+// OG-646 review's geo.py): each stands along or square to the nearest one with the original front, and not with the
+// mirrored one.
+void retailDoorAuthoredYaws(RetailDoorContext& context)
+{
+    const auto& terrain = context.markerDraw->terrain;
+    const auto& materials = context.opening->navigation.materialBuffers;
+    const auto transformations = loadRetailScriptTransformations(context.city);
+    struct Record {
+        const char* name;
+        std::array<float, 3> position;
+        float yaw;
+        int square; // 180: the border runs along the car; 90: along or across
     };
-    std::cout << "OG-419: " << insideOf(false) << " of the opening district's " << parkedPoints[opening.district]
-              << " parked points (" << grounded[opening.district] << " with ground) start inside the collision; "
-              << "Box2D pushes out only the one whose spawn pair the ContactFilter accepted.\n";
-    std::cout << "OG-587: " << insideOf(true) << " of district " << *farDistrict << "'s " << parkedPoints[*farDistrict]
-              << " parked points (" << grounded[*farDistrict] << " with ground) starts inside the collision: point "
-              << "2746, inside a Plane only; its spawn pair is accepted and Box2D pushes the car out.\n";
+    const std::array<Record, 9> records{{{"SpawnParkedCar_00", {-18280, 6883, 1345}, -155, 90},
+                                         {"SpawnParkedCar_02", {-17186, 4835, 1345}, 122, 90},
+                                         {"SpawnParkedCarBH_12", {-63939, 23704, 2799}, -150, 90},
+                                         {"SpawnCarBH_05", {-45060, 6604, 1363}, -219, 180},
+                                         {"SpawnCarBH_12", {-65616, 23825, 2925}, -143, 180},
+                                         {"SpawnCarBH_146", {-56355, -4130, 1104}, -135, 180},
+                                         {"Marker_Limo_C4M1", {-67763, 18561, 2918}, -162, 90},
+                                         {"Marker_C4M8_J01", {-26407, 23480, 1693}, -54, 90},
+                                         {"CheckpointDrive_C4M1_02", {20857, 31882, 382}, 105, 90}}};
+    const auto materialOf = [&](size_t triangle) {
+        int material = -1;
+        for (size_t k = 0; k < materials.size(); ++k)
+            if (materials[k] == terrain.groundNavigation[triangle].buffer) material = static_cast<int>(k);
+        return material;
+    };
+    for (const auto& record : records) {
+        std::optional<float> yaw;
+        for (const auto& district : context.city.districts)
+            for (const auto& point : district.spawnPoints)
+                if (point.name == record.name && point.position == record.position) {
+                    require(point.rotation == std::array<float, 3>{0, 0, record.yaw}, "OG-659: a SpawnPoint's record yaw.");
+                    const auto pose = citySpawnPointPose(point, terrain);
+                    require(pose.has_value(), "OG-659: a retail SpawnPoint has no ground.");
+                    yaw = pose->yaw;
+                }
+        if (const auto found = transformations.find(std::string_view(record.name)); found != transformations.end()) {
+            const auto& target = found->second;
+            require(target.position == record.position && target.rotationDegrees == std::array<float, 3>{0, 0, record.yaw},
+                    "OG-659: a Transformation's record.");
+            CityPlayback playback;
+            playback.setTeleportedPlayerRotation(cityTeleportTarget(target).rotation);
+            yaw = playback.player->yaw;
+        }
+        require(yaw.has_value(), (std::string("OG-659: no retail record ") + record.name).c_str());
+        // The heightmap edges around the record: between two materials (road and intersection are one), or the mesh's own.
+        using Corner = std::pair<long, long>;
+        std::map<std::pair<Corner, Corner>, std::vector<int>> edges;
+        for (size_t i = 0; i < terrain.ground.size(); ++i) {
+            const auto& triangle = terrain.ground[i];
+            const auto [lowX, highX] = std::minmax({triangle[0][0], triangle[1][0], triangle[2][0]});
+            const auto [lowY, highY] = std::minmax({triangle[0][1], triangle[1][1], triangle[2][1]});
+            if (lowX > record.position[0] + 1000 || highX < record.position[0] - 1000 ||
+                lowY > record.position[1] + 1000 || highY < record.position[1] - 1000) continue;
+            auto material = materialOf(i);
+            if (material == 5) continue; // cliff
+            if (material == 4) material = 0;
+            for (size_t k = 0; k < 3; ++k) {
+                const auto corner = [&](size_t at) {
+                    return Corner{std::lround(triangle[at][0]), std::lround(triangle[at][1])};
+                };
+                edges[std::minmax(corner(k), corner((k + 1) % 3))].push_back(material);
+            }
+        }
+        float nearest = std::numeric_limits<float>::infinity(), direction = 0;
+        for (const auto& [edge, sides] : edges) {
+            const float dx = float(edge.second.first - edge.first.first), dy = float(edge.second.second - edge.first.second);
+            const bool border = sides.size() == 1 ||
+                std::any_of(sides.begin(), sides.end(), [&](int side) { return side != sides.front(); });
+            if (!border || std::hypot(dx, dy) < 250) continue;
+            const float px = record.position[0] - edge.first.first, py = record.position[1] - edge.first.second;
+            const float along = std::clamp((px * dx + py * dy) / (dx * dx + dy * dy), 0.f, 1.f);
+            const float distance = std::hypot(px - along * dx, py - along * dy);
+            if (distance < nearest) nearest = distance, direction = std::atan2(dy, dx) * 57.29577951f;
+        }
+        const auto off = [&](float poseYaw) {
+            const float heading = std::atan2(-std::cos(poseYaw * 0.017453292f), std::sin(poseYaw * 0.017453292f)) * 57.29577951f;
+            return std::abs(std::remainder(heading - direction, float(record.square)));
+        };
+        std::cout << "OG-659: " << record.name << " (authored yaw " << record.yaw << "): the nearest border, " << nearest
+                  << " cm away, runs at " << direction << " degrees; the pose is " << off(*yaw) << " degrees off it, the "
+                  << "mirrored one " << off(-*yaw) << "\n";
+        require(nearest < 500 && off(*yaw) < 3 && off(-*yaw) > 15,
+                (std::string("OG-659: ") + record.name + " does not stand square to its kerb or building edge.").c_str());
+    }
 }
 
 // OG-644: CityRender's Characters on the retail Jump ramps of the opening's terrain: the player's run (CityPlayback::walk,
@@ -2526,7 +2615,8 @@ void poseRetailDoor(const std::filesystem::path& root)
                 actor.combatClips.insert_or_assign(id, std::move(clip));
             }
         }
-    retailDoorJumpRamps(context);
+    retailDoorJumpRamps(context); // OG-644
+    retailDoorAuthoredYaws(context); // OG-659
 }
 
 } // namespace city_collision

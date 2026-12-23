@@ -190,7 +190,7 @@ void verifyDoorSounds(const CityActor& retailCar)
     arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
     navigated.bindHeightmap(heightmap, arrays, translation);
     playback.initTeleportedPlayerPhysics(navigated, target.material, target.triangle, target.position);
-    require(std::abs(playback.player->yaw - 90) < 1e-3f && playback.player->position[0] == 40 &&
+    require(std::abs(playback.player->yaw + 90) < 1e-3f && playback.player->position[0] == 40 &&
             playback.player->position[1] == 300 && playback.player->position[2] == 0 &&
             playback.player->groundTriangle == size_t{1} && !playback.player->walking,
             "teleportTo did not place the playback pose on the marker.");
@@ -616,7 +616,7 @@ void verifyLastUsedCarRelocation(const CityActor& retailCar)
         };
         require(near(vehicle.position) && vehicle.position == physics.frame().position,
                 "The relocation did not place the car at the point with PhysicAttributes::GetHeight's Z.");
-        require(std::abs(vehicle.yaw - 90.f) < 0.01f && vehicle.physicsSync &&
+        require(std::abs(vehicle.yaw + 90.f) < 0.01f && vehicle.physicsSync &&
                     vehicle.physicsSync->position == vehicle.position && vehicle.physicsSync->yaw == vehicle.yaw,
                 "The relocation did not take the point's rotation or left a physics sync that reads as a teleport.");
         // The next frame steps the placed Vehicle (no teleport, no Stop): it stays at the point.
@@ -2418,9 +2418,9 @@ void verifyPlayerScriptPosition(const CityActor& retailCar)
     require(teleported.empty() && turn.turning && turn.speed == 8 && clock.animation == 201 && clock.loop,
             "OG-646: MoveTo within 10 cm did not start the turn (Character::startTurn(8), clip 201 looping).");
     // Transformation::GetFront of the 90 degree marker is the front of the Player whom teleportTo leaves there: the pose
-    // yaw 90, (1, 0, 0). The direction is its negation.
-    const std::array<float, 3> front{1, 0, 0};
-    require(std::abs(turn.direction[0] + 1) < 1e-5f && std::abs(turn.direction[1]) < 1e-5f && turn.direction[2] == 0,
+    // yaw -90, (-1, 0, 0) (OG-659). The direction is its negation.
+    const std::array<float, 3> front{-1, 0, 0};
+    require(std::abs(turn.direction[0] - 1) < 1e-5f && std::abs(turn.direction[1]) < 1e-5f && turn.direction[2] == 0,
             "OG-646: MoveTo's turn direction is not the marker's GetFront negated.");
     const auto facing = [&] {
         const float yaw = playback->player->yaw * 0.017453292f;
@@ -2439,8 +2439,8 @@ void verifyPlayerScriptPosition(const CityActor& retailCar)
     // the twelfth's start) still turns: twelve steps, 96 degrees.
     require(steps == 12 && std::abs(facing() - std::cos(6 * 0.017453292f)) < 1e-3f,
             ("OG-646: the turn took " + std::to_string(steps) + " Updates.").c_str());
-    require(startYaw == 0 && std::abs(playback->player->yaw - 96) < 1e-2f,
-            "OG-646: the turn does not end at the yaw a teleport to the marker gives (90), within one step.");
+    require(startYaw == 0 && std::abs(playback->player->yaw + 96) < 1e-2f,
+            "OG-646: the turn does not end at the yaw a teleport to the marker gives (-90), within one step.");
     require(turn.direction == std::array<float, 3>{} && clock.animation == 165 && !clock.loop &&
                 playback->player->position == own,
             "OG-646: the turn's end (clip 165, +0x110 cleared, no movement).");

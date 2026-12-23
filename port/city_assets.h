@@ -334,6 +334,26 @@ struct CitySpawnNeighbor {
     uint32_t flags;
 };
 
+// OG-659: the one conversion between an authored rotation and a CityRender pose. An authored yaw t (degrees: a level
+// record's or a marker's third rotation int, or a scene quaternion's Z angle) faces (-sin t, -cos t): SetRotation's
+// quaternion::set 0x2185c9 drawn through getMatrix_transposed 0x1c7f4d (LevelObject::GetFront 0x31782d,
+// Transformation::GetFront 0x30794d). A pose yaw y (CityPlayerPose, CityVehiclePose, CityTrafficObstacle and every
+// atan2(dx, -dy) heading) faces (sin y, -cos y). So y = -t. Every field named rotationDegrees / targetRotationDegrees
+// and every record's `rotation` holds authored degrees, never a pose yaw.
+// OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW=1 (review diagnostic only) takes the authored angles as pose angles, as before;
+// the regression pins that depend on a heading (vulkan.cpp) follow it.
+bool cityOg659LegacyMirroredYaw();
+float authoredPoseYaw(float authoredDegrees);
+// The inverse: the authored yaw whose front is the pose's (an authored field written from a live pose).
+float poseAuthoredYaw(float poseDegrees);
+// The whole authored rotation as pose angles (X, Y, yaw), the arguments of city_view's placementTransform: the same
+// matrix as retailSceneRelative of the authored Euler quaternion. Without an X or Y tilt it is {0, 0, authoredPoseYaw(Z)}.
+std::array<float, 3> authoredPoseRotation(const std::array<float, 3>& authoredDegrees);
+// A character's pose yaw from a whole authored rotation: the heading of its GetFront. authoredPoseYaw(Z) unless the record
+// has an X or Y tilt (Marker_C2M10Loco05's (-180, 25, 175) is the only such character marker). A car's is always
+// authoredPoseYaw(Z): Vehicle::ResetBodyPosition 0x30b68d reads the Euler Z.
+float authoredPoseHeading(const std::array<float, 3>& authoredDegrees);
+
 struct CitySpawnTraffic {
     uint8_t roadFlags;
     std::array<float, 3> actorPosition;
@@ -745,7 +765,7 @@ struct CityActor {
     std::string name;
     CityScene model;
     std::array<float, 3> position;
-    std::array<float, 3> rotationDegrees;
+    std::array<float, 3> rotationDegrees; // authored (OG-659: authoredPoseYaw)
     std::array<float, 3> scale;
     uint32_t startMs;
     std::vector<CityActorAnimation> animations;
@@ -799,7 +819,7 @@ struct CityCheckpoint {
     std::string name;
     CityScene model;
     std::array<float, 3> position;
-    std::array<float, 3> rotationDegrees;
+    std::array<float, 3> rotationDegrees; // authored (OG-659: authoredPoseYaw)
     std::array<float, 3> scale;
     float radius;
     CityDialogue tutorial;
@@ -811,7 +831,7 @@ struct CityCinematicPlacement {
     uint32_t timeMs;
     std::string actor;
     std::array<float, 3> position;
-    std::array<float, 3> rotationDegrees;
+    std::array<float, 3> rotationDegrees; // authored (OG-659: authoredPoseYaw)
     bool visible;
     // MoveTo (opcode 24) of the Player to a target that is not a vehicle: ScriptManager::moveObject
     // 0x33f0f9 calls PlayerTest::teleportTo 0x304895, which ends a drive at once (stopDriving

@@ -1,5 +1,6 @@
 // city_collision_test (OG-448 split): collision and walls, ground, navigation, spawning, scenes, materials, particles.
 #include "city_collision_fixture.h"
+#include "retail_vehicle.h" // OG-659: retailVehicleMultiply
 
 namespace city_collision {
 void walkAndSlide()
@@ -528,6 +529,188 @@ void checkSpawnRules()
     require(civilian.canSpawn(point, context), "Civilian spawn radius or clearance changed.");
     context.innerCenter[2] = 300;
     require(!civilian.canSpawn(point, context), "Spawn height cutoff is exclusive.");
+}
+
+// OG-659: every kind of placement faces as the original's SetRotation of the same authored degrees does.
+namespace {
+RetailSceneMatrix originalSceneMatrix(const std::array<float, 3>& degrees)
+{
+    constexpr float radians = 0.017453292f;
+    CityNode node{};
+    node.parent = -1;
+    node.scale = {1, 1, 1};
+    node.rotation = retailSceneEulerQuaternion(degrees[0] * radians, degrees[1] * radians, degrees[2] * radians);
+    return retailSceneRelative(node);
+}
+std::array<float, 3> originalFront(const std::array<float, 3>& degrees) // LevelObject::GetFront 0x31782d
+{
+    const auto m = originalSceneMatrix(degrees);
+    return {-m[4], -m[5], -m[6]};
+}
+void requireFacing(float poseYaw, const std::array<float, 3>& front, const char* kind, float authored)
+{
+    const float yaw = poseYaw * 0.017453292f;
+    if (std::abs(std::sin(yaw) - front[0]) > 1e-4f || std::abs(-std::cos(yaw) - front[1]) > 1e-4f)
+        throw std::runtime_error(std::string("OG-659: a ") + kind + " authored at yaw " + std::to_string(authored) +
+                                 " faces (" + std::to_string(std::sin(yaw)) + ", " + std::to_string(-std::cos(yaw)) +
+                                 "), the original (" + std::to_string(front[0]) + ", " + std::to_string(front[1]) + ").");
+}
+} // namespace
+
+void checkAuthoredYaw()
+{
+    const auto terrain = flatTerrain();
+    CitySpawnMesh mesh{0, 0, 0, std::make_shared<CityActor>(CityActor{"Spawn", {}, {}, {}, {1, 1, 1}}), {}, {}, {}, {}};
+    for (const float t : {30.f, 90.f, -90.f, 135.f, -175.f, 0.f, 180.f}) {
+        const std::array<float, 3> authored{0, 0, t};
+        const auto front = originalFront(authored);
+        // The ARM's result (OG-646 review, emu.out): (-sin t, -cos t).
+        require(std::abs(front[0] + std::sin(t * 0.017453292f)) < 1e-5f &&
+                    std::abs(front[1] + std::cos(t * 0.017453292f)) < 1e-5f && std::abs(front[2]) < 1e-6f,
+                "OG-659: retailSceneRelative does not face an authored yaw to (-sin t, -cos t).");
+        require(poseAuthoredYaw(authoredPoseYaw(t)) == t, "OG-659: the conversion is not its own inverse.");
+
+        // SpawnPoint objects: a parked car (11), traffic (3), a pedestrian (5); the pose, and the drawn root's -Y axis.
+        for (const auto& [type, kind] : {std::pair{11, "parked car"}, {3, "traffic car"}, {5, "pedestrian"}}) {
+            CitySpawnPoint point{};
+            point.objectType = type;
+            point.position = {200, 300, 40};
+            point.rotation = authored;
+            const auto pose = citySpawnPointPose(point, terrain);
+            require(pose && pose->position == std::array<float, 3>{200, 300, 0} && pose->groundTriangle,
+                    "OG-659: a SpawnPoint's pose is not on its ground.");
+            requireFacing(pose->yaw, front, kind, t);
+            const auto root = citySpawnRootMatrix(mesh, pose->position, authoredPoseRotation(point.rotation));
+            require(std::abs(-root[4] - front[0]) < 1e-4f && std::abs(-root[5] - front[1]) < 1e-4f,
+                    "OG-659: a SpawnPoint object is not drawn facing as the original.");
+        }
+
+        // Traffic: canSpawn's closing speed uses the point's own front. An actor on the side the car drives to across
+        // the X axis accepts it, one on the other side does not; a mirrored front swaps the two.
+        if (std::abs(front[0]) > 0.05f) {
+            const CitySpawnGroup traffic{3, {7}};
+            CitySpawnPoint point{};
+            point.rotation = authored;
+            CitySpawnContext context{{2500, 0, 0}, {3200, 0, 0}, {2, 2, 1, 0}};
+            const float ahead = front[0] > 0 ? 3000.f : -3000.f;
+            context.traffic = CitySpawnTraffic{0, {ahead, 0, 0}, {0, -1, 0}, 0};
+            require(traffic.canSpawn(point, context), "OG-659: canSpawn refused a traffic car that drives to the actor.");
+            context.traffic->actorPosition = {-ahead, 0, 0};
+            require(!traffic.canSpawn(point, context), "OG-659: canSpawn accepted a traffic car that drives away.");
+        }
+
+        // Mission actors: a script's NPC, a staged car, the placed Player.
+        {
+            auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+            auto playback = std::make_unique<CityPlayback>();
+            playback->spawnFightOpponent(*opening, terrain, {0, "Loco_00", {100, 0, 0}, authored, true}, false);
+            requireFacing(playback->locoOpponents.at("Loco_00").pose.yaw, front, "mission NPC", t);
+            CityMissionCinematic scene;
+            scene.placements.push_back({0, "Car", {0, 0, 0}, authored, true});
+            const auto staged = cityStagedVehiclePose(scene, "Car", terrain, 0);
+            require(staged.has_value(), "OG-659: no staged car.");
+            requireFacing(staged->yaw, front, "staged mission car", t);
+            opening->actors.back().rotationDegrees = authored; // the Player
+            auto walker = std::make_unique<CityPlayback>();
+            walker->walk(*opening, terrain, {0, 0}, 16, {0, -1, 0});
+            requireFacing(walker->player->yaw, front, "placed Player", t);
+            // Sniper D / an FPS drag to the right (a positive angle): GetRotation() * quaternion(0, 0, angle) is the
+            // authored yaw plus the angle, and turns the front to the player's right (front x up).
+            walker->rotatePlayer(*opening, 10 * 0.017453292f);
+            const auto turned = originalFront({0, 0, t + 10});
+            require(turned[0] * front[1] - turned[1] * front[0] > 0.1f, "OG-659: a positive aim angle is not to the right.");
+            requireFacing(walker->player->yaw, turned, "Player aiming 10 degrees to the right", t);
+        }
+
+        // A marker teleport (PlayerTest::teleportTo 0x304895): the pose and the stored facing are the same direction.
+        {
+            CityCinematicPlacement target{0, "Player", {0, 0, 0}, authored, true};
+            target.playerTeleport = true;
+            auto playback = std::make_unique<CityPlayback>();
+            playback->setTeleportedPlayerRotation(cityTeleportTarget(target).rotation);
+            requireFacing(playback->player->yaw, front, "teleported Player", t);
+            playback->storeTeleportedPlayerFacing();
+            require(std::abs(playback->playerFacing[0] - front[0]) < 1e-4f &&
+                        std::abs(playback->playerFacing[1] - front[1]) < 1e-4f,
+                    "OG-659: teleportTo's stored facing is not GetFront of the marker's rotation.");
+        }
+
+        // A checkpoint's drawn model: the vertex 100 cm along the model's front.
+        {
+            CityCheckpoint checkpoint{};
+            checkpoint.position = {10, 20, 30};
+            checkpoint.rotationDegrees = authored;
+            checkpoint.scale = {1, 1, 1};
+            checkpoint.animation = CityAnimationClip{"marker", 1000, {}};
+            auto& node = checkpoint.model.nodes.emplace_back();
+            node.parent = -1;
+            node.rotation = {0, 0, 0, 1};
+            node.scale = {1, 1, 1};
+            std::array<CityVertex, 1> vertices{};
+            poseCityCheckpoint(checkpoint, {CityCheckpointMesh{0, 0, {{0, -100, 0}}, {}, nullptr}}, 0, vertices.data());
+            require(std::abs(vertices[0].position[0] - (10 + 100 * front[0])) < 1e-2f &&
+                        std::abs(vertices[0].position[1] - (20 + 100 * front[1])) < 1e-2f,
+                    "OG-659: a checkpoint model is not drawn facing as the original.");
+        }
+    }
+
+    // The five records with an X or Y tilt: the drawn root is the original scene matrix, element by element.
+    for (const std::array<float, 3>& authored : {std::array<float, 3>{-1, 1, 144}, {-1, 1, 149}, {-180, 25, 175},
+                                                 {159, 0, -85}, {30, -20, 50}}) {
+        const auto original = originalSceneMatrix(authored);
+        const auto drawn = citySpawnRootMatrix(mesh, {0, 0, 0}, authoredPoseRotation(authored));
+        for (size_t i = 0; i < 12; ++i)
+            require(std::abs(original[i] - drawn[i]) < 1e-4f, "OG-659: a tilted authored rotation is not drawn as the original.");
+        const auto front = originalFront(authored);
+        const float length = std::hypot(front[0], front[1]);
+        requireFacing(authoredPoseHeading(authored), {front[0] / length, front[1] / length, 0}, "tilted character", authored[2]);
+        const auto opening = std::make_unique<CityOpening>(meleeTestOpening(0));
+        auto playback = std::make_unique<CityPlayback>();
+        playback->spawnFightOpponent(*opening, terrain, {0, "Loco_00", {100, 0, 0}, authored, true}, false);
+        requireFacing(playback->locoOpponents.at("Loco_00").pose.yaw, {front[0] / length, front[1] / length, 0},
+                      "mission NPC at a tilted marker", authored[2]);
+    }
+
+    // chassisTilt against Vehicle::stepPhysic 0x3116dd: root = yaw * pitch(forwardAngle, X) * roll(-rightAngle, Y), the
+    // angles positive with the front / right wheels higher. A car authored at yaw 135 stands on a 1 in 10 slope that rises
+    // to its front, then to its right.
+    for (const bool side : {false, true}) {
+        constexpr float grade = 0.1f;
+        const std::array<float, 3> authored{0, 0, 135};
+        const auto m = originalSceneMatrix(authored);
+        const std::array<float, 2> front{-m[4], -m[5]}, right{-m[0], -m[1]}, up = side ? right : front;
+        CityActor car{};
+        car.rotationDegrees = authored;
+        car.scale = {1, 1, 1};
+        car.suspension = CityVehicleSuspension{10, 100, 1, 10, 10};
+        CityTerrain slope = flatTerrain();
+        for (auto& triangle : slope.ground)
+            for (auto& vertex : triangle) vertex[2] = grade * (vertex[0] * up[0] + vertex[1] * up[1]);
+        std::vector<CityWheelRange> wheels;
+        for (const bool isFront : {true, false})
+            for (const bool left : {true, false}) {
+                const float along = isFront ? 150.f : -150.f, across = left ? -80.f : 80.f;
+                wheels.push_back({0, 0, {along * front[0] + across * right[0], along * front[1] + across * right[1], 0}, 40,
+                                  isFront, left});
+            }
+        CityVehiclePose pose{{0, 0, 0}, authoredPoseYaw(authored[2])};
+        updateCityVehicleSuspension(car, pose, wheels, slope, 16);
+        const float angle = std::atan(grade);
+        const auto yaw = retailSceneAngleAxisQuaternion(authored[2] * 0.017453292f, {0, 0, 1});
+        const auto pitch = retailSceneAngleAxisQuaternion(side ? 0.f : angle, {1, 0, 0});
+        const auto roll = retailSceneAngleAxisQuaternion(side ? -angle : 0.f, {0, 1, 0});
+        CityNode node{};
+        node.parent = -1;
+        node.scale = {1, 1, 1};
+        node.rotation = retailVehicleMultiply(retailVehicleMultiply(yaw, pitch), roll);
+        const auto original = retailSceneRelative(node);
+        const auto drawn = citySpawnRootMatrix(mesh, {0, 0, 0}, {pose.chassisTilt[0], pose.chassisTilt[1], pose.yaw});
+        for (size_t i = 0; i < 12; ++i)
+            require(std::abs(original[i] - drawn[i]) < 1e-3f, "OG-659: chassisTilt is not Vehicle::stepPhysic's root rotation.");
+        require(std::abs((side ? drawn[2] : drawn[6]) + std::sin(angle)) < 1e-3f, "OG-659: the slope fixture does not tilt the car.");
+    }
+    std::cout << "OG-659: parked cars, traffic, pedestrians, mission actors, teleports, checkpoints and tilts face as "
+                 "the original's SetRotation.\n";
 }
 
 void checkSpawnScheduler()

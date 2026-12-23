@@ -267,6 +267,8 @@ RetailSkinningOutput skinModelVertices(const CityScene& model, const CitySkin& s
     return output;
 }
 
+// `angles` and `yaw` are pose angles (degrees), the front (sin yaw, -cos yaw): an authored rotation goes through
+// authoredPoseRotation (OG-659).
 Transform placementTransform(const Vec3& position, const Vec3& angles, const Vec3& factors, float yaw)
 {
     const float sx = std::sin(angles[0] * radians), cx = std::cos(angles[0] * radians);
@@ -279,7 +281,7 @@ Transform placementTransform(const Vec3& position, const Vec3& angles, const Vec
 
 Transform vehicleTransform(const CityActor& actor, const CityVehiclePose& vehicle)
 {
-    auto angles = actor.rotationDegrees;
+    auto angles = authoredPoseRotation(actor.rotationDegrees);
     angles[0] += vehicle.chassisTilt[0];
     angles[1] += vehicle.chassisTilt[1];
     return placementTransform(vehicle.position, angles, actor.scale, vehicle.yaw);
@@ -287,8 +289,9 @@ Transform vehicleTransform(const CityActor& actor, const CityVehiclePose& vehicl
 
 Transform actorTransform(const CityActor& actor, const CityPlayerPose* player = nullptr)
 {
-    return placementTransform(player ? player->position : actor.position, actor.rotationDegrees, actor.scale,
-                              player ? player->yaw : actor.rotationDegrees[2]);
+    const auto rotation = authoredPoseRotation(actor.rotationDegrees);
+    return placementTransform(player ? player->position : actor.position, rotation, actor.scale,
+                              player ? player->yaw : rotation[2]);
 }
 
 const CityActor& openingPlayer(const CityOpening& opening)
@@ -1003,7 +1006,7 @@ bool applyAnimationChannel(CityNode& pose, const CityAnimationChannel& channel, 
 CityTerrain::VehicleFootprint measureVehicleFootprint(const CityActor& actor,
                                                       const std::vector<CityVertex>& vertices, size_t first)
 {
-    const float yaw = actor.rotationDegrees[2] * radians;
+    const float yaw = authoredPoseYaw(actor.rotationDegrees[2]) * radians;
     const Vec3 lateral{std::cos(yaw), std::sin(yaw), 0};
     const Vec3 forward{lateral[1], -lateral[0], 0};
     float minX = std::numeric_limits<float>::infinity(), maxX = -minX;
@@ -1906,8 +1909,8 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
         }
     }
     const auto appendCheckpoint = [&](const CityCheckpoint& checkpoint, size_t index) {
-        const auto transform = placementTransform(checkpoint.position, checkpoint.rotationDegrees,
-                                                   checkpoint.scale, checkpoint.rotationDegrees[2]);
+        const auto rotation = authoredPoseRotation(checkpoint.rotationDegrees);
+        const auto transform = placementTransform(checkpoint.position, rotation, checkpoint.scale, rotation[2]);
         const auto firstSurface = draw.surfaces.size();
         appendScene(draw, city, checkpoint.model, transform, opening.durationMs, nullptr, 0, nullptr,
                     checkpoint.animation ? &draw.checkpointMeshes[index] : nullptr, false, false, true);
@@ -2162,8 +2165,9 @@ void poseCityCheckpoint(const CityCheckpoint& checkpoint, const std::vector<City
                         double elapsedMs, CityVertex* vertices, const std::array<float, 3>* position)
 {
     if (!checkpoint.animation || meshes.empty()) return;
-    const auto world = placementTransform(position ? *position : checkpoint.position, checkpoint.rotationDegrees,
-                                          checkpoint.scale, checkpoint.rotationDegrees[2]);
+    const auto rotation = authoredPoseRotation(checkpoint.rotationDegrees);
+    const auto world = placementTransform(position ? *position : checkpoint.position, rotation, checkpoint.scale,
+                                          rotation[2]);
     poseCityMarker(checkpoint.model, *checkpoint.animation, world, meshes, elapsedMs, vertices);
 }
 
@@ -2174,7 +2178,7 @@ void poseCityVehicleObjective(const CityOpening& opening, const CityVehiclePose*
     if (!opening.vehicleObjective || !opening.vehicleActor || meshes.empty()) return;
     const auto& actor = opening.actors.at(*opening.vehicleActor);
     const auto world = vehicle
-        ? placementTransform(vehicle->position, actor.rotationDegrees, actor.scale, vehicle->yaw)
+        ? placementTransform(vehicle->position, authoredPoseRotation(actor.rotationDegrees), actor.scale, vehicle->yaw)
         : actorTransform(actor);
     const auto& highlight = *opening.vehicleObjective;
     poseCityMarker(highlight.model, highlight.animation, world, meshes, elapsedMs, vertices);
@@ -2946,7 +2950,7 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
         throw std::logic_error("OG-622: CityPlayback::walk's PlayerTest::move words do not match playerMoveOnClock.");
     const auto& actor = openingPlayer(opening);
     if (!player) {
-        player = CityPlayerPose{actor.position, actor.rotationDegrees[2]};
+        player = CityPlayerPose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
         if (const auto hit = terrain.groundContact(player->position)) {
             player->position[2] = hit->height;
             player->groundTriangle = hit->triangle;
@@ -3035,6 +3039,16 @@ void CityPlayback::damagePlayer(int32_t amount, bool bypassArmor)
     playerHealth -= std::min(amount, playerHealth);
 }
 
+std::optional<CityPlayerPose> citySpawnPointPose(const CitySpawnPoint& point, const CityTerrain& terrain)
+{
+    const auto ground = terrain.groundContact(point.position, std::nullopt, 300, 300);
+    if (!ground) return std::nullopt;
+    CityPlayerPose pose{point.position, authoredPoseYaw(point.rotation[2])};
+    pose.position[2] = ground->height;
+    pose.groundTriangle = ground->triangle;
+    return pose;
+}
+
 bool CityPlayback::spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                                 std::array<float, 3> position, float yaw)
 {
@@ -3066,7 +3080,7 @@ bool CityPlayback::placeOpeningVehicle(const CityOpening& opening, const CityTer
     const auto& actor = opening.actors[*opening.vehicleActor];
     auto location = actor.position;
     if (!nextMissionVehicleActive) location[2] = opening.checkpoint->position[2];
-    return spawnVehicle(actor, terrain, location, actor.rotationDegrees[2]);
+    return spawnVehicle(actor, terrain, location, authoredPoseYaw(actor.rotationDegrees[2]));
 }
 
 CityVehiclePose* CityPlayback::driveGatedCar(const CityOpening& opening, const CityTerrain& terrain)
@@ -3361,7 +3375,7 @@ static std::vector<std::optional<float>> cityVehicleWheelContacts(const CityActo
                                                                  const std::vector<CityWheelRange>& wheels,
                                                                  const CityTerrain& terrain)
 {
-    const auto angle = (vehicle.yaw - actor.rotationDegrees[2]) * radians;
+    const auto angle = (vehicle.yaw - authoredPoseYaw(actor.rotationDegrees[2])) * radians;
     const auto s = std::sin(angle), c = std::cos(angle);
     std::vector<std::optional<float>> heights;
     heights.reserve(wheels.size());
@@ -3408,7 +3422,7 @@ void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicl
             [](const auto& height) { return height.has_value(); })) {
         // Vehicle::stepPhysic uses the differences of the front/rear and left/right wheel midpoints.
         Vec3 longitudinal{}, lateral{};
-        const auto restYaw = actor.rotationDegrees[2] * radians;
+        const auto restYaw = authoredPoseYaw(actor.rotationDegrees[2]) * radians;
         const auto c = std::cos(restYaw), s = std::sin(restYaw);
         for (size_t i = 0; i < wheels.size(); ++i) {
             const auto& wheel = wheels[i];
@@ -3443,7 +3457,7 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
                      const std::vector<CityVehicleMorphRange>& morphs, CityVertex* target,
                      const std::vector<float>& wheelOffsets, const std::vector<CityNodePlacement>& nodes)
 {
-    const auto angle = (vehicle.yaw - actor.rotationDegrees[2]) * radians;
+    const auto angle = (vehicle.yaw - authoredPoseYaw(actor.rotationDegrees[2])) * radians;
     const auto s = std::sin(angle), c = std::cos(angle);
     for (const auto& placement : nodes) {
         const auto local = add(placement.sourceOrigin, scale(actor.position, -1));
@@ -3485,7 +3499,7 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
             setReflectionNormal(vertex, direction(live, normal), vertex.reflectionNormal[3]);
         }
     }
-    const auto restYaw = actor.rotationDegrees[2] * radians;
+    const auto restYaw = authoredPoseYaw(actor.rotationDegrees[2]) * radians;
     const auto rs = std::sin(restYaw), rc = std::cos(restYaw);
     const auto newYaw = vehicle.yaw * radians;
     const auto ns = std::sin(newYaw), nc = std::cos(newYaw);
@@ -3512,8 +3526,8 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
         }
     }
     if (vehicle.chassisTilt != std::array<float, 2>{}) {
-        const auto nominal = placementTransform({}, actor.rotationDegrees, {1, 1, 1}, vehicle.yaw);
-        auto angles = actor.rotationDegrees;
+        auto angles = authoredPoseRotation(actor.rotationDegrees);
+        const auto nominal = placementTransform({}, angles, {1, 1, 1}, vehicle.yaw);
         angles[0] += vehicle.chassisTilt[0];
         angles[1] += vehicle.chassisTilt[1];
         const auto tilted = placementTransform({}, angles, {1, 1, 1}, vehicle.yaw);
@@ -3591,22 +3605,22 @@ void CityPlayback::storeTeleportedPlayerFacing()
 {
     if (!player) throw std::logic_error("LevelObject::GetFront without a player pose");
     // GetFront 0x31782d: the absolute transformation's second column, negated. The player node is a
-    // root node whose rotation is the pose yaw (quaternion::set(0, 0, yaw)).
+    // root node whose rotation is the teleport target's (quaternion::set(0, 0, authored yaw)).
     CityNode node{};
-    node.rotation = retailSceneYawQuaternion(player->yaw * 0.017453292f);
+    node.rotation = retailSceneYawQuaternion(poseAuthoredYaw(player->yaw) * 0.017453292f);
     node.scale = {1.f, 1.f, 1.f};
     const auto m = retailSceneRelative(node, true);
     playerFacing = {-m[4], -m[5], -m[6]};
 }
 
 namespace {
-// The pose yaw of an authored rotation: its Z angle.
-float teleportedYaw(const std::array<float, 4>& rotation) { return retailVehicleToEulerDegree(rotation)[2]; }
+// The pose yaw of an authored rotation: its Z angle through authoredPoseYaw (OG-659).
+float teleportedYaw(const std::array<float, 4>& rotation) { return authoredPoseYaw(retailVehicleToEulerDegree(rotation)[2]); }
 }
 
 void CityPlayback::setTeleportedPlayerRotation(const std::array<float, 4>& rotation)
 {
-    // sceneNode->setRotation(destination->GetRotation()): the pose yaw is the rotation's Z angle.
+    // sceneNode->setRotation(destination->GetRotation()): the pose yaw of the rotation's Z angle.
     if (!player) player = CityPlayerPose{{0, 0, 0}, 0};
     player->yaw = teleportedYaw(rotation);
 }
@@ -9825,7 +9839,7 @@ void CityPlayback::bindPlayerScriptMove(RetailTravelHooks& travel, const CityOpe
         if (found == transformations.end()) return std::nullopt;
         // Transformation::GetFront 0x30794d: its own rotation applied to (0, -1, 0), which is the GetFront 0x31782d of a
         // Character that teleportTo gives this rotation (quaternion::operator* 0x251d99 and getMatrix_transposed 0x1c7f4d
-        // turn the same way). So it is the front of the pose the city's teleport leaves here, in the pose yaw's own sense.
+        // turn the same way). So it is the front of the pose the city's teleport leaves here (teleportedYaw).
         return meleeFront(meleeRotation(teleportedYaw(cityTeleportTarget(found->second).rotation)));
     };
     travel.playerSetTurnDirection = [this](const std::array<float, 3>& direction) { playerSetTurnDirection(direction); };
@@ -10065,7 +10079,7 @@ CityLastUsedCarRelocation cityRelocateLastUsedCar(CityVehiclePose& car, bool nam
             const auto& point = scheduler.point(best);
             auto position = point.position;                  // the point's +4..+0xc
             position[2] = car.physics->height(position);     // 0x33f46e
-            car.physics->place(position, point.rotation[2]); // 0x33f47c SetRotation(+0x10), 0x33f48a SetPosition
+            car.physics->place(position, authoredPoseYaw(point.rotation[2])); // 0x33f47c SetRotation(+0x10), 0x33f48a SetPosition
             const auto frame = car.physics->frame();
             car.position = frame.position;
             car.yaw = frame.yawDegrees;
@@ -10288,7 +10302,7 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
     });
     if (actor == opening.actors.end() || !actor->npcHealth)
         throw std::logic_error("Missing retail fight actor definition.");
-    CityFightOpponent opponent{CityPlayerPose{placement.position, placement.rotationDegrees[2]}};
+    CityFightOpponent opponent{CityPlayerPose{placement.position, authoredPoseHeading(placement.rotationDegrees)}};
     opponent.health = *actor->npcHealth;
     opponent.faction = actor->npcFaction; // OG-181: NPC::Load's +424
     opponent.attacking = attacking;
@@ -10569,7 +10583,7 @@ void CityPlayback::updateFightNpc(const CityOpening& opening, const CityTerrain&
             if (!payphonePursuer) {
                 const auto* marker = cityPayphonePlacement(route, payphoneAttack->attacker, route.cinematicDurationMs);
                 if (marker && marker->visible)
-                    payphonePursuer = CityPlayerPose{marker->position, marker->rotationDegrees[2]};
+                    payphonePursuer = CityPlayerPose{marker->position, authoredPoseYaw(marker->rotationDegrees[2])};
             }
             if (payphonePursuer) {
                 const auto* actor = meleeActorNamed(opening, payphoneAttack->attacker);
@@ -11035,11 +11049,13 @@ void CityPlayback::playerTestHideMesh(bool hidden)
 }
 
 // FPSCamera::scroll 0x333e41 / SniperControlHandler A / D: PlayerTest::SetRotation(GetRotation() * quaternion().set(0, 0,
-// angle)). The Player's placement is CityPlayerPose::yaw about Z (placementTransform's Rz), so the product is yaw + angle.
+// angle)). The angle is a scene rotation about Z like an authored one: a positive angle turns the front (-sin t, -cos t)
+// to the player's right, so the pose yaw takes it through authoredPoseYaw (OG-659; it was added as it is, which turned
+// D and a drag the wrong way).
 void CityPlayback::rotatePlayer(const CityOpening&, float angleRadians)
 {
     if (!player) throw std::logic_error("OG-504: PlayerTest::SetRotation without the Player (PlayerTest::GetPlayer NULL).");
-    player->yaw += angleRadians / radians;
+    player->yaw += authoredPoseYaw(angleRadians / radians);
 }
 
 
@@ -11536,7 +11552,7 @@ static auto withCityLockObjects(CityPlayback& playback, const CityOpening& openi
     } else if (payphoneLock && payphoneLock->visible && !playback.payphoneOpponentDisabled) {
         const auto* actor = meleeActorNamed(opening, payphoneLock->actor);
         if (actor && actor->npcRecord) lockMelee.flags4 = actor->npcRecord->flags4;
-        lockPose = CityPlayerPose{payphoneLock->position, payphoneLock->rotationDegrees[2]};
+        lockPose = CityPlayerPose{payphoneLock->position, authoredPoseYaw(payphoneLock->rotationDegrees[2])};
         objects.push_back(lockObject(payphoneLock->actor, MeleeBody{&lockMelee, &*lockPose, &lockHealth, actor, nullptr,
                                                                     payphoneLock->actor, false}));
     }
@@ -11633,7 +11649,7 @@ std::optional<float> CityPlayback::payphoneBearing(const CityOpening& opening) c
     if (!opening.payphone || !player || !payphoneActive || payphoneReached) return {};
     const bool inCar = vehicle && vehicle->occupied;
     const auto& position = inCar ? vehicle->position : player->position;
-    const auto facing = (inCar ? vehicle->yaw : openingPlayer(opening).rotationDegrees[2]) * radians;
+    const auto facing = (inCar ? vehicle->yaw : authoredPoseYaw(openingPlayer(opening).rotationDegrees[2])) * radians;
     const auto direction = add(opening.payphone->destination.position, scale(position, -1));
     return std::atan2(direction[0], -direction[1]) - facing;
 }
@@ -11978,7 +11994,7 @@ std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic&
 {
     const auto* placement = cinematicPlacement(scene.placements, actor, elapsedMs);
     if (!placement || !placement->visible) return std::nullopt;
-    CityVehiclePose initial{placement->position, placement->rotationDegrees[2]};
+    CityVehiclePose initial{placement->position, authoredPoseYaw(placement->rotationDegrees[2])};
     if (const auto ground = terrain.groundContact(initial.position)) {
         initial.position[2] = ground->height;
         initial.groundTriangle = ground->triangle;
@@ -12001,7 +12017,7 @@ std::optional<CityVehiclePose> cityCinematicVehiclePose(const CityMissionCinemat
         // pose's ground triangle, taken under the target as cityStagedVehiclePose takes the staged one.
         auto vehicle = initial;
         vehicle.position = drive->destination;
-        vehicle.yaw = drive->targetRotationDegrees[2];
+        vehicle.yaw = authoredPoseYaw(drive->targetRotationDegrees[2]);
         vehicle.groundTriangle.reset();
         if (const auto ground = terrain.groundContact(vehicle.position)) {
             vehicle.position[2] = ground->height;
@@ -12171,7 +12187,8 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             const auto position = tailing && missionPlacement && terrain
                 ? cityTailingActorPosition(*missionScene, actor.name, *terrain, *missionMs).value_or(staging->position)
                 : staging->position;
-            world = placementTransform(position, staging->rotationDegrees, actor.scale, staging->rotationDegrees[2]);
+            const auto rotation = authoredPoseRotation(staging->rotationDegrees);
+            world = placementTransform(position, rotation, actor.scale, rotation[2]);
         }
         const auto* pursuer = actor.payphoneOnly && playback.payphonePursuer && playback.payphoneAttack &&
             playback.payphoneAttack->attacker == actor.name ? &*playback.payphonePursuer : nullptr;
@@ -12188,7 +12205,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         const bool skippedWalk = travel && travelMs >= travel->startMs &&
             cityCinematicWalkSkipped(*travel, motion ? missionSkips : payphoneSkips);
         if (skippedWalk) {
-            const auto& rotation = travel->targetRotationDegrees;
+            const auto rotation = authoredPoseRotation(travel->targetRotationDegrees);
             world = placementTransform(travel->destinations.front(), rotation, actor.scale, rotation[2]);
         } else if (travel && travel->durationMs) {
             auto [position, direction] = sampleCinematicTravel(*travel, travelMs);
@@ -12199,7 +12216,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
                     position[2] = ground->height;
             }
             const auto yaw = std::atan2(direction[0], -direction[1]) / radians;
-            world = placementTransform(position, staging->rotationDegrees, actor.scale, yaw);
+            world = placementTransform(position, authoredPoseRotation(staging->rotationDegrees), actor.scale, yaw);
         }
         const CityActorAnimation* missionAnimation = nullptr;
         if (missionMs && missionScene && (missionPlacement || player)) {
@@ -12907,7 +12924,7 @@ float cameraClipRootHeight(const CityActor& actor, const CityAnimationClip* clip
                                    [](const CityNode& node) { return node.name == "Bip01-node"; });
     if (root == actor.model.nodes.end()) return 0;
     const auto transforms = animatedSkeleton(actor.model, *clip, std::fmod(timeMs, double(clip->durationMs)), false);
-    const auto world = placementTransform({}, actor.rotationDegrees, actor.scale, yaw);
+    const auto world = placementTransform({}, authoredPoseRotation(actor.rotationDegrees), actor.scale, yaw);
     return point(world, transforms.at(static_cast<size_t>(root - actor.model.nodes.begin()))[3])[2];
 }
 
@@ -13162,7 +13179,7 @@ private:
             actor = cameraActorNamed(scene.opening, *target.first);
         }
         const Vec3 unit{1, 1, 1};
-        return placementTransform(pose->position, actor ? actor->rotationDegrees : Vec3{},
+        return placementTransform(pose->position, actor ? authoredPoseRotation(actor->rotationDegrees) : Vec3{},
                                   actor ? actor->scale : unit, pose->yaw);
     }
 };
@@ -13182,7 +13199,7 @@ float cityPlayerRootHeight(const CityOpening& opening, const CityPlayback& playb
     const auto& actor = openingPlayer(opening);
     const CityAnimationClip* clip = nullptr;
     double time = 0;
-    float yaw = actor.rotationDegrees[2];
+    float yaw = authoredPoseYaw(actor.rotationDegrees[2]);
     if (playback.player) {
         const auto& pose = *playback.player;
         yaw = pose.yaw;

@@ -57,6 +57,7 @@ int wmain(int argc, wchar_t** argv)
         checkGroundLinks();
         checkIndexedWalls();
         checkSpawnRules();
+        checkAuthoredYaw();
         checkSpawnScheduler();
         checkSpawnFrameCenters();
         checkSpawnListZeroWalk();

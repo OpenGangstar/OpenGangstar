@@ -4172,22 +4172,26 @@ So the original pushes a spawned car out only when the pair was accepted at the 
 meets the body's interval. In that case the position solver moves the car straight back along the face's normal and
 leaves b2_linearSlop of overlap. The car takes no damage, because the contact's projected speed is 0.
 
-## The retail level (opening district, and district 7 for point 2746)
+## The retail level (all 182 parked points)
+
+OG-659: the numbers are at the authored headings. Before it every yaw was mirrored, and then points 189 and 2746 (both
+named SpawnParkedCar_35) stood 43.0 and 11.8 cm inside a building's Plane; at the authored heading both are clear.
 
 | Point | SpawnPoint | Inside | Interval (cm) | Spawn pair | Result |
 | --- | --- | --- | --- | --- | --- |
-| 175 | SpawnParkedCar_21 | Jump, 163.4 cm | 761.3..899.5 | refused | stays |
-| 182 | SpawnParkedCar_28 | own local cliff, 6.1 cm | -57.5..-4.1 | refused | stays |
-| 183 | SpawnParkedCar_29 | own local cliff, 44.2 cm | -58.4..-5.4 | refused | stays |
-| 184 | SpawnParkedCar_30 | own local cliff, 30.4 cm | -57.0..-4.2 | refused | stays |
-| 185 | SpawnParkedCar_31 | own local cliff, 51.2 cm | -57.3..-4.6 | refused | stays |
-| 189 | SpawnParkedCar_35 | Plane, 43.0 cm | -999999..2234.8 | accepted | pushed to -0.79 cm, turned 6.5 deg |
-| 2746 (district 7, OG-587) | SpawnParkedCar_35 | Plane, 11.8 cm | -999999..1890.8 | accepted | pushed to -0.53 cm, moved 9.7 cm, turned -1.5 deg |
+| 175 | SpawnParkedCar_21 | Jump, 40.1 cm | 761.3..899.5 | refused | stays |
+| 182 | SpawnParkedCar_28 | own local cliff, 41.1 cm | -57.5..-4.1 | refused | stays |
+| 183 | SpawnParkedCar_29 | own local cliff, 79.2 cm | -58.4..-5.4 | refused | stays |
+| 184 | SpawnParkedCar_30 | own local cliff, 32.8 cm | -57.0..-4.2 | refused | stays |
+| 185 | SpawnParkedCar_31 | own local cliff, 54.0 cm | -57.3..-4.6 | refused | stays |
+| 709 | SpawnParkedCarBH_26 | own local cliff, 3.5 cm | 2501.7..2861.7 | refused | stays |
+| 189, turned to the mirrored heading | SpawnParkedCar_35 | Plane, 43.0 cm | -999999..2234.8 | accepted | pushed to -0.79 cm, turned 6.5 deg |
+| 2746 (district 7, OG-587), turned to the mirrored heading | SpawnParkedCar_35 | Plane, 11.8 cm | -999999..1890.8 | accepted | pushed to -0.53 cm, moved 9.7 cm, turned -1.5 deg |
 
 - The table uses PorscheBlack (metatype 116) at every point, as the OG-417 count did.
 - OG-587: point 2746 is district 7's own SpawnParkedCar_35 (z 383.3, yaw -56, at about (128, 255) m; the opening
-  district is 2). The test sweeps all 45 parked points of district 7 (all have ground); 2746 is the only one inside the
-  collision. It overlaps one CreateStaticBodies Plane and nothing else: no Jump, and no local cliff strip (the test checks
+  district is 2). The test sweeps every parked point of the level; at the mirrored heading 2746 was
+  the only one of district 7 inside the collision. There it overlaps one CreateStaticBodies Plane and nothing else: no Jump, and no local cliff strip (the test checks
   every overlapping shape pair, not only the deepest). The Plane lies outside `insideRetailHeightRectangle`, so its
   lower bound is -999999. The spawn pair is therefore accepted against any load-pose box, not only PorscheBlack's, and
   the position solver pushes the car out, as at 189. The port does the same; no production change is needed.

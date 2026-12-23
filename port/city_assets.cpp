@@ -3135,6 +3135,51 @@ bool citySpawnPointHasCloseNeighbors(const std::array<float, 3>& position, const
     return false;
 }
 
+// OG-659 review diagnostic only: OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW=1 keeps authored angles as pose angles (every yaw
+// that is not a multiple of 180 degrees mirrored), so moved outputs can be compared with the earlier baseline.
+bool cityOg659LegacyMirroredYaw()
+{
+    static const bool legacy = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW");
+        return value && std::string_view(value) == "1";
+    }();
+    return legacy;
+}
+
+float authoredPoseYaw(float authoredDegrees)
+{
+    return cityOg659LegacyMirroredYaw() ? authoredDegrees : 0.f - authoredDegrees;
+}
+
+float poseAuthoredYaw(float poseDegrees) { return authoredPoseYaw(poseDegrees); } // the conversion is its own inverse
+
+std::array<float, 3> authoredPoseRotation(const std::array<float, 3>& authoredDegrees)
+{
+    if ((authoredDegrees[0] == 0 && authoredDegrees[1] == 0) || cityOg659LegacyMirroredYaw())
+        return {authoredDegrees[0], authoredDegrees[1], authoredPoseYaw(authoredDegrees[2])};
+    // The scene matrix is the transpose of Rz(Z) Ry(Y) Rx(X); placementTransform's is Rz(yaw) Ry(b) Rx(a). The angles
+    // a, b and yaw are read from the transposed product's elements.
+    constexpr double radians = 0.017453292519943295;
+    const double sx = std::sin(authoredDegrees[0] * radians), cx = std::cos(authoredDegrees[0] * radians);
+    const double sy = std::sin(authoredDegrees[1] * radians), cy = std::cos(authoredDegrees[1] * radians);
+    const double sz = std::sin(authoredDegrees[2] * radians), cz = std::cos(authoredDegrees[2] * radians);
+    return {float(std::atan2(cx * sy * sz - sx * cz, cx * cy) / radians),
+            float(-std::asin(std::clamp(cx * sy * cz + sx * sz, -1., 1.)) / radians),
+            float(std::atan2(sx * sy * cz - cx * sz, cy * cz) / radians)};
+}
+
+float authoredPoseHeading(const std::array<float, 3>& authoredDegrees)
+{
+    if ((authoredDegrees[0] == 0 && authoredDegrees[1] == 0) || cityOg659LegacyMirroredYaw())
+        return authoredPoseYaw(authoredDegrees[2]);
+    constexpr double radians = 0.017453292519943295;
+    const auto pose = authoredPoseRotation(authoredDegrees);
+    const double sx = std::sin(pose[0] * radians), cx = std::cos(pose[0] * radians), sy = std::sin(pose[1] * radians);
+    const double sz = std::sin(pose[2] * radians), cz = std::cos(pose[2] * radians);
+    // placementTransform's second column negated, (x, y); atan2(x, -y).
+    return float(std::atan2(cx * sz - sx * sy * cz, cx * cz + sx * sy * sz) / radians);
+}
+
 bool CitySpawnGroup::canSpawn(const CitySpawnPoint& point, const CitySpawnContext& context) const
 {
     struct SpawnLimits { unsigned cap; float innerSquared, outerSquared; };
@@ -3165,12 +3210,13 @@ bool CitySpawnGroup::canSpawn(const CitySpawnPoint& point, const CitySpawnContex
     const auto& traffic = *context.traffic;
     const auto roadSpeed = cityRoadSpeedPerFrame(traffic.roadFlags);
     constexpr float radiansPerDegree = 0.0174532925f;
-    const float x = point.rotation[0] * radiansPerDegree;
-    const float y = point.rotation[1] * radiansPerDegree;
-    const float z = point.rotation[2] * radiansPerDegree;
+    const auto rotation = authoredPoseRotation(point.rotation); // OG-659
+    const float x = rotation[0] * radiansPerDegree;
+    const float y = rotation[1] * radiansPerDegree;
+    const float z = rotation[2] * radiansPerDegree;
     const float sx = std::sin(x), cx = std::cos(x);
     const float sy = std::sin(y), sz = std::sin(z), cz = std::cos(z);
-    // Apply the spawn rotation to the retail forward vector (0, -1, 0).
+    // The spawn rotation applied to the retail forward vector (0, -1, 0): placementTransform's second column negated.
     const std::array<float, 3> forward{cx * sz - sx * sy * cz,
                                       -cx * cz - sx * sy * sz,
                                       -sx * std::cos(y)};

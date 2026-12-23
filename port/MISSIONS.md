@@ -1009,7 +1009,9 @@ Stops found:
   rotation (0, 0, -175). SpawnPoint::Load 0x306b10 passes the record's three
   rotation ints to SpawnPoint::SetRotation 0x306475 (degrees to radians, Euler
   quaternion), and SpawnPoint::spawn 0x3067d5 applies it with vt+0x48 before
-  SetPosition, so the port's yaw -175 is the retail heading. The nose faces
+  SetPosition. That quaternion faces an authored yaw t to (-sin t, -cos t), so
+  the car's pose yaw is 175, not -175 (OG-659: the port mirrored it until
+  then; the numbers below are at the corrected heading). The nose faces
   a raised island: the ground steps from -56 to -4 cm 210..340 cm ahead, and
   its heightmap cliff (CityTerrain::walls 25648..25659, z -67..33; the
   OG-417 review called it a Plane outline, but no Plane is there) crosses the
@@ -1018,15 +1020,16 @@ Stops found:
   chassis: a box of half width MaxX / 100 between MinY + MaxX and MaxY - MaxX
   of the model's bounding box (0x30fb62..0x30fc0a), plus end circles. So the
   front circle starts 41.8 cm into the island, and forward is blocked in the
-  original too. Of the 182 parked SpawnPoints, 175 start clear of every wall
-  at their record heading. The other 7 include three more points of this lot
+  original too. Of the 182 parked SpawnPoints, 6 start inside the collision
+  at their record heading (OG-659; 7 at the mirrored heading: two of those
+  stood in a building's Plane). The 6 include three more points of this lot
   (scheduler indices 182, 183 and 185; this car is 184). The OG-417
   expectation that the original's Box2D pushes this car out (about 42 cm
   back) does not hold: in Box2D the cliff is the car's own local cliff
   strips (RetailHeightController::updateEdges), and ContactFilter::
   ShouldCollide 0x31dc7d refuses the spawn pair (strip interval -57.0..-4.2
   cm against the load-pose box 13.3..142.9 cm), so the original keeps the
-  car nose-in, 30.4 cm inside, and the port (a Box2D body since OG-425) does
+  car nose-in, 32.8 cm inside, and the port (a Box2D body since OG-425) does
   the same. See VEHICLE.md "OG-419" (points 182..185).
 
 Recorded, not changed:
@@ -2781,7 +2784,7 @@ Port:
   (unnamed only for a bound SpawnPoint car, `spawnPlaybackCar`) with `hummerRemovalPending` or `rewindKept` as +4 &
   0x400, `cityNearestFreeParkedCarPoint` over CitySpawnScheduler's points (district order) and `cityListZeroNeighbors`
   (player, car, Cooper, fight NPCs, payphone attacker, remaining SpawnPoint objects, list-0 Items), then
-  `CityVehiclePhysics::height` and `CityVehiclePhysics::place` (SetRotation of the point's Z rotation as the CityRender heading, SetPosition) and
+  `CityVehiclePhysics::height` and `CityVehiclePhysics::place` (SetRotation of the point's Z rotation, through authoredPoseYaw since OG-659, SetPosition) and
   the pose / physics sync. A car CityRender no longer holds counts as the original's hidden scene node (every CityRender
   drop of the playback car is a disable or despawn); the outcome is logged in `failureCinematicRelocations` and printed
   by the cp36 smoke when present. `citySpawnPointHasCloseNeighbors` is shared with CitySpawnGroup::canSpawn.
@@ -3503,3 +3506,70 @@ their last row. With the retail data, the host also runs over a loaded `RetailWo
 
 - CityRender still does not show this tutorial (it has no ScriptManager::update tutorial step); OG-601 covers script
   commands 47 and 48 only.
+
+## OG-659: authored yaws were mirrored
+
+**Original.** Every authored rotation (a level record's three rotation ints, a marker's Transformation) becomes a
+quaternion through `quaternion::set` 0x2185c9 (degrees times pi / 180, Euler), and the scene draws it with
+`quaternion::getMatrix_transposed` 0x1c7f4d. So an authored yaw t faces (-sin t, -cos t): `LevelObject::GetFront` 0x31782d
+and `Transformation::GetFront` 0x30794d give the same. The ARM code was run for 0, 30, 45, 90, 135, -175 and 180 degrees
+(`build/reviews/OG-646/review/logs/yaw`).
+
+**The bug.** A CityRender pose yaw y faces (sin y, -cos y), and CityRender used the authored number as the pose yaw. Every
+authored yaw that is not a multiple of 180 degrees was therefore mirrored: parked cars across their bays, traffic, NPCs,
+staged mission cars, the player after a teleport, checkpoint models, and the traffic test of `canSpawn`.
+
+**The fix.** Pose yaws keep their meaning; records keep the authored number. The conversion is at the boundary, in
+city_assets.cpp:
+
+| Function | Use |
+| --- | --- |
+| `authoredPoseYaw(t)` = -t | an authored yaw as a pose yaw |
+| `poseAuthoredYaw(y)` | the inverse, where a live pose is written into an authored field |
+| `authoredPoseRotation({x, y, z})` | the whole rotation as `placementTransform`'s angles |
+| `authoredPoseHeading({x, y, z})` | a character's heading at a tilted marker |
+
+`rotationDegrees`, `targetRotationDegrees` and a SpawnPoint's `rotation` are always authored. `CityRender::SpawnPose::
+rotation` and every `yaw` are pose angles.
+
+**Tilts.** `placementTransform` is Rz Ry Rx and the original scene matrix is the transpose of Rz Ry Rx, so an authored X or
+Y tilt had the wrong sign too. Five retail records have one: SpawnParkedCarSU_11, _12 and _13 (1 degree),
+Marker_C2M9van01 (159, 0, -85) and Marker_C2M10Loco05 (-180, 25, 175). `authoredPoseRotation` gives the original matrix for
+all of them (ARM comparison, largest element error 4e-7). The physics tilt `chassisTilt` was already right: it equals
+`Vehicle::stepPhysic` 0x3116dd's yaw * pitch * roll. A car that becomes the CityPlayback car drops the SpawnPoint's tilt,
+because stepPhysic rebuilds the root rotation from the wheels.
+
+At Marker_C2M10Loco05 the original front points to (-0.079, -0.996), the opposite of what the Z angle alone gives, because
+the 180 degree X rotation turns the character over. A character placed there takes the heading of that front.
+
+**Sniper and FPS aim.** `PlayerTest::SetRotation(GetRotation() * quaternion(0, 0, angle))` is a rotation of the same kind,
+so `rotatePlayer` now subtracts the angle. Before, D and a drag turned the player the wrong way.
+
+**Parked cars that start inside the collision** (`retailDoorParkedSpawnDepenetration`, now over all 182 parked points):
+
+| Point | Mirrored heading | Authored heading |
+| --- | --- | --- |
+| 175 SpawnParkedCar_21 | in a Jump, 163.4 cm | in a Jump, 40.1 cm |
+| 182 SpawnParkedCar_28 | own local cliff, 6.1 cm | own local cliff, 41.1 cm |
+| 183 SpawnParkedCar_29 | own local cliff, 44.2 cm | own local cliff, 79.2 cm |
+| 184 SpawnParkedCar_30 | own local cliff, 30.4 cm | own local cliff, 32.8 cm |
+| 185 SpawnParkedCar_31 | own local cliff, 51.2 cm | own local cliff, 54.0 cm |
+| 189 SpawnParkedCar_35 | in a building's Plane, 43.0 cm | clear |
+| 709 SpawnParkedCarBH_26 | clear | own local cliff, 3.5 cm |
+| 2746 SpawnParkedCar_35 | in a building's Plane, 11.8 cm | clear |
+
+The ContactFilter refuses the spawn pair at all six remaining points, so the original leaves those cars where they are and
+so does the port. The conclusions of OG-419 hold: the basketball-court cars stay nose-in. The table in VEHICLE.md
+"OG-419" has the authored headings.
+
+**Tests.** `checkAuthoredYaw` (tests/city_collision_world.cpp) checks each kind of placement at 30, 90, -90, 135 and -175
+degrees against the original relation, the aim's turn direction, the tilted records, and `chassisTilt`. `retailDoorAuthoredYaws`
+(tests/city_collision_assets.cpp) checks nine retail records: each stands along or square to its nearest kerb or building
+edge within 3 degrees, and the mirrored heading is at least 18 degrees off.
+
+**Diagnostic.** `OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW=1` brings the mirrored conversion back. The regression pins that
+depend on headings (the opening billboard pose, checkpoint 31's random streams) and the side of the OG-524 smoke's officers
+follow it, so the shipped exe then gives the output of the version before OG-659.
+
+**Open.** The original draws a character enabled at Marker_C2M10Loco05 with the marker's X and Y tilt until its first own
+rotation. CityRender draws it upright from the start (`actorTransform` keeps the actor record's tilt, not the marker's).

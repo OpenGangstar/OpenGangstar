@@ -1587,7 +1587,7 @@ void verifyCitySkippedCinematic()
         const auto driven = cityCinematicVehiclePose(scene, "Car", initial, terrain, 3000);
         const auto skipped = cityCinematicVehiclePose(scene, "Car", initial, terrain, 3000, &skips);
         require(driven && std::abs(driven->position[0] - 100.f) < 0.01f && skipped && skipped->position[0] == 1000.f &&
-                    skipped->position[1] == 0.f && skipped->yaw == 45.f && skipped->wheelTravel == initial.wheelTravel,
+                    skipped->position[1] == 0.f && skipped->yaw == -45.f && skipped->wheelTravel == initial.wheelTravel,
                 "A CarDriveTo read while skipped did not place the car on its target with the target's rotation.");
     }
     std::cout << "  OG-541 skipped mission cinematic: section run to its 16, held 15, no skipped PlaySfx / PlayMusic, "

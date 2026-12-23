@@ -298,7 +298,7 @@ void compareModel(ResourceFileSystem& files, const std::string& path, bool vehic
         require(skinnedMorphs == 1, path + ": the body morph is its skin's source");
         CityVehiclePose rest{};
         rest.position = actor.position;
-        rest.yaw = actor.rotationDegrees[2];
+        rest.yaw = authoredPoseYaw(actor.rotationDegrees[2]);
         std::vector<CityVertex> posed(draw.vertices.size());
         poseCityVehicle(actor, rest, draw.vertices, draw.wheels, draw.vehicleMorphs, posed.data());
         for (size_t i = 0; i < posed.size(); ++i) {

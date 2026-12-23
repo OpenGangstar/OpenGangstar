@@ -849,9 +849,9 @@ void playerSniper()
     keys.keys = {'Q', 'W', 'A'};
     playback.stepSniping(opening, terrain, keys);
     require(zooms == std::vector<std::int32_t>{50} && playback.sniperFov() == 49 && angles == std::vector<float>{1.f} &&
-                std::abs(playback.player->yaw - (yaw - 1.f)) < 1e-3f,
+                std::abs(playback.player->yaw - (yaw + 1.f)) < 1e-3f,
             "The SniperControlHandler's Q / W / A did not zoom, aim and turn (FPSCamera::zoom(50), incVerticalAngle(1), "
-            "SetRotation by -1 degree).");
+            "SetRotation by -1 degree about the scene's Z: the front (sin yaw, -cos yaw) to the player's left, yaw + 1).");
     // Fire.
     const auto clip = sniper->clip();
     const auto health = loco.health;

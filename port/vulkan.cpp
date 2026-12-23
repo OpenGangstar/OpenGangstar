@@ -966,7 +966,7 @@ struct CityRender : CityMaterialPipelines {
     std::optional<double> script19FightFadeMs;
     struct SpawnPose {
         CityPlayerPose motion;
-        std::array<float, 3> rotation;
+        std::array<float, 3> rotation; // pose angles (OG-659: authoredPoseRotation of the SpawnPoint's); Z is motion.yaw's
         int32_t groupType, objectType;
         CityPedestrianWalk walk;
         CityAmbientDrive drive;
@@ -8368,7 +8368,9 @@ void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
     }
     auto& actor = opening.actors.at(found->second.actor);
     actor.position = pose.motion.position;
-    actor.rotationDegrees = {pose.rotation[0], pose.rotation[1], pose.motion.yaw};
+    // OG-659: an authored rotation again. Without the SpawnPoint's X / Y tilt: Vehicle::stepPhysic (0x3116dd:
+    // yaw * pitch * roll) rebuilt the root rotation from the wheels, which is this car's chassisTilt.
+    actor.rotationDegrees = {0, 0, poseAuthoredYaw(pose.motion.yaw)};
     if (!playback.spawnVehicle(actor, city.terrain, pose.motion.position, pose.motion.yaw))
         throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 (no ground under SpawnPoint car " +
                                 actor.name + ")");
@@ -10256,8 +10258,14 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
         return text.str();
     };
 
+    // OG-659: the harness officers' side, towards +Y. The Player ends the checkpoint 18 scenes on its marker's authored
+    // heading (pose yaw 78); while that was mirrored (-78), bearing 180 was this side. Bearing 180 is now -Y, where a
+    // car's body at (-36155, -39504) stands between the two: canSeeLevelObject 0x317381 stops at a shape whose body data
+    // has a node, whatever the heights, so an officer there does not see the Player (nor would the original's). The
+    // height map is clear on both sides.
+    const float officerBearing = cityOg659LegacyMirroredYaw() ? 180.f : 0.f;
     // Phase A: level 1 (the cop's own raise on the shot).
-    const auto first = placeOfficer(15.f, 180.f);
+    const auto first = placeOfficer(15.f, officerBearing);
     const auto shots = playback.playerShots;
     key('F', true);
     for (int frame = 0; frame < 300 && playback.playerShots == shots; ++frame) update(16);
@@ -10300,7 +10308,7 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
         // The harness stand-in (labelled above), at level 2 again when it decayed meanwhile (no cop had the player in
         // sight: WantedLevelManager::update's escape timer).
         if (decayedTo != 2) render.wanted.setLevel(2);
-        second = placeOfficer(15.f, 180.f);
+        second = placeOfficer(15.f, officerBearing);
     }
     auto npcShots = playback.npcShots;
     auto b = watch(*second, 2000, spawned);
@@ -10312,7 +10320,7 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
                   << b.startDistance << " m away) despawned at watch frame " << b.despawnFrame << " before any sight "
                   << "(states " << b.states.size() << "); a harness officer instead.\n" << std::flush;
         if (render.wanted.level() != 2) render.wanted.setLevel(2);
-        second = placeOfficer(15.f, 180.f);
+        second = placeOfficer(15.f, officerBearing);
         npcShots = playback.npcShots;
         b = watch(*second, 2000);
         standIn = true;
@@ -14338,7 +14346,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     const auto player = std::find_if(placements.rbegin(), placements.rend(), [](const auto& cue) {
         return cue.actor == "Player" && cue.visible;
     });
-    const float yaw = player == placements.rend() ? 0 : player->rotationDegrees[2];
+    const float yaw = player == placements.rend() ? 0 : authoredPoseYaw(player->rotationDegrees[2]);
     playback.player = CityPlayerPose{*checkpoint.position, yaw};
     playback.player->groundTriangle = ground->triangle;
     playback.player->position[2] = ground->height;
@@ -14495,7 +14503,7 @@ void stagePostBasketballVehicle(CityRender& city)
     auto& playback = city.playback;
     const auto& placement = route.postBasketballApproach.front();
     if (placement.actor != actor.name || !placement.visible ||
-        !playback.spawnVehicle(actor, city.terrain, placement.position, placement.rotationDegrees[2]))
+        !playback.spawnVehicle(actor, city.terrain, placement.position, authoredPoseYaw(placement.rotationDegrees[2])))
         throw std::runtime_error("Could not stage the retail script 29 vehicle.");
     playback.nextMissionVehicleActive = true;
     playback.nextMissionVehicleAcquired = false;
@@ -14526,7 +14534,7 @@ void activatePostLcDrive(CityRender& city)
         return cue.visible && cue.actor == "Player";
     });
     if (player != placements.rend()) {
-        playback.player = CityPlayerPose{player->position, player->rotationDegrees[2]};
+        playback.player = CityPlayerPose{player->position, authoredPoseYaw(player->rotationDegrees[2])};
         if (const auto ground = city.terrain.groundContact(player->position)) {
             playback.player->position[2] = ground->height;
             playback.player->groundTriangle = ground->triangle;
@@ -14545,7 +14553,7 @@ void activatePostLcDrive(CityRender& city)
     playback.scriptedVehicleExit = false;
     playback.cameraShakeTimer = 0;
     clearCityMissionConditions(city);
-    if (!playback.spawnVehicle(actor, city.terrain, vehicle->position, vehicle->rotationDegrees[2]))
+    if (!playback.spawnVehicle(actor, city.terrain, vehicle->position, authoredPoseYaw(vehicle->rotationDegrees[2])))
         throw std::runtime_error("No walkable ground under the retail script 25 Hummer.");
     if (seated) {
         // OG-409: moveObject's PlayerTest::setVehicle (vt+0x10 -> setLastUsedVehicle 0x301ebd, +316) and
@@ -14593,7 +14601,7 @@ void activateNextMissionVehicle(CityRender& city)
         const auto placement = std::find_if(placements.rbegin(), placements.rend(),
             [](const auto& cue) { return cue.actor == "Player" && cue.visible; });
         if (placement != placements.rend()) {
-            playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
+            playback.player = CityPlayerPose{placement->position, authoredPoseYaw(placement->rotationDegrees[2])};
             if (const auto ground = city.terrain.groundContact(placement->position)) {
                 playback.player->position[2] = ground->height;
                 playback.player->groundTriangle = ground->triangle;
@@ -14957,13 +14965,11 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
         city.wanted.level(),
         false, random,
         [&](size_t slot, uint8_t, const CitySpawnPoint& point) {
-            auto origin = point.position;
-            const auto ground = city.terrain.groundContact(origin, std::nullopt, 300, 300);
-            if (!ground) return false;
-            origin[2] = ground->height;
-            CityPlayerPose motion{origin, point.rotation[2]};
-            motion.groundTriangle = ground->triangle;
-            auto& spawned = city.spawnPoses[slot].emplace(CityRender::SpawnPose{motion, point.rotation,
+            const auto placed = citySpawnPointPose(point, city.terrain);
+            if (!placed) return false;
+            const auto& motion = *placed;
+            const auto origin = motion.position;
+            auto& spawned = city.spawnPoses[slot].emplace(CityRender::SpawnPose{motion, authoredPoseRotation(point.rotation),
                 point.objectType, point.objectType == 3 || point.objectType == 11 ? 3 : 5});
             // OG-480: SpawnPoint::getSpawnObject's GameObjectManager::Add 0x3067b0 appends it to list 0.
             spawned.listZeroAdded = city.playback.nextListZeroAdd();
@@ -15199,13 +15205,18 @@ constexpr std::array<uint32_t, 10> openingCameraBitsLegacy480{0xc745e356, 0xc6ff
                                                            0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
 constexpr uint64_t openingDrawListDigestLegacy480 = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
 // OG-383: the opening billboard pose (CityStaticBatches::Frame::billboardDigest: 11 registered billboard draws).
-// A port regression pin (identical in Release and Debug), not an original-oracle value.
-constexpr uint64_t openingBillboardPoseDigestLegacy480 = 0x8742c517af531b05ull;
+// A port regression pin (identical in Release and Debug), not an original-oracle value. OG-659: the billboards face the
+// camera's stored position, which on this first SceneCamera frame is still the load frame's follow camera, behind the
+// Player. The Player's authored yaw was mirrored, so that camera stood at (-42843.3, -37213.3, 855.2); it is at
+// (-42420.7, -37213.3, 855.2). OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW=1 brings the ...MirroredYaw pins back.
+constexpr uint64_t openingBillboardPoseDigestLegacy480 = 0xd0bab062c7e2a1e1ull;
+constexpr uint64_t openingBillboardPoseDigestLegacy480MirroredYaw = 0x8742c517af531b05ull;
 constexpr size_t openingBillboardDrawsLegacy480 = 11;
 constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
                                                   0x4460d266, 0x3fe3999a, 0x3f5f66f3, 0x42480000, 0x460ca000};
 constexpr uint64_t openingDrawListDigest = 0xe42c482f7a1422bfull; // 1 registration, 7 batch draws, 3498 indices (OG-516 oracle)
-constexpr uint64_t openingBillboardPoseDigest = 0x8b320333f8fb96faull;
+constexpr uint64_t openingBillboardPoseDigest = 0xb53d7179ee6771f2ull;
+constexpr uint64_t openingBillboardPoseDigestMirroredYaw = 0x8b320333f8fb96faull;
 constexpr size_t openingBillboardDraws = 11;
 
 // OG-144: the SMaterial words SMaterial::operator< compares for a production surface
@@ -15257,8 +15268,11 @@ void checkOpeningStaticFrame(const CityRender& city)
         throw std::runtime_error("The opening camera changed; the draw-list pin does not apply.");
     if (frame.drawListDigest != (legacy ? openingDrawListDigestLegacy480 : openingDrawListDigest))
         throw std::runtime_error("The opening static city draw list differs from the original-oracle registration order.");
+    const bool mirrored = cityOg659LegacyMirroredYaw();
+    const auto billboardPose = legacy ? (mirrored ? openingBillboardPoseDigestLegacy480MirroredYaw : openingBillboardPoseDigestLegacy480)
+                                      : (mirrored ? openingBillboardPoseDigestMirroredYaw : openingBillboardPoseDigest);
     if (frame.billboardDraws != (legacy ? openingBillboardDrawsLegacy480 : openingBillboardDraws) ||
-        frame.billboardDigest != (legacy ? openingBillboardPoseDigestLegacy480 : openingBillboardPoseDigest))
+        frame.billboardDigest != billboardPose)
         throw std::runtime_error("The opening billboard pose differs from its regression pin.");
     if (!frame.registrations || !frame.draws)
         throw std::runtime_error("The opening camera registered no static city batches.");
@@ -15564,7 +15578,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             debriefPlayer = *player;
             debriefPlayer->position = cityCinematicTravelPosition(motion->travel, *postFightMs, cityMissionSkips(city));
             if (cityCinematicWalkSkipped(motion->travel, cityMissionSkips(city))) // OG-556: teleportTo's rotation
-                debriefPlayer->yaw = motion->travel.targetRotationDegrees[2];
+                debriefPlayer->yaw = authoredPoseYaw(motion->travel.targetRotationDegrees[2]);
             player = &*debriefPlayer;
         }
     }
@@ -20224,7 +20238,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         });
                     if (placement == scene.placements.end() ||
                         !playback.spawnVehicle(actor, cityRender->terrain, placement->position,
-                                               placement->rotationDegrees[2]))
+                                               authoredPoseYaw(placement->rotationDegrees[2])))
                         throw std::runtime_error("Missing retail mission Hummer placement.");
                     playback.postLcVehicleActive = true;
                 } else cityRender->activeMissionCinematic =
@@ -20494,7 +20508,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (const auto* placement = cityPayphonePlacement(route, "Player", route.cinematicDurationMs);
                     placement && placement->visible && !placement->playerTeleport) {
                     // OG-179: a final MoveTo(Player) placement was applied by teleportTo at its time.
-                    playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
+                    playback.player = CityPlayerPose{placement->position, authoredPoseYaw(placement->rotationDegrees[2])};
                     if (const auto ground = cityRender->terrain.groundContact(placement->position)) {
                         playback.player->position[2] = ground->height;
                         playback.player->groundTriangle = ground->triangle;
@@ -20680,7 +20694,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& vehicle = *playback.vehicle;
                         const auto& checkpoint = *route.cooperNextDriveCheckpoint;
                         vehicle.position = checkpoint.position;
-                        vehicle.yaw = checkpoint.rotationDegrees[2];
+                        vehicle.yaw = authoredPoseYaw(checkpoint.rotationDegrees[2]);
                         vehicle.speed = 0;
                         vehicle.groundTriangle.reset();
                     }
@@ -20690,7 +20704,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (auto& cue : scene.placements) {
                             const auto& pose = cue.actor == "Player" ? *playback.player : juan;
                             cue.position = pose.position;
-                            cue.rotationDegrees[2] = pose.yaw;
+                            cue.rotationDegrees[2] = poseAuthoredYaw(pose.yaw);
                         }
                         for (auto& motion : scene.motions) {
                             auto& travel = motion.travel;
@@ -20705,7 +20719,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 const auto& target = travel.targetActor == "Player" ? *playback.player : juan;
                                 travel.destinations = {target.position};
                                 // OG-556: moveObject's GetRotation of the actor target if the walk is skipped.
-                                travel.targetRotationDegrees = {0, 0, target.yaw};
+                                travel.targetRotationDegrees = {0, 0, poseAuthoredYaw(target.yaw)};
                             }
                             // OG-420: the live walk also ends inside the 100 cm arrival radius.
                             arriveCityCinematicWalk(travel, !travel.waypoints.empty());
@@ -20854,7 +20868,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cinematicPlayback.elapsedMs() < cue.timeMs) continue;
                         auto& vehicle = *playback.vehicle;
                         vehicle.position = cue.position;
-                        vehicle.yaw = cue.rotationDegrees[2];
+                        vehicle.yaw = authoredPoseYaw(cue.rotationDegrees[2]);
                         vehicle.speed = 0;
                         vehicle.groundTriangle.reset();
                     }
@@ -20886,7 +20900,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (teleported || cue.actor != "Player" || !cue.visible) continue;
                         const auto* motion = cityCinematicMotion(scene, cue.actor, restoreAt);
                         const auto position = motion ? cityCinematicTravelPosition(motion->travel, restoreAt) : cue.position;
-                        playback.player = CityPlayerPose{position, cue.rotationDegrees[2]};
+                        playback.player = CityPlayerPose{position, authoredPoseYaw(cue.rotationDegrees[2])};
                         if (const auto ground = cityRender->terrain.groundContact(position)) {
                             playback.player->position[2] = ground->height;
                             playback.player->groundTriangle = ground->triangle;
@@ -21139,7 +21153,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (const auto* motion = cityCinematicMotion(scene, "Juan_00", scene.durationMs)) {
                             juan.pose.position = cityCinematicTravelPosition(motion->travel, scene.durationMs, skips);
                             if (cityCinematicWalkSkipped(motion->travel, skips)) // OG-556: moveObject's SetRotation
-                                juan.pose.yaw = motion->travel.targetRotationDegrees[2];
+                                juan.pose.yaw = authoredPoseYaw(motion->travel.targetRotationDegrees[2]);
                         }
                         const auto& actor = bindMissionVehicle(*cityRender, "aPickup_00", cityRender->pickupGeometry,
                             cityRender->pickupFootprint, route.pickupSeated, route.pickupClips);
@@ -27829,20 +27843,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // frame moveTo set it, and each door walk and entry reaches its door at another frame; the spawns and AI
                         // traffic after it run at other frames. Deterministic across runs.
                         const bool og623Order = og614Root && !cityOg623LegacyDoorOrder();
-                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? 0x30291fdfu
-                                                                       : og623Order        ? 0x7e911cc9u
-                                                                       : og614Root         ? 0x32ac5d60u
-                                                                       : og602Walk         ? 0x35e92530u
-                                                                                           : 0x3c9da71au)
-                                                          : og508Legacy ? 0x06eef1fbu : 0x59064b92u;
+                        // OG-659 re-pin of the modes above and of OPENGANGSTAR_OG508_LEGACY_480=1 with
+                        // OPENGANGSTAR_OG505_SCENE_BOUNDS=1 (OPENGANGSTAR_OG659_LEGACY_MIRRORED_YAW=1 brings the
+                        // earlier pins, the og659Old values below, back): parked cars, traffic,
+                        // pedestrians and staged cars stand at their authored headings, no longer mirrored, so canSpawn
+                        // accepts other traffic points and the AI traffic takes other lanes. Deterministic across runs.
+                        const bool og659Old = cityOg659LegacyMirroredYaw();
+                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? (og659Old ? 0x30291fdfu : 0x2de96b27u)
+                                                                       : og623Order        ? (og659Old ? 0x7e911cc9u : 0x50320873u)
+                                                                       : og614Root         ? (og659Old ? 0x32ac5d60u : 0x500283ecu)
+                                                                       : og602Walk         ? (og659Old ? 0x35e92530u : 0x0eb4f4b0u)
+                                                                                           : (og659Old ? 0x3c9da71au : 0x11aec420u))
+                                                          : og508Legacy ? (og659Old ? 0x06eef1fbu : 0x56c86fc3u) : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? (og623Order ? 0xbf2bd79b5be1ull
-                                                                    : og614Root ? 0x11ab331e44d8ull
-                                                                    : og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
+                        const uint64_t pinnedLrand48 = og539Span ? (og659Old ? (og623Order ? 0xbf2bd79b5be1ull
+                                                                                 : og614Root ? 0x11ab331e44d8ull
+                                                                                 : og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
+                                                                    : cityOg527LegacyExit() ? 0xbabcd93523abull
+                                                                    : og623Order ? 0x6ee7a252b453ull
+                                                                    : og614Root ? 0x296b39dd7d24ull
+                                                                    : og602Walk ? 0xacc579a2d9a2ull : 0x8719bb1a7868ull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
-                                                       : og508Legacy        ? 0x0da4bcdd6003ull
+                                                       : og508Legacy        ? (og659Old ? 0x0da4bcdd6003ull : 0x96117f719387ull)
                                                                             : 0xc9195f0d1548ull;
                         if (randomizerState != pinnedRandomizer || lrand48State != pinnedLrand48) {
                             std::ostringstream pinned;
@@ -28858,7 +28882,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      [&](WPARAM key, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0); }, true, 16);
                             for (int step = 0; step < 400 && !seated(); ++step) update(16);
                             if (!seated()) throw std::runtime_error("Script 36's pickup could not be entered.");
-                            // The pickup drives (W) from its staged spot into the wall 22 m ahead, stops, and the player
+                            // The pickup drives (W) from its staged spot into the wall ahead, stops, and the player
                             // gets out (E) and back in (E) beside it.
                             WPARAM key = 'W';
                             touch->message(window, WM_KEYDOWN, key, 0);
@@ -30037,11 +30061,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not enter Mission state 4.");
                 playback.activeDialogue.reset();
                 playback.elapsedMs = opening.durationMs;
-                playback.vehicle = CityVehiclePose{car.position, car.rotationDegrees[2]};
+                playback.vehicle = CityVehiclePose{car.position, authoredPoseYaw(car.rotationDegrees[2])};
                 updateCityVehicleSuspension(car, *playback.vehicle, render.wheels, render.terrain, 16);
                 if (playback.vehicle->suspension.size() != 4)
                     throw std::runtime_error("Opening smoke test did not update all four wheel suspensions.");
-                const auto cameraYaw = car.rotationDegrees[2];
+                const auto cameraYaw = authoredPoseYaw(car.rotationDegrees[2]);
                 playback.player = CityPlayerPose{car.position, cameraYaw};
                 // OG-148: the fixture places the player in place of a script; the opening
                 // timeline's CamDefault has passed, so FollowCamera::init places the camera.
@@ -30221,7 +30245,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (hummer.name != "aHummer_00" || render.wheels.size() != 4 ||
                     !render.opening.vehicleCharacterClips || !render.opening.vehicleSeated)
                     throw std::runtime_error("LC mission did not activate the Hummer driving data.");
-                playback.vehicle = CityVehiclePose{hummer.position, hummer.rotationDegrees[2]};
+                playback.vehicle = CityVehiclePose{hummer.position, authoredPoseYaw(hummer.rotationDegrees[2])};
                 presentCity(render, info.imageExtent);
                 if (!render.hummerRouteFirstSurface || render.checkpointMeshes[4].empty())
                     throw std::runtime_error("LC mission pier smoke frame is missing its animated marker.");

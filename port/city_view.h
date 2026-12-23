@@ -411,7 +411,7 @@ struct CityPlayerLockTurn {
 
 struct CityPlayerPose {
     std::array<float, 3> position;
-    float yaw;
+    float yaw; // degrees; the front is (sin yaw, -cos yaw). An authored yaw enters through authoredPoseYaw (OG-659)
     double clipTimeMs = 0;
     bool walking = false;
     std::optional<size_t> groundTriangle;
@@ -1536,7 +1536,7 @@ struct CityPlayback {
     void fpsEnter(const CityOpening& opening, const CityTerrain& terrain) { fpsEnter(opening, terrain, false); }
     void fpsExit(const CityOpening& opening, const CityTerrain& terrain);
     // OG-504: FPSCamera::scroll's and SniperControlHandler's PlayerTest::SetRotation(GetRotation() * quaternion(0, 0,
-    // angle)): the Player's yaw.
+    // angle)): the Player's yaw, less the angle (authoredPoseYaw, OG-659).
     void rotatePlayer(const CityOpening& opening, float angleRadians);
     // OG-504: PlayerTest::Update 0x304ec9 takes its 0x304f92 branch (Character +0xec & 0x800: PlayerTest::hideMesh,
     // FPSCamera::enter's), which skips the on-foot part (the weapon reload, the lock block, updateAnim, the floor).
@@ -2160,7 +2160,7 @@ struct CityPlayback {
     // OG-179: a cinematic MoveTo(Player) to a non-vehicle target (placement.playerTeleport) is
     // PlayerTest::teleportTo 0x304895 on the one native PlayerTest (RetailPlayer, vulkan.cpp
     // teleportCityPlayer), seated or on foot. These are its player callees on this playback's pose:
-    // sceneNode->setRotation (the pose yaw is the quaternion's toEulerDegree Z), Character::SetPosition
+    // sceneNode->setRotation (the pose yaw is authoredPoseYaw of the quaternion's toEulerDegree Z), Character::SetPosition
     // and PhysicAttributes::Init (the ground triangle; see the definition).
     void setTeleportedPlayerRotation(const std::array<float, 4>& rotation);
     // facing = LevelObject::GetFront() 0x31782d of the player: minus the second column of its
@@ -2791,8 +2791,11 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
                        std::pair<const CityAnimationClip*, double> clip = {}, // OG-489: cityPedestrianClip's clip
                        const CitySpawnCarScene* car = nullptr);              // OG-511: a car's Vehicle scene
+// A SpawnPoint object's pose at its spawn (SpawnPoint::spawn 0x3067d5: SetRotation, SetPosition, the ground's height):
+// none without ground within 300 cm of the point. OG-659: the record's authored yaw as the pose yaw.
+std::optional<CityPlayerPose> citySpawnPointPose(const CitySpawnPoint& point, const CityTerrain& terrain);
 // OG-490: the spawn object's scene root (LevelObject +0x10) as poseCitySpawnMesh places it: SetPosition, the spawn
-// rotation with the pose's yaw, and the metatype scale; the matrix a child of that root (a Character's blood puddle)
+// rotation (pose angles: authoredPoseRotation) with the pose's yaw, and the metatype scale; the matrix a child of that root (a Character's blood puddle)
 // multiplies its relative transformation by.
 std::array<float, 16> citySpawnRootMatrix(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                                           const std::array<float, 3>& rotation); // a RetailSceneMatrix

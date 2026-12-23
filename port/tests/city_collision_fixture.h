@@ -396,6 +396,7 @@ void simulateParticles();
 void verifyIndexedMaterialLoader();
 void verifyMaterialModes();
 void checkSpawnRules();
+void checkAuthoredYaw(); // OG-659
 void checkSpawnScheduler();
 void checkSpawnFrameCenters();
 void checkSpawnListZeroWalk();

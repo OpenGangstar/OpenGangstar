@@ -82,7 +82,7 @@ struct Rig {
         world.vehicleActor = 0;
         auto& actor = world.actors.emplace_back(car);
         actor.position = position;
-        actor.rotationDegrees = {0, 0, yaw};
+        actor.rotationDegrees = {0, 0, poseAuthoredYaw(yaw)}; // `yaw` is the pose heading
         actor.doorClips = {}; // no entry animation: the player is seated at the first frame
         CityActor player{};
         player.name = "Player";
@@ -1293,7 +1293,7 @@ std::pair<float, float> steer(const CityActor& retailCar, float carYaw, const st
     world.cameras.push_back({shot, shot, 0, 0});
     CityActor car = retailCar;
     car.position = {0, 0, 0};
-    car.rotationDegrees = {0, 0, carYaw};
+    car.rotationDegrees = {0, 0, poseAuthoredYaw(carYaw)}; // `carYaw` is the pose heading
     // The chase camera of the pre-OG-425 fixture (the retail car's own VehicleCamera frames it the same way).
     car.vehicleCamera = CityVehicleCamera{450, 200, 0, 0, 450};
     car.doorClips = {}; // no entry animation: the player is seated at the first frame
