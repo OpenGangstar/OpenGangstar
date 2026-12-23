@@ -308,6 +308,8 @@ The port follows this:
   scene starts with no occupancy gate. script19Closing (script 19 105-110) has no
   StopObject: the stop is the WaitCheckpoint's (Checkpoint_C2M101 +96 is set, so
   case 64 calls PlayerTest::Stop); vulkan's own `speed = 0` there is removed.
+  OG-671: 109 Release(aPimpCarF_00) only sets the car's +4 bit 0x400: a player
+  who finished seated is taken out by 112 MoveTo(Player), and the car stays.
   deliveryClosing (script 29 125-127) is the same: WaitCheckpointCar
   (CheckpointDrive_C2M701, +96 set; case 105 shares case 64's code) and no
   StopObject, so vulkan's `speed = 0` there is removed too.
@@ -411,7 +413,13 @@ Limitations:
 - The payphone cinematic waits for a door animation that is still running when
   the checkpoint is reached. The original continues the entry during the scene.
 - The single production vehicle means a car the player leaves by teleport stays
-  only until a mission vehicle replaces it.
+  only until a mission vehicle replaces it, or until the player enters a parked
+  SpawnPoint car (OG-619, MISSIONS.md "OG-671"). A player who arrives seated in
+  another car is taken out of it as that car is replaced; the original keeps him
+  seated until the script's own MoveTo(Player), which runs in the same command
+  run (scripts 19, 26 and 31 through PlayScript 100 / 101). Only script 29 has
+  none there: 29 21 Enable(aPimpCarF_00) after Checkpoint40m_c2m7 leaves the
+  original's player in his car.
 
 ## Opcode table
 

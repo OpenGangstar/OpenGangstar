@@ -1107,6 +1107,13 @@ struct CityRender : CityMaterialPipelines {
     // GS3DStuff::checkForDespawn (cityReleasedCarCheck) decides its despawn and, OG-473, applies it at once in the
     // frame-start walk. LevelObject::enable clears the bit (the script Enable sites reset it).
     bool hummerRemovalPending = false;
+    // OG-619: the times a player who held the playback car (seated, or PlayerTest::getVehicle) was taken out of it because
+    // another car took its place (leaveCityPlaybackCar, the one-car limit), and the released cars removed early for a
+    // parked SpawnPoint car the player entered (cityPlaybackCarEntry).
+    uint64_t heldCarReplacements = 0, releasedCarsReplaced = 0;
+    // OG-619: the mission that enabled the playback car is over (completeOpeningMission) and no script enabled a car since
+    // (bindMissionVehicle): no running script reads it, released or not.
+    bool missionCarOver = false;
     // OG-320: Vehicle +240 of each named level car (Vehicle::Load 0x310078: Structs::Vehicle +72 of its level
     // record), read by GS3DStuff::checkForDespawn 0x2dd290.
     std::map<std::string, int32_t, std::less<>> levelVehicleKind240;
@@ -5037,6 +5044,12 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
 void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed); // OG-539
 void stepCityMissionSkipButton(CityRender& city);                     // OG-541
+const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
+                                    const std::optional<CityVehicleGeometry>& vehicleGeometry,
+                                    const std::optional<CityTerrain::VehicleFootprint>& footprint,
+                                    const std::optional<CityAnimationClip>& seated,
+                                    const std::optional<std::array<CityVehicleCharacterClips, 2>>& clips);
+void disableCityPlaybackCar(CityRender& city);
 void activatePostLcDrive(CityRender& city);
 void activateNextMissionVehicle(CityRender& city);
 
@@ -5959,6 +5972,7 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
                   << current << ".\n";
     city.mission.end(*city.missionHost);
     city.missionHost->clearInCutscene();
+    city.missionCarOver = true; // OG-619
 }
 
 // OG-497: whether the walking HUD's weapon button (CHudManager +0xbc weaponSelectorExtra, VirtualButton type 6) is on
@@ -8545,6 +8559,14 @@ void cityPlaybackCarEntry(CityRender& city)
                                 "GameObjectManager::spawnNPCInVehicle) has no production Character to pull out "
                                 "(Character::throwOutDriver 0x002f4cf9, OG-326 host entry points)");
     const bool spawnCarBound = city.spawnPlaybackCar && citySpawnSlotIsPlaybackCar(city, city.spawnPlaybackCar->slot);
+    // OG-619: a car no running script still needs (released: LevelObject +4 bit 0x400 by Release or Script::rewind; or left
+    // by a mission that is over, as script 33's aLincoln_00, which nothing releases) makes room for the parked car. The
+    // original keeps both until GS3DStuff::checkForDespawn's distance; CityPlayback holds one (SCRIPT_VM.md).
+    if (playback.vehicle && !spawnCarBound && !playback.vehicle->occupied && !playback.vehicle->doorAction &&
+        (city.hummerRemovalPending || playback.vehicle->rewindKept || city.missionCarOver)) {
+        disableCityPlaybackCar(city);
+        ++city.releasedCarsReplaced;
+    }
     if (playback.vehicle && !spawnCarBound)
         throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car while the "
                                 "production mission car exists: CityPlayback holds one car, and the mission car has no "
@@ -8716,6 +8738,176 @@ void cityPressEnterAtSmokeCar(CityRender& render, CityVehiclePose& car, const st
     if (!walk) return;
     for (int step = 0; step < 400 && render.scriptPlayer.moveToTarget && !car.doorAction && !car.occupied; ++step)
         update(16);
+}
+
+// OG-671: the CityPlayback car is `name`, released (LevelObject +4 bit 0x400) and still in the world, with the player
+// seated in it or on foot: what a script's Release (opcode 23) of its car leaves.
+bool citySmokeReleasedCar(const CityRender& render, std::string_view name, bool seated)
+{
+    const auto& car = render.playback.vehicle;
+    const bool inVehicle = render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag;
+    return car && render.hummerRemovalPending && render.playback.postLcVehicleActive && render.opening.vehicleActor &&
+           render.opening.actors.at(*render.opening.vehicleActor).name == name && car->occupied == seated &&
+           inVehicle == seated && bool(render.scriptPlayerCar.vehicle) == seated;
+}
+
+// OG-619 smoke: every live reference to `car` that Vehicle::disable 0x310fa9 clears: the police's and the fight NPCs' +260
+// (CityMeleeState::vehicleTarget) and the other Vehicles' +0x8c (aiTarget).
+size_t citySmokeCarHolders(CityRender& render, const RetailVehicle* car)
+{
+    size_t holders = 0;
+    for (const auto& pose : render.spawnPoses)
+        if (pose && pose->npc && pose->npc->melee.vehicleTarget == car) ++holders;
+    for (const auto& [name, opponent] : render.playback.locoOpponents)
+        if (opponent.melee.vehicleTarget == car) ++holders;
+    for (const auto& pose : render.spawnPoses)
+        if (pose && pose->objectType == 3 && pose->body.physics)
+            if (const auto& other = pose->body.physics->vehicle(); &other != car && other.aiTarget() == car) ++holders;
+    return holders;
+}
+
+// OG-619 (--arrive-seated-smoke-test, script 19's released aPimpCarF_00): the car's removal
+// (disableCityPlaybackCar) leaves no word naming it. A labelled harness shortcut plants the words (PlayerTest +312, a live
+// pedestrian's +260 and a live traffic car's +0x8c); the removal is the one every site runs.
+void cityCarRemovalSmoke(CityRender& render, const std::function<void(double)>& update)
+{
+    auto& playback = render.playback;
+    playback.playerCarVehicle(render.opening, render.terrain);
+    auto& car = playback.vehicle->physics->vehicle();
+    RetailVehicle* other = nullptr;
+    CityPedestrianNpc* pedestrian = nullptr;
+    for (int step = 0; step < 3000 && !(other && pedestrian); ++step) {
+        update(16);
+        other = nullptr;
+        pedestrian = nullptr;
+        for (auto& pose : render.spawnPoses) {
+            if (!pose) continue;
+            if (pose->objectType == 3 && pose->body.physics) other = &pose->body.physics->vehicle();
+            if (pose->npc) pedestrian = &*pose->npc;
+        }
+    }
+    if (!other || !pedestrian) throw std::runtime_error("OG-619 smoke: no live traffic car and pedestrian.");
+    if (!playback.vehicle || &car != &playback.vehicle->physics->vehicle())
+        throw std::runtime_error("OG-619 smoke: the released car left the world while the player was beside it.");
+    const auto word = cityPlayerObjectWord(render, render.opening.actors.at(*render.opening.vehicleActor).name);
+    render.scriptPlayer.nearVehicle = word;
+    render.scriptPlayer.moveToTarget = word;
+    pedestrian->melee.vehicleTarget = &car;
+    other->setAiTarget(&car);
+    const auto planted = citySmokeCarHolders(render, &car);
+    const auto* address = &car;
+    disableCityPlaybackCar(render);
+    const auto left = citySmokeCarHolders(render, address);
+    std::cout << "OG-619: the car's removal cleared " << planted - left << " of " << planted << " words naming it.\n" << std::flush;
+    if (planted < 2 || left || render.scriptPlayer.nearVehicle || render.scriptPlayer.moveToTarget || playback.vehicle ||
+        playback.postLcVehicleActive || render.hummerRemovalPending)
+        throw std::runtime_error("OG-619 smoke: the car's removal left a word naming it (Vehicle::disable 0x310fa9).");
+    for (int step = 0; step < 60; ++step) update(16);
+}
+
+// OG-671 smoke: the entry's door sequence to its end, then the car at `target` with the player seated (a labelled harness
+// shortcut for the drive).
+void citySmokeDriveSeatedTo(CityRender& render, const std::array<float, 3>& target, const std::function<void(double)>& update)
+{
+    for (int step = 0; step < 600 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
+    if (!render.playback.vehicle || !render.playback.vehicle->occupied ||
+        !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+        throw std::runtime_error("OG-671 smoke: the player could not enter the car.");
+    auto& car = *render.playback.vehicle;
+    const auto ground = render.terrain.groundContact(target, std::nullopt, 300, 300);
+    if (!ground) throw std::runtime_error("OG-671 smoke: no ground at the checkpoint.");
+    car.position = {target[0], target[1], ground->height};
+    car.groundTriangle = ground->triangle;
+}
+
+// OG-671 smoke: a parked SpawnPoint car (group 11) spawns near the player (placed by the harness where SpawnPoint::canSpawn
+// admits one, as the checkpoint 28 case), and the player beside its door presses enter: it becomes the playback car.
+void citySmokeEnterParkedCar(CityRender& render, const std::function<void(double)>& update,
+                             const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto& scheduler = *render.spawnScheduler;
+    std::vector<std::pair<float, size_t>> points;
+    for (size_t index = 0; index < scheduler.pointCount(); ++index) {
+        const auto& point = scheduler.point(index);
+        if (point.objectType != 11) continue;
+        points.emplace_back(std::hypot(point.position[0] - playback.player->position[0],
+                                       point.position[1] - playback.player->position[1]), index);
+    }
+    std::sort(points.begin(), points.end());
+    std::optional<size_t> parked;
+    for (size_t candidate = 0; candidate < std::min<size_t>(points.size(), 6) && !parked; ++candidate) {
+        const auto& point = scheduler.point(points[candidate].second);
+        for (int heading = 0; heading < 8 && !parked; ++heading) {
+            const float radians = heading * 0.785398163f;
+            const std::array<float, 3> stand{point.position[0] - std::sin(radians) * 4800.f,
+                                             point.position[1] + std::cos(radians) * 4800.f, point.position[2]};
+            if (!render.terrain.groundContact(stand, std::nullopt, 300, 300)) continue;
+            placeSmokePlayer(render, stand);
+            playback.player->yaw = heading * 45.f;
+            for (int step = 0; step < 300 && !parked; ++step) {
+                update(16);
+                for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot)
+                    if (const auto& pose = render.spawnPoses[slot];
+                        pose && pose->objectType == 3 && pose->groupType == 11 && pose->body.physics)
+                        parked = slot;
+            }
+        }
+    }
+    if (!parked) throw std::runtime_error("OG-671 smoke: no parked SpawnPoint car spawned to arrive in.");
+    const auto& pose = *render.spawnPoses[*parked];
+    citySmokeStandAtDoor(render, pose.body.physics->vehicle(), pose.motion.position);
+    update(16);
+    key('E', true);
+    update(16);
+    key('E', false);
+    if (!playback.vehicle || !render.spawnPlaybackCar)
+        throw std::runtime_error("OG-671 smoke: the enter press did not take the parked SpawnPoint car.");
+}
+
+// OG-671 (--arrive-seated-smoke-test): the player arrives at mission checkpoint script `script`'s entrance in a car, as
+// after the scripts before it: script 18 in the opening car; 26 in a parked SpawnPoint car (script 25 75 disables the
+// Hummer); the others in the car the script before leaves in the world (18 192, 26 56 and 27 70 Release(aHummer_00);
+// 29 158, 19 109 and 20 207 Release(aPimpCarF_00); 30 188 Release(aCooper_00); 31 262 Release(aVan_00); script 33's
+// aLincoln_00, which nothing releases). A Continue starts without those cars, so the harness binds the car and puts it
+// at the entrance (labelled shortcuts, not original paths); the entry is the enter press and the door sequence.
+void citySmokeArriveSeated(CityRender& render, uint32_t script, const std::array<float, 3>& entrance,
+                           const std::function<void(double)>& update, const std::function<void(WPARAM, bool)>& key)
+{
+    auto& playback = render.playback;
+    const auto& next = *render.opening.payphone->postFight.nextCheckpoint;
+    if (script == 26) {
+        citySmokeEnterParkedCar(render, update, key);
+    } else {
+        if (script != windowsOpeningCheckpointScript) {
+            const auto stage = [&](std::string_view name, const auto& geometry, const auto& footprint, const auto& seated,
+                                   const auto& clips) {
+                const auto& actor = bindMissionVehicle(render, name, geometry, footprint, seated, clips);
+                if (!playback.spawnVehicle(actor, render.terrain, playback.player->position, playback.player->yaw))
+                    throw std::runtime_error("OG-671 smoke: no ground for the car at the player.");
+            };
+            if (script == 30 || script == 20 || script == 33)
+                stage(next.postBasketballVehicle, render.postBasketballVehicleGeometry, render.postBasketballVehicleFootprint,
+                      next.postBasketballVehicleSeated, next.postBasketballVehicleClips);
+            else if (script == 31)
+                stage("aCooper_00", render.cooperGeometry, render.cooperFootprint, next.elToroCooperSeated,
+                      next.elToroCooperClips);
+            else if (script == 19)
+                stage("aVan_00", render.vanGeometry, render.vanFootprint, next.vanVehicleSeated, next.vanVehicleClips);
+            else if (script == 36)
+                stage("aLincoln_00", render.lincolnGeometry, render.lincolnFootprint, next.lincolnSeated, next.lincolnClips);
+            else
+                stage(next.targetVehicle, render.nextVehicleGeometry, render.nextVehicleFootprint, next.vehicleSeated,
+                      next.vehicleCharacterClips);
+            playback.nextMissionVehicleActive = playback.postLcVehicleActive = true;
+            render.hummerRemovalPending = script != 36;
+        }
+        cityPressEnterAtSmokeCar(render, *playback.vehicle, update, key, true, 16);
+    }
+    citySmokeDriveSeatedTo(render, entrance, update);
+    std::cout << "OG-671: the player arrives at script " << script << "'s entrance seated in "
+              << render.opening.actors.at(*render.opening.vehicleActor).name << (render.spawnPlaybackCar ? " (parked car)" : "")
+              << ".\n" << std::flush;
 }
 
 // OG-489 (--pedestrian-hit-smoke-test): the player's car driven into SpawnPoint pedestrians on the real assets after the
@@ -11135,8 +11327,9 @@ void cityIntroRewindSmokeCheck(CityRender& render, int32_t script, size_t titleI
         !render.nextMissionScript || !render.routeEntranceWaiting || render.routeIntroRunning || render.nextMissionFadeMs ||
         render.hummerArrivalFadeMs || render.pendingHummerCinematic || render.missionTitleIndex != titleIndex ||
         missionTitleActive(render) || render.activeMissionCinematic || render.postFightCinematic ||
-        render.hummerRouteScript || render.postLcIntroFinished || playback.vehicle || playback.missionFailure ||
-        render.failureStateEntered || render.introRewinds != 1 || render.entranceRewinds != entranceRewinds)
+        render.hummerRouteScript || render.postLcIntroFinished ||
+        (playback.vehicle && !citySmokeReleasedCar(render, "aHummer_00", false)) || // OG-671: script 18's released Hummer
+        playback.missionFailure || render.failureStateEntered || render.introRewinds != 1 || render.entranceRewinds != entranceRewinds)
         throw std::runtime_error(std::string("OG-566 smoke: the rewind ") + window + " did not end the script fade and "
                                  "restart route script " + std::to_string(script) + " at its entrance WaitCheckpoint alone.");
 }
@@ -12433,23 +12626,35 @@ void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car)
 // list-0 visit (cityReleasedCarCheck), at once and with no distance or camera test.
 void despawnCityReleasedCar(CityRender& city)
 {
-    auto& playback = city.playback;
-    // OG-472: GS3DStuff::checkForDespawn's GameObjectManager::despawn 0x316579 repairs the car it disables
-    // (Vehicle::disable 0x311018 / OnDespawn 0x310ea4 -> Vehicle::repair 0x30ba78), which a DriveWell
-    // condition holding it goes on reading.
-    if (city.driveWellVehicles && playback.vehicle && playback.vehicle->physics)
-        city.driveWellVehicles->release(playback.vehicle->physics->vehicle(), true);
-    playback.vehicle.reset();
-    playback.postLcVehicleActive = false;
-    city.hummerRemovalPending = false;
+    // OG-619: GameObjectManager::despawn 0x316579 of a named level car is its vt+0x78 Vehicle::disable (0x3165ae).
+    disableCityPlaybackCar(city);
+}
+
+// OG-619: Vehicle::disable 0x310fa9's rows for a level car that is not the playback car (script 26's Cooper, script 33's
+// race rival): +0xc8 / +0x108 of the player, cleanTargets 0x30a491 over list 0 and the car's own +0x8c. PlayerTest's
+// getVehicle / +368 / +312 name the playback car only (checkVehicleProximity's production range), and no DriveWell
+// condition holds these cars.
+void cleanCityScriptCar(CityRender& city, CityVehicleBody& body)
+{
+    if (body.physics) cleanCitySpawnCarTargets(city, body.physics->vehicle(), false);
 }
 
 void despawnCityCooper(CityRender& city)
 {
+    cleanCityScriptCar(city, city.locoCooperBody); // OG-619
     city.locoCooper.reset();
     city.locoCooperBody = {}; // OG-435
     city.locoCooperChasing = false;
     city.cooperRemovalPending = false;
+}
+
+// OG-619: script 33 107 Disable(aPimpCar_00) (or the attempt's rewind): the race rival's Vehicle::disable.
+void disableCityRaceRival(CityRender& city)
+{
+    auto& race = city.playback.script33Race;
+    if (!race) return;
+    cleanCityScriptCar(city, race->rivalBody);
+    race.reset();
 }
 
 // GS3DStuff::forceDespawn 0x2dc3e0..0x2dc3fc: PlayerTest +0x170 (moveToTarget), +0x138 (nearVehicle) and +0x13c
@@ -12556,7 +12761,7 @@ std::vector<CitySpawnNeighbor> cityListZeroNeighbors(const CityRender& city)
 //     or GameObjectManager::despawn of it (Script::rewind's disable of an unseated car, rewindFailedAttempt; GSFailure's
 //     despawn of a SpawnPoint car; checkForDespawn of a released car), each hiding its scene node (LevelObject::disable
 //     / Vehicle::OnDespawn), so vt+0x48 is false and the relocation ends (0x33f2cc). The one documented deviation is
-//     the van closing's early drop of a released car (MISSIONS.md "OG-495");
+//     the one-car limit's early removal of a car another one replaces (MISSIONS.md "OG-671");
 //   the Cooper (CityRender::locoCooper, the cooperActor) or any other car: no CityRender owner for its Vehicle words
 //     here: counted unbound by name.
 void relocateCityLastUsedCar(CityRender& city)
@@ -13296,6 +13501,92 @@ void cityVehicleDisablePlayer(CityRender& city)
     if (cameraToPlayer) cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
 }
 
+// OG-619: everything that names the CityPlayback car lets go of it before its Vehicle goes or changes owner; the caller
+// then drops or replaces the pose. For a level car these are Vehicle::disable 0x310fa9's rows (OnDespawn 0x310e75 has the
+// same ones): the PlayerTest branch and +368 / +312 (cityVehicleDisablePlayer, 0x310fd2..0x3110cc), the player's +0xc8 /
+// +0x108 (0x310fd8..0x310fee), repair (0x311018, read by a DriveWell condition: OG-472) and cleanTargets (0x311036: the
+// police's and the fight NPCs' +260 / +196 / +188 and every Vehicle's +0x8c), then its own +0x8c = 0. Stop, clean
+// (removeAI, the body), the sounds and the damage effects follow the pose and ~CityVehiclePhysics. A SpawnPoint car the
+// player took (spawnPlaybackCar) is not disabled: it goes back to its slot with its Vehicle (OG-441), so the words that
+// name the Vehicle stay valid and only the player lets go.
+// A player seated in the car (or getting out) is on foot after this, as in Vehicle::disable. When another car merely takes
+// the CityPlayback car's place the original keeps both cars and that player seated until the script's own teleport: the
+// one-car limit's deviation (heldCarReplacements, SCRIPT_VM.md "Limitations"). A released car the script enables again
+// (scripts 20, 25 and 27) is no deviation: that Enable disables it first (bindMissionVehicle).
+void leaveCityPlaybackCar(CityRender& city)
+{
+    auto& playback = city.playback;
+    if (!playback.vehicle) return;
+    cityVehicleDisablePlayer(city);
+    auto& car = *playback.vehicle;
+    if (city.spawnPlaybackCar && city.opening.vehicleActor == city.spawnPlaybackCar->actor) {
+        if (auto& slot = city.spawnPoses.at(city.spawnPlaybackCar->slot); slot && car.physics)
+            returnCityPlaybackVehicle(car, *slot);
+        return;
+    }
+    if (!car.physics) return; // no Vehicle yet: no word can name it
+    if (city.driveWellVehicles) city.driveWellVehicles->release(car.physics->vehicle(), true);
+    cleanCitySpawnCarTargets(city, car.physics->vehicle(), false);
+}
+
+// OG-619: the CityPlayback car leaves the world. The one removal path: the scripts' Disable, a released car's despawn
+// (despawnCityReleasedCar) and the rewinds' Vehicle::disable (Script::rewind 0x339afa).
+void disableCityPlaybackCar(CityRender& city)
+{
+    leaveCityPlaybackCar(city);
+    city.playback.vehicle.reset();
+    // Vehicle::repair and _cleanupSounds: the car's damage effects end (nothing steps them without the car). The burst node
+    // stays while a world car's explosion holds it. A scene that shows the car next draws it at its marker again.
+    city.restoreVehicleGeometry = !city.vehicleVertices.empty();
+    for (size_t i = 0; i < city.vehicleEffects.size(); ++i) {
+        if (i == 2 && city.worldExplosionBurst) continue;
+        city.vehicleEffects[i].elapsedMs = 0;
+        resetVehicleEffect(city.vehicleEffects[i]);
+    }
+    city.playback.postLcVehicleActive = false;
+    city.hummerRemovalPending = false;
+    syncCitySpawnPlaybackCar(city); // a SpawnPoint car: the car binding its entry replaced comes back
+}
+
+// OG-671: Release (Script::executeCommand case 23) of the level car `name`: LevelObject +4 |= 0x400 (0x33b33c..0x33b346)
+// and nothing else. The car stays with its driver; GS3DStuff::checkForDespawn 0x2dd0c1 despawns it later, by distance,
+// unless PlayerTest +368 / +312 / +316 names it (cityReleasedCarCheck). A car the script did not Enable (a parked
+// SpawnPoint car the player took meanwhile) is not the named one. `skipped`: the command was read while blocking commands
+// are skipped (areBlockingCommandsSkipped 0x33b330, a skipped cutscene): it is vt+0x78 Vehicle::disable then
+// (0x33bc40..0x33bc48), which puts a seated player on foot.
+void releaseCityScriptCar(CityRender& city, std::string_view name, bool skipped = false)
+{
+    if (!city.playback.vehicle || !city.opening.vehicleActor ||
+        city.opening.actors.at(*city.opening.vehicleActor).name != name)
+        return;
+    if (skipped) {
+        disableCityPlaybackCar(city);
+        return;
+    }
+    city.hummerRemovalPending = true;
+    city.playback.postLcVehicleActive = true; // CityPlayback::drive's car gate after the LC mission
+}
+
+// OG-671: whether the playback car is aHummer_00, the car of scripts 18, 25, 26 and 27.
+bool cityLeftHummer(const CityRender& city)
+{
+    return city.playback.vehicle && city.opening.vehicleActor && city.opening.payphone &&
+           city.opening.payphone->postFight.nextCheckpoint &&
+           city.opening.actors.at(*city.opening.vehicleActor).name ==
+               city.opening.payphone->postFight.nextCheckpoint->targetVehicle;
+}
+
+// OG-671: whether the scene's Disable of `actor` was read in a skipped run. Scripts 18 (190 Disable(Juan_00)) and 30 (187
+// Disable(Latisha_00)) run their Release of the car right after it, with no wait between.
+bool citySceneDisableSkipped(const CityMissionCinematic& scene, std::string_view actor, const CityCinematicSkips* skips)
+{
+    const auto found = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
+                                    [&](const auto& cue) { return cue.actor == actor && !cue.visible; });
+    if (found == scene.placements.rend())
+        throw std::logic_error("OG-671: the scene has no Disable(" + std::string(actor) + ").");
+    return skips && skips->skipped(found->timeMs);
+}
+
 // OG-572: Script::rewind 0x3399f1 of the script that runs the mission scene (the route's main script), for the scene the
 // failure caught: its action walk takes the entry of the scene's CinematicStart first (key 0, the lowest), then the
 // restart at command 0 drops the scene's remaining commands. The cinematic action (0x339b44..0x339b9e) for action 512
@@ -13361,13 +13652,7 @@ void rewindCityTitleCar(CityRender& city)
         playback.vehicle->rewindKept = true; // +4 |= 0x400 (0x339c32)
         ++city.titleCarsKept;
     } else {
-        cityVehicleDisablePlayer(city);
-        playback.vehicle.reset();
-        city.restoreVehicleGeometry = !city.vehicleVertices.empty();
-        for (auto& effect : city.vehicleEffects) { // Vehicle::repair and _cleanupSounds: the car's damage effects end
-            effect.elapsedMs = 0;
-            resetVehicleEffect(effect);
-        }
+        disableCityPlaybackCar(city); // OG-619
         ++city.titleCarDisables;
     }
     playback.postLcVehicleActive = playback.vehicle.has_value();
@@ -13574,6 +13859,8 @@ void rewindCityMissionAttempt(CityRender& city)
         // cinematic action (key 0 first); OPENGANGSTAR_OG576_NO_TITLE_CAR_REWIND=1 keeps the earlier throw.
         const auto title = city.missionTitleIndex;
         const bool titleCar = city.postFightCinematic && (title == 3 || title == 4 || (title >= 9 && title <= 11));
+        // OG-671: the Hummer script 18 released and left, which script 25's intro scene enabled (25 6): action 1 too.
+        const bool leftHummer = city.postFightCinematic && title == 2 && cityLeftHummer(city);
         if (titleCar && cityOg576NoTitleCarRewind())
             throw std::logic_error("unported: rewindRunningScripts 0x33ec05 while mission title " + std::to_string(title) +
                                    "'s intro scene plays (Script::rewind's disable, vt+0x78 at 0x339afa, of the car its "
@@ -13589,7 +13876,7 @@ void rewindCityMissionAttempt(CityRender& city)
         if (!cityOg573StageRewind()) rewindCityWeaponLimit(city);
         if (cityOg572NoSceneRewind()) city.failureCinematicScene = nullptr;
         else rewindCityCinematicAction(city);
-        if (titleCar) rewindCityTitleCar(city); // OG-576: the title-end Enable's action 1, after key 0
+        if (titleCar || leftHummer) rewindCityTitleCar(city); // OG-576: the title-end Enable's action 1, after key 0
         // s_fadeTime = s_fadeIntensity = -999: the FadeOut before the title or before the entrance scene ends. The
         // pending scene and its OG-540 holds are the restarted script's later commands.
         city.nextMissionFadeMs.reset();
@@ -13621,7 +13908,7 @@ void rewindCityMissionAttempt(CityRender& city)
     // player branch first.
     if (city.playback.missionFailure && city.playback.failureAcknowledged && city.playback.nextMissionVehicleActive &&
         !seated)
-        cityVehicleDisablePlayer(city);
+        leaveCityPlaybackCar(city); // OG-619: Vehicle::disable's other rows too
     if (!city.playback.rewindFailedAttempt(city.opening, city.mission, *city.missionHost, seated))
         return;
     // OG-430: the script loop (0x33ec2a..0x33ecaa) over the route scripts' states. The branches below that restart a
@@ -13644,7 +13931,7 @@ void rewindCityMissionAttempt(CityRender& city)
         city.postBasketballEscapeScript.reset();
         city.missionCarDriveScript.reset();
         city.missionCarDriveMarker.reset();
-        city.playback.script33Race.reset();
+        disableCityRaceRival(city); // OG-619
         city.script36Travel = false;
         city.script36PickupScript.reset();
         city.script36SecondFight = false;
@@ -14577,17 +14864,42 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
     if (actor == opening.actors.end() || !vehicleGeometry || !footprint)
         throw std::runtime_error("Missing mission vehicle geometry for " + std::string(name));
     const auto& geometry = *vehicleGeometry;
+    // OG-619: the car this one replaces (or the same car, enabled again as a new Vehicle) is let go of first.
+    if (city.playback.vehicle) {
+        const bool held = city.playback.vehicle->occupied ||
+                          (opening.vehicleCharacterClips && cityPlayerVehicleIsPlaybackCar(city));
+        const bool released = city.hummerRemovalPending || city.playback.vehicle->rewindKept;
+        leaveCityPlaybackCar(city);
+        // Enable (Script::executeCommand case 21) of a car still enabled with the released bit (+4 0x400) is vt+0x78
+        // Vehicle::disable first (0x33b4aa..0x33b4b6, 0x33c150..0x33c156): the player seated in that same car is taken
+        // out here in the original too, and the enable appends the car to list 0 again (no OG-484 kept place).
+        if (released) city.playback.vehicle.reset();
+        if (held) {
+            ++city.heldCarReplacements;
+            // The door feed sees the new car, not a missing one (RetailPlayerDoorFeed::frame's carRemoved), and would
+            // step the player out of a car they no longer hold: it is on foot from here. As there, a +372 state whose
+            // next dispatch reads the car that is gone ends now; 7 (Vehicle::disable's stopDriving) and the exits'
+            // animation states end by their own dispatch.
+            auto& player = city.scriptPlayerCar;
+            using namespace RetailPlayerCarState;
+            for (const auto state : {atDoor, enter, pullDriver, entered, exitDoor, jumpOut})
+                if (player.carState == state) {
+                    player.carState = none;
+                    player.door = RetailPlayerDoor::none;
+                    player.vehicleVisibleInCinematic = true;
+                    break;
+                }
+            city.scriptPlayerDoorFeed.respawned();
+        }
+    }
+    // OG-320: the released bit (LevelObject +4 0x400, hummerRemovalPending) belongs to the car this one replaces, or is
+    // the same car's: its disable above, and LevelObject::enable 0x316f55 clears it.
+    city.hummerRemovalPending = false;
+    city.missionCarOver = false;
     if (opening.vehicleActor != size_t(actor - opening.actors.begin())) {
         // OG-441: a SpawnPoint car the player drove (spawnPlaybackCar) stays the GameObjectManager Vehicle it was
-        // when a mission car takes the CityPlayback car's place: its slot keeps the same Vehicle (health, damage
-        // words, pose) as a parked SpawnPoint car, as bindCitySpawnPlaybackCar does between two SpawnPoint cars.
-        // Before OG-441 the slot re-created its Vehicle with the record's health.
-        auto& playback = city.playback;
-        if (city.spawnPlaybackCar && opening.vehicleActor == city.spawnPlaybackCar->actor && playback.vehicle &&
-            playback.vehicle->physics) {
-            if (auto& left = city.spawnPoses.at(city.spawnPlaybackCar->slot))
-                returnCityPlaybackVehicle(*playback.vehicle, *left);
-        }
+        // when a mission car takes the CityPlayback car's place: leaveCityPlaybackCar gave its slot the same Vehicle
+        // (health, damage words, pose) back as a parked SpawnPoint car.
         city.vehicleFirstVertex = geometry.vehicleFirstVertex;
         const auto first = city.vertices.begin() + geometry.vehicleFirstVertex;
         city.vehicleVertices.assign(first, first + geometry.vehicleVertexCount);
@@ -14595,9 +14907,6 @@ const CityActor& bindMissionVehicle(CityRender& city, std::string_view name,
         city.vehicleMorphs = geometry.vehicleMorphs;
         city.vehicleNodes = geometry.nodes;
         city.terrain.vehicleFootprint = *footprint;
-        // OG-320: the released bit (LevelObject +4 0x400, hummerRemovalPending) belongs to the car this one
-        // replaces; the newly enabled mission car's +4 has no 0x400 (LevelObject::enable clears it).
-        city.hummerRemovalPending = false;
         opening.vehicleActor = actor - opening.actors.begin();
         opening.vehicleSeated = seated;
         opening.vehicleCharacterClips = clips;
@@ -19211,7 +19520,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
-                   bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false)
+                   bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
+                   bool arriveSeatedTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -20406,14 +20716,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->activeMissionCinematic = &next.postBasketballIntro;
                 } else if (cityRender->missionTitleIndex == 5) {
                     cityRender->activeMissionCinematic = &next.brawlNextIntro;
-                } else if (cityRender->missionTitleIndex >= 3) {
-                    const auto& scene = cityRender->missionTitleIndex == 4 ? next.cooperNextIntro : next.locoNextIntro;
+                } else if (cityRender->missionTitleIndex >= 3 ||
+                           (cityRender->missionTitleIndex == 2 && cityLeftHummer(*cityRender))) {
+                    // OG-671: title 2 is script 25 6 Enable(aHummer_00) of the Hummer script 18 released and left in the
+                    // world: disabled first (bindMissionVehicle), then enabled at Marker_Hummer_LC, wherever the player left
+                    // it. Without that car the intro scene only draws the Hummer; activatePostLcDrive stages it.
+                    const auto& scene = cityRender->missionTitleIndex == 4   ? next.cooperNextIntro
+                                        : cityRender->missionTitleIndex == 3 ? next.locoNextIntro
+                                                                             : next.postLcIntro;
                     cityRender->activeMissionCinematic = &scene;
-                    cityRender->hummerRemovalPending = false;
-                    cityRender->locoCooper.reset();
-                    cityRender->locoCooperBody = {}; // OG-435
-                    cityRender->locoCooperChasing = false;
-                    cityRender->cooperRemovalPending = false;
+                    despawnCityCooper(*cityRender); // OG-619: with Vehicle::disable's rows
                     const auto& actor = bindHummerGeometry(*cityRender);
                     const auto placement = std::find_if(scene.placements.begin(), scene.placements.end(),
                         [&](const auto& cue) {
@@ -20870,8 +21182,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         pendingScript19Closing)
                         clearCityMissionConditions(*cityRender);
                     if (pendingScript19Closing) {
-                        playback.vehicle.reset();
-                        playback.postLcVehicleActive = false;
+                        // OG-671: 19 109 Release(aPimpCarF_00) precedes the scene's CinematicStart (110) and MoveTo(Player)
+                        // (112), whose PlayerTest::teleportTo 0x304895 takes a player who arrived seated out of the
+                        // car. The car stays in the world, released.
+                        releaseCityScriptCar(*cityRender, route.postBasketballVehicle);
                     }
                     if (cityRender->activeMissionCinematic == &route.cooperNextArrival && playback.vehicle) {
                         auto& vehicle = *playback.vehicle;
@@ -20989,13 +21303,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         found->second.disablePending = true;
                     if (playback.vehicle && cityRender->opening.vehicleActor &&
                         cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name == actor) {
-                        if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanClosing) {
-                            const auto vehicle = *playback.vehicle;
-                            playback.player = CityPlayerPose{vehicle.position, vehicle.yaw};
-                            playback.player->groundTriangle = vehicle.groundTriangle;
-                            playback.vehicle.reset();
-                            playback.postLcVehicleActive = false;
-                        } else cityRender->hummerRemovalPending = true;
+                        // OG-671: script 31 262 Release(aVan_00) too: the player stays seated in the released van.
+                        const auto* run = cityMissionSkips(*cityRender);
+                        releaseCityScriptCar(*cityRender, actor, run && run->skipped(time));
                     }
                 }
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Closing &&
@@ -21134,7 +21444,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // (isEnded 0x339a06) and drops the action map, so the weapon shop stays unlocked.
                         cityRender->weaponShopLock.rewind(cityWeaponShopScript, true);
                         completeOpeningMission(*cityRender, 1, handoff.nextCheckpoint->title);
-                        playback.vehicle.reset();
+                        // OG-671: 18 192 Release(aHummer_00), after 18 161 MoveTo(Marker_c2m1LC, Player).
+                        releaseCityScriptCar(*cityRender, handoff.nextCheckpoint->targetVehicle,
+                                             citySceneDisableSkipped(scene, "Juan_00", skips));
                         cityRender->returningToLc = false;
                         if (handoff.nextCheckpoint->lcUnlockedScript == windowsPostLcCheckpointScript) {
                             unlockRouteScript(*cityRender, windowsPostLcCheckpointScript);
@@ -21143,8 +21455,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postLcIntro) {
                         activatePostLcDrive(*cityRender);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postLcAmbush) {
-                        playback.vehicle.reset();
-                        playback.postLcVehicleActive = false;
+                        disableCityPlaybackCar(*cityRender); // OG-619: 25 75 Disable(aHummer_00), the player seated in it
                         cityRender->postLcAmbushFinished = true;
                         cityRender->postLcTailMs = 0;
                         cityRender->postLcTailTutorialsPushed = 0;
@@ -21219,9 +21530,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostDeliveryCheckpointScript);
                         }
-                        playback.vehicle.reset();
-                        playback.postLcVehicleActive = false;
-                        cityRender->hummerRemovalPending = false;
+                        // OG-671: 29 158 Release(aPimpCarF_00), after 29 131 MoveTo(Player).
+                        releaseCityScriptCar(*cityRender, route.postBasketballVehicle);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanMissionIntro) {
                         const auto& route = *handoff.nextCheckpoint;
                         const auto& actor = bindMissionVehicle(*cityRender, "aVan_00", cityRender->vanGeometry,
@@ -21356,8 +21666,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         clearCityMissionConditions(*cityRender);
                         playback.clearFightOpponents();
                         playback.locoLockTarget.reset();
-                        playback.vehicle.reset();
-                        playback.postLcVehicleActive = false;
+                        // OG-619: script 36 neither releases nor disables aPickup_00, so the original's wreck stays.
+                        // CityPlayback's one car is freed here instead (MISSIONS.md "OG-671").
+                        disableCityPlaybackCar(*cityRender);
                         if (route.script36UnlockedScript == windowsPostScript36CheckpointScript) {
                             unlockRouteScript(*cityRender, windowsPostScript36CheckpointScript); // OG-430
                             if (!smokeTest)
@@ -21370,7 +21681,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->nextMissionScript.emplace(
                             CityScriptProgram{{{64, handoff.nextCheckpoint->script36TravelWait}}}).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script33Closing) {
-                        playback.script33Race.reset();
+                        disableCityRaceRival(*cityRender); // OG-619
                         const auto& route = *handoff.nextCheckpoint;
                         if (route.script33UnlockedScripts == std::array<uint32_t, 2>{
                                 windowsPostScript33CheckpointScript, windowsPostScript33ParallelScript}) {
@@ -21553,7 +21864,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // keeps driving it. OG-320: an empty Cooper stays too: GS3DStuff::checkForDespawn
                         // keeps a released car that is PlayerTest +316 and otherwise despawns it by its
                         // distance from s_outterCenterCar (cityReleasedCarCheck).
-                        cityRender->hummerRemovalPending = playback.vehicle.has_value();
+                        releaseCityScriptCar(*cityRender, "aCooper_00", citySceneDisableSkipped(scene, "Latisha_00", skips));
                         if (route.elToroUnlockedScript == windowsPostCooperDeliveryCheckpointScript) {
                             unlockRouteScript(*cityRender, windowsPostCooperDeliveryCheckpointScript);
                             if (!smokeTest)
@@ -22133,7 +22444,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     escape.disableActor = [&](std::string_view name, bool) {
                         if (name == cityRender->opening.actors.at(*cityRender->cooperActor).name)
                             cityRender->cooperRemovalPending = true;
-                        else if (name == route.targetVehicle) cityRender->hummerRemovalPending = true;
+                        else if (name == route.targetVehicle) releaseCityScriptCar(*cityRender, name); // OG-671
                         else if (route.cooperDriverPlacement && name == route.cooperDriverPlacement->actor) {
                             // OG-412: script 26 54 Release(Loco_00), the Cooper's driver (Release 0x33b322:
                             // LevelObject +4 |= 0x400). GS3DStuff::checkForDespawn 0x2dd0c1 despawns a released object
@@ -23027,7 +23338,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             return cue.actor == route.script33Rival && !cue.visible &&
                                 cue.timeMs <= cityRender->postFightCinematic->elapsedMs();
                         }))
-                    playback.script33Race.reset();
+                    disableCityRaceRival(*cityRender); // OG-619
             }
             updateVehicleEffects(*cityRender, delta, !playback.nextMissionVehicleActive); // OG-511: world cars every frame
             if (cityRender->audio && cityRender->opening.vehicleActor) {
@@ -25268,6 +25579,38 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if ((playerGunTest || playerSniperTest) && postLc)
                         throw std::runtime_error("The player-gun and player-sniper smoke tests need the script 18 "
                                                  "checkpoint (matrix case 18+gun or 18+snipe).");
+                    // OG-671: the entrance the player walks to, or (--arrive-seated-smoke-test) drives to.
+                    const auto arriveAtEntrance = [&](CityRender& render, const std::array<float, 3>& entrance) {
+                        if (!arriveSeatedTest) {
+                            placeSmokePlayer(render, entrance);
+                            return;
+                        }
+                        citySmokeArriveSeated(render, script, entrance, [&](double ms) { update(ms); },
+                                              [&](WPARAM key, bool down) {
+                                                  touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                              });
+                    };
+                    // OG-671: a later WaitCheckpoint of the script before its own car exists, reached on foot or
+                    // (--arrive-seated-smoke-test) in the car the player arrived in, which the scene's teleport left beside
+                    // the entrance.
+                    const auto arriveInKeptCar = [&](CityRender& render, const CityCheckpoint& checkpoint) {
+                        if (!arriveSeatedTest || !render.playback.vehicle) {
+                            placeSmokePlayer(render, checkpoint.position);
+                            return;
+                        }
+                        if (!render.playback.vehicle->occupied)
+                            cityPressEnterAtSmokeCar(render, *render.playback.vehicle, [&](double ms) { update(ms); },
+                                                     [&](WPARAM key, bool down) {
+                                                         touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                                     }, true, 16);
+                        citySmokeDriveSeatedTo(render, checkpoint.position, [&](double ms) { update(ms); });
+                        std::cout << "OG-671: the player reaches " << checkpoint.name << " seated in "
+                                  << render.opening.actors.at(*render.opening.vehicleActor).name << ".\n" << std::flush;
+                    };
+                    // Script 32 waits at a CheckpointWalk: 32 1 WaitCheckpoint refuses a seated player (message 0x3024).
+                    if (arriveSeatedTest && (postScript36 || script == 32))
+                        throw std::runtime_error("The arrive-seated smoke test needs a mission checkpoint other than script "
+                                                 "32's (matrix cases 18 to 31, 33 and 36:12).");
                     if (cityRender->playback.openingMissionsPaid[12] != postScript36 ||
                         cityRender->playback.openingMissionsPaid[11] != postScript33 ||
                         cityRender->playback.openingMissionsPaid[10] != postScript32 ||
@@ -25321,7 +25664,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.vehicle->health = 1;
                         playback.vehicle->frontDeformation = 0.5f;
                         playback.vehicle->rearDeformation = 0.5f;
-                        placeSmokePlayer(render, mission.marker.position);
+                        arriveAtEntrance(render, mission.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 1 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 18 marker did not start its retail fade.");
@@ -26001,7 +26344,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !playback.openingMissionsPaid[1] || render.returningToLc ||
                             playback.playerCash != cashBeforeClosing + 100 || render.missionRewardIndex != 1 ||
                             !render.achievements || render.achievements->stat(49) != missionsBeforeClosing + 1 ||
-                            playback.vehicle || !render.nextMissionMarker || playback.missionFailure)
+                            !citySmokeReleasedCar(render, mission.targetVehicle, false) || // OG-671: 18 192 Release
+                            !render.nextMissionMarker || playback.missionFailure)
                             throw std::runtime_error("Script 18 LC closing did not pay the reward and hand off to script 25.");
                         std::cout << "Verified Script 18's pier scene, weapon shop, return to LC, and closing reward.\n"
                                   << std::flush;
@@ -26104,7 +26448,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        placeSmokePlayer(render, mission.marker.position);
+                        arriveAtEntrance(render, mission.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 25 marker did not start its retail fade.");
@@ -26115,6 +26459,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                         if (!sawTitle || render.activeMissionCinematic != &mission.postLcIntro || !render.postFightCinematic)
                             throw std::runtime_error("Script 25 title did not start its intro cinematic.");
+                        if (arriveSeatedTest) {
+                            // OG-671: 25 6 Enable(aHummer_00) of the released Hummer the player arrived in disables it, which
+                            // puts them on foot, and enables it at Marker_Hummer_LC.
+                            const auto& cues = mission.postLcIntro.placements;
+                            const auto cue = std::find_if(cues.begin(), cues.end(), [&](const auto& entry) {
+                                return entry.visible && entry.actor == mission.targetVehicle;
+                            });
+                            const auto& car = playback.vehicle;
+                            if (cue == cues.end() || !car || car->occupied || render.hummerRemovalPending ||
+                                (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
+                                std::hypot(car->position[0] - cue->position[0], car->position[1] - cue->position[1]) > 100)
+                                throw std::runtime_error("OG-671 smoke: script 25's Enable did not stage the released Hummer "
+                                                         "at its marker with the player on foot.");
+                        }
                         for (int step = 0; step < 6000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
                         if (render.postFightCinematic || !render.postLcIntroFinished || !render.hummerRouteScript ||
                             !playback.vehicle || !render.postLcDriveFirstSurface || mission.postLcDriveObjective.empty())
@@ -26369,7 +26727,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             update(16);
                             touch->message(window, WM_KEYUP, key, 0);
                         };
-                        placeSmokePlayer(render, route.marker.position);
+                        arriveAtEntrance(render, route.marker.position);
                         update(16);
                         if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 26 did not start at the retail LC checkpoint.");
@@ -26831,7 +27189,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-437 restock (OG-444: one helper for scripts 27 and 28).
                         const auto vitalsBeforeShop = restockAtWeaponShop(27);
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
-                        placeSmokePlayer(render, route.marker.position);
+                        arriveAtEntrance(render, route.marker.position);
                         update(16);
                         if (render.missionTitleIndex != 4 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 27 did not start at the LC checkpoint.");
@@ -27121,7 +27479,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-437 restock (OG-444: one helper for scripts 27 and 28).
                         const auto vitalsBeforeShop = restockAtWeaponShop(28);
                         const auto vitalsAtStart = playback.playerHealth + playback.playerArmor;
-                        placeSmokePlayer(render, route.marker.position);
+                        arriveAtEntrance(render, route.marker.position);
                         update(16);
                         if (render.missionTitleIndex != 5 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 28 did not start at the retail LC checkpoint.");
@@ -27500,7 +27858,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postBasketball && !postDelivery) {
                         auto& render = *cityRender;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        placeSmokePlayer(render, route.marker.position);
+                        arriveAtEntrance(render, route.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 6 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 29 did not start at the retail LC checkpoint.");
@@ -27519,7 +27877,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.postBasketballFirstSurface || render.checkpointMeshes[15].empty())
                             throw std::runtime_error("Script 29 did not activate its first objective.");
                         auto& playback = render.playback;
-                        placeSmokePlayer(render, route.postBasketballDestination->position);
+                        arriveInKeptCar(render, *route.postBasketballDestination);
                         update(0);
                         if (render.postBasketballRouteScript || render.postBasketballMarker ||
                             !render.postBasketballVehicleScript || !playback.vehicle ||
@@ -27679,7 +28037,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             route.deliveryClosing.dialogue.size() != 3 || route.deliveryClosing.cameras.size() != 3)
                             throw std::runtime_error("Script 29 did not start the delivery closing scene.");
                         for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || playback.vehicle || !playback.openingMissionsPaid[6] ||
+                        if (render.postFightCinematic || !playback.openingMissionsPaid[6] ||
+                            !citySmokeReleasedCar(render, route.postBasketballVehicle, false) || // OG-671: 29 158 Release
                             playback.playerCash != cashBeforeDelivery + route.postBasketballTitle->cashReward ||
                             render.missionRewardIndex != 6 || !render.missionRewardCash[6].descriptor ||
                             render.achievements->stat(49) != 7 ||
@@ -27717,7 +28076,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.nextMissionMarker || render.nextMissionFadeMs)
                             throw std::runtime_error("Script 30 incorrectly started at the old LC checkpoint.");
-                        placeSmokePlayer(render, route.elToroCheckpoint->position);
+                        arriveAtEntrance(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 7 || !render.nextMissionFadeMs || render.nextMissionMarker)
                             throw std::runtime_error("Script 30 did not start at the retail El Toro checkpoint.");
@@ -27736,7 +28095,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.elToroDestinationFirstSurface || render.checkpointMeshes[20].empty())
                             throw std::runtime_error("Script 30 did not activate the authored destination.");
                         auto& playback = render.playback;
-                        placeSmokePlayer(render, route.elToroDestination->position);
+                        arriveInKeptCar(render, *route.elToroDestination);
                         update(0);
                         if (render.elToroDestinationMarker || render.elToroDestinationScript ||
                             render.pendingHummerCinematic != &route.elToroArrival)
@@ -27856,10 +28215,32 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.activeMissionCinematic != &route.elToroClosing || !render.postFightCinematic ||
                             !playback.vehicle || !playback.vehicle->occupied || route.elToroClosing.dialogue.size() != 6)
                             throw std::runtime_error("Script 30 did not start the Cooper delivery finale with the player seated.");
+                        if (arriveSeatedTest) {
+                            // OG-671: the finale skipped (Esc as the skip button): 188 Release(aCooper_00), read while
+                            // blocking commands are skipped, is Vehicle::disable, which puts the seated player on foot.
+                            for (int step = 0; step < 60 && !cityMissionSkipButtonShown(render); ++step) update(16);
+                            const auto skips = render.skipCutscenes;
+                            for (int step = 0; step < 60 && render.skipCutscenes == skips; ++step) {
+                                touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+                                touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
+                                update(16);
+                            }
+                            if (render.skipCutscenes != skips + 1)
+                                throw std::runtime_error("OG-671 smoke: script 30's finale was not skipped.");
+                        }
                         for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
+                        if (arriveSeatedTest) {
+                            for (int step = 0; step < 60; ++step) update(16);
+                            if (playback.vehicle || playback.postLcVehicleActive || render.hummerRemovalPending ||
+                                (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) || render.scriptPlayerCar.vehicle)
+                                throw std::runtime_error("OG-671 smoke: script 30's skipped Release did not disable the Cooper.");
+                            std::cout << "OG-671: script 30's skipped Release disabled the Cooper; the player is on foot.\n"
+                                      << std::flush;
+                        }
                         // 188 Release(aCooper_00) leaves the car in the world; the seated player keeps it.
-                        if (render.postFightCinematic || !playback.vehicle || !playback.vehicle->occupied ||
-                            !playback.postLcVehicleActive || !playback.openingMissionsPaid[7] ||
+                        if (render.postFightCinematic ||
+                            (!arriveSeatedTest && !citySmokeReleasedCar(render, "aCooper_00", true)) ||
+                            !playback.openingMissionsPaid[7] ||
                             playback.playerCash != cashBeforeFinale + route.elToroTitle->cashReward ||
                             render.missionRewardIndex != 7 || !render.missionRewardCash[7].descriptor ||
                             render.achievements->stat(49) != 8 || !render.nextMissionScript || !render.nextMissionMarker)
@@ -27868,7 +28249,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postCooperDelivery && !postVan) {
                         auto& render = *cityRender;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        placeSmokePlayer(render, route.elToroCheckpoint->position);
+                        arriveAtEntrance(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 8 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 31 did not start at El Toro after Continue.");
@@ -28197,13 +28578,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("The van closing did not show its retail dialogue.");
                         for (int step = 0; step < 24 && render.postFightCinematic; ++step) update(100, true);
                         update(0);
-                        if (render.postFightCinematic || playback.vehicle || !playback.openingMissionsPaid[8] ||
+                        if (render.postFightCinematic || !playback.openingMissionsPaid[8] ||
+                            !citySmokeReleasedCar(render, "aVan_00", true) || // OG-671: 31 262 Release, the player seated
                             playback.playerCash != beforeCash + route.vanMissionTitle->cashReward ||
                             render.achievements->stat(49) != beforeMissions + 1 || render.missionRewardIndex != 8 ||
                             !render.missionRewardCash[8].descriptor ||
                             !render.nextMissionScript || !render.nextMissionMarker ||
                             route.vanUnlockedScript != windowsPostVanCheckpointScript)
-                            throw std::runtime_error("Van closing did not pay out, remove the van, and unlock Script 19.");
+                            throw std::runtime_error("Van closing did not pay out, release the van, and unlock Script 19.");
                         update(0);
                         if (playback.playerCash != beforeCash + route.vanMissionTitle->cashReward)
                             throw std::runtime_error("The van closing repeated its payout.");
@@ -28303,26 +28685,63 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // pedestrians and staged cars stand at their authored headings, no longer mirrored, so canSpawn
                         // accepts other traffic points and the AI traffic takes other lanes. Deterministic across runs.
                         const bool og659Old = cityOg659LegacyMirroredYaw();
-                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? (og659Old ? 0x30291fdfu : 0x2de96b27u)
-                                                                       : og623Order        ? (og659Old ? 0x7e911cc9u : 0x50320873u)
-                                                                       : og614Root         ? (og659Old ? 0x32ac5d60u : 0x500283ecu)
-                                                                       : og602Walk         ? (og659Old ? 0x35e92530u : 0x0eb4f4b0u)
-                                                                                           : (og659Old ? 0x3c9da71au : 0x11aec420u))
-                                                          : og508Legacy ? (og659Old ? 0x06eef1fbu : 0x56c86fc3u) : 0x59064b92u;
+                        // OG-671 re-pin of every mode above but the store-only and no-bars-span ones, whose pins no longer
+                        // matched before it (was Randomizer 0x50320873, lrand48 0x6ee7a252b453 by default; the values the
+                        // entries above say a toggle brings back moved with it): 262 Release(aVan_00) leaves the van in the
+                        // world with the player seated in it, so the closing's end and the frames after it draw with the van
+                        // there. Dropping the van at the Release again brings the earlier default pins back.
+                        // Deterministic across runs.
+                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? (og659Old ? 0x344d7c03u : 0x133f7eefu)
+                                                                       : og623Order        ? (og659Old ? 0x11e1a156u : 0x5147e482u)
+                                                                       : og614Root         ? (og659Old ? 0x4cb6728cu : 0x57f0345fu)
+                                                                       : og602Walk         ? (og659Old ? 0x27d18e1fu : 0x338f9aebu)
+                                                                                           : (og659Old ? 0x13ae87deu : 0x37b409cdu))
+                                                          : og508Legacy ? (og659Old ? 0x0c9d2576u : 0x6c6db180u) : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? (og659Old ? (og623Order ? 0xbf2bd79b5be1ull
-                                                                                 : og614Root ? 0x11ab331e44d8ull
-                                                                                 : og602Walk ? 0xb91d86800b0dull : 0xa4637cce1d6eull)
-                                                                    : cityOg527LegacyExit() ? 0xbabcd93523abull
-                                                                    : og623Order ? 0x6ee7a252b453ull
+                        const uint64_t pinnedLrand48 = og539Span ? (og659Old ? (cityOg527LegacyExit() ? 0xa4637cce1d6eull
+                                                                                 : og623Order ? 0xa4637cce1d6eull
+                                                                                 : og614Root ? 0x6d070800f10full : 0xb91d86800b0dull)
+                                                                    : cityOg527LegacyExit() ? 0x5d6dc37bee20ull
+                                                                    : og623Order ? 0x8719bb1a7868ull
                                                                     : og614Root ? 0x296b39dd7d24ull
-                                                                    : og602Walk ? 0xacc579a2d9a2ull : 0x8719bb1a7868ull)
+                                                                    : og602Walk ? 0x168b4b230d93ull : 0x5130491f63b1ull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
-                                                       : og508Legacy        ? (og659Old ? 0x0da4bcdd6003ull : 0x96117f719387ull)
+                                                       : og508Legacy        ? (og659Old ? 0x6d070800f10full : 0x0059bd1563ecull)
                                                                             : 0xc9195f0d1548ull;
-                        if (randomizerState != pinnedRandomizer || lrand48State != pinnedLrand48) {
+                        if (arriveSeatedTest) {
+                            // OG-619: another path than the pinned one. The released van's player, with the police after
+                            // them, drives on to script 19's entrance: its Enable(aPimpCarF_00) takes the van's place
+                            // while the police target it (the wanted level is a labelled harness shortcut).
+                            render.wanted.setLevel(4);
+                            const auto* chased = &playback.playerCarVehicle(render.opening, render.terrain);
+                            int frames = 0;
+                            for (; frames < 6000 && !citySmokeCarHolders(render, chased) && !playback.missionFailure; ++frames)
+                                update(16);
+                            const auto holders = citySmokeCarHolders(render, chased);
+                            std::cout << "OG-619: " << holders << " police target the released van after " << frames
+                                      << " frames.\n" << std::flush;
+                            if (!holders || !citySmokeReleasedCar(render, "aVan_00", true))
+                                throw std::runtime_error("OG-619 smoke: no police target the released van with the player in it.");
+                            const auto& entrance = route.elToroCheckpoint->position;
+                            const auto ground = render.terrain.groundContact(entrance, std::nullopt, 300, 300);
+                            if (!ground) throw std::runtime_error("OG-619 smoke: no ground at script 19's entrance.");
+                            playback.vehicle->position = {entrance[0], entrance[1], ground->height};
+                            playback.vehicle->groundTriangle = ground->triangle;
+                            const auto replaced = render.heldCarReplacements;
+                            for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) update(16);
+                            if (!render.postFightCinematic || render.activeMissionCinematic != &route.script19Intro ||
+                                render.heldCarReplacements != replaced + 1 || citySmokeCarHolders(render, chased) ||
+                                (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+                                throw std::runtime_error("OG-619 smoke: script 19 did not take the chased van's place.");
+                            for (int step = 0; step < 6000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                            for (int step = 0; step < 120; ++step) update(16);
+                            if (render.postFightCinematic || !render.missionCarDriveScript || !playback.vehicle ||
+                                playback.vehicle->occupied)
+                                throw std::runtime_error("OG-619 smoke: script 19 did not start after the chase.");
+                            std::cout << "OG-619: script 19 started with the chased van gone.\n" << std::flush;
+                        } else if (randomizerState != pinnedRandomizer || lrand48State != pinnedLrand48) {
                             std::ostringstream pinned;
                             pinned << "Checkpoint 31's random streams moved from their pinned states (Randomizer 0x"
                                    << std::hex << pinnedRandomizer << ", lrand48 0x" << pinnedLrand48 << "; now 0x" << randomizerState
@@ -28334,7 +28753,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        placeSmokePlayer(render, route.elToroCheckpoint->position);
+                        arriveAtEntrance(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 9 || !render.nextMissionFadeMs ||
                             route.script19EntranceFadeMs != 200 || route.script19Title->id != 2)
@@ -28506,14 +28925,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // The player is still seated (no exit in script 19 33-104). They leave the car by
                         // input (the exit press) and walk to the return checkpoint.
                         if (!car.occupied) throw std::runtime_error("Script 19 fights took the player out of the car.");
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
-                        for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
-                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
-                        if (car.occupied || car.doorAction)
-                            throw std::runtime_error("Script 19 player could not leave the car for the return checkpoint.");
-                        placeSmokePlayer(render, returnGate.position);
+                        if (arriveSeatedTest) {
+                            // OG-671: or they drive there and stay seated (19 105 WaitCheckpoint takes both), here with
+                            // a wanted level (a labelled harness shortcut), which 131 MissionOver (Mission::end) resets.
+                            render.wanted.setLevel(2);
+                            const auto ground = render.terrain.groundContact(returnGate.position, std::nullopt, 300, 300);
+                            if (!ground) throw std::runtime_error("Missing Script 19 return checkpoint ground.");
+                            car.position = {returnGate.position[0], returnGate.position[1], ground->height};
+                            car.groundTriangle = ground->triangle;
+                        } else {
+                            touch->message(window, WM_KEYDOWN, 'E', 0);
+                            update(0);
+                            touch->message(window, WM_KEYUP, 'E', 0);
+                            for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
+                                 (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
+                            if (car.occupied || car.doorAction)
+                                throw std::runtime_error("Script 19 player could not leave the car for the return checkpoint.");
+                            placeSmokePlayer(render, returnGate.position);
+                        }
                         update(0);
                         if (render.taggedFightScript || render.script19ReturnMarker ||
                             render.pendingHummerCinematic != &route.script19Closing)
@@ -28526,10 +28955,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 19 skipped the 500 ms fade and 250 ms closing wait.");
                         update(1);
                         if (!render.postFightCinematic || render.activeMissionCinematic != &route.script19Closing ||
-                            playback.vehicle || route.script19Closing.dialogue.size() != 2 ||
+                            !citySmokeReleasedCar(render, route.postBasketballVehicle, false) || // OG-671: 19 109 Release
+                            route.script19Closing.dialogue.size() != 2 ||
                             route.script19Closing.cameras.size() != 2 || route.script19Closing.motions.size() != 1 ||
                             route.script19Closing.audio.size() != 2 || !render.missionCaptionBases.count(&route.script19Closing))
-                            throw std::runtime_error("Script 19 did not start its retail closing after removing the car.");
+                            throw std::runtime_error("Script 19 did not start its retail closing on foot beside the released car.");
                         for (int step = 0; step < 80 && render.postFightCinematic; ++step) update(250, true);
                         if (render.postFightCinematic || !playback.openingMissionsPaid[9] ||
                             playback.playerCash != beforeCash + route.script19Title->cashReward ||
@@ -28542,12 +28972,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (playback.playerCash != beforeCash + route.script19Title->cashReward)
                             throw std::runtime_error("Script 19 repeated its payout.");
                         std::cout << "Verified the Script 19 closing, payout, and Script 20 unlock.\n" << std::flush;
+                        if (arriveSeatedTest) {
+                            if (render.wanted.level() != 0)
+                                throw std::runtime_error("OG-671 smoke: script 19's MissionOver kept the wanted level (" +
+                                                         std::to_string(render.wanted.level()) + ").");
+                            cityCarRemovalSmoke(render, [&](double ms) { update(ms); }); // OG-619
+                        }
                     }
                     if (postScript19 && !postScript20) {
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        placeSmokePlayer(render, route.elToroCheckpoint->position);
+                        arriveAtEntrance(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 10 || !render.nextMissionFadeMs ||
                             route.script20EntranceFadeMs != 250 || route.script20Title->id != 3)
@@ -28716,6 +29152,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.playerCash != cashBeforeClosing)
                             throw std::runtime_error("Script 20 did not unlock Script 32 after dialogue.");
                         std::cout << "Verified Script 20's opening, both shootouts, escape, and closing.\n" << std::flush;
+                        if (arriveSeatedTest) {
+                            // OG-619: 20 207 Release(aPimpCarF_00) left the car in the world. The player takes a parked
+                            // car: the car makes room for it (cityPlaybackCarEntry).
+                            const auto replaced = render.releasedCarsReplaced;
+                            if (!playback.vehicle || playback.vehicle->occupied)
+                                throw std::runtime_error("OG-619 smoke: script 20 left no empty car in the world.");
+                            citySmokeEnterParkedCar(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            });
+                            if (render.releasedCarsReplaced != replaced + 1)
+                                throw std::runtime_error("OG-619 smoke: the parked car did not replace the car script 20 left.");
+                            std::cout << "OG-619: a parked car replaced the car script 20 left.\n" << std::flush;
+                        }
                     }
                     if (postScript19 && !postScript32) {
                         const auto& render = *cityRender;
@@ -28739,7 +29188,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // runs resetGame(true, -1) 0x33ed95, whose missionIdle 0x33d2e1 runs Mission::idle.
                         if (render.mission.fields().currentMissionId != -1 || render.mission.getState() != 0)
                             throw std::runtime_error("Continue did not leave the Mission idle as LoadAndApply does.");
-                        placeSmokePlayer(render, route.script32Checkpoint->position);
+                        arriveAtEntrance(render, route.script32Checkpoint->position);
                         update(0);
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script32Intro ||
                             route.script32EntranceFadeMs != 500)
@@ -28782,7 +29231,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
                         // OG-532: the entrance marker to the Lincoln objective, once more after --arrest-smoke-test's rewind.
                         const auto startScript33 = [&] {
-                            placeSmokePlayer(render, route.script33Checkpoint->position);
+                            arriveAtEntrance(render, route.script33Checkpoint->position);
                             update(0);
                             if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script33Intro)
                                 throw std::runtime_error("Script 33 did not start at its retail mission marker.");
@@ -29159,6 +29608,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.achievements->stat(49) != missionsBeforeClosing + 1)
                             throw std::runtime_error("Script 33 repeated its MissionOver.");
                         std::cout << "Verified Script 33's race outcomes, closing, payout, and parallel unlocks.\n" << std::flush;
+                        if (arriveSeatedTest) {
+                            // OG-619: script 33 neither releases nor disables its aLincoln_00. The player takes a parked
+                            // car: the car makes room for it (cityPlaybackCarEntry).
+                            const auto replaced = render.releasedCarsReplaced;
+                            if (!playback.vehicle || playback.vehicle->occupied)
+                                throw std::runtime_error("OG-619 smoke: script 33 left no empty car in the world.");
+                            citySmokeEnterParkedCar(render, [&](double ms) { update(ms); }, [&](WPARAM key, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                            });
+                            if (render.releasedCarsReplaced != replaced + 1)
+                                throw std::runtime_error("OG-619 smoke: the parked car did not replace the car script 33 left.");
+                            std::cout << "OG-619: a parked car replaced the car script 33 left.\n" << std::flush;
+                        }
                     }
                     if (postScript32) {
                         const auto& render = *cityRender;
@@ -29181,7 +29643,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // wrecked with the player seated in it (the driver's death, the failure and the rewind), then
                         // again from the marker the rewind brings back.
                         const auto reachPickup = [&] {
-                            placeSmokePlayer(render, route.script33UnlockedCheckpoints[0]->position);
+                            if (playback.missionFailureCount) placeSmokePlayer(render, route.script33UnlockedCheckpoints[0]->position);
+                            else arriveAtEntrance(render, route.script33UnlockedCheckpoints[0]->position);
                             update(0);
                             if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script36Intro)
                                 throw std::runtime_error("Script 36 did not trigger at CheckpointMission_C3M2.");
@@ -29202,7 +29665,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 render.opening.payphone->postFight.nextCheckpoint->script36TravelObjective.empty() || render.checkpointMeshes[35].empty() ||
                                 route.script36TravelCheckpoint->name != "Checkpoint_C3M2_01")
                                 throw std::runtime_error("Script 36 did not show its first travel objective.");
-                            placeSmokePlayer(render, route.script36TravelCheckpoint->position);
+                            arriveInKeptCar(render, *route.script36TravelCheckpoint);
                             update(0);
                             if (render.script36Travel || render.nextMissionMarker ||
                                 render.pendingHummerCinematic != &route.script36Arrival)
@@ -30872,8 +31335,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render.playback.playerCash != beforeCash + 100 || render.missionRewardIndex != 1 ||
                     !render.missionRewardCash[1].descriptor ||
                     !render.achievements || render.achievements->stat(49) != beforeMissions + 1 ||
-                    render.playback.vehicle || !render.nextMissionMarker)
-                    throw std::runtime_error("LC closing did not apply the reward, statistics, and Hummer cleanup.");
+                    !citySmokeReleasedCar(render, "aHummer_00", false) || // OG-671: 18 192 Release
+                    !render.nextMissionMarker)
+                    throw std::runtime_error("LC closing did not apply the reward, statistics, and Hummer release.");
+                // The fixture staged the Hummer without its script Enable, so it has no list-0 place for the released car's
+                // checkForDespawn (OG-484): it leaves here by the removal that check ends in.
+                disableCityPlaybackCar(render);
                 update(1000);
                 if (render.playback.vehicle)
                     throw std::runtime_error("The Hummer respawned after LC mission completion.");
@@ -30975,13 +31442,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
-                    bool savedOptionsTest)
+                    bool savedOptionsTest, bool arriveSeatedTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest, driveRadioTest, savedOptionsTest);
+                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest);
 }
 
 bool retailSessionRequested()

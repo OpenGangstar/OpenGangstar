@@ -2805,8 +2805,7 @@ Open:
   PhysicAttributes owner: counted unbound, the car stays.
 - **No free type-11 point** (the original's NULL read) and **a car without its Vehicle** (before its first frame) are
   counted unbound; the car stays.
-- **The van closing** drops a released car at once (a CityRender deviation, OG-412); a +0x13c naming it is taken as
-  hidden, where the original's car is still shown and would be relocated.
+- ~~**The van closing** drops a released car at once.~~ Done in OG-671: the van stays, with the player seated in it.
 - **The spawn point's X / Y rotation**: CityVehiclePhysics places a car by heading only; SetRotation's full quaternion
   is not kept (as for a SpawnPoint's parked car, CityRender's spawn).
 - **The octree root order** is the original's walk order; CityRender walks the districts' spawn points in load order,
@@ -3573,3 +3572,58 @@ follow it, so the shipped exe then gives the output of the version before OG-659
 
 **Open.** The original draws a character enabled at Marker_C2M10Loco05 with the marker's X and Y tilt until its first own
 rotation. CityRender draws it upright from the start (`actorTransform` keeps the actor record's tilt, not the marker's).
+
+## OG-671 / OG-619: released cars stay, and one removal path for a car that leaves
+
+**The stop (OG-671).** A player who finished script 19 seated in aPimpCarF_00 ended the game. CityRender dropped the car when
+the closing started, and the scene's MoveTo(Player) then ran `PlayerTest::stopDriving` on a car that was gone ("aPimpCarF_00 is
+not the production car").
+
+**The original.** Release (opcode 23, 0x33b322) is `LevelObject +4 |= 0x400` (0x33b33c..0x33b346) and nothing else, unless
+blocking commands are being skipped (0x33b330): then it is vt+0x78, `Vehicle::disable` (0x33bc40..0x33bc48). The order in script
+19 is 109 Release(aPimpCarF_00), 110 cinematic start, 112 MoveTo(Marker, Player). `PlayerTest::teleportTo` 0x304894 calls
+stopDriving 0x304701 for a seated player, so he leaves a car that is still there. `GS3DStuff::checkForDespawn` 0x2dd0c1 removes
+a released car later: not while PlayerTest +0x170, +0x138 or +0x13c names it (a living car, 0x2dd29c..0x2dd2c2), otherwise at a
+squared distance of 32397042 from s_outterCenterCar. `GameObjectManager::despawn` 0x316579 of a named car is vt+0x78,
+`Vehicle::disable` 0x310fa9.
+
+**Now.** `releaseCityScriptCar` stores the released bit at the four closings that dropped the car: script 18 192 (aHummer_00),
+19 109 and 29 158 (aPimpCarF_00), and 31 262 (aVan_00, where the player stays seated and drives on). `cityReleasedCarCheck`
+removes the car as it already did for script 30's Cooper.
+
+Script 18's Hummer is therefore still there when script 25 starts. An Enable (case 21) of a car that is still enabled with
+the released bit runs vt+0x78 `Vehicle::disable` first (0x33b4aa..0x33b4b6, 0x33c150..0x33c156), then enables it at the
+marker. So 25 6 Enable(aHummer_00) puts a player seated in it on foot and stages the Hummer at Marker_Hummer_LC for the intro
+scene, and a failure in that scene disables it (Script::rewind's action 1). `bindMissionVehicle` does the same for scripts 20
+and 27, whose car the script before released. Open: when that Hummer is gone (a Continue, or despawned by distance), the
+intro scenes of scripts 18 and 25 only draw the Hummer; its Vehicle exists from the scene's end.
+
+**One removal path (OG-619).** `disableCityPlaybackCar` is Vehicle::disable for the CityPlayback car. `leaveCityPlaybackCar` is
+its part that makes everything let go of the car: the PlayerTest branch and +368 / +312, the player's +0xc8 / +0x108, the
+DriveWell adapter's repair, `Vehicle::cleanTargets` 0x30a491 (the police's and the fight NPCs' +260 / +196 / +188, every other
+Vehicle's +0x8c) and the car's own +0x8c. All sites use them: a released car's despawn and forceDespawn(3), script 25 75
+Disable(aHummer_00), the end of script 36, the rewinds, and `bindMissionVehicle` when another car takes the place.
+`despawnCityCooper` and `disableCityRaceRival` run the same target rows for the two cars outside the playback slot. Before, only
+the rewinds ran the player branch and nothing ran cleanTargets, so a police NPC could keep a pointer to a destroyed Vehicle.
+
+**Arriving seated.** A player can drive the car one script leaves to the next script's entrance. Enabling the next script's car
+replaced the car under him, which also ended the game (script 26 in a parked car, script 19 in the van) or left the door feed in
+a car he no longer held (script 29). `bindMissionVehicle` now takes him out first.
+
+**Deviations of the one-car limit** (the original keeps every car):
+
+- A player seated in another car is put on foot when the script enables its own car, not at the script's MoveTo(Player)
+  (`heldCarReplacements`). The two are in the same command run (scripts 19, 26 and 31 have theirs in PlayScript 100 / 101),
+  except after Checkpoint40m_c2m7 (29 21), where the original has no MoveTo and the player stays in his car.
+- A released car, or one whose mission is over, goes when the player enters a parked SpawnPoint car (`releasedCarsReplaced`).
+  Before, that press ended the game. It still does while the running script needs its car, and at any time before script 18's
+  intro: a Continue there has the opening car as the one playback car, and after the payphone mission the opening tutorial's
+  car gate (`nextMissionVehicleActive`) is still closed (OG-579).
+- Script 36 neither releases nor disables the wrecked aPickup_00, so the original's wreck stays; CityRender removes it at the
+  end of the closing. Script 33's aLincoln_00, also never released, stays until another car replaces it.
+
+**Tests.** `--arrive-seated-smoke-test` (matrix suffix `+seated`) runs a Continue smoke with the player arriving in the car the
+script before leaves, and in the same car at the later WaitCheckpoints of scripts 29, 30 and 36. Script 19 ends seated. Its end
+also checks that a removal clears planted +312, +368, +260 and +0x8c words. Script 31 goes on, seated in the released van with
+police targeting it, into script 19. Scripts 20 and 33 end with the entry of a parked car. Script 32 has no such case: its
+entrance is a CheckpointWalk, which refuses a seated player (message 0x3024).
