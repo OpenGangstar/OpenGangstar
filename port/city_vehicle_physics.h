@@ -278,9 +278,11 @@ class CityVehicleWorld {
 //  - Character::removeCollisions 0x2f2b69 / resetCollisions 0x2f3091: the shapes' filter zeroed (each shape whose mask
 //    is set) and restored, each with b2World::Refilter.
 // A body's CharacterBodyHost is the CityRender Character as ContactListener::Add 0x320351 and the world frame reach it;
-// it is bound by its owner before every world frame (an unbound body reached by a contact or a frame throws). Only the
-// CityRender path implements it (city_view.cpp CityCharacterBodies::Entry): host_inventory lists its methods `unbound`
-// (no RetailWorldSession binding; none is session-reachable, so the acceptance gate is unchanged).
+// it is bound by its owner before every world frame (an unbound body reached by a contact or a frame throws).
+// It is a port-side adapter, not an original interface: CityRender's Characters are playback words, no RetailCharacter.
+// The retail session never makes a CityCharacterBody and must not bind this interface (OG-641, WORLD_LOAD.md): its
+// NPC / PlayerTest objects own their bodies (RetailActorPhysics) and RetailWorldContactHost (world_host_contacts.h)
+// answers the same ContactListener calls from the objects. host_inventory therefore lists these methods `adapter`.
 class CityCharacterBody {
   public:
     // The Character as ContactListener::Add's characterVehicle and retarget reach it (K23 contacts, as

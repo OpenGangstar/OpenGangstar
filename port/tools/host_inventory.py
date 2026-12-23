@@ -34,16 +34,17 @@ Rules (details in HOST_INVENTORY.md "How the inventory was computed" and the gen
   below), or when the port's library classes (production code outside world_host_* / world_session*,
   the application files and the fallbacks) do not implement it natively (the OG-184 75% rule).
   Everything else is a *seam*.
-* Status (every method): routed / documented-noop / partial / strict / noop / unbound, from the
+* Status (every method): routed / documented-noop / partial / strict / noop / unbound / adapter, from the
   production overrides: the library bodies, else (OG-359) the bodies of the --retail-session application
   classes (APP_SESSION: vulkan.cpp ApplicationWorld) by the same rules; unbound = no production body the
-  session or that application binds (none, only the CityRender path, a script hook or a fallback adapter).
+  session or that application binds (none, only the CityRender path, a script hook or a fallback adapter);
+  adapter = a port-side CityRender interface the session must not bind (CITY_ADAPTERS, OG-641).
 * Cluster (every host method): the OG-184 assignment for the baseline interfaces; for newer
   interfaces an explicit entry, else the first `Kxx` named in the interface's doc comment, else the
   cluster that reserves the declaring header.
 * Acceptance gate: host methods of the interfaces RetailWorldSession reaches (named in
   world_session.h/.cpp or in the world_host_*.h headers it includes, transitively, plus their
-  bases) whose status is strict, noop or unbound; owner = the WORK_QUEUE.json task that names the
+  bases) whose status is strict, noop, unbound or adapter; owner = the WORK_QUEUE.json task that names the
   strict stop's address, else the interface / method, else the strict stop's file, else the
   cluster's own task.
 """
@@ -468,6 +469,17 @@ APP_SESSION = {('vulkan.cpp', 'GSMenuRows'): 'ApplicationWorld::GSMenuRows'}
 # checkpoint, retailCheckpointLoadGame in retail_mission.cpp). They are counted with the CityRender application
 # bodies, never as the session's routing.
 CITY_LIB = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld')}
+# OG-641: port-side adapters over the CityRender playback's words, not original interfaces. RetailWorldSession must not
+# bind them: it answers the same original calls on its own objects, in the production body named for each method
+# (WORLD_LOAD.md "OG-641"). Their status is `adapter`, not `unbound`: nothing is missing. assemble() exits unless
+# every method is listed and each named body is the working production body of the interface given here, and
+# `adapter` stays in GATE, so a session that came to reach such an interface would still fail the gate.
+CITY_ADAPTERS = {'CharacterBodyHost': ('RetailContactHost', 'RetailWorldContactHost', {
+    'front': 'front', 'right': 'right', 'dying': 'dying', 'dead': 'dead', 'health': 'health', 'hitByCar': 'hitByCar',
+    'setTarget': 'setTarget', 'lockPlayerControls': 'lockPlayerControls',
+    'killedByPlayerVehicle': 'playerOnObjectKilled', 'playerCarState372': 'character', 'npcCategory428': 'npc',
+    'npcHasPathToFollow': 'npc', 'npcFlags356': 'npc', 'position': 'position', 'destination': 'destination',
+    'setDestination': 'setDestination', 'runToLocation': 'runToLocationBase'})}
 
 
 def _city(e):
@@ -1358,8 +1370,12 @@ def status_of(x, b):
     # body would be, so the CityRender implementation is visible without counting as routed.
     city = [e for e in x['production'] if _city(e)]
     st, _ = _status(city, app_backing(city))
-    return 'unbound', 'only the CityRender path implements it (' + ', '.join(
-        sorted({e['cls'] + ' ' + e['at'] for e in city})) + ': ' + st + ' there); no RetailWorldSession override'
+    where = ', '.join(sorted({e['cls'] + ' ' + e['at'] for e in city})) + ': ' + st + ' there'
+    if x['interface'] in CITY_ADAPTERS:
+        _, cls, methods = CITY_ADAPTERS[x['interface']]
+        return 'adapter', (f'CityRender playback adapter ({where}), not to be bound by RetailWorldSession: the session '
+                           f"answers the same original call in {cls}::{methods.get(x['method'])} (OG-641)")
+    return 'unbound', 'only the CityRender path implements it (' + where + '); no RetailWorldSession override'
 
 
 def _status(lib, b):
@@ -1511,8 +1527,8 @@ APP_DUP = {
     'RetailWorldLoadHost': 'vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)',
 }
 FRONTEND = {'RetailMenuHost', 'RetailMenuMapHost', 'RetailRenderFXHost', 'RetailFxEventListener'}
-STATUSES = ['routed', 'documented-noop', 'partial', 'strict', 'noop', 'unbound']
-GATE = ('strict', 'noop', 'unbound')
+STATUSES = ['routed', 'documented-noop', 'partial', 'strict', 'noop', 'unbound', 'adapter']
+GATE = ('strict', 'noop', 'unbound', 'adapter')
 
 
 def assemble(P, recs, port, queue_path):
@@ -1578,7 +1594,7 @@ def assemble(P, recs, port, queue_path):
             if any(t is None or t is r for t in tgts):
                 continue
             sts = {t['status'] for t in tgts}
-            new = next((s for s in ('unbound', 'strict', 'noop', 'partial', 'documented-noop') if s in sts), None)
+            new = next((s for s in ('unbound', 'adapter', 'strict', 'noop', 'partial', 'documented-noop') if s in sts), None)
             if not new:
                 continue
             t = next(t for t in tgts if t['status'] == new)
@@ -1592,7 +1608,18 @@ def assemble(P, recs, port, queue_path):
         if not changed:
             break
     for r in out:
-        r['open'] = r['role'] == 'host' and r['status'] != 'routed'
+        r['open'] = r['role'] == 'host' and r['status'] not in ('routed', 'adapter')
+    # OG-641: an adapter's named session body must be the production body of a session host method that works.
+    for iface, (host_iface, cls, methods) in CITY_ADAPTERS.items():
+        if set(methods) != {r['method'] for r in out if r['interface'] == iface}:
+            sys.exit(f'CITY_ADAPTERS: {iface} does not list exactly its methods')
+        for body in sorted(set(methods.values())):
+            # The class's own body: the row's status also counts city_vehicle_physics.cpp's Impl of the interface.
+            row = key.get((host_iface, body))
+            kinds = {k for e in row['production_implementations'] if e['cls'] == cls
+                     for k in base_kind(e['kind']).split('/')} if row else set()
+            if not kinds & {'real', 'recorded', 'mixed'}:
+                sys.exit(f'CITY_ADAPTERS: {iface}: {cls}::{body} is not a working production body of {host_iface}')
     # An unbound host method whose cluster already has a part class defining the same method (the
     # facade that would forward to it is missing): name the part.
     cfiles = {cid: {os.path.basename(f.split(' ')[0]) for f in c['resources']} for cid, c in CL.items()}
@@ -1833,7 +1860,7 @@ def gen_sections(d, notes=None):
     w(f"| of which OG-184 baseline host interfaces / added since | {t['host_interfaces_og184_baseline']} / {len(t['host_interfaces_added'])} |")
     w(f"| Host methods by status: {' / '.join(STATUSES)} | {' / '.join(str(t['host_by_status'][s]) for s in STATUSES)} |")
     w(f"| All methods by status: {' / '.join(STATUSES)} | {' / '.join(str(t['all_by_status'][s]) for s in STATUSES)} |")
-    w(f"| Open host methods (status not routed) | {t['open_host_methods']} |")
+    w(f"| Open host methods (status not routed or adapter) | {t['open_host_methods']} |")
     w(f"| of which world / front-end ({', '.join(sorted(FRONTEND))}) | {t['open_world_methods']} / {t['open_frontend_methods']} |")
     ob = t['open_by_backing']
     w(f"| Open by backing: {' / '.join(ob)} | {' / '.join(str(v) for v in ob.values())} |")
@@ -1844,7 +1871,7 @@ def gen_sections(d, notes=None):
     cr = t['cluster_rule_counts']
     w(f"| Host methods by cluster rule: {' / '.join(cr)} | {' / '.join(str(v) for v in cr.values())} |")
     w(f"| Host interfaces / methods reachable from RetailWorldSession | {len(t['session_reachable_host_interfaces'])} / {t['session_reachable_host_methods']} |")
-    w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound** | **{t['gate_methods']}** |")
+    w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound / adapter** | **{t['gate_methods']}** |")
     w(f"| Clusters | {t['clusters']} |")
     w('')
     w('Status (per method, from the production overrides in port/, tests excluded):\n')
@@ -1862,6 +1889,10 @@ def gen_sections(d, notes=None):
     w('* `noop`: the same, without a comment (a silent no-op; in the gate).')
     w('* `unbound`: no production override that RetailWorldSession or the --retail-session application binds')
     w('  (`status_detail`: none / only the CityRender path implements it / script hook / fallback adapter).')
+    w('* `adapter`: a method of a port-side interface over the CityRender playback, not of an original one (the')
+    w('  script\'s CITY_ADAPTERS table, OG-641). RetailWorldSession must not bind it: it answers the same original')
+    w('  call on its own objects, in the body that `status_detail` names. The script exits when such a body is')
+    w('  missing, throws or does nothing. Not open work, but in the gate if the session ever reaches the interface.')
     w('* OG-359: a method with no library override but an override in a --retail-session application class')
     w('  (backing `app`; the script\'s APP_SESSION table: vulkan.cpp ApplicationWorld::GSMenuRows) takes its status')
     w('  from those bodies by the same rules (routed / partial / strict / documented-noop / noop; one-hop forwarding')
@@ -1920,7 +1951,7 @@ def gen_sections(d, notes=None):
     L = []
     w = L.append
     w('## Acceptance gate: open host methods reachable from RetailWorldSession\n')
-    w('Gate: no host method reachable from the session is `strict`, `noop` or `unbound`. Reach is')
+    w('Gate: no host method reachable from the session is `strict`, `noop`, `unbound` or `adapter`. Reach is')
     w('interface-level and conservative: a host interface is reachable when its name appears in')
     w(', '.join(f"`{f}`" for f in t['session_reach_files']) + ' (world_session.h/.cpp and the world_host_*.h')
     w('headers they include, transitively), or it is a base of one that does. Every method of a reachable')

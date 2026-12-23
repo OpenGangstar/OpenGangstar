@@ -964,6 +964,212 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
     eligible.clear();
 }
 
+// OG-641: a car hits Characters in the session's own PhysicAttributes::s_world. Nothing here calls the listener:
+// RetailWorldUpdate (GS3DStuff::update's fixed loop, the session's stepWorld) steps the bodies the objects made for
+// themselves (Vehicle::CreateBody 0x30fac9, Character::initPhysic 0x2f4465 from NPC::init, PlayerTest(b2World*)
+// 0x303701), and b2World's session ContactFilter / ContactListener reach ContactListener::Add 0x320351 and Persist
+// 0x31d7a1 over RetailWorldContactHost. These are the original calls that CityCharacterBody::CharacterBodyHost, the
+// CityRender playback's Character adapter, stands for; the session answers them from the objects themselves.
+void retailCarHitsCharacters(RetailWorldSession &session, RetailGameObjectManager &manager) {
+    auto &world = session.physics().world();
+    auto *player = session.player().get();
+    require(player != nullptr, "OG-641: the session's Player");
+    const auto ownerOf = [](b2Body *body) -> const RetailPhysicsOwnerState * {
+        auto *data = body ? static_cast<const RetailPhysicsBodyData *>(body->GetUserData()) : nullptr;
+        return data ? data->owner : nullptr;
+    };
+    RetailVehicle *car = nullptr;
+    for (std::int32_t list = 0; list < 3 && !car; ++list)
+        for (auto *entry = manager.lists().first(list); entry && !car; entry = entry->next())
+            car = dynamic_cast<RetailVehicle *>(entry);
+    require(car != nullptr, "OG-641: a loaded retail Vehicle");
+    if (!car->body())
+        car->createBody(); // +632 is NULL after retailVehicleAttributes' Vehicle::clean
+    require(car->body() && ownerOf(car->body()) == &car->ownerIdentity(),
+            "OG-641: Vehicle::CreateBody's Box2DUserInfo names the Vehicle");
+    auto &attributes = session.vehicleAttributes().heightController(*car->physicAttributesObject());
+    // The centre of a retail road triangle.
+    const auto &node = session.terrain()->heightmapNode();
+    const auto road = static_cast<std::size_t>(session.materialTypes().road());
+    const auto &indices = node.mesh->buffers.at(road).indices;
+    const auto triangle = static_cast<std::uint16_t>(indices.size() / 6 * 3);
+    std::array<float, 3> spot{};
+    for (std::size_t k = 0; k < 3; ++k)
+        spot[k] = (node.mesh->positions.at(indices[triangle])[k] + node.mesh->positions.at(indices[triangle + 1u])[k] +
+                   node.mesh->positions.at(indices[triangle + 2u])[k]) * (1.0f / 3.0f) + node.absoluteTranslationCm[k];
+    auto &eligible = session.eligibleVehicles();
+    eligible.clear();
+    eligible.append(*car);
+    // The frame's scene pass (ISceneNode::OnAnimate's updateAbsolutePosition of every node): the ContactFilter's Z interval
+    // of a Vehicle is its +324 skin node's transformed box, which moves only with it.
+    const auto pose = [&] { car->sceneNode()->root().updateAbsolutePosition(true); };
+    // Places the car at the spot with `speed` (m/s) along its GetFront.
+    const auto launch = [&](float speed) {
+        car->setPosition(spot);
+        attributes.init(static_cast<std::uint16_t>(road), triangle, spot);
+        RetailVehicleControls controls{};
+        controls.speed = speed; // +976, what Vehicle::GetSpeed 0x307ba5 reads
+        controls.flags = car->vehicleFlags();
+        car->applyControls(controls);
+        const auto front = car->getFront();
+        for (auto *body : {car->body(), car->frontWheelBody(), car->rearWheelBody()}) {
+            body->WakeUp();
+            body->SetLinearVelocity(b2Vec2(speed * front[0], speed * front[1]));
+        }
+        car->step(); // Vehicle::step 0x30c035: the velocity history (+116) Vehicle::Update reads
+        pose();
+    };
+    const auto ahead = [&](float cm) {
+        const auto front = car->getFront();
+        return std::array<float, 3>{spot[0] + cm * front[0], spot[1] + cm * front[1], spot[2]};
+    };
+    // Steps the session's world until `hit` answers; the number of 1/60 s steps, 0: never.
+    const auto drive = [&](const std::function<bool()> &hit) {
+        for (std::size_t step = 1; step <= 60; ++step) {
+            RetailWorldUpdate(world, session.worldStep()).advance(17, eligible);
+            // GS3DStuff::update after the fixed loop: the Player's body velocity = 0 (0x2e09c4), then each Vehicle's step.
+            player->characterPhysics()->actor().body()->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+            car->step();
+            pose();
+            if (hit())
+                return step;
+        }
+        return std::size_t{0};
+    };
+    const auto pedestrian = [&]() -> RetailNpc & {
+        auto &npc = dynamic_cast<RetailNpc &>(manager.spawnGameObject(54));
+        npc.onSpawn(); // Character::OnSpawn -> NPC::init -> Character::initPhysic
+        if (!npc.linked())
+            manager.lists().add(npc, 0);
+        auto *physics = npc.characterPhysics();
+        require(physics && physics->actor().body() && ownerOf(physics->actor().body()) == &npc.physicsIdentity() &&
+                    npc.physicsIdentity().levelCategory == 5,
+                "OG-641: Character::initPhysic's Box2DUserInfo names the NPC (s_type 5)");
+        return npc;
+    };
+    struct PlayerEvents final : RetailEventReceiver {
+        std::vector<std::int32_t> states;
+        void onEvent(const RetailEvent &event, RetailEventManager &) override {
+            if (const auto *e = dynamic_cast<const RetailAiEvent *>(&event))
+                states.push_back(e->value());
+        }
+    } killed;
+    auto &events = session.host().events();
+    events.attach(22, &killed);
+    auto &achievements = session.achievementState();
+    const auto ranOver = achievements.stat(20);
+
+    // A slow hit (18..50 km/h): int(getMaxHealth() * 0.29999998f), the NPC lives.
+    auto &hurt = pedestrian();
+    hurt.setPosition(ahead(500.0f));
+    const auto health = hurt.getHealth();
+    launch(10.0f);
+    const auto slow = drive([&] { return hurt.lastHitVehicleIdentity() != nullptr; });
+    require(slow != 0, "OG-641: the car's body reaches the NPC's body and Add stores Character +196");
+    require(hurt.lastHitVehicleIdentity() == &car->ownerIdentity() && hurt.target().refersTo(*car),
+            "OG-641: Add 0x320b98..0x320baa: NPC::SetTarget(the car), +196 = the car");
+    require(hurt.getHealth() == health - static_cast<std::int32_t>(static_cast<float>(hurt.getMaxHealth()) * 0.29999998f) &&
+                hurt.getHealth() > 0 && (hurt.flags356Value() & 0x400u) && achievements.stat(20) == ranOver + 1,
+            "OG-641: Character::hitByCar 0x2f6299 below 50 km/h: 30% of getMaxHealth, NPC::setHitByCar");
+    const auto clip = hurt.movementState().animation.animation;
+    require(clip >= 17 && clip <= 19, "OG-641: hitByCar's direction clip (17 / 18 / 19): " + std::to_string(clip));
+    require(killed.states.empty(), "OG-641: no PlayerTest::onObjectKilled for a living NPC");
+    const auto afterHit = hurt.getHealth();
+    launch(10.0f);
+    hurt.setPosition(ahead(500.0f));
+    auto *hurtBody = hurt.characterPhysics()->actor().body();
+    hurtBody->SetLinearVelocity(b2Vec2(0.0f, 0.0f)); // NPC::Update's reset, or the first push keeps the car off it
+    const auto lying = hurtBody->GetPosition();
+    require(drive([&] { return (hurtBody->GetPosition() - lying).Length() > 0.5f; }) != 0 &&
+                hurt.getHealth() == afterHit && achievements.stat(20) == ranOver + 1,
+            "OG-641: Add 0x320472..0x32047a: the car pushes a Character whose +196 is set without a second hit");
+    hurt.setPosition({spot[0] + 5000.0f, spot[1] + 5000.0f, spot[2]});
+
+    // A fast hit by the car the player drives: dead, and PlayerTest::onObjectKilled raises EvPlayer(22).
+    auto &victim = pedestrian();
+    victim.setPosition(ahead(500.0f));
+    car->setDriver(player, &session.playerOwner());
+    launch(20.0f);
+    const auto fast = drive([&] { return victim.lastHitVehicleIdentity() != nullptr; });
+    car->setDriver(nullptr, nullptr);
+    require(fast != 0 && victim.getHealth() <= 0 && achievements.stat(20) == ranOver + 2,
+            "OG-641: hitByCar from 50 km/h takes getMaxHealth");
+    require(killed.states == std::vector<std::int32_t>{0},
+            "OG-641: Add 0x320be0: PlayerTest::onObjectKilled of the NPC the player's car killed (EvPlayer 22, 0)");
+    victim.setPosition({spot[0] - 5000.0f, spot[1] + 5000.0f, spot[2]});
+
+    // The Player: +372 set refuses the hit (read 0x32076e, tested 0x320a08); clear, CControlManager::lock instead of SetTarget.
+    const auto home = player->getPosition();
+    const auto playerHealth = player->getHealth();
+    auto &controls = session.host().controlManager();
+    const bool locked = controls.isLocked();
+    if (locked)
+        controls.unlock();
+    player->setPosition(ahead(500.0f));
+    player->carState().carState = 1;
+    launch(10.0f);
+    const auto stood = player->characterPhysics()->actor().body()->GetPosition();
+    require(drive([&] { return (player->characterPhysics()->actor().body()->GetPosition() - stood).Length() > 0.5f; }) != 0 &&
+                !player->lastHitVehicleWord() && player->getHealth() == playerHealth && !controls.isLocked(),
+            "OG-641: PlayerTest +372 refuses the hit");
+    player->carState().carState = 0;
+    player->setPosition(ahead(500.0f));
+    launch(10.0f);
+    const auto onPlayer = drive([&] { return player->lastHitVehicleWord() != nullptr; });
+    require(onPlayer != 0 && player->lastHitVehicleWord() == &car->ownerIdentity() && controls.isLocked() &&
+                player->hitByCar384 && player->getHealth() < playerHealth,
+            "OG-641: the car hits the Player: +196, CControlManager::lock, Character::hitByCar");
+
+    // An NPC against a body without an owner (a Plane): Add's retarget 0x320500..0x3205da and the reissued run.
+    auto &walker = pedestrian();
+    launch(0.0f);
+    const std::array<float, 3> beside{spot[0] + 2000.0f, spot[1], spot[2]};
+    walker.setPosition(beside);
+    b2BodyDef wallBody;
+    wallBody.position.Set(beside[0] / 100.0f + 1.6f, beside[1] / 100.0f);
+    b2PolygonDef wallShape;
+    wallShape.SetAsBox(1.0f, 4.0f);
+    RetailPhysicsBodyData plane{nullptr, std::nullopt, {-100000.0f, 100000.0f, 0, 0}, false};
+    wallBody.userData = &plane;
+    auto *wall = world.CreateBody(&wallBody);
+    wall->CreateShape(&wallShape);
+    walker.flags356Word() |= 4u;
+    walker.movementState().destinationCm = {0, 0, 0};
+    walker.movementState().destinationLimitSquared = 0;
+    auto *walking = walker.characterPhysics()->actor().body();
+    std::array<float, 3> at{};
+    eligible.clear();
+    std::size_t turned = 0;
+    for (std::size_t step = 1; step <= 60 && !turned; ++step) {
+        walking->WakeUp();
+        walking->SetLinearVelocity(b2Vec2(5.0f, 0.0f));
+        at = walker.getPosition();
+        RetailWorldUpdate(world, session.worldStep()).advance(17, eligible);
+        if (walker.movementState().destinationCm != RetailActorHeadingPoint{0, 0, 0})
+            turned = step;
+    }
+    const auto to = walker.movementState().destinationCm;
+    require(turned != 0 && std::abs(to[0] - at[0]) < 1.0f && std::abs(std::abs(to[1] - at[1]) - 500.0f) < 1.0f,
+            "OG-641: retargetNpc's Character::setDestination, 500 cm along the wall");
+    require(walker.movementState().destinationLimitSquared == 100 * 100,
+            "OG-641: Add 0x3205b4 / Persist 0x31d89a pass the limit 100; setDestination 0x2f2105 stores its square");
+    require((walker.flags240() & 0xffu) == 4u, "OG-641: +356 & 4 reissues Character::runToLocation 0x2f3fa5");
+    world.DestroyBody(wall);
+
+    events.detach(22, &killed);
+    events.refresh();
+    player->lastHitVehicleWord() = nullptr;
+    player->hitByCar384 = false;
+    player->setHealth(playerHealth);
+    player->setPosition(home);
+    if (!locked)
+        controls.unlock();
+    car->clean();
+    std::cout << "OG-641 car contacts in the session's world: NPC hurt (step " << slow << ", clip " << clip
+              << "), NPC killed by the player's car (step " << fast << "), Player hit (step " << onPlayer
+              << "), NPC retargeted at a Plane (step " << turned << ")\n";
+}
+
 // OG-200 (K23): the session's ContactListener host and GS3DStuff::updateVisibility host over the retail
 // world. Every loaded Vehicle and NPC answers its own Box2D owner identity with its own records and
 // reads; the session's ContactListener counts a Vehicle sensor contact through the production host
@@ -4053,6 +4259,7 @@ void retail(const std::filesystem::path &directory) {
     retailUpdateRows(*session, *app);             // OG-254: GS3DStuff::update rows 12 / 14 / 16
     retailVisibilityDynamicScene(*session, manager); // OG-200 (K23); OG-390 review: after row 16's drawAll
     retailStaticCityFeed(*session, *app);         // OG-286: the renderer's static city, fog and sky from the session
+    retailCarHitsCharacters(*session, manager);   // OG-641: car / Character contacts in the session's s_world
     // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),

@@ -2534,3 +2534,63 @@ Tests: world_host_player_frame_test still matches all 9 orientTowards oracle cas
 production `orientTowards` and through `retailPlayerOrientTurn` directly. Mutation check: changing 700.0f to 701.0f
 in `retailPlayerOrientTurn` makes the production oracle check fail (port/build/reviews/OG-625/logs/mutation-run.log).
 Runtime output does not change: every run228 smoke matches the OG-614c reference logs, ignoring frame timing lines.
+
+## OG-641: car / Character contacts belong to RetailWorldContactHost, not CharacterBodyHost
+
+host_inventory lists the 17 methods of `CityCharacterBody::CharacterBodyHost` (city_vehicle_physics.h) as `adapter`
+(before OG-641: `unbound`). The session does not lack them. The interface is a port-side adapter for CityRender, whose Characters are playback
+words and not RetailCharacter objects. The session must not bind it: it would be a second route to calls that the
+session's own objects already answer.
+
+What the original does:
+
+- Vehicle::CreateBody 0x30fac9, Character::initPhysic 0x2f4465 (0x2f45c4 / 0x2f45d6) and PlayerTest(b2World*) 0x303701
+  set b2Body +0x90 to a new Box2DUserInfo whose +0 is the object.
+- PhysicAttributes::InitWorld 0x31a951 gives s_world its ContactListener and ContactFilter.
+- ContactListener::Add 0x320351 and Persist 0x31d7a1 read Box2DUserInfo +0 and call the object. No Character callback
+  interface exists.
+
+What the session does:
+
+- RetailVehicle::createBody, RetailWorldNpcHost::initPhysic (from NPC::init) and the RetailPlayerObject constructor
+  create the bodies in the session's s_world. Their user data names the object's owner identity.
+- `RetailPhysicAttributesWorld::initWorld` sets the session's listener and filter.
+- `GameStateHost::stepWorld` steps that world in every GS3DStuff::update.
+- `RetailWorldContactHost` (OG-200, OG-274) finds the object of an identity and calls the object.
+
+| CharacterBodyHost | Original call | Session (RetailWorldContactHost) |
+| --- | --- | --- |
+| `front`, `right` | vt+0x3c 0x320a54 / 0x320b00, vt+0x38 0x320aaa / 0x320b4e | `front`, `right`: getFront / getRight |
+| `dying`, `dead` | Character::isDying through the GOT 0x3209f0, vt+0x54 0x320a00 | `dying`, `dead`: isDying / isDead |
+| `health` | vt+0x50 0x320bd2 | `health`: getHealth |
+| `setTarget` | vt+0xdc 0x320ba2, not the player | `setTarget`: RetailNpc::setTarget |
+| `lockPlayerControls` | CControlManager::lock 0x320c64, the player | `lockPlayerControls` |
+| `hitByCar` | +196 store 0x320baa, then Character::hitByCar 0x320bb4 | `hitByCar`: storeLastHitVehicle, RetailCharacter::hitByCar |
+| `killedByPlayerVehicle` | PlayerTest::onObjectKilled 0x320be0 | `playerOnObjectKilled` |
+| `playerCarState372` | PlayerTest +372, 0x32076e / 0x32090a | `character`: RetailPlayer::carState |
+| `npcCategory428` | NPC +428, 0x320514 / 0x320806 and 0x31d7f6 | `npc`: RetailNpc::contactState |
+| `npcHasPathToFollow` | NPC::getPathToFollow 0x320524 / 0x320818 | `npc` |
+| `npcFlags356` | NPC +356 bit 2, 0x3205c4 | `npc` |
+| `position` | vt+0x30 0x320582, 0x31d860 | `position`: getPosition |
+| `destination` | Character +0x5c..+0x64, 0x3205ca | `destination`: movementState().destinationCm |
+| `setDestination` | Character::setDestination(point, 100) 0x3205bc | `setDestination` |
+| `runToLocation` | Character::runToLocation 0x3205da | `runToLocationBase`: characterRunToLocation |
+
+The addresses are the call or load in Add; Persist's are 0x31d7a1..0x31d9fc.
+
+Test: `retailCarHitsCharacters` (tests/world_session.cpp, asset run). A loaded retail Vehicle drives into spawned NPCs
+(metatype 54) and into the Player, all with the bodies they created. The test calls no listener method; it steps the
+session's s_world. It checks:
+
+- An NPC hit at 18 to 50 km/h: +196, the target, 30% damage, the clip, +356 bit 0x400 and the achievement count.
+- A second push while +196 is set: no second hit.
+- An NPC killed by the car the player drives: EvPlayer(22, 0).
+- The Player with +372 set (no hit) and clear (+196, the control lock, damage).
+- An NPC against a body without an owner: the new destination and the reissued run.
+
+The ContactFilter compares the Vehicle's skin node box. That box follows the car only after a scene pass has updated
+the node transforms, so the test does that pass after each step.
+
+Still strict: a Character or Rocket that enters a Jump surface throws in
+`RetailWorldContactHost::setCurrentJumpShape` (SetCurrentJumpShape 0x31ccf1). This is ContactFilter code and none of
+the 17 methods.
