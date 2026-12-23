@@ -7730,6 +7730,10 @@ CityCharacterBody* CityPlayback::pedestrianBodyUpdate(size_t slot)
     return e.body.get();
 }
 
+namespace {
+void cityCrewSetVehicleNull(CityPedestrianNpc& npc); // OG-621 (with the crew, below)
+}
+
 CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening& opening, const CityTerrain& terrain,
                                                              size_t slot, int32_t elapsed)
 {
@@ -7772,6 +7776,18 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
     if (!(melee.movementFlags & 0x4000u) && !(melee.movementFlags & 0x2000u) && npc.health <= 0) {
         auto n = cityPedestrianMelee(*entry, body);
         retailNpcDie(n.context(), true);
+    }
+    // OG-689: Character::Update's tail 0x2f40e6..0x2f4164: with Character +256 (getOutOfVehicle's) once the current clip is
+    // none of the exit clips 15, 13, 16, 14: +236 &= ~0x400, resetCollisions, setVehicle(NULL), +256 = 0. An officer killed
+    // during his exit clip: Character::die's 175 waits as the next clip (Character::setAnimation 0x2f1ee8: neither clip can
+    // be interrupted) and follows the exit clip in place of exitVehicle. +236 bit 0x10000 stays until the next spawn's
+    // Character::init, and the car stays immobilized (only exitVehicle mobilizes it).
+    if (npc.word256 && (melee.clock.animation < 13 || melee.clock.animation > 16)) {
+        melee.movementFlags &= 0xfffffbffu;
+        if (entry->body && entry->body->alive()) entry->body->resetCollisions(); // 0x2f3096: only with +180
+        cityCrewSetVehicleNull(npc);
+        npc.word256 = false;
+        ++crewExitsReplaced;
     }
     // OG-524: NPC::Update step 6 (0x2ffee4, NPC.md; updateMeleeNpc's order): alive, NPC::_detect 0x2ff181 when +356 has 0x80
     // (CopController's EvWantedLevelChanged / state 8 and its EvNPC 5 pursue): its target in sight within NPC +388 raises
@@ -8025,6 +8041,17 @@ void CityPlayback::appendExplosionWorldVictims(const CityTerrain& terrain, const
             v.health = &npc.health; // Character +0xdc, unclamped (its NPC::Update reads dead at <= 0)
             v.flags4 = npc.melee.flags4;
             v.flags240 = npc.melee.movementFlags;
+            if (v.flags240 & 0x10000u) { // OG-689: a police car's crew during its exit clip (0x32f8fe..0x32f93c)
+                v.inVehicle.flags4 = &npc.melee.flags4;
+                // The scene node with everything under it (the blood puddle of its later Character::die too).
+                v.inVehicle.setSceneVisible = [&npc](bool visible) { npc.hidden = !visible; };
+                v.inVehicle.setShadowVisible = [&npc](bool visible) { npc.melee.shadowHidden = !visible; };
+                // Lock +4 as npcCharacterDie reads and clears it (CityRender's lock takes only fight NPCs' names).
+                v.inVehicle.lockTarget = [this, name = e->name] {
+                    return locoLockTarget && *locoLockTarget == name && lockTargetDied != locoLockTarget;
+                };
+                v.inVehicle.clearLockTarget = [this, name = e->name] { lockTargetDied = name; };
+            }
             v.npcCategory = cityPedestrianRecord(npc).fields[0]; // NPC +428
             v.notifyAttacked = [this, slot = slot] { pedestrianNotifyAttacked(slot); };
             victims.push_back(std::move(v));

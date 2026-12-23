@@ -254,12 +254,10 @@ void strictVictims()
             require(!victims[i].health || *victims[i].health == before[i], what + ": nothing applied before the stop");
         require(events.wanted.empty() && events.stayBetween.empty(), what + ": no event");
     };
-    int32_t playerHealth = 300, alive = 100, dead = 0, riding = 0;
+    int32_t playerHealth = 300, alive = 100, dead = 0;
     // The player (owned) first, then the unowned victim: the preflight stops before the player is damaged.
     stops({player({0.f, 100.f, 0.f}, playerHealth), other(Victim::Kind::pedestrian, "pedestrian 3", {200.f, 0.f, 0.f})},
           "pedestrian 3: an ambient pedestrian", "a pedestrian in the box");
-    stops({npc("Driver", {200.f, 0.f, 0.f}, riding, 0x244, 0, 0x10000)}, "Driver: an NPC in a vehicle",
-          "an NPC with +236 bit 0x10000");
     stops({other(Victim::Kind::vehicle, "aVan_00", {500.f, 300.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle in reach");
     stops({other(Victim::Kind::vehicle, "aVan_00", {699.f, 0.f, 0.f})}, "aVan_00: a Vehicle", "a Vehicle 1 cm inside the radius");
     // OG-477: a Vehicle at or beyond the radius takes amount 0 (Vehicle::applyDamage stores health - 0): owned, even with
@@ -345,19 +343,8 @@ void ambientVictims()
                                    [](float, float, float, float) { return std::vector<size_t>{0}; });
     require(dead == -20 - 685 && deadAttacked == 1, "a dead pedestrian: +0xdc -= amount again, EvNPC 9 again");
 
-    // Strictness: a world pedestrian in a vehicle stops; the bindings are logic errors; nothing is applied first.
-    int32_t riding = 100, rideAttacked = 0;
-    std::vector<Victim> inCar{player({0.f, 100.f, 0.f}, playerHealth),
-                              worldPedestrian("SpawnPoint pedestrian 4", {100.f, 0.f, 0.f}, riding, 0x2c7, rideAttacked, 0,
-                                              0x10000)};
-    const auto before = playerHealth;
-    const auto error = scriptError([&] {
-        retailCityApplyExplosionDamage(inCar, events.receivers(), car, 700.f, 800,
-                                       [](float, float, float, float) { return std::vector<size_t>{1}; });
-    });
-    require(error.find("SpawnPoint pedestrian 4: a pedestrian in a vehicle") != std::string::npos && riding == 100 &&
-                playerHealth == before && rideAttacked == 0,
-            "a world pedestrian with +236 0x10000 stops before anything is applied: " + error);
+    // Strictness: the bindings are logic errors; nothing is applied first. (OG-689: a pedestrian getting out of a car is
+    // no stop any more, inVehicleVictims below.)
     const auto logicError = [](const std::function<void()>& call) {
         try {
             call();
@@ -395,6 +382,149 @@ void ambientVictims()
     worldPlayer[0].worldBody = true;
     require(logicError([&] { retailCityExplosionQuery(worldPlayer, car, 700.f, one); }), "a world-body player");
 }
+// OG-689: a category 5 victim with +236 bit 0x10000 (a police car's crew during its exit clip): 0x32f8ea..0x32f93c after
+// its vt+0x84 applyDamage. A survivor only takes the damage (0x32f8fc bgt to the next owner); one left at health <= 0 has
+// +4 bit 2 (value 2) cleared, its scene node and then its shadow hidden, and Lock's target cleared when it is the target.
+struct InVehicleWords {
+    uint32_t flags4 = 0x2c7;
+    bool locked = false;
+    std::vector<std::string> calls;
+    RetailCityExplosionInVehicle rows()
+    {
+        RetailCityExplosionInVehicle r;
+        r.flags4 = &flags4;
+        r.setSceneVisible = [this](bool visible) {
+            calls.push_back((visible ? "scene shown, +4 " : "scene hidden, +4 ") + std::to_string(flags4));
+        };
+        r.setShadowVisible = [this](bool visible) { calls.push_back(visible ? "shadow shown" : "shadow hidden"); };
+        r.lockTarget = [this] {
+            calls.push_back("lock read");
+            return locked;
+        };
+        r.clearLockTarget = [this] { calls.push_back("lock cleared"); };
+        return r;
+    }
+};
+
+void inVehicleVictims()
+{
+    const Point car{0.f, 0.f, 0.f};
+    const Point near{100.f, 0.f, 0.f}, far{650.f, 0.f, 0.f};
+    const auto all = [](size_t count) {
+        return [count](float, float, float, float) {
+            std::vector<size_t> out;
+            for (size_t i = 0; i < count; ++i) out.push_back(i);
+            return out;
+        };
+    };
+    const std::vector<std::string> hidden{"scene hidden, +4 " + std::to_string(0x2c5), "shadow hidden", "lock read"};
+    const auto officer = [](const Point& at, int32_t& health, int& attacked, InVehicleWords& words, uint32_t flags240 = 0x10000,
+                            uint32_t flags4 = 0x2c7) {
+        words.flags4 = flags4;
+        auto v = worldPedestrian("SpawnPoint pedestrian 4", at, health, flags4, attacked, 3, flags240);
+        v.inVehicle = words.rows();
+        return v;
+    };
+    Events events;
+    { // The survivor, and the victim after it in the query: the loop goes on.
+        int32_t health = 100, nextHealth = 100;
+        int attacked = 0, nextAttacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{officer(far, health, attacked, words),
+                                    worldPedestrian("SpawnPoint pedestrian 5", near, nextHealth, 0x2c7, nextAttacked)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, all(2));
+        require(health == 100 - amount(far, car, 700.f, 800) && health > 0 && attacked == 1,
+                "a survivor getting out of a car takes NPC::applyDamage and its notifyAttacked");
+        require(words.flags4 == 0x2c7 && words.calls.empty(), "a survivor keeps +4, its nodes and the lock (0x32f8fc)");
+        require(nextHealth == 100 - 685 && nextAttacked == 1, "the owner after the survivor takes the blast too");
+    }
+    { // Dead: +4 first, the scene node, the shadow, the Lock test, in this order; the next owner takes the blast.
+        int32_t health = 100, nextHealth = 100;
+        int attacked = 0, nextAttacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{officer(near, health, attacked, words),
+                                    worldPedestrian("SpawnPoint pedestrian 5", near, nextHealth, 0x2c7, nextAttacked)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, all(2));
+        require(health == 100 - 685 && attacked == 1, "the dead one took the damage and raised its EvNPC 9 first");
+        require(words.flags4 == 0x2c5, "0x32f902 bics #2: +4 bit 2 (value 2) only");
+        require(words.calls == hidden, "0x32f90c..0x32f932: the scene, the shadow, then Lock's target (another one: kept)");
+        require(nextHealth == 100 - 685 && nextAttacked == 1, "the owner after the dead one takes the blast too");
+    }
+    { // Dead and Lock's target: Lock::setTarget(NULL) 0x32f93c. Health exactly 0 is dead (0x32f8fc bgt).
+        int32_t health = amount(near, car, 700.f, 800);
+        int attacked = 0;
+        InVehicleWords words;
+        words.locked = true;
+        std::vector<Victim> victims{officer(near, health, attacked, words)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, all(1));
+        auto expected = hidden;
+        expected.push_back("lock cleared");
+        require(health == 0 && words.calls == expected, "the lock's target dead at health 0: Lock::setTarget(NULL)");
+    }
+    { // Two of its shapes (or two blasts): the second pass hides it again, as the original's loop does.
+        int32_t health = 100;
+        int attacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{officer(near, health, attacked, words)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800,
+                                       [](float, float, float, float) { return std::vector<size_t>{0, 0}; });
+        require(health == 100 - 2 * 685 && words.flags4 == 0x2c5 && words.calls.size() == 2 * hidden.size(),
+                "the loop has no once-only test");
+    }
+    { // Without the bit (seated 0x400 only, or the exit over): a dead one stays shown.
+        int32_t health = 100;
+        int attacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{officer(near, health, attacked, words, 0x400)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, all(1));
+        require(health < 0 && words.flags4 == 0x2c7 && words.calls.empty(), "+236 0x400 is not bit 0x10000 (0x32f8f0)");
+    }
+    { // Already dead without +4 bit 2 (value 4): NPC::applyDamage stores nothing, the branch still hides it.
+        int32_t health = 0;
+        int attacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{officer(near, health, attacked, words, 0x10000, 0x2c3)};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800, all(1));
+        require(health == 0 && attacked == 0 && words.flags4 == 0x2c1 && words.calls.size() == hidden.size(),
+                "the branch reads the health, not whether this blast did damage");
+    }
+    // Each unbound row is a logic error with nothing applied, the player before it in the query included.
+    for (int missing = 0; missing < 5; ++missing) {
+        int32_t playerHealth = 300, health = 100;
+        int attacked = 0;
+        InVehicleWords words;
+        std::vector<Victim> victims{player({0.f, 100.f, 0.f}, playerHealth), officer(near, health, attacked, words)};
+        auto& rows = victims[1].inVehicle;
+        if (missing == 0) rows.flags4 = nullptr;
+        if (missing == 1) rows.setSceneVisible = nullptr;
+        if (missing == 2) rows.setShadowVisible = nullptr;
+        if (missing == 3) rows.lockTarget = nullptr;
+        if (missing == 4) rows.clearLockTarget = nullptr;
+        bool threw = false;
+        try {
+            retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800,
+                                           [](float, float, float, float) { return std::vector<size_t>{1}; });
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw && playerHealth == 300 && health == 100 && attacked == 0 && words.flags4 == 0x2c7 &&
+                    words.calls.empty(),
+                "an unbound dead-in-vehicle row " + std::to_string(missing) + " fails before anything is applied");
+    }
+    { // A script NPC takes the same branch (category 5).
+        int32_t health = 100;
+        InVehicleWords words;
+        int attacked = 0;
+        auto driver = npc("Driver", near, health, 0x2c7, 0, 0x10000);
+        driver.notifyAttacked = [&attacked] { ++attacked; };
+        driver.inVehicle = words.rows();
+        std::vector<Victim> victims{driver};
+        retailCityApplyExplosionDamage(victims, events.receivers(), car, 700.f, 800);
+        require(health == 100 - 685 && attacked == 1 && words.flags4 == 0x2c5 && words.calls == hidden,
+                "a script NPC with +236 bit 0x10000");
+    }
+}
+
 // OG-509 review: a live script NPC with +4 bit 2 is no stop any more: NPC::applyDamage 0x2fed91, then its
 // notifyAttacked (the melee AI's EvNPC 9 through the AIManager: the WantedLevelManager and its own controller), then the
 // StayBetween conditions; the receivers' WantedLevelManager is not called for it (one raise). A dead one's EvNPC stays
@@ -490,6 +620,7 @@ int main()
         seatedPlayer();
         strictVictims();
         ambientVictims();
+        inVehicleVictims();
         liveTaggedNpc();
         poseVehicle();
     } catch (const std::exception& error) {

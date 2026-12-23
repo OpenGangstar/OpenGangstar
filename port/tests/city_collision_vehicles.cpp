@@ -1801,7 +1801,12 @@ void verifyPedestrianCop(const CityActor& retailCar)
 // reaches the crew's getVehicle == this row: Character::setVehicle(NULL) 0x2f14ad stores +188 = NULL only; later
 // cleanTargets of any car read +188 NULL; exitVehicle takes its +188 NULL path (no mobilize, no door placement).
 // Fixtures on the heap.
-void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
+// OG-689: `during` the exit clip: a car explosion the officer survives, or one that kills him (Explosion::
+// applyExplosionDamage's 0x32f8ea..0x32f93c and Character::Update's tail 0x2f40e6..0x2f4164).
+namespace {
+enum class CrewExit { undisturbed, blastSurvived, blastKilled };
+}
+static void pedestrianCrewCase(const CityActor& retailCar, bool carDespawns, CrewExit during)
 {
     auto world = std::make_unique<CityOpening>();
     world->checkpoint.emplace();
@@ -1852,7 +1857,8 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
         if (!s) return {};
         return {&s->pose, &s->npc};
     };
-    playback->recordNpcDeath = [](int32_t, bool) {};
+    int crewDeaths = 0;
+    playback->recordNpcDeath = [&crewDeaths](int32_t, bool) { ++crewDeaths; };
     std::int32_t level = 2;
     playback->aiManager()->wantedLevel = [&level]() -> std::int32_t& { return level; };
     playback->aiManager()->processWantedLevel = [] {};
@@ -1903,6 +1909,68 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
     require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
             "Character::getOutOfVehicle's positionInVehicle(true): the body is not at the left door's seat point.");
 
+    if (during != CrewExit::undisturbed) {
+        for (int i = 0; i < 5; ++i) playback->updatePedestrian(*world, *terrain, 0, 16);
+        require((m.movementFlags & 0x10000u) && s.npc.word256 && s.npc.inVehicle && playback->crewExitVehicles == 0,
+                "OG-689: the crew is not in its exit clip any more.");
+        require(playback->pedestrianBodyUpdate(0) && playback->pedestrianBodyUpdate(0)->collisionsRemoved(),
+                "OG-689: the crew getting out collides (initInVehicle's removeCollisions).");
+        // The blast 640 cm (68 damage) or 400 cm (342) from him, on the side away from his car.
+        const auto blast = [&](float distance) {
+            const std::array<float, 3> source{s.pose.position[0] - distance, s.pose.position[1], s.pose.position[2]};
+            std::vector<RetailCityExplosionVictim> victims;
+            playback->appendExplosionWorldVictims(*terrain, nullptr, victims, {});
+            require(!victims.empty() && victims[0].identity == &s.npc && (victims[0].flags240 & 0x10000u) &&
+                        victims[0].inVehicle.bound() && !victims[0].inVehicle.lockTarget(),
+                    "OG-689: the crew getting out is no bound world victim.");
+            RetailCityExplosionReceivers receivers;
+            receivers.wantedLevelManager = [](int32_t, int32_t) { throw std::logic_error("no fight NPC victim here"); };
+            receivers.stayBetween = [](std::string_view) { throw std::logic_error("no fight NPC victim here"); };
+            retailCityApplyExplosionDamage(victims, receivers, source, 700.f, 800,
+                                           playback->explosionWorldQuery(*terrain, nullptr, victims));
+        };
+        if (during == CrewExit::blastSurvived) {
+            blast(640);
+            require(s.npc.health > 0 && s.npc.health < 100 && !s.npc.hidden && !m.shadowHidden && (m.flags4 & 2u) &&
+                        s.npc.inVehicle && s.npc.word256 && (m.movementFlags & 0x10000u),
+                    "OG-689: a surviving crew only takes the damage (0x32f8fc)."); // the exit goes on, below
+        } else {
+            blast(400);
+            require(s.npc.health <= 0 && s.npc.hidden && m.shadowHidden && !(m.flags4 & 2u) && s.npc.inVehicle &&
+                        s.npc.word256 && crewDeaths == 0,
+                    "OG-689: a killed crew is hidden with its shadow, +4 bit 2 cleared, before its Character::die.");
+            // NPC::die: neither the exit clip nor 175 can be interrupted (0x2f148d), so Character::setAnimation keeps 175
+            // as the next clip (0x2f1ee8..0x2f1f04) and the exit clip plays on.
+            playback->updatePedestrian(*world, *terrain, 0, 16);
+            require(crewDeaths == 1 && (m.movementFlags & 0x2000u) && s.npc.word256 && s.npc.inVehicle &&
+                        m.clock.animation == (frame.low ? 15 : 13) && playback->crewExitsReplaced == 0,
+                    "OG-689: the dead crew's exit clip does not play on, or it did not die once.");
+            int until = 1, replacedAt = 0;
+            bool released = false;
+            for (; until < 1500 && !released; ++until) {
+                released = playback->updatePedestrian(*world, *terrain, 0, 16).despawn;
+                require(s.npc.hidden, "OG-689: the dead crew is shown again.");
+                if (playback->crewExitsReplaced && !replacedAt) {
+                    replacedAt = until;
+                    require(!s.npc.inVehicle && !s.npc.vehicle.lock() && !s.npc.word256 &&
+                                (m.movementFlags & 0x10000u) && !(m.movementFlags & 0x400u) && m.clock.animation == 175,
+                            "OG-689: Character::Update's tail 0x2f4116: +188 / +256 cleared, +236 bit 0x10000 kept.");
+                    const auto* body = playback->pedestrianBodyUpdate(0);
+                    require(body && !body->collisionsRemoved(), "OG-689: the tail's Character::resetCollisions 0x2f3091.");
+                }
+            }
+            require(released && replacedAt > 0 && replacedAt < 60 && playback->crewExitVehicles == 0 &&
+                        playback->crewCopControllers == 0 && crewDeaths == 1 && playback->crewExitsReplaced == 1 &&
+                        v.state().immobilized && !v.driverObject(),
+                    "OG-689: the dead crew was not released once by its fade, or its exitVehicle ran.");
+            playback->releasePedestrianBody(0);
+            playback.reset();
+            std::cout << "OG-689: a police car crew killed by a car explosion while getting out (hidden; clip 175 after the "
+                         "exit clip at frame "
+                      << replacedAt << ", no exitVehicle; released after " << until << " frames).\n";
+            return;
+        }
+    }
     if (carDespawns) {
         // OG-621: the police car's despawn during the exit clip: OnDespawn's cleanTargets (0x310ec2) of its own car, whose
         // getVehicle == this row (0x30a4da) calls Character::setVehicle(NULL) 0x2f14ad: +188 only.
@@ -1939,7 +2007,10 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
     playback->releasePedestrianBody(0);
     require(!playback->pedestrianHasAi(0), "The crew's despawn did not remove its CopController.");
     playback.reset();
-    if (carDespawns)
+    if (during == CrewExit::blastSurvived)
+        std::cout << "OG-689: a police car crew that survived a car explosion while getting out (exitVehicle after "
+                  << frames << " more frames).\n";
+    else if (carDespawns)
         std::cout << "OG-621: a police car crew pedestrian whose car despawned during its exit clip (setVehicle(NULL) "
                      "of +188 only, cleanTargets after the car left, exitVehicle after "
                   << frames << " frames at the seat point, its CopController in state 8, the despawn).\n";
@@ -1947,6 +2018,14 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
         std::cout << "OG-537: a police car crew pedestrian (initInVehicle, getOutOfVehicle(true, false), exitVehicle "
                      "after "
                   << frames << " frames at the left door, its CopController in state 8, the despawn).\n";
+}
+
+void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
+{
+    pedestrianCrewCase(retailCar, carDespawns, CrewExit::undisturbed);
+    if (carDespawns) return;
+    for (const auto during : {CrewExit::blastSurvived, CrewExit::blastKilled}) // OG-689
+        pedestrianCrewCase(retailCar, false, during);
 }
 
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC

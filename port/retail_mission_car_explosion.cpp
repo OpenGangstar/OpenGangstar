@@ -36,6 +36,14 @@ bool vehicleUnharmed(const std::array<float, 3>& victim, const std::array<float,
     return (radius - std::sqrt(dx * dx + dy * dy + dz * dz)) / radius <= 0.0f;
 }
 
+// OG-689: 0x32f8ea..0x32f8f0's +236 bit 0x10000 of a category 5 victim needs the rows of 0x32f8fe..0x32f93c.
+void requireInVehicleRows(const Victim& victim)
+{
+    if ((victim.flags240 & 0x10000u) && !victim.inVehicle.bound())
+        throw std::logic_error("Explosion victim " + victim.name + " getting in or out of a car (+236 bit 0x10000) "
+                               "without the rows of the dead-in-vehicle branch 0x0032f8fe.");
+}
+
 // The victims' identities as LevelObject tokens: retailApplyExplosionDamage only compares and passes them back.
 RetailEffectObject token(const Victim& victim)
 {
@@ -144,15 +152,13 @@ void retailCityExplosionPreflight(const std::vector<Victim>& victims, const std:
             // notifyAttacked's EvNPC 9 through the application EventManager (its controller is the CityRender walk
             // stand-in, which keeps no NPCController::onEvent).
             if (!victim.health) throw std::logic_error("Explosion victim pedestrian without its health word.");
-            if (victim.flags240 & 0x10000u)
-                stop(victim, "a pedestrian in a vehicle (+236 bit 0x10000): the dead-in-vehicle branch 0x0032f8fe");
+            requireInVehicleRows(victim);
             if ((victim.flags4 & 4u) && !victim.notifyAttacked)
                 throw std::logic_error("Explosion victim pedestrian without its NPC::notifyAttacked.");
             break;
         case Victim::Kind::npc:
             if (!victim.health) throw std::logic_error("Explosion victim NPC without its health word.");
-            if (victim.flags240 & 0x10000u)
-                stop(victim, "an NPC in a vehicle (+236 bit 0x10000): the dead-in-vehicle branch 0x0032f8fe");
+            requireInVehicleRows(victim);
             // OG-509 review: a live one's EvNPC 9 reaches its own NPC controller (NPCController::onEvent 0x34228d)
             // through its notifyAttacked (the CityPlayback melee AI's NPC::notifyAttacked).
             if ((victim.flags4 & 4u) && *victim.health > 0 && !victim.notifyAttacked)
@@ -291,15 +297,30 @@ void retailCityApplyExplosionDamage(std::vector<Victim>& victims, const RetailCi
         }
         std::uint32_t objectFlags240(RetailEffectObject object) override { return victim(object).flags240; }
         std::int32_t objectHealth(RetailEffectObject object) override { return *victim(object).health; }
-        // The dead-in-vehicle branch (0x32f8fe..) is a preflight stop: none of these is reached.
-        std::uint32_t objectFlags4(RetailEffectObject) override { unreached("LevelObject +4"); }
-        void storeObjectFlags4(RetailEffectObject, std::uint32_t) override { unreached("LevelObject +4 store"); }
-        void* objectSceneNode(RetailEffectObject) override { unreached("LevelObject +16"); }
-        void* objectShadowNode(RetailEffectObject) override { unreached("Character +176"); }
-        bool objectIsPlayer(RetailEffectObject) override { unreached("Character::isPlayer"); }
-        RetailEffectObject lockTarget() override { unreached("Lock::getInstance()->target"); }
-        void lockClearTarget() override { unreached("Lock::setTarget"); }
-        void setNodeVisible(void*, bool) override { unreached("ISceneNode::setVisible"); }
+        // OG-689: the dead-in-vehicle branch 0x32f8fe..0x32f93c over the victim's `inVehicle` rows (the preflight checked
+        // them). A CityRender Character has no ISceneNode of its own: the address of its setVisible row stands for the
+        // node, never NULL (every CityRender victim is a spawned Character with its loaded scene and shadow).
+        std::uint32_t objectFlags4(RetailEffectObject object) override { return *victim(object).inVehicle.flags4; }
+        void storeObjectFlags4(RetailEffectObject object, std::uint32_t flags) override
+        {
+            *victim(object).inVehicle.flags4 = flags;
+        }
+        void* objectSceneNode(RetailEffectObject object) override { return &victim(object).inVehicle.setSceneVisible; }
+        void* objectShadowNode(RetailEffectObject object) override { return &victim(object).inVehicle.setShadowVisible; }
+        void setNodeVisible(void* node, bool visible) override
+        {
+            (*static_cast<std::function<void(bool)>*>(node))(visible);
+        }
+        // Character::isPlayer 0x2f1999: a category 5 victim is an NPC. It is the last read before the Lock rows, which
+        // then ask for the same victim (0x32f930 compares with r7, the loop's object).
+        bool objectIsPlayer(RetailEffectObject object) override
+        {
+            locked = object;
+            return victim(object).kind == Victim::Kind::player;
+        }
+        RetailEffectObject lockTarget() override { return victim(locked).inVehicle.lockTarget() ? locked : nullptr; }
+        void lockClearTarget() override { victim(locked).inVehicle.clearLockTarget(); }
+        RetailEffectObject locked = nullptr;
         void loadExplosion(RetailExplosionGlobals&) override { unreached("Explosion::loadExplosion"); }
         void setNodePosition(void*, const RetailEffectPoint&) override { unreached("ISceneNode::setPosition"); }
         void updateNodeAbsolutePosition(void*, bool) override { unreached("ISceneNode::updateAbsolutePosition"); }

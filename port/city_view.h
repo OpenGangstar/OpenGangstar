@@ -1384,6 +1384,7 @@ struct CityPlayback {
     // OG-537: the probes' counts: spawnNPCInVehicle's crew (initInVehicle), its Character::getOutOfVehicle 0x2f4ead,
     // Character::exitVehicle 0x2f6001 (at the exit clip's end) and exitVehicle's AIManager::addAI(npc, 8) CopController.
     std::uint64_t crewSeated = 0, crewGetOuts = 0, crewExitVehicles = 0, crewCopControllers = 0;
+    std::uint64_t crewExitsReplaced = 0; // OG-689: Character::Update's 0x2f4148 (no exitVehicle: a dead crew's 175)
     // OG-537: getOutOfVehicle's Vehicle::openDoorFromInside on a car without door animators (open item).
     std::uint64_t crewDoorsUnanimated = 0;
     // OG-501: the state of the controller of the pedestrian in `slot` (nullopt: it has none).

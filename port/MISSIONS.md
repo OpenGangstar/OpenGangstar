@@ -1350,6 +1350,7 @@ Now owned (vulkan.cpp `CityMissionCarExplosion`, retail_mission_car_explosion.h)
   SpawnPoint pedestrian with its CityCharacterBody are no longer stops: the real CityRender world's query returns their
   shapes and they take Vehicle::applyDamage 0x30a2e1 (once per shape) and NPC::applyDamage 0x2fed91 (VEHICLE.md
   "OG-427"). A car pose without a Vehicle and a pedestrian without a body keep the stops above.
+  OG-689: an NPC or pedestrian in a vehicle is no stop any more (VEHICLE.md "OG-689").
 - EventManager::raise of EvVehicleDestroyed: its one receiver is AIManager (AIManager() attaches 17
   / 18 / 20 / 21; no other attach call site names 20), whose onEvent removes the car's
   VehicleController. CityRender runs AIManager::addAI for no CityPlayback car, so none is removed.

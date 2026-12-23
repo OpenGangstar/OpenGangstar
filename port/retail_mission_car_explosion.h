@@ -71,6 +71,18 @@ inline constexpr std::uint32_t retailVehicleRentedFlag344 = 0x10000u;         //
 inline constexpr std::uint32_t retailVehicleTargetDetectedFlag344 = 0x4000u;  // bit 14 (_processAIFlags)
 inline constexpr std::uint32_t retailVehicleSirenFlag344 = 0x8000000u;        // bit 27 (playSiren)
 
+// OG-689: the words of a Character getting into or out of a car (+236 bit 0x10000) that 0x32f8fe..0x32f93c read and write
+// when the damage leaves it dead: it is hidden where it is, half in the car. Character::die 0x2f2d95 runs later, in its
+// own Character::Update 0x2f405d.
+struct RetailCityExplosionInVehicle {
+    std::uint32_t* flags4 = nullptr;             // LevelObject +4: bit 2 (value 2) cleared, 0x32f8fe..0x32f906
+    std::function<void(bool)> setSceneVisible;   // +16's vt+0x50 setVisible(false), 0x32f90c..0x32f912
+    std::function<void(bool)> setShadowVisible;  // +176's vt+0x50 setVisible(false), 0x32f914..0x32f91e
+    std::function<bool()> lockTarget;            // Lock::getInstance() 0x2fd1cd: +4 == this, 0x32f92a..0x32f932
+    std::function<void()> clearLockTarget;       // Lock::setTarget(NULL) 0x2fd205, 0x32f936..0x32f93c
+    bool bound() const { return flags4 && setSceneVisible && setShadowVisible && lockTarget && clearLockTarget; }
+};
+
 // One CityRender LevelObject an explosion can reach.
 struct RetailCityExplosionVictim {
     enum class Kind : std::uint8_t {
@@ -91,6 +103,9 @@ struct RetailCityExplosionVictim {
     std::int32_t* health = nullptr; // player: PlayerTest +0xe0; npc: Character +0xdc
     std::uint32_t flags4 = 0;       // npc: LevelObject +4
     std::uint32_t flags240 = 0;     // npc: Character +236
+    // OG-689: npc / pedestrian with +236 bit 0x10000 (a police car's crew during its exit clip: Character::
+    // getOutOfVehicle 0x2f4ead sets it, exitVehicle 0x2f6001 clears it): the rows of the dead-in-vehicle branch.
+    RetailCityExplosionInVehicle inVehicle;
     std::int32_t npcCategory = 0;   // npc: NPC +428
     // player: PlayerTest +0xf0 bit 0x400 with a vehicle (+0xc0): PlayerTest::applyDamage's seated branch (OG-426:
     // the receivers' vehicleApplyDamage and recordDamage, no +0xe0 store).
@@ -167,15 +182,17 @@ std::vector<std::size_t> retailCityExplosionQuery(const std::vector<RetailCityEx
 // Every victim the query returns must have a native owner of what applyExplosionDamage does to it; otherwise
 // this throws RetailScriptError naming the victim and the original function, before anything is applied:
 //  * a pedestrian without `worldBody` (no CityRender health word for NPC::applyDamage 0x2fed91); OG-427: a world
-//    pedestrian whose +236 has bit 0x10000 (the dead-in-vehicle branch) is a stop, one without its health word or
-//    (with +4 bit 2) its notifyAttacked a std::logic_error;
+//    pedestrian without its health word or (with +4 bit 2) its notifyAttacked is a std::logic_error;
 //  * OG-427: a world Vehicle without its vehicleApplyDamage (std::logic_error);
 //  * OG-509 review: a live NPC whose +4 has bit 2 without its notifyAttacked (std::logic_error: its EvNPC 9 reaches its
 //    own NPC controller, NPCController::onEvent 0x34228d; a dead NPC's controller is gone: AIManager::onEvent 0x340741
 //    removes it at EvNPCDeath, so the receivers take a dead one's);
 //  * OG-509 review: a Vehicle without `worldBody` whose vehicleShapes is bound but not its vehicleApplyDamage
 //    (std::logic_error);
-//  * an NPC whose +236 has bit 0x10000 (the dead-in-vehicle branch 0x32f8fe: +4, scene / shadow nodes, Lock).
+//  * OG-689: an NPC or pedestrian whose +236 has bit 0x10000 without its `inVehicle` rows (std::logic_error). With them it
+//    is no stop: it takes the damage like any other, and 0x32f8fe..0x32f93c hides it when the damage leaves it dead.
+// The original has no such step. What is left here is a check of the caller's bindings, not of the game's state, so that a
+// missing binding never leaves half an explosion behind.
 void retailCityExplosionPreflight(const std::vector<RetailCityExplosionVictim>& victims,
                                   const std::array<float, 3>& position, float radius,
                                   const RetailCityExplosionWorldQuery& world = {});

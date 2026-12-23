@@ -1031,6 +1031,7 @@ struct CityRender : CityMaterialPipelines {
     // from this camera instead of the CameraManager's, for frame dumps of a wreck the game camera does not see. The
     // game (spawns, culling of the static batches, transparent order, combat) keeps the CameraManager's camera.
     std::optional<RetailCameraNode> diagnosticCameraView;
+    std::set<size_t> bloodPuddleSlots; // OG-689: the SpawnPoint slots whose blood puddle the last frame placed
     std::optional<CityWorldCarEffects> cooperCarEffects, rivalCarEffects;
     std::vector<std::optional<SpawnPose>> spawnPoses;
     // OG-470: this gameplay update's SpawnPoint::UpdateSpawnCenters inputs (CitySpawnCenters, captured at its start by
@@ -11321,6 +11322,143 @@ void cityCopResponseSmoke(CityRender& render, const std::function<void(double)>&
 
 const CityActor& citySpawnCarActor(const CityRender& city, size_t slot);
 
+// OG-689 (OPENGANGSTAR_OG689_CREW_BLAST=survive or =dead only, inside the OG-531 segment below): a car explodes beside the
+// police car's crew during its exit clip (+236 bit 0x10000). Harness shortcuts (labelled): one civilian car object is
+// placed beside the officer, on the side away from the police car, 650 cm (survive) or 400 cm (dead) from him, left dead
+// with its Vehicle::Update dead timer (+924) at 4900 ms. Everything after is the game's path: that car's own explode,
+// Explosion::applyExplosionDamage 0x32f769 and the officer's NPC::Update. With OPENGANGSTAR_FRAME_DUMP set the frames
+// around the blast are added to its list.
+std::optional<float> cityOg689CrewBlastDistance()
+{
+    const char* value = std::getenv("OPENGANGSTAR_OG689_CREW_BLAST");
+    if (!value) return std::nullopt;
+    if (std::string_view(value) == "survive") return 650.f;
+    if (std::string_view(value) == "dead") return 400.f;
+    throw std::runtime_error("OPENGANGSTAR_OG689_CREW_BLAST is neither survive nor dead.");
+}
+
+void cityCrewBlastSmoke(CityRender& render, const std::function<void(double)>& update, size_t crew, size_t car, float distance)
+{
+    auto& playback = render.playback;
+    const auto& pool = render.spawnScheduler->spawnPool();
+    const auto officerAt = render.spawnPoses[crew]->motion.position;
+    const auto carBody = render.spawnPoses[car]->body.physics;
+    const auto carAt = carBody->vehicle().getPosition();
+    std::array<float, 2> away{officerAt[0] - carAt[0], officerAt[1] - carAt[1]};
+    const float length = std::hypot(away[0], away[1]);
+    if (length < 1) throw std::runtime_error("OG-689 smoke: the officer stands at his car's position.");
+    away = {away[0] / length, away[1] / length};
+    std::array<float, 3> at{officerAt[0] + away[0] * distance, officerAt[1] + away[1] * distance, officerAt[2]};
+    const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+    if (!ground) throw std::runtime_error("OG-689 smoke: no ground beside the officer.");
+    at[2] = ground->height;
+    std::optional<size_t> bomb;
+    for (size_t slot = 0; slot < pool.capacity() && !bomb; ++slot)
+        if (pool.metatype(slot) != 38 && !render.spawnPoses[slot] && render.spawnCars.count(pool.metatype(slot)))
+            bomb = render.spawnScheduler->acquire(pool.metatype(slot));
+    if (!bomb || render.spawnPoses[*bomb]) throw std::runtime_error("OG-689 smoke: no free civilian car object.");
+    CityPlayerPose motion{at, 0};
+    motion.groundTriangle = ground->triangle;
+    auto& bombPose = render.spawnPoses[*bomb].emplace(CityRender::SpawnPose{motion, {0, 0, 0}, 11, 3}); // parked: no AI
+    bombPose.listZeroAdded = playback.nextListZeroAdd();
+    bombPose.body.attach(citySpawnCarActor(render, *bomb), render.terrain, at, 0, motion.groundTriangle, false);
+    const auto bombBody = bombPose.body.physics;
+    bombBody->setHealth(0); // the harness shortcut (a dead car)
+    bombBody->vehicle().setDeathTimer(4900);
+
+    const bool dumps = !render.probe.dumpDirectory.empty();
+    const auto view = [&] {
+        auto node = render.camera.manager.node;
+        node.target = {officerAt[0], officerAt[1], officerAt[2] + 90};
+        // Along the police car's door side, so that the door and the officer are in the frame.
+        node.position = {officerAt[0] - away[1] * 420 + away[0] * 60, officerAt[1] + away[0] * 420 + away[1] * 60,
+                         officerAt[2] + 300};
+        render.diagnosticCameraView = node;
+    };
+    const auto npc = [&]() -> const CityPedestrianNpc* {
+        const auto& pose = render.spawnPoses[crew];
+        return pose && pose->npc ? &*pose->npc : nullptr;
+    };
+    const auto cops = [&] {
+        std::string out;
+        for (size_t slot = 0; slot < pool.capacity(); ++slot)
+            if (pool.metatype(slot) == 48 && render.spawnPoses[slot]) out += ' ' + std::to_string(slot);
+        return out.empty() ? std::string(" none") : out;
+    };
+    const auto line = [&](const std::string& when) {
+        std::cout << "OG-689: " << when << ": ";
+        if (const auto* n = npc())
+            std::cout << "officer health " << n->health << ", " << (n->hidden ? "hidden" : "shown") << ", +4 0x" << std::hex
+                      << n->melee.flags4 << ", +236 0x" << n->melee.movementFlags << std::dec << ", clip "
+                      << n->melee.clock.animation << ", +188 " << (n->inVehicle ? "his car" : "NULL") << ", +256 "
+                      << n->word256;
+        else
+            std::cout << "officer slot free";
+        std::cout << "; exitVehicle calls " << playback.crewExitVehicles << "; his car immobilized "
+                  << carBody->vehicle().state().immobilized << "; wanted level " << render.wanted.level() << ", +72 "
+                  << render.wanted.manager().copCount << ", s_spawnedCops " << pool.spawnedCops() << ", pooled FatCops "
+                  << pool.pooled(48) << ", FatCop slots in use" << cops() << " (present " << render.probe.presented << ").\n" << std::flush;
+    };
+    const auto exitsBefore = playback.crewExitVehicles;
+    const auto healthBefore = npc()->health;
+    line("before the blast");
+    int frames = 0;
+    for (; frames < 30 && !bombBody->vehicle().state().explosionFlag; ++frames) {
+        view();
+        if (dumps) render.probe.dumpFrames.insert(render.probe.presented);
+        update(16);
+    }
+    if (!bombBody->vehicle().state().explosionFlag) throw std::runtime_error("OG-689 smoke: the dead car did not explode.");
+    line("the blast, frame " + std::to_string(frames));
+    const auto* hit = npc();
+    if (!hit || hit->health >= healthBefore)
+        throw std::runtime_error("OG-689 smoke: the blast did not damage the officer.");
+    const bool dead = hit->health <= 0;
+    if (dead != (std::string_view(std::getenv("OPENGANGSTAR_OG689_CREW_BLAST")) == "dead"))
+        throw std::runtime_error("OG-689 smoke: the blast's damage is not the staged case.");
+    if (hit->hidden != dead) throw std::runtime_error("OG-689 smoke: the officer is hidden without being dead, or shown dead.");
+    int exitFrame = -1, releaseFrame = -1;
+    bool releasedOnce = false;
+    for (int frame = 1; frame <= 1500; ++frame) {
+        view();
+        if (dumps && (frame == 1 || frame == 10 || frame == 30 || frame == 60 || frame == 120 || frame == 300))
+            render.probe.dumpFrames.insert(render.probe.presented);
+        const auto pooledBefore = pool.pooled(48);
+        const auto copsBefore = pool.spawnedCops();
+        update(16);
+        if (frame == 1 || frame == 60 || frame == 300) line("frame " + std::to_string(frame) + " after it");
+        if (exitFrame < 0 && playback.crewExitVehicles > exitsBefore) {
+            exitFrame = frame;
+            line("exitVehicle at frame " + std::to_string(frame));
+        }
+        if (!npc()) {
+            releaseFrame = frame;
+            // SpawnPoint::releaseSpawnObject 0x306569 of that one frame.
+            releasedOnce = pool.pooled(48) == pooledBefore + 1 && pool.spawnedCops() == (copsBefore ? copsBefore - 1 : 0);
+            line("the officer's despawn at frame " + std::to_string(frame));
+            break;
+        }
+        if (dead && !npc()->hidden) throw std::runtime_error("OG-689 smoke: the dead officer is shown again.");
+        if (dead && (!npc()->melee.bloodPuddleNode || render.bloodPuddleSlots.count(crew)))
+            throw std::runtime_error("OG-689 smoke: the hidden officer has no blood puddle, or it is drawn.");
+        if (!dead && exitFrame >= 0 && frame > exitFrame + 60) break;
+    }
+    if (dead) {
+        if (exitFrame >= 0 || releaseFrame < 0 || !releasedOnce)
+            throw std::runtime_error("OG-689 smoke: the dead officer's slot was not released once, without an exitVehicle.");
+    } else if (exitFrame < 0 || !npc() || npc()->inVehicle || npc()->hidden || (npc()->melee.movementFlags & 0x10000u)) {
+        throw std::runtime_error("OG-689 smoke: the surviving officer did not finish getting out.");
+    }
+    render.diagnosticCameraView.reset();
+    if (npc()) despawnCitySpawnSlot(render, crew, "OG-689 smoke harness");
+    if (render.spawnPoses[*bomb] && render.spawnPoses[*bomb]->body.physics == bombBody)
+        despawnCitySpawnSlot(render, *bomb, "OG-689 smoke harness");
+    if (render.spawnPoses[car] && render.spawnPoses[car]->body.physics == carBody)
+        despawnCitySpawnSlot(render, car, "OG-689 smoke harness");
+    std::cout << "OG-689: verified a car explosion beside " << (dead ? "a killed" : "a surviving")
+              << " officer getting out of his car.\n" << std::flush;
+}
+
 // OG-531: the --pedestrian-hit-smoke-test police car segment (WANTED.md "OG-531"), after the OG-524 cops. Harness
 // shortcuts (labelled): SetWantedLevel 2 (opcode 96, as OG-524's phase B) and the player's vitals restored at the end;
 // when no SpawnPoint police car's CopVehicleController has the player in sight (Vehicle +344 0x4000) within the wait, one
@@ -11461,6 +11599,15 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
         const bool gettingOut = npc0.inVehicle && !npc0.hidden && (npc0.melee.movementFlags & 0x10000u) &&
                                 !(npc0.melee.movementFlags & 0x400u) && npc0.word256 && carVehicle.state().immobilized &&
                                 !carVehicle.driverObject() && carVehicle.tuning().driverMetatype == 48;
+        if (const auto blast = cityOg689CrewBlastDistance()) { // OG-689 (labelled above cityCrewBlastSmoke)
+            if (!gettingOut) throw std::runtime_error("OG-689 smoke: the crew is not getting out.");
+            cityCrewBlastSmoke(render, update, *crew, *car, *blast);
+            render.wanted.resetWantedLevel(); // the segment's own cleanup, as below
+            playback.playerHealth = health;
+            playback.playerArmor = armor;
+            update(16);
+            return;
+        }
         const auto vitals = [&] { return playback.playerHealth + playback.playerArmor; };
         const auto before = vitals();
         const auto start = render.spawnPoses[*crew]->motion.position;
@@ -17864,15 +18011,18 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     // poseCitySpawnMesh places the spawn mesh) and fades with its body (NPC::Update's SetMaterialType / SetAlpha
     // reach the child). A fight NPC's puddle is not placed (VEHICLE.md "OG-490", open item) and so is not drawn.
     if (city.itemWorld) {
+        city.bloodPuddleSlots.clear();
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
             const auto& pose = city.spawnPoses[slot];
             if (!pose || !pose->npc || !pose->npc->melee.bloodPuddleNode) continue;
+            if (pose->npc->hidden) continue; // OG-689: under a hidden scene node nothing is drawn (0x32f912)
             auto rotation = pose->rotation;
             rotation[2] = pose->motion.yaw;
             CityBloodPuddlePlacement placement;
             placement.characterRoot = citySpawnRootMatrix(city.spawnMeshes[slot], pose->motion.position, rotation);
             placement.fadeAlpha = pose->npc->fadeAlpha;
             city.itemWorld->placeBloodPuddle(pose->npc->melee.bloodPuddleNode, placement);
+            city.bloodPuddleSlots.insert(slot);
         }
         cityAppendActorDrawList(city.actorFrame,
                                 city.itemWorld->drawList(cityItemTimeMs(city), cameraEye, cameraNode.target));

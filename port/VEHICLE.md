@@ -3391,7 +3391,7 @@ retail_weapon_effects.cpp's `retailApplyExplosionDamage`; the pedestrian death i
   victims are not put in the scratch world; the query returns the scratch shapes first, then the world shapes (the
   damage per object is independent, so the order is not observable). A pedestrian victim: +4 bit 2 test, unclamped
   subtract, notifyAttacked (EvNPC 9 through `cityPedestrianRaise`); a Vehicle victim: its `applyDamage` once per shape.
-  Preflight stops: a world pedestrian with +236 0x10000 (the dead-in-vehicle branch); logic_error for a world victim
+  Preflight stops: a world pedestrian with +236 0x10000 (the dead-in-vehicle branch; OG-689: ported, no stop); logic_error for a world victim
   without its callbacks or a worldBody of another kind.
 - `city_vehicle_physics.h/.cpp`: `CityVehicleWorld::vehicleList()`.
 - `city_view.h/.cpp` (CityPlayback): `explosionShapes` (the world query's owners classified as a Vehicle, a pedestrian
@@ -3841,7 +3841,7 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
   Character::getInVehicle 0x2f390d (0x2f3936) and Character::getOutOfVehicle 0x2f4ead (0x2f4ede), and every CityRender
   NPC body (fight NPC, payphone attacker, SpawnPoint pedestrian: MeleeNpc) throws `meleeUnported` for them and for
   positionInVehicle / hijacked / throwOutDriver; CityRender traffic has no driver NPC (OG-469). The stop stays as the
-  guard.
+  guard. (OG-689: OG-537's police car crew made it reachable: the game ended. Ported, see "OG-689".)
 - **The seated player without CityRender::achievements**: the achievements load with the retail data at the world load
   (`readRetailAchievements`); only an unreadable Achievements asset leaves them out (reported at load), so the stop is a
   data error, not normal play. Both owner checks share `cityExplosionSeatedUnrecorded`.
@@ -4912,3 +4912,41 @@ control handler (CControlManager::lock's releaseKeyboardKeys) and the EvPlayer(1
 Tests: tests/world_host_player_vehicle.cpp `og661` (the seat; +368; both; the seat in one car and +368 on another; an
 unrelated car; the cinematic's dangling words; the words inside the destructor) over the production Player, words, K06
 and K09 rows. tests/world_session.cpp retailSeatedTeardown (a car destroyed while the world runs, unload, tearDown).
+
+# OG-689: a police officer getting out of his car as an explosion victim
+
+OG-537's police car crew has Character +236 bit 0x10000 from getOutOfVehicle 0x2f4ead (0x2f4ede) until exitVehicle 0x2f6001.
+A car that exploded within reach of him in that time ended the game: `retailCityExplosionPreflight` stopped at the bit.
+
+## Original (`build/reviews/OG-689/arm`)
+
+- applyExplosionDamage 0x32f769 has no check before its loop. Each owner takes vt+0x84 applyDamage (0x32f81c). Only a
+  category 5 owner goes on: +236 bit 0x10000 (0x32f8ea..0x32f8f0) and vt+0x50 getHealth <= 0 (0x32f8f2..0x32f8fc). A survivor
+  has only taken the damage.
+- The dead one: +4 &= ~2 (0x32f8fe..0x32f906); with a scene node (+16), the scene's and the shadow's (+176) setVisible(false)
+  (0x32f90c..0x32f91e); not the player and Lock's target: Lock::setTarget(NULL) (0x32f920..0x32f93c). Bit 0x10000 is not
+  touched.
+- His next NPC::Update: Character::Update 0x2f405d calls NPC::die (health <= 0): setAnimation(175), +236 0x2000, the puddle (a
+  child of the hidden scene node), recordDeath, the drops, EvNPCDeath. canAnimationBeInterrupted 0x2f148d refuses the exit
+  clip and 175 alike, so Character::setAnimation 0x2f1d91 stores 175 as the next clip (0x2f1ee8..0x2f1f04): the exit clip
+  plays to its end, hidden, and switchAnimation 0x2f6af1 then takes 175 in place of exitVehicle. The next Character::Update's
+  tail (0x2f40e6..0x2f4164), +256 set and the clip none of 13..16: +236 &= ~0x400, resetCollisions, setVehicle(NULL),
+  +256 = 0. exitVehicle never runs: no positionAtDoor, no CopController (addAI(npc, 8)), no mobilize: his car stays
+  immobilized. Bit 0x10000 goes at the slot's next Character::init (+236 = 0).
+- NPC::Update with +4 bit 2 clear returns after the clip's advance (0x2fff2e..0x2fffd2); after the clip the body goes
+  (0x2fffe0), then the 5000 ms and the 3000 ms fade, forceDespawn, and SpawnPoint::releaseSpawnObject returns the slot. He
+  stays hidden all the time; the next OnSpawn shows the slot's object again.
+
+## Port
+
+- `retail_mission_car_explosion.h/.cpp`: `RetailCityExplosionVictim::inVehicle` (the +4 word, the two setVisible rows, Lock's
+  test and clear). The Host runs the branch of the shared `retailApplyExplosionDamage` over them. The preflight has no stop
+  for the bit; it only refuses (std::logic_error, nothing applied) a victim with the bit whose rows the caller left unbound.
+- `city_view.cpp`: `appendExplosionWorldVictims` binds the rows (`CityMeleeState::flags4`, `CityPedestrianNpc::hidden`,
+  `shadowHidden`, `locoLockTarget` / `lockTargetDied`); `updatePedestrian` runs Character::Update's tail (`crewExitsReplaced`).
+- `vulkan.cpp`: a hidden pedestrian's blood puddle is not placed (its node hangs from the hidden scene node).
+
+## Evidence (`build/reviews/OG-689/logs`)
+
+`--pedestrian-hit-smoke-test` with OPENGANGSTAR_OG689_CREW_BLAST=survive / =dead: a civilian car explodes 650 / 400 cm from the
+officer during his exit clip. Before the change both runs ended with the preflight's error.
