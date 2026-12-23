@@ -114,17 +114,22 @@ struct RetailSpriteImageDraw {
     bool flipX = false, flipY = false;       // PaintModule flags 0x10 / 0x20: the source rectangle is swapped
     std::array<std::int32_t, 4> dest{};      // (x, y, x + |width|, y + |height|)
     std::array<std::int32_t, 4> source{};    // module (x, y, x + width, y + height) signed, swapped by the flips
-    std::array<std::int32_t, 4> clip{};      // constructor clip: (x, y, x + width, y + height), signed extents
+    std::array<std::int32_t, 4> clip{};      // (x + left, y + top, x + clip width, y + clip height); the
+                                             // constructor's: (x, y, x + width, y + height), signed extents
 };
 bool operator==(const RetailSpriteImageDraw &, const RetailSpriteImageDraw &);
 inline bool operator!=(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) { return !(a == b); }
 
 // ASprite::PaintFrame(frame, x, y, flags) 0x34a0f1 over PaintFModule 0x34a015 and PaintModule 0x349e15
-// for an ASprite in its paint mode (+0x20 == 0) with a texture (+0xc != NULL) and the ASprite constructor's
-// clip rectangle (+0x24..+0x30 = 0, 0, -1, -1: a negative width / height is the module's). unknown33 is
+// for an ASprite in its paint mode (+0x20 == 0) with a texture (+0xc != NULL). spriteClip is the ASprite's
+// clip rectangle +0x24..+0x30 (left, top, width, height), the constructor's 0, 0, -1, -1 by default: a negative
+// width / height is the module's. It is relative to each module's own position, and width / height are the
+// right / bottom edge's distance from it, not from left / top (0x349eda..0x349f00). unknown33 is
 // ASprite +0x21: PaintModule adds (165, -80) to every module position while it is set (0x349ec4..0x349ed8).
 // flags: PaintFrame's 0x10 / 0x20 flips; any other bit throws (not ported). An out-of-range frame throws
 // (the original reads past the frame table). Module rectangles are retailSpriteModuleRect's (signed).
 std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &, std::int32_t frame,
                                                                 std::int32_t x, std::int32_t y, std::int32_t flags,
-                                                                bool unknown33);
+                                                                bool unknown33,
+                                                                const std::array<std::int32_t, 4> &spriteClip = {
+                                                                    0, 0, -1, -1});

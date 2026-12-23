@@ -71,6 +71,7 @@ class RetailVideoDriver2D {
     const std::array<float, 16> &textureTransform() const { return texture0; }
 
     // draw2DImage(texture, dest, source, clip, colors, true) 0x2c5a91 (vt+0xc4) under the current world matrix.
+    // OG-666: image.clip cuts the quad as CNullDriver::clip 0x2c0a85 does (retailDriverClip).
     void draw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                      const std::optional<std::array<std::uint32_t, 4>> &colors, const char *caller);
     // OG-407: draw2DImage(texture, const position2d<s32> &pos, const rect<s32> &source, NULL clip, SColor color,
@@ -82,19 +83,22 @@ class RetailVideoDriver2D {
     //   draw2DRectangle(dest, source, colors, NULL) vt+0xd8 = 0x2c77c5, whose texture branch with a NULL clip calls
     //                                            drawQuads 0x2c5b3c directly (0x2c787a..0x2c7898)
     // The material is 0x1a (2D_ALPHA, blended) when either flag is set, else SOLID (retail_sprite_globals.h). Only a
-    // NULL clip is ported (Map::draw's 0x328d20 stores 0); the texture is a file texture (+0x38 bit 9 clear). Draws
+    // NULL clip is ported: every original caller passes one (Map::draw's 0x328d20 stores 0; OG-666 checked them all).
+    // The texture is a file texture (+0x38 bit 9 clear). Draws
     // under the current world and texture matrices.
     void draw2DImage(const Image &texture, const std::array<std::int32_t, 2> &pos,
                      const std::array<std::int32_t, 4> &source, std::uint32_t color, bool useAlphaChannel,
                      const char *caller);
-    // draw2DRectangle(SColor color, pos, clip) 0x2c47c9 (vt+0xc8) under the current world matrix. Throws for a pos
-    // that is inverted after the clip (the 2D material's face culling over a reversed quad is not ported).
+    // draw2DRectangle(SColor color, pos, clip) 0x2c47c9 (vt+0xc8) under the current world matrix. An
+    // inverted pos covers the pixels between its edges: the 2D material does not cull (OG-666, retailDriver2DDrawQuad).
     void draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
                          const std::array<std::int32_t, 4> *clip, const char *caller);
 
     // One RetailHudCommand over `sprite` and its texture `atlas`, as the original issues it:
     //   paintFrame           ASprite::PaintFrame 0x34a0f1: per PaintModule 0x349e15, setTransform(ETS_WORLD,
-    //                        s_global_transform) then draw2DImage(..., s_global_color, true)
+    //                        s_global_transform) then draw2DImage(..., s_global_color, true). OG-666: `clip` is the
+    //                        ASprite clip rectangle (+0x24..+0x30) the paint runs under: Gauge::draw2d 0x327ff9's
+    //                        (fillLeft, 0, fillRight, -1) for the bars' fill, else the constructor's (0, 0, -1, -1)
     //   resetWorldTransform  setTransform(ETS_WORLD, identity) (Ammo::draw2d, Cash::draw2d 0x327be9, Map::draw)
     //   drawRectangle        draw2DRectangle(color[0], rectangle, NULL) (Background::draw2d 0x327568)
     //   setTextureTransform  OG-407, Map::draw 0x328c49: setTransform(ETS_TEXTURE_0, transform, or the identity when
@@ -103,7 +107,7 @@ class RetailVideoDriver2D {
     //                        `mapTexture`, the image of the command's texture identity (nullptr: that identity is
     //                        NULL or no driver texture, which throws: the original's NULL texture is Map::Map's
     //                        setMap(1), not composed)
-    // An external command, or an ASprite clip rectangle other than the constructor's, throws naming `caller`.
+    // An external command throws naming `caller`.
     void execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command, const char *caller,
                  const Image *mapTexture = nullptr);
 

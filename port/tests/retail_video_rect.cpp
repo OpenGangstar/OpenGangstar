@@ -6,15 +6,20 @@
 //                       rasterisation of solid / blended rectangles, tinted (s_global_color) quads and the world
 //                       matrix the draws share. OG-407: Map::draw 0x328c49's setTransform(ETS_TEXTURE_0) and
 //                       draw2DImage(texture, pos, source, NULL, colour, true) 0x2c470d over the texture matrix.
+//                       OG-666: CNullDriver::clip 0x2c0a85 against original execution (retail_sprite_clip_original.inc,
+//                       port/build/reviews/OG-666/og666_oracle.py), the cut's pixels and a bar's fill levels.
 #include "retail_video_rect.h"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -24,6 +29,14 @@ struct Row {
 };
 const Row originalRows[] = {
 #include "retail_video_rect_original.inc"
+};
+struct ClipRow {
+    const char *section;
+    const char *line;
+};
+// OG-666: the original clipped draws (port/build/reviews/OG-666/og666_oracle.py).
+const ClipRow clipRows[] = {
+#include "retail_sprite_clip_original.inc"
 };
 const std::int32_t orthoZero = 0;
 
@@ -163,10 +176,15 @@ void testRectangles()
     const std::array<std::int32_t, 4> away{10, 10, 20, 20};
     driver.draw2DRectangle(0xffffffffu, {0, 0, 4, 4}, &away, "collapsed");
     require(frame.bgra[0] == 0u, "a collapsed rectangle draws nothing");
-    // An inverted rectangle (the culling of a reversed quad) is not ported.
-    require(rejection([&] { driver.draw2DRectangle(0xff000000u, {3, 3, 1, 1}, nullptr, "inverted"); })
-                    .find("0x2c47c9") != std::string::npos,
-            "an inverted rectangle is refused");
+    // An inverted rectangle covers the pixels between its edges (OG-666: the 2D material does not cull).
+    frame = screen(4, 4, 0);
+    driver.beginScene2D(frame);
+    driver.draw2DRectangle(0xff0000ffu, {3, 3, 1, 1}, nullptr, "inverted");
+    for (std::uint32_t row = 0; row < 4; ++row)
+        for (std::uint32_t column = 0; column < 4; ++column)
+            require(frame.bgra[row * 4 + column] ==
+                        (row >= 1 && row <= 2 && column >= 1 && column <= 2 ? 0xffff0000u : 0u),
+                    "inverted rectangle pixel");
     // The world matrix persists: a translation moves the rectangle by one pixel column.
     frame = screen(4, 4, 0);
     driver.beginScene2D(frame);
@@ -248,11 +266,163 @@ void testCommands()
     require(rejection([&] { driver.execute(sprite, atlas, command, "external caller"); }).find("external caller") !=
                 std::string::npos,
             "an external drawable is refused naming the caller");
-    command.op = RetailHudCommand::Op::paintFrame;
-    command.clip = {1, 1, 2, 2};
-    require(rejection([&] { driver.execute(sprite, atlas, command, "clip caller"); }).find("clip rectangle") !=
-                std::string::npos,
-            "an ASprite clip rectangle is refused");
+}
+
+// OG-666: every "image" / "pos" row: draw2DImage 0x2c5a91 / 0x2c470d with a clip -> 0x2c77c5 -> CNullDriver::clip
+// 0x2c0a85 -> drawQuads 0x2c5b3c's vertices, bit for bit ("none": rejected, no drawQuads).
+void testClipOriginal()
+{
+    std::size_t images = 0, positions = 0, rejected = 0;
+    for (const auto &row : clipRows) {
+        std::vector<std::int32_t> n;
+        const std::string section = row.section;
+        const bool pos = section.rfind("pos ", 0) == 0;
+        if (!pos && section.rfind("image ", 0) != 0) continue;
+        std::istringstream in(section.substr(section.find(' ')));
+        for (std::int32_t v; in >> v;) n.push_back(v);
+        require(n.size() == (pos ? 12u : 14u), section + ": unexpected shape");
+        const std::size_t at = pos ? 4 : 6;
+        const std::array<std::int32_t, 4> source{n[at], n[at + 1], n[at + 2], n[at + 3]};
+        const std::array<std::int32_t, 4> clip{n[at + 4], n[at + 5], n[at + 6], n[at + 7]};
+        std::array<std::int32_t, 4> dest{n[2], n[3], 0, 0};
+        dest[2] = pos ? n[2] + std::abs(source[2] - source[0]) : n[4];
+        dest[3] = pos ? n[3] + std::abs(source[3] - source[1]) : n[5];
+        const std::array<std::uint32_t, 4> colors =
+            pos ? std::array<std::uint32_t, 4>{0x55667788u, 0x55667788u, 0x55667788u, 0x55667788u}
+                : std::array<std::uint32_t, 4>{0x11223344u, 0x55667788u, 0x99aabbccu, 0xddeeff01u};
+        auto uv = retailDriver2DTextureRect(source, n[0], n[1], false);
+        std::string native = "none";
+        if (retailDriverClip(dest, uv, clip)) {
+            native.clear();
+            for (const auto &vertex : retailDriver2DQuad(dest, uv, colors))
+                for (const std::uint32_t word :
+                     {bits(vertex.x), bits(vertex.y), bits(vertex.z), bits(vertex.u), bits(vertex.v), vertex.color})
+                    native += (native.empty() ? "" : " ") + hex(word);
+        } else ++rejected;
+        // A NaN's sign and payload are the soft-float library's, not CNullDriver::clip's: any NaN matches a NaN.
+        const auto nan = [](std::string text) {
+            for (const char *form : {"7fc00000", "ffc00000"})
+                for (std::size_t p; (p = text.find(form)) != std::string::npos;) text.replace(p, 8, "nan");
+            return text;
+        };
+        require(nan(native) == nan(row.line), section + "\n  original: " + row.line + "\n  native:   " + native);
+        ++(pos ? positions : images);
+    }
+    require(images == 157 && positions == 24 && rejected >= 5, "the original clip rows are all compared");
+}
+
+// OG-666: the cut quad through draw2DImage at pixel level.
+void testClipPixels()
+{
+    // One texel per pixel, every column its own red and every row its own green.
+    Image texture = screen(8, 8, 0);
+    for (std::uint32_t t = 0; t < 8; ++t)
+        for (std::uint32_t s = 0; s < 8; ++s) texture.bgra[t * 8 + s] = 0xff000000u | (s * 32u << 16) | (t * 32u << 8);
+    const std::uint32_t background = 0xff0000ffu;
+    const auto draw = [&](const std::array<std::int32_t, 4> &clip, const std::array<std::int32_t, 4> &source,
+                          const std::optional<std::array<std::uint32_t, 4>> &colors = std::nullopt) {
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(16, 16, background);
+        driver.beginScene2D(frame);
+        RetailSpriteImageDraw image{};
+        image.dest = {4, 4, 12, 12};
+        image.source = source;
+        image.clip = clip;
+        driver.draw2DImage(texture, image, colors, "clip");
+        return frame;
+    };
+    const auto near = [](std::uint32_t a, std::uint32_t b) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            if (std::abs(int((a >> shift) & 255u) - int((b >> shift) & 255u)) > 1) return false;
+        return true;
+    };
+    // A cut keeps the texels where the whole draw has them, whichever way the source is flipped.
+    for (const std::array<std::int32_t, 4> &source :
+         {std::array<std::int32_t, 4>{0, 0, 8, 8}, {8, 0, 0, 8}, {0, 8, 8, 0}, {8, 8, 0, 0}}) {
+        const auto whole = draw({4, 4, 12, 12}, source);
+        require(draw({0, 0, 16, 16}, source).bgra == whole.bgra, "a clip around the image changes nothing");
+        const auto cut = draw({6, 5, 11, 9}, source);
+        for (std::uint32_t y = 0; y < 16; ++y)
+            for (std::uint32_t x = 0; x < 16; ++x) {
+                const bool inside = x >= 6 && x < 11 && y >= 5 && y < 9;
+                require(near(cut.bgra[y * 16 + x], inside ? whole.bgra[y * 16 + x] : background),
+                        "cut pixel " + std::to_string(x) + ", " + std::to_string(y) + " is " +
+                            hex(cut.bgra[y * 16 + x]));
+            }
+    }
+    const std::array<std::int32_t, 4> plain{0, 0, 8, 8};
+    const auto nothing = screen(16, 16, background);
+    require(draw({12, 4, 20, 12}, plain).bgra == nothing.bgra, "a touching clip leaves no area");
+    require(draw({13, 4, 20, 12}, plain).bgra == nothing.bgra, "a clip beyond the image rejects it");
+    // The corner colours stay on the cut quad's corners: the whole ramp is squeezed into the cut's four columns.
+    const std::array<std::uint32_t, 4> ramp{0xff000000u, 0xff000000u, 0xffffffffu, 0xffffffffu};
+    Image white = screen(8, 8, 0xffffffffu);
+    std::swap(texture, white);
+    const auto squeezed = draw({8, 4, 12, 12}, plain, ramp);
+    require((squeezed.bgra[8 * 16 + 8] & 255u) < 48u && (squeezed.bgra[8 * 16 + 11] & 255u) > 208u,
+            "the corner colours are not cut with the image (got " + hex(squeezed.bgra[8 * 16 + 8]) + ", " +
+                hex(squeezed.bgra[8 * 16 + 11]) + ")");
+    std::swap(texture, white);
+    // An inverted clip (left 10, right 7, then top 10, bottom 7) leaves a reversed quad: what lies between its edges is
+    // drawn, each pixel with the uncut image's texel (the texture edges are swapped with the quad's).
+    const auto uncut = draw({4, 4, 12, 12}, plain);
+    const auto columns = draw({10, 4, 7, 12}, plain), rows = draw({4, 10, 12, 7}, plain);
+    for (std::uint32_t y = 0; y < 16; ++y)
+        for (std::uint32_t x = 0; x < 16; ++x) {
+            const std::size_t at = y * 16 + x;
+            const bool betweenX = x >= 7 && x < 10 && y >= 4 && y < 12, betweenY = y >= 7 && y < 10 && x >= 4 && x < 12;
+            require(near(columns.bgra[at], betweenX ? uncut.bgra[at] : background) &&
+                        near(rows.bgra[at], betweenY ? uncut.bgra[at] : background),
+                    "inverted clip pixel " + std::to_string(x) + ", " + std::to_string(y) + " is " +
+                        hex(columns.bgra[at]) + " / " + hex(rows.bgra[at]));
+        }
+    // An inverted clip whose right edge is the image's left divides by a zero extent.
+    require(rejection([&] { draw({10, 4, 4, 12}, plain); }).find("0x2c0a85") != std::string::npos,
+            "a texture coordinate that is not finite is refused");
+}
+
+// OG-666: a bar's fill (Gauge::draw2d 0x327ff9) through RetailHudBar and RetailVideoDriver2D::execute, over a hand
+// sprite: frame 0 the 10 x 3 background (transparent), frame 1 the fill, frame 2 a 1 x 1 overlay beside it.
+void testBarFill()
+{
+    RetailSprite sprite;
+    sprite.images = {{16, 16}};
+    sprite.modules = {{0, 0, 0, 10, 3}, {0, 0, 4, 10, 3}, {0, 0, 8, 1, 1}};
+    sprite.parts = {{0, 2, 2, 0, 0}, {1, 2, 2, 0, 0}, {2, 13, 2, 0, 0}};
+    sprite.frames = {{0, 1, "BG", {}}, {1, 1, "FILL", {}}, {2, 1, "OVERLAY", {}}};
+    Image atlas = screen(16, 16, 0);
+    for (std::uint32_t y = 4; y < 7; ++y)
+        for (std::uint32_t x = 0; x < 10; ++x) atlas.bgra[y * 16 + x] = 0xffffffffu;
+    const auto columns = [&](RetailHudBar &bar) {
+        RetailVideoDriver2D driver(orthoZero);
+        Image frame = screen(16, 8, 0xff000000u);
+        driver.beginScene2D(frame);
+        RetailHudDrawList list;
+        bar.show();
+        bar.drawGauge(list);
+        require(list.size() == 3, "background, fill, overlay");
+        for (const auto &command : list) driver.execute(sprite, atlas, command, "bar");
+        std::string out;
+        for (std::uint32_t x = 2; x < 12; ++x) out += (frame.bgra[3 * 16 + x] & 255u) > 127u ? '#' : '.';
+        return out;
+    };
+    struct Level {
+        std::int32_t health;
+        const char *columns;
+    };
+    // fillLeft = 10 - 10 * health / 200, C division: 1 leaves fillLeft 10 (a quad without area), above 200 is negative.
+    for (const auto &level : {Level{200, "##########"}, {199, ".#########"}, {150, "...#######"}, {100, ".....#####"},
+                              {20, ".........#"}, {1, ".........."}, {0, ".........."}, {-40, ".........."},
+                              {300, "##########"}}) {
+        RetailHudBar health(sprite, 0, 1, 2), armor(sprite, 0, 1, 2), car(sprite, 0, 1, 2);
+        health.updateHealth(level.health, 200, 0);
+        armor.updateArmor(level.health, false);
+        car.updateCar(level.health, 200);
+        for (auto *bar : {&health, &armor, &car}) {
+            const auto got = columns(*bar);
+            require(got == level.columns, "fill at " + std::to_string(level.health) + " is " + got);
+        }
+    }
 }
 // OG-407: Map::draw 0x328c49's calls through the driver: setTransform(ETS_WORLD, identity), setTransform(ETS_TEXTURE_0,
 // m), draw2DImage(Map +0, pos, source, NULL, 0xffffffff, true) 0x2c470d, setTransform(ETS_TEXTURE_0, identity).
@@ -409,6 +579,9 @@ int main()
         testRectangles();
         testTint();
         testCommands();
+        testClipOriginal();
+        testClipPixels();
+        testBarFill();
         testMapDraw();
     } catch (const std::exception &e) {
         std::cerr << "retail_video_rect: " << e.what() << '\n';

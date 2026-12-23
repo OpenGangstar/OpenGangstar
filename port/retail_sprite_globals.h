@@ -27,6 +27,7 @@
 // (flags & 2) restores the identity. RetailApplication owns the instance (Application::Init's write); a
 // component that paints an ASprite reads it from there (retail_loading_screen's GSLoading::draw).
 
+#include "retail_integer.h"
 #include "retail_sprite.h"
 #include "texture.h"
 
@@ -81,10 +82,9 @@ struct RetailSpriteGlobals {
 // bytes when colors is NULL (0x2c5ad0..0x2c5af4), clip) 0x2c77c5 (vt+0xd8). draw2DRectangle reads the 2D material's
 // texture (+0x4d8 vt+0x10, +8), its getSize (vt+8) and its +0x38 flags; u = i2f(source.x) * (1.0f / i2f(width)) and
 // v likewise over the height, with no half-texel offset; +0x38 bit 9 (a render-target texture) takes v = 1 - v. A
-// non-NULL clip goes through CNullDriver::clip 0x2c0a85 (it only moves an edge of dest that lies beyond the clip
-// rectangle), then drawQuads 0x2c5b3c stores four 24-byte vertices (x, y, 0, u, v, SColor) at driver +0x744 and
-// draws the indices 0x410b18 {0, 1, 2, 2, 1, 3}. Verified by original execution
-// (tests/retail_sprite_quad_original.inc, port/build/reviews/OG-337/og337_oracle.py).
+// non-NULL clip goes through CNullDriver::clip 0x2c0a85 (retailDriverClip below), then drawQuads 0x2c5b3c stores four
+// 24-byte vertices (x, y, 0, u, v, SColor) at driver +0x744 and draws the indices 0x410b18 {0, 1, 2, 2, 1, 3}. Verified
+// by original execution (tests/retail_sprite_quad_original.inc, port/build/reviews/OG-337/og337_oracle.py).
 //
 // The 2D transforms: beginScene2D 0x2c9400 sets the view, world and texture matrices to the identity, then the
 // projection buildProjectionMatrixOrtho(0.5, w - 0.5, h - 0.5, 0.5, -1, 1) 0x2c4641 over getCurrentRenderTargetSize
@@ -127,14 +127,11 @@ struct RetailDriver2DVertex {
     std::uint32_t color; // SColor: the four bytes memcpy'd from the colour array
 };
 
-// draw2DRectangle 0x2c77c5 -> drawQuads 0x2c5b3c over a texture of textureWidth x textureHeight (getSize) whose
-// +0x38 bit 9 is renderTargetFlip. For dest (x1, y1, x2, y2) and source in texels, the vertices are 0 (x2, y2, u2, v2,
-// colors[2]), 1 (x2, y1, u2, v1, colors[3]), 2 (x1, y2, u1, v2, colors[1]) and 3 (x1, y1, u1, v1, colors[0]).
-inline std::array<RetailDriver2DVertex, 4> retailDriver2DQuad(const std::array<std::int32_t, 4> &dest,
-                                                             const std::array<std::int32_t, 4> &source,
-                                                             std::int32_t textureWidth, std::int32_t textureHeight,
-                                                             bool renderTargetFlip,
-                                                             const std::array<std::uint32_t, 4> &colors) {
+// draw2DRectangle 0x2c77c5's texture coordinates (u1, v1, u2, v2) of source (texels) over a texture of textureWidth x
+// textureHeight (getSize) whose +0x38 bit 9 is renderTargetFlip.
+inline std::array<float, 4> retailDriver2DTextureRect(const std::array<std::int32_t, 4> &source,
+                                                      std::int32_t textureWidth, std::int32_t textureHeight,
+                                                      bool renderTargetFlip) {
     const float inverseWidth = 1.0f / static_cast<float>(textureWidth);   // 0x2c77fe..0x2c7806
     const float inverseHeight = 1.0f / static_cast<float>(textureHeight); // 0x2c780e..0x2c7816
     const float u1 = static_cast<float>(source[0]) * inverseWidth, u2 = static_cast<float>(source[2]) * inverseWidth;
@@ -143,12 +140,67 @@ inline std::array<RetailDriver2DVertex, 4> retailDriver2DQuad(const std::array<s
         v1 = 1.0f - v1;
         v2 = 1.0f - v2;
     }
+    return {u1, v1, u2, v2};
+}
+
+// OG-666: CNullDriver::clip(rect<s32> &dest, rect<f32> &uv, const rect<s32> &clip, SColor *colors) 0x2c0a85, whose one
+// caller, draw2DRectangle 0x2c77c5 (0x2c7888), passes colors NULL (0x2c7886): the corner colours are not recomputed, the
+// cut quad's corners keep the whole quad's. Returns false (nothing is drawn, 0x2c788e) when dest lies wholly beyond one
+// edge of clip; touching edges pass (0x2c0aa4..0x2c0aca: ble / bge), leaving a quad without area. Otherwise the edges
+// are cut in the order right, bottom, left, top. Each cut moves the texture edge by the cut's share of the extent dest
+// still has (so left / top divide by the already cut width / height), in single precision, and stores the clip's edge:
+// dest is never rounded. An edge of clip outside dest leaves dest's edge. An inverted clip (right < left or
+// bottom < top) can leave an inverted dest, which is drawn between its edges (retailDriver2DDrawQuad); its texture edges
+// are swapped with it, so each pixel keeps the texel of the uncut quad: the image is not mirrored.
+// Verified by original execution (tests/retail_sprite_clip_original.inc, port/build/reviews/OG-666/og666_oracle.py).
+inline bool retailDriverClip(std::array<std::int32_t, 4> &dest, std::array<float, 4> &uv,
+                             const std::array<std::int32_t, 4> &clip) {
+    if (dest[0] > clip[2] || dest[1] > clip[3] || dest[2] < clip[0] || dest[3] < clip[1])
+        return false;
+    const auto extent = [](std::int32_t to, std::int32_t from) {
+        return static_cast<float>(retailSubtractInt32(to, from)); // subs, __aeabi_i2f
+    };
+    for (std::size_t axis = 0; axis < 2; ++axis) { // right 0x2c0acc..0x2c0b68, bottom 0x2c0b6a..0x2c0c06
+        const auto low = axis, high = axis + 2;
+        if (clip[high] >= dest[high])
+            continue;
+        const float share = extent(dest[high], clip[high]) / extent(dest[high], dest[low]);
+        uv[high] = uv[high] + share * (uv[low] - uv[high]);
+        dest[high] = clip[high];
+    }
+    for (std::size_t axis = 0; axis < 2; ++axis) { // left 0x2c0c08..0x2c0caa, top 0x2c0cac..0x2c0d4e
+        const auto low = axis, high = axis + 2;
+        if (clip[low] <= dest[low])
+            continue;
+        const float share = extent(clip[low], dest[low]) / extent(dest[high], dest[low]);
+        uv[low] = uv[low] + share * (uv[high] - uv[low]);
+        dest[low] = clip[low];
+    }
+    return true;
+}
+
+// drawQuads 0x2c5b3c's vertices for dest (x1, y1, x2, y2) and uv (u1, v1, u2, v2): 0 (x2, y2, u2, v2, colors[2]),
+// 1 (x2, y1, u2, v1, colors[3]), 2 (x1, y2, u1, v2, colors[1]) and 3 (x1, y1, u1, v1, colors[0]).
+inline std::array<RetailDriver2DVertex, 4> retailDriver2DQuad(const std::array<std::int32_t, 4> &dest,
+                                                             const std::array<float, 4> &uv,
+                                                             const std::array<std::uint32_t, 4> &colors) {
+    const float u1 = uv[0], v1 = uv[1], u2 = uv[2], v2 = uv[3];
     const float x1 = static_cast<float>(dest[0]), y1 = static_cast<float>(dest[1]);
     const float x2 = static_cast<float>(dest[2]), y2 = static_cast<float>(dest[3]);
     return {{{x2, y2, 0.0f, u2, v2, colors[2]},
              {x2, y1, 0.0f, u2, v1, colors[3]},
              {x1, y2, 0.0f, u1, v2, colors[1]},
              {x1, y1, 0.0f, u1, v1, colors[0]}}};
+}
+
+// draw2DRectangle 0x2c77c5 with a NULL clip -> drawQuads 0x2c5b3c: the two above.
+inline std::array<RetailDriver2DVertex, 4> retailDriver2DQuad(const std::array<std::int32_t, 4> &dest,
+                                                             const std::array<std::int32_t, 4> &source,
+                                                             std::int32_t textureWidth, std::int32_t textureHeight,
+                                                             bool renderTargetFlip,
+                                                             const std::array<std::uint32_t, 4> &colors) {
+    return retailDriver2DQuad(
+        dest, retailDriver2DTextureRect(source, textureWidth, textureHeight, renderTargetFlip), colors);
 }
 
 // beginScene2D 0x2c951a..0x2c9558: buildProjectionMatrixOrtho 0x2c4641(left 0.5, right i2f(width) - 0.5, bottom
@@ -189,9 +241,15 @@ inline constexpr std::array<unsigned, 4> retailDriver2DColorByte{2, 1, 0, 3};
 // 2 (x1, y2)), GL_SMOOTH. `function` names the original draw in the refusals: an unset or rotated orientation, an
 // invalid target, a world matrix with a perspective row (M3 / M7 / M15) or a depth that varies over the quad
 // (M2 / M6). A quad with no area, one the world matrix collapses (zero determinant) or moves out of the depth range
-// covers no pixel. OG-407: `textureMatrix` is the driver's ETS_TEXTURE_0 (retailTextureMatrixCoordinates): a fragment's
-// interpolated (u, v) is mapped through it before the sample (the matrix is affine, so mapping the interpolated
-// coordinate equals interpolating the mapped vertex coordinates); the identity leaves (u, v) as they are.
+// covers no pixel. OG-666: a quad with x2 < x1 or y2 < y1 (retailDriverClip with an inverted clip) covers the pixels
+// between its edges: beginScene2D 0x2c9400 clears the 2D material's backface culling
+// (SMaterial::setFlag(0x200, false), 0x2c94e8..0x2c94f0; the constructor's flags 0x387 leave frontface culling, 0x400,
+// clear), so setBasicRenderStates 0x2c6661 disables GL_CULL_FACE (0x2c68ec); beginScene2D calls it with reset true
+// (0x2c950c), so whatever a 3D draw left on. Its coordinates can be NaN or infinite (a
+// cut of a side whose length was already cut to 0); that throws, as what the GPU samples there is undefined. OG-407:
+// `textureMatrix` is the driver's ETS_TEXTURE_0 (retailTextureMatrixCoordinates): a fragment's interpolated (u, v) is
+// mapped through it before the sample (the matrix is affine, so mapping the interpolated coordinate equals
+// interpolating the mapped vertex coordinates); the identity leaves (u, v) as they are.
 inline void retailDriver2DDrawQuad(const Image *texture, const std::array<RetailDriver2DVertex, 4> &quad, bool blend,
                                    const std::array<float, 16> &world,
                                    const std::optional<std::int32_t> &orthoOrientation, Image &target,
@@ -221,9 +279,13 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
     if (determinant == 0.0)
         return;
     const double x1 = quad[3].x, y1 = quad[3].y, x2 = quad[0].x, y2 = quad[0].y;
-    if (!(x2 > x1) || !(y2 > y1))
+    if (x1 == x2 || y1 == y2)
         return;
     const double u1 = quad[3].u, v1 = quad[3].v, u2 = quad[0].u, v2 = quad[0].v;
+    if (!std::isfinite(u1) || !std::isfinite(v1) || !std::isfinite(u2) || !std::isfinite(v2))
+        throw std::logic_error(std::string(function) + ": a texture coordinate that is not finite (CNullDriver::clip "
+                                                       "0x2c0a85 divided by a zero extent) is not ported.");
+    const double left = std::min(x1, x2), right = std::max(x1, x2), top = std::min(y1, y2), bottom = std::max(y1, y2);
     // Corner colours, channel c of Image::bgra in [0, 1]: p00 (x1, y1) vertex 3, p10 (x2, y1) vertex 1, p01 (x1, y2)
     // vertex 2, p11 (x2, y2) vertex 0.
     const auto corner = [](std::uint32_t color) {
@@ -270,7 +332,7 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
             const double sx = ((2.0 * windowX / width - 1.0) - projection[12]) / projection[0] - world[12];
             // The world matrix's inverse: the fragment centre in the quad's (dest) coordinates.
             const double x = (d * sx - b * sy) / determinant, y = (a * sy - c * sx) / determinant;
-            if (!(x >= x1 && x < x2 && y >= y1 && y < y2))
+            if (!(x >= left && x < right && y >= top && y < bottom))
                 continue;
             // The vertex colour: barycentric over the triangle {2, 1, 3} (s + t <= 1) or {0, 1, 2}.
             std::array<double, 4> color = p00;
@@ -324,8 +386,9 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
 // (s_global_transform), rasterised into target (the screen: the render target and the projection's size). colors is
 // s_global_color: std::nullopt is NULL, which draw2DImage replaces with four 0xff SColor bytes (0x2c5ad0..0x2c5af4);
 // otherwise the four corners (colors[0] at (x1, y1), [1] (x1, y2), [2] (x2, y2), [3] (x2, y1)) MODULATE the texture.
-// orthoOrientation is the driver's +0x4bc (RetailVideoDriverOrientation::ortho); only 0 is ported. Throws (not
-// ported) for a texture whose sides are not powers of two, a clip other than the destination, and whatever
+// OG-666: the quad is cut against image.clip (retailDriverClip) in the destination's coordinates, before the world
+// matrix; a rejected one draws nothing. orthoOrientation is the driver's +0x4bc (RetailVideoDriverOrientation::ortho);
+// only 0 is ported. Throws (not ported) for a texture whose sides are not powers of two and whatever
 // retailDriver2DDrawQuad refuses. textureMatrix is the driver's ETS_TEXTURE_0 (OG-407).
 inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                                     const std::array<float, 16> &world,
@@ -344,11 +407,12 @@ inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImag
         std::uint64_t(texture.width) * texture.height != texture.bgra.size())
         throw std::logic_error("CCommonGLTexture::getImageData 0x2cee04: a texture whose sides are not powers of two "
                                "(rescaled by copyToScaling without driver feature 0x15) is not ported.");
-    if (image.clip != image.dest)
-        throw std::logic_error("CNullDriver::clip 0x2c0a85: a clip rectangle other than the destination is not "
-                               "ported.");
-    const auto quad = retailDriver2DQuad(image.dest, image.source, static_cast<std::int32_t>(texture.width),
-                                         static_cast<std::int32_t>(texture.height), false,
+    auto dest = image.dest;
+    auto uv = retailDriver2DTextureRect(image.source, static_cast<std::int32_t>(texture.width),
+                                        static_cast<std::int32_t>(texture.height), false);
+    if (!retailDriverClip(dest, uv, image.clip))
+        return;
+    const auto quad = retailDriver2DQuad(dest, uv,
                                          colors ? *colors
                                                 : std::array<std::uint32_t, 4>{0xffffffffu, 0xffffffffu, 0xffffffffu,
                                                                                0xffffffffu});

@@ -506,8 +506,9 @@ EventManager, then CHudManager::update 0x324399 (`RetailWorldHud::update`) in Ap
 and draws `RetailHud::draw(frame, spriteGlobals)` in Application::_Draw's HUD drawables layer through
 `retailSpritePaintFrameImages` / `retailDriverDraw2DImage` over `./huds.bmp`. `RetailHud::bindControls` is bound to
 the four controls (`RetailControlHudDrawables`), so the only `external` slot left is RetroEffect (+132), whose hidden
-path (MenuManager widget 29 Hide(true)) runs and whose visible path throws. Tinted, clipped, Map and rectangle draws
-throw on this path. CityRender's HUD above is unchanged (the switch-off path); STATE_MACHINE.md "OG-288" has the
+path (MenuManager widget 29 Hide(true)) runs and whose visible path throws. Tinted, Map and rectangle draws
+came with OG-361 and OG-407, clipped ones (the bars' fill) with OG-666.
+CityRender's HUD above is unchanged (the switch-off path); STATE_MACHINE.md "OG-288" has the
 layer order.
 
 - **CityRender HitWarning (OG-431, the switch-off path).** `CityPlayback::hitWarnings` queues Character::shoot's sides. Each frame,
@@ -1213,8 +1214,8 @@ driving element, so it keeps the stand-in too.
     `cashLost->Draw()`, then `cashRemaining->Draw()`, then the Cash's `draw2d` (vt+0x3c). It is
     not ported. OG-141b ported `Cash::draw2d` 0x327be9 and `Cash::drawCash` 0x327a71
     (`RetailHudCash::draw2d`), so only the Revive draw itself remains. Production draws no Revive.
-- **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The
-  renderer's meaning of it (module-local in the existing gauge code) is not part of this proof.
+- **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The session draws it as the
+  original does (OG-666). CityRender's own rule (a module-local discard in `city.frag`) is described there too.
 - **Vulkan HUD ignores s_global_transform (OG-337).** `presentCity` draws the HUD from its own `city_*`
   textures with `city.sampler` (LINEAR / REPEAT) at its own placements. It does not apply Init's
   (-0.375, -0.375) translation, and it does not use `RetailHud::draw(frame, spriteGlobals)`. Only the startup
@@ -1888,3 +1889,35 @@ aCadillac_00 comes before it) and script 55 record 142 (WaitStolen on aHummer_00
 Tests: `world_host_script_ui_assets` checks the flag words and fills that the original code stored
 (tests/world_host_spy_gauge_original.inc). `world_host_npc_assets` (`driveBadly`) runs the two retail records through the
 Script VM over the session's script host: first pass, damage, leaving the car, returning, and the end of the command.
+
+## OG-666: the bars' clipped fill in the session
+
+HealthBar, ArmorBar and CarBar draw their fill under an ASprite clip rectangle. The session threw as soon as one of them
+was not full. It now draws them as the original does.
+
+- **Who sets a clip.** There is no ASprite::SetClip: the fields +0x24 (left), +0x28 (top), +0x2c (width) and +0x30
+  (height) are written directly. `Gauge::draw2d` 0x327ff9 is the only function outside ASprite's constructors that writes
+  them: `(fillLeft, 0, fillRight, -1)` before the fill's PaintFrame, then `(0, 0, -1, -1)` again (0x32802a..0x328032).
+  No other HUD, menu or script draw uses a clip.
+- **`ASprite::PaintModule` 0x349e15.** The clip rectangle is `(x + left, y + top, x + width, y + height)`, where (x, y) is
+  the module's own position and a negative width or height means the module's. The width counts from x, not from left.
+  Flips do not change it.
+- **`CNullDriver::clip` 0x2c0a85** (`retailDriverClip`, reached through `draw2DRectangle` 0x2c77c5). A quad wholly beyond
+  one clip edge is not drawn. A touching one is kept without area. Otherwise the right, bottom, left and top edges are cut
+  in this order, and the texture coordinate moves by the same share, in single precision. The four corner colours are not
+  interpolated (the colour argument is NULL, 0x2c7886), so they stay on the cut quad's corners.
+- **Order.** The cut is in the 2D coordinates, before `s_global_transform` and the projection. Its pixels follow the
+  driver's pixel centre rule (OG-337).
+- **An inverted clip** (right < left) can leave a reversed quad. The 2D material does not cull, so it is drawn.
+  `draw2DRectangle` 0x2c47c9 now draws an inverted rectangle for the same reason. A cut that divides by a zero extent gives
+  a coordinate that is not finite; drawing one with an area throws.
+- **Fill levels.** A value of 0 (or one so small that the division gives 0) leaves a quad without area. A value above the
+  maximum gives a negative `fillLeft`, which cuts nothing. A negative value rejects the quad.
+- **CityRender** keeps its own rule: `city.frag` discards the fragments of the fill layer left of `fillLeft / fillWidth`.
+  The layer has its own placement, without the -0.375 translation and the w / (w - 1) stretch (OG-337's limitation above).
+  Both cut at the same column of the bar: on the 568 x 320 screen the first pixel centre inside the cut quad is always
+  the edge's own column.
+
+Tests: `retail_video_rect` compares the clip with original execution (tests/retail_sprite_clip_original.inc) and checks
+the pixels of cut quads and of the three bars at several fill levels. `retail_sprite_paint` compares PaintModule's clip
+rectangles. `retail_hud_assets` does the bars over huds.bsprite, vertices and pixels.

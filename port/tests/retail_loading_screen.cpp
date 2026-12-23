@@ -299,7 +299,7 @@ void quadPath() {
     expect(paint(init.transform), {7.75, 15.75, 23.75, 24.75}, {31, 63, 95, 99}, "Init's translation");
     expect(paint(RetailSpriteGlobals::identity), {4, 12, 20, 28}, {16, 48, 80, 112}, "the identity");
 
-    // Refusals: the driver's orientation, a non-power-of-two texture, a clip, a perspective world matrix.
+    // Refusals: the driver's orientation, a non-power-of-two texture, a perspective world matrix.
     Image screen{5, 5, std::vector<std::uint32_t>(25)};
     refuses(rejection([&] { retailDriverDraw2DImage(texture, image, init.transform, std::nullopt, screen); }),
             "0x2c460d", "an unset ortho orientation refuses");
@@ -308,10 +308,6 @@ void quadPath() {
     Image odd{3, 4, std::vector<std::uint32_t>(12)};
     refuses(rejection([&] { retailDriverDraw2DImage(odd, image, init.transform, orthoZero, screen); }), "0x2cee04",
             "a non-power-of-two texture refuses");
-    auto clipped = image;
-    clipped.clip = {0, 0, 2, 2};
-    refuses(rejection([&] { retailDriverDraw2DImage(texture, clipped, init.transform, orthoZero, screen); }),
-            "0x2c0a85", "a clip other than the destination refuses");
     auto perspective = init.transform;
     perspective[3] = 0.25f;
     refuses(rejection([&] { retailDriverDraw2DImage(texture, image, perspective, orthoZero, screen); }), "0x2c5a91",

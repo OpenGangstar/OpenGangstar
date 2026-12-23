@@ -7,7 +7,8 @@
 //                              retail_loading_screen_test with its hand-written expectations) and modules /
 //                              frames whose halfwords are 0x8000 or above, which the original sign-extends
 //                              (module x / y lsls / asrs #16, width / height ldrsh, frame part count lsls /
-//                              asrs #16). Also every explicit refusal of the paint.
+//                              asrs #16). Also every explicit refusal of the paint. OG-666: the ASprite clip
+//                              rectangle +0x24..+0x30 (retail_sprite_clip_original.inc, OG-666/og666_oracle.py).
 #include "retail_sprite.h"
 
 #include <array>
@@ -23,6 +24,15 @@ struct Row {
 };
 const Row originalRows[] = {
 #include "retail_sprite_paint_original.inc"
+};
+
+struct ClipRow {
+    const char *section;
+    const char *line;
+};
+// OG-666: the original clipped draws (port/build/reviews/OG-666/og666_oracle.py).
+const ClipRow clipRows[] = {
+#include "retail_sprite_clip_original.inc"
 };
 
 int checks = 0;
@@ -185,6 +195,37 @@ void originalPaintFrame() {
             "PaintFrame's sign-extended part count 0x8000 / 0xffff paints nothing (0x34a116..0x34a11a)");
 }
 
+// OG-666: the clip rectangle PaintModule 0x349e15 hands draw2DImage for an ASprite clip other than the constructor's.
+void originalClip() {
+    const auto sprite = signSprite();
+    std::size_t rows = 0, compared = 0;
+    for (const auto &row : clipRows)
+        rows += std::string(row.section).rfind("paint ", 0) == 0;
+    for (const std::array<std::int32_t, 4> &clip :
+         {std::array<std::int32_t, 4>{3, 0, -1, -1}, {0, 2, -1, -1}, {0, 0, 4, 3}, {2, 1, 5, 4}, {5, 0, 2, -1},
+          {-4, -4, 100, 100}, {0, 0, 0, 0}}) {
+        struct Case {
+            std::int32_t frame, flags;
+            bool unknown33;
+        };
+        for (const auto &c : {Case{0, 0, false}, {0, 0x30, false}, {1, 0, true}, {2, 0, false}}) {
+            const auto section = "paint " + std::to_string(c.frame) + " 100 50 " + std::to_string(c.flags) + " " +
+                                 std::to_string(c.unknown33 ? 1 : 0) + " " + rect(clip);
+            std::vector<std::string> expected, native;
+            for (const auto &row : clipRows)
+                if (section == row.section)
+                    expected.push_back(row.line);
+            for (const auto &draw : retailSpritePaintFrameImages(sprite, c.frame, 100, 50, c.flags, c.unknown33, clip))
+                native.push_back("dest " + rect(draw.dest) + " src " + rect(draw.source) + " clip " + rect(draw.clip));
+            require(!expected.empty() && native == expected,
+                    "Section \"" + section + "\" differs from the original.\n  original:" + join(expected) +
+                        "\n  native:" + join(native));
+            compared += expected.size();
+        }
+    }
+    require(rows == compared, "every original paint row is compared");
+}
+
 void refusals() {
     // A frame whose first part halfword is negative (ldrsh 0x34a02e) with a positive count: the original reads
     // before the part table.
@@ -212,6 +253,7 @@ int main(int argc, char **) {
             throw std::invalid_argument("usage: retail_sprite_paint_test");
         handPaintFrame();
         originalPaintFrame();
+        originalClip();
         refusals();
         std::cout << "retail_sprite_paint: " << checks << " checks passed\n";
         return 0;

@@ -460,7 +460,8 @@ bool operator==(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) 
 
 std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &sprite, std::int32_t frame,
                                                                 std::int32_t x, std::int32_t y, std::int32_t flags,
-                                                                bool unknown33) {
+                                                                bool unknown33,
+                                                                const std::array<std::int32_t, 4> &spriteClip) {
     if (frame < 0 || static_cast<std::size_t>(frame) >= sprite.frames.size())
         throw std::out_of_range("ASprite::PaintFrame 0x34a0f1: frame " + std::to_string(frame) +
                                 " is outside the sprite's frame table (the original reads past it).");
@@ -499,7 +500,11 @@ std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSpri
         // Clip sp+0x38: (x + clip left +0x24, y + clip top +0x28, x + (clip width +0x2c < 0 ? mw : it),
         // y + (clip height +0x30 < 0 ? mh : it)); the ASprite constructor's clip is (0, 0, -1, -1). The signed
         // module width / height, so a negative one leaves the clip short of the destination.
-        image.clip = {px, py, px + mw, py + mh};
+        const auto add = [](std::int32_t a, std::int32_t b) { // adds: wraps
+            return static_cast<std::int32_t>(static_cast<std::uint32_t>(a) + static_cast<std::uint32_t>(b));
+        };
+        image.clip = {add(px, spriteClip[0]), add(py, spriteClip[1]), add(px, spriteClip[2] < 0 ? mw : spriteClip[2]),
+                      add(py, spriteClip[3] < 0 ? mh : spriteClip[3])};
         images.push_back(image);
     }
     return images;

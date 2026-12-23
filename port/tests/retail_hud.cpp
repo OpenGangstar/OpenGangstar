@@ -3,6 +3,7 @@
 #include "retail_hud.h"
 #include "retail_device_screen.h"
 #include "retail_hud_test_input.h"
+#include "retail_sprite_globals.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 
@@ -735,6 +736,104 @@ void screenHud(const RetailSprite& sprite)
     ++checks;
 }
 
+// OG-666: the three bars' clipped fill over the retail huds.bsprite. The vertices against original execution
+// (Gauge::draw2d 0x327ff9 -> ... -> drawQuads 0x2c5b3c, port/build/reviews/OG-666/og666_oracle.py), then the pixels.
+struct ClipRow {
+    const char* section;
+    const char* line;
+};
+const ClipRow clipRows[] = {
+#include "retail_sprite_clip_original.inc"
+};
+
+void barFills(const RetailSprite& sprite, const Image& atlas)
+{
+    const auto fillImages = [&](const RetailHudBar& bar) {
+        RetailHudDrawList list;
+        bar.drawGauge(list);
+        std::vector<RetailSpriteImageDraw> out;
+        for (const auto& command : list)
+            if (command.frame == bar.fillFrame)
+                for (const auto& image : retailSpritePaintFrameImages(sprite, command.frame, command.x, command.y,
+                                                                      command.flags, false, command.clip))
+                    out.push_back(image);
+        return out;
+    };
+    size_t rows = 0;
+    for (const auto& row : clipRows) {
+        std::istringstream in(row.section);
+        std::string kind;
+        int32_t fill = 0, left = 0;
+        in >> kind >> fill >> left;
+        if (kind != "gauge") continue;
+        RetailHudBar bar(sprite, fill - 1, fill, fill + 1);
+        bar.fillLeft = left;
+        std::string native;
+        for (const auto& image : fillImages(bar)) {
+            auto dest = image.dest;
+            auto uv = retailDriver2DTextureRect(image.source, int32_t(atlas.width), int32_t(atlas.height), false);
+            if (!retailDriverClip(dest, uv, image.clip)) {
+                native += "none";
+                continue;
+            }
+            for (const auto& vertex : retailDriver2DQuad(dest, uv, {~0u, ~0u, ~0u, ~0u}))
+                for (const uint32_t word :
+                     {bits(vertex.x), bits(vertex.y), bits(vertex.z), bits(vertex.u), bits(vertex.v), vertex.color}) {
+                    char text[10];
+                    std::snprintf(text, sizeof text, "%s%08x", native.empty() ? "" : " ", word);
+                    native += text;
+                }
+        }
+        expectEqual(std::string("original ") + row.section, native, std::string(row.line));
+        ++rows;
+    }
+    expectEqual("original gauge rows", rows, size_t(42));
+
+    RetailSpriteGlobals globals;
+    globals.applicationInit();
+    constexpr uint32_t width = 568, height = 320, background = 0xff204060u;
+    enum Kind { health, armor, car };
+    for (const auto& [kind, frame] : {std::pair{health, 23}, {armor, 26}, {car, 112}}) {
+        for (const int32_t value : {200, 300, 199, 150, 100, 50, 2, 1, 0, -30}) {
+            const auto where = "bar " + std::to_string(frame) + " at " + std::to_string(value);
+            RetailHudBar bar(sprite, frame, frame + 1, frame + 2);
+            if (kind == health) bar.updateHealth(value, 200, 0);
+            else if (kind == armor) bar.updateArmor(value, false);
+            else bar.updateCar(value, 200);
+            const auto draw = [&] {
+                Image screen{width, height, std::vector<uint32_t>(size_t(width) * height, background)};
+                for (const auto& image : fillImages(bar))
+                    retailDriverDraw2DImage(atlas, image, globals.transform, 0, screen);
+                return screen;
+            };
+            const auto got = draw();
+            const auto dest = fillImages(bar).at(0).dest;
+            const int32_t fillLeft = bar.fillLeft;
+            bar.fillLeft = 0;
+            const auto whole = draw();
+            // The first drawn column: the first pixel centre at or right of the cut edge, moved by Application::Init's
+            // -0.375 and the 2D projection (left 0.5, right w - 0.5). On this screen it is always the edge's own column,
+            // the one CityRender's discard (uv.x < fillLeft / fillWidth in city.frag) keeps first.
+            const int32_t cut = dest[0] + std::max(fillLeft, 0);
+            const double edge = (cut - 0.375 - 0.5) * width / (width - 1.0);
+            expectEqual(where + " first column", int32_t(std::ceil(edge - 0.5)), cut);
+            size_t lit = 0;
+            for (uint32_t y = 0; y < height; ++y)
+                for (uint32_t x = 0; x < width; ++x) {
+                    const bool kept = fillLeft < 171 && x + 0.5 >= edge;
+                    const auto a = got.bgra[size_t(y) * width + x];
+                    const auto b = kept ? whole.bgra[size_t(y) * width + x] : background;
+                    for (unsigned shift = 0; shift < 32; shift += 8)
+                        if (std::abs(int((a >> shift) & 255u) - int((b >> shift) & 255u)) > 1)
+                            throw std::runtime_error(where + ": pixel " + std::to_string(x) + ", " + std::to_string(y));
+                    lit += a != background;
+                }
+            expectEqual(where + " draws", lit > 0, value > 1);
+            ++checks;
+        }
+    }
+}
+
 RetailSprite loadSprite(const std::filesystem::path& root, const char* name = "huds.bsprite")
 {
     ResourceFileSystem files(root);
@@ -770,6 +869,10 @@ int wmain(int argc, wchar_t** argv)
                 } catch (const std::exception& error) {
                     throw std::runtime_error(std::string(name) + ": " + error.what());
                 }
+            }
+            {
+                ResourceFileSystem files(assets);
+                barFills(sprite, loadRetailSpriteAtlas(files, "huds.bsprite", sprite, true));
             }
             std::cout << "Original HUD sprite-driven checks passed (" << checks << " total).\n";
         }

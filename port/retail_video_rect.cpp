@@ -92,12 +92,6 @@ void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<
 {
     auto &frame = screen(caller);
     const auto rectangle = retailDriverColorRectangle(color, pos, clip);
-    if (rectangle.dest[0] > rectangle.dest[2] || rectangle.dest[1] > rectangle.dest[3])
-        throw std::logic_error(std::string(caller) + ": CCommonGLDriver::draw2DRectangle 0x2c47c9 over the inverted "
-                                                     "rectangle (" +
-                               std::to_string(rectangle.dest[0]) + ", " + std::to_string(rectangle.dest[1]) + ", " +
-                               std::to_string(rectangle.dest[2]) + ", " + std::to_string(rectangle.dest[3]) +
-                               "): the 2D material's face culling over a reversed quad is not ported.");
     // set2DTexture(NULL, false), set2DUseVertexAlpha(alpha != 0xff): no texture, material 0x1a or SOLID.
     retailDriver2DDrawQuad(nullptr, retailDriverColorRectangleQuad(rectangle), rectangle.vertexAlpha, world, ortho,
                            frame, "CCommonGLDriver::draw2DRectangle 0x2c47c9");
@@ -109,15 +103,13 @@ void RetailVideoDriver2D::execute(const RetailSprite &sprite, const Image &atlas
     using Op = RetailHudCommand::Op;
     switch (command.op) {
     case Op::paintFrame: {
-        if (command.clip != std::array<std::int32_t, 4>{0, 0, -1, -1})
-            throw std::logic_error(std::string(caller) + ": ASprite::PaintModule 0x349e15 with an ASprite clip "
-                                                         "rectangle other than the constructor's is not rasterised.");
         const auto &transform = command.transformed ? command.transform : RetailSpriteGlobals::identity;
         std::optional<std::array<std::uint32_t, 4>> colors;
         if (command.tinted)
             colors = command.color;
         for (const auto &image :
-             retailSpritePaintFrameImages(sprite, command.frame, command.x, command.y, command.flags, false)) {
+             retailSpritePaintFrameImages(sprite, command.frame, command.x, command.y, command.flags, false,
+                                          command.clip)) {
             setWorldTransform(transform); // PaintModule: setTransform(ETS_WORLD, s_global_transform) (vt+0x3c)
             draw2DImage(atlas, image, colors, caller);
         }

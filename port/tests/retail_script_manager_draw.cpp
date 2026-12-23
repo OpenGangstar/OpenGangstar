@@ -292,8 +292,9 @@ void testPaintRefusals()
     }
     command.op = RetailHudCommand::Op::setTextureTransform;
     require(refusal(command).empty(), "setTransform(ETS_TEXTURE_0, identity) is executed inside beginScene2D");
-    // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1; a paint under
-    // any other clip is refused (each word on its own, tinted or not), naming ASprite::PaintModule 0x349e15.
+    // OG-365: ASprite::ASprite 0x349ac1 stores the clip words +0x24 / +0x28 = 0 and +0x2c / +0x30 = -1. OG-666: a paint
+    // under any other clip is drawn (tests/retail_video_rect.cpp), so with a sprite without frames each reaches
+    // PaintFrame 0x34a0f1's own refusal, tinted or not.
     command.op = RetailHudCommand::Op::paintFrame;
     for (const bool tinted : {false, true}) {
         command.tinted = tinted;
@@ -301,10 +302,8 @@ void testPaintRefusals()
             command.clip = {0, 0, -1, -1};
             command.clip[word] = word < 2 ? 1 : 0;
             const auto what = refusal(command);
-            require(what.find("ASprite::PaintModule 0x349e15") != std::string::npos &&
-                        what.find("clip rectangle") != std::string::npos &&
-                        what.find("test caller") != std::string::npos,
-                    "a paint under a clip other than ASprite::ASprite's {0, 0, -1, -1} is refused (word " +
+            require(what.find("0x34a0f1") != std::string::npos && what.find("clip rectangle") == std::string::npos,
+                    "a paint under a clip other than ASprite::ASprite's {0, 0, -1, -1} is not refused for its clip (word " +
                         std::to_string(word) + (tinted ? ", tinted)" : ")"));
         }
     }
