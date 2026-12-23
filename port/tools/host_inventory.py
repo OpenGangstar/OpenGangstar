@@ -1168,7 +1168,7 @@ class ThrowIndex:
         body of that name on the path may throw for more than a guard; None when none does, whichever it is."""
         name = g['fwd_name']
         bad = sorted({h['qual'] for h in self.fns if h['name'] == name and h is not g and path in h['paths']
-                      and not (path_mark(h, path) or {}).get('mark') in ('guard', 'noop', 'unreachable', 'not-applicable')
+                      and not (path_mark(h, path) or {}).get('mark') in ('guard', 'noop', 'unreachable', 'not-applicable', 'forwards')
                       and (path_mark(h, path) or any(s['cls'] in UNFINISHED for s in h['sites']))})
         if not bad:
             return None
@@ -1190,6 +1190,8 @@ class ThrowIndex:
             if m and m['mark'] in ('unreachable', 'not-applicable'):
                 continue  # nothing runs this body, so it forwards nothing; another mark speaks for its own body only
             nxt = self.forward(g)
+            if nxt is None and m and m['mark'] == 'forwards':  # read by hand: only the target it names, with its throws
+                nxt = [t for t in m['targets'] if t['name'] == g['fwd_name']]
             if nxt is None:
                 lost = True
                 self.unresolved.add(id(g))
@@ -1281,7 +1283,9 @@ def path_mark(f, path):
 
 # ------------------------------------------------------------------- evidence
 
-MARKS = ('guard', 'noop', 'unreachable', 'not-applicable', 'deviation', 'gap')
+# `forwards` is for a body that hands its work to a function whose type the tool cannot find: its anchors name that
+# function, whose throws then count, and its own throws, if any, are checks.
+MARKS = ('guard', 'noop', 'unreachable', 'not-applicable', 'deviation', 'gap', 'forwards')
 EVIDENCE_COLUMNS = ['mark', 'path', 'file', 'function', 'hash', 'evidence', 'anchors', 'reason']
 
 
@@ -1299,10 +1303,88 @@ def load_evidence_rows(path):
     return rows
 
 
+def script_opcodes(P):
+    """(the opcodes of the scripts that CityRender gives to the Script VM, sorted; the places that this could not read).
+    CityRender builds each program from literal opcodes: `CityScriptProgram{{{64, payload}}}`, and the `...Commands`
+    lists of city_assets.cpp, whose opcodes stand in the call or in the list of the loop around it. A function that
+    takes the scripts of the game's data whole (loadCityScriptProgram: the startup, the failure scenes, Continue) is an
+    entry of its own, with its name and the number of calls; what it runs was read by hand."""
+    out, unread = set(), []
+
+    def number(text):
+        m = re.fullmatch(r'\s*(\d+)u?\s*', text)
+        return m and int(m.group(1))
+
+    def after_else(s, end, at):
+        """Whether `at` lies in the `else` block that follows the block closing at `end`."""
+        m = re.compile(r'\}\s*else\s*\{').match(s, end)
+        return bool(m) and match_brace(s, m.end() - 1) > at
+
+    def of_variable(s, name, at):
+        """The values of the opcode variable at a call: those that the loop or the `if`s around the call leave."""
+        loops = [m for m in re.finditer(r'for \(const auto ' + name + r' : \{([^{}]*)\}\) \{', s[:at])
+                 if match_brace(s, m.end() - 1) > at]
+        start = loops[-1].end() if loops else max(s.rfind('\n}', 0, at), 0)
+        values = {number(v) for v in loops[-1].group(1).split(',')} if loops else None
+        only = None
+        for m in re.finditer(r'if \(' + name + r' == (\d+)u?\b([^{};]*)\)\s*\{', s[start:at]):
+            opening = start + m.end() - 1
+            end, value = match_brace(s, opening), int(m.group(1))
+            if '||' in m.group(2):
+                continue
+            if end > at:
+                only = {value}
+            elif values and not m.group(2) and (s[opening:end].rstrip().endswith('continue;') or after_else(s, end, at)):
+                values.discard(value)
+        return only or values
+
+    for rel in APP_FILES:
+        s = P['texts'].get(rel, '')
+        where = lambda at: f'{rel}:{s.count(chr(10), 0, at) + 1}'
+        framing = [(f['open'], f['close']) for f in P['functions'] if f['file'] == rel and f['qual'] == 'loadCityScriptProgram']
+        calls = [(m.start(), m.group(1))
+                 for m in re.finditer(r'\b\w*[cC]ommands\s*\.\s*(?:emplace|push)_back\(\s*\{?\s*(\w+)\s*,', s)
+                 if not any(a < m.start() < b for a, b in framing)]
+        for m in re.finditer(r'\bCityScriptProgram\s*(?=\{)|\b\w*Commands\s*=\s*(?=\{)|\bCityScriptProgram \w+\([^()]*\)\s*\{\s*return\s*(?=\{)', s):
+            literal = s[m.end():match_brace(s, m.end()) + 1]
+            if literal.strip('{} \n') and not re.search(r'\{\s*\w+\s*,', literal):
+                unread.append(where(m.start()))
+            calls += [(m.end() + e.start(1), e.group(1)) for e in re.finditer(r'\{\s*(\w+)\s*,', literal)]
+        for at, opcode in calls:
+            values = {number(opcode)} if number(opcode) else of_variable(s, opcode, at)
+            if not values and opcode == 'opcode' and re.search(r'capture = \[&\]\(uint32_t opcode', s[:at]):
+                values = {int(v) for v in re.findall(r'\bcapture\((\d+)', s)}
+            if values:
+                out |= values
+            else:
+                unread.append(where(at))
+        # A program filled from a list: each list that the loop names must be a `...Commands` one, which is read above.
+        for m in re.finditer(r'\[opcode, payload\] : ([^;{}]*?)\)\s*(?:\{\s*)?program\b', s):
+            if any(not re.search(r'ommands\s*$', part) for part in re.split(r'[?:]', m.group(1))[-2 if '?' in m.group(1) else -1:]):
+                unread.append(where(m.start()))
+    for f in P['functions']:
+        whole = len(re.findall(r'\bloadCityScriptProgram\(', f['code'])) if f['file'] in APP_FILES else 0
+        if whole and f['qual'] != 'loadCityScriptProgram':
+            out.add(f"{f['qual']} ({whole})")
+    return sorted(out, key=lambda v: (isinstance(v, str), v)), unread
+
+
+OPCODES_ANCHOR = 'opcodes cityrender'
+
+
+def opcodes_anchor(opcodes):
+    return OPCODES_ANCHOR + '=' + norm_hash(','.join(map(str, opcodes)))
+
+
 def apply_evidence(T, rows):
     """Put the marks on the functions; returns the errors. A row is an error when its function is gone, when
     no body of that name has the recorded hash, when an anchor changed, or when it cites no ticket."""
     errors, used = [], {}
+    pinned = [r for r in rows if OPCODES_ANCHOR + '=' in r.get('anchors', '')]
+    opcodes, unread = script_opcodes(T.P) if pinned else ([], [])
+    if unread:
+        errors.append(f"{len(pinned)} evidence rows rest on the opcodes that CityRender runs, and those of a script cannot "
+                      f"be read: {', '.join(unread)}")
 
     def find(file, qual, digest, what):
         fns = [f for f in T.by_file_name.get((file, qual.split('::')[-1]), []) if f['qual'] == qual]
@@ -1333,11 +1415,24 @@ def apply_evidence(T, rows):
             errors.append(where + err + '; read the body, decide whether the mark still holds, then write the '
                           f"new hash into {r['file']}'s row of host_inventory_evidence.tsv or delete the row")
             continue
+        r['targets'] = []
         for a in filter(None, r['anchors'].split(';')):
+            if a.strip().startswith(OPCODES_ANCHOR + '='):
+                if a.strip() != opcodes_anchor(opcodes):
+                    errors.append(where + 'the opcodes of the scripts that CityRender runs changed; the row rests on that '
+                                  f"list, so check the mark again, then write {opcodes_anchor(opcodes)} "
+                                  f"(now {', '.join(map(str, opcodes))})")
+                continue
             m = re.fullmatch(r'\s*(\S+) (\S+)=(\w+)\s*', a)
-            _, err = find(*m.groups(), 'the anchor') if m else (None, f'malformed anchor {a!r}')
+            target, err = find(*m.groups(), 'the anchor') if m else (None, f'malformed anchor {a!r}')
             if err:
                 errors.append(where + err + '; the row rests on that body, so check the mark again, then update the hash in its anchors cell')
+            else:
+                r['targets'].append(target)
+        if r['mark'] == 'forwards' and (T.forward(f) is not None or not r['targets']):
+            errors.append(where + f"{r['function']} " + ('forwards to nothing that needs a row' if r['targets'] else
+                          'has a forwards mark without an anchor'))
+            continue
         for p in paths:
             if p not in f['paths']:
                 errors.append(where + f"{r['function']} is not a body of the {p} path")
@@ -2184,6 +2279,7 @@ def build(port, functions, queue_path, evidence=()):
     P = parse_port(port)
     T = P['throws'] = ThrowIndex(P)
     assign_paths(P)
+    mark_unfilled_hooks(T)
     P['evidence_errors'] = apply_evidence(T, list(evidence))
     P['evidence'] = list(evidence)
     P['od_by'] = defaultdict(list)
@@ -2262,11 +2358,14 @@ def body_verdict(P, port, f, path, impl_functions):
     chain, via, lost = T.chain(f, path, impl_functions)
     sites, marks, always = [], [], False
     for g in chain:
-        if T.forward(g) is None and (path_mark(g, path) or {}).get('mark') not in ('unreachable', 'not-applicable'):
+        if T.forward(g) is None and (path_mark(g, path) or {}).get('mark') not in ('unreachable', 'not-applicable',
+                                                                                         'forwards'):
             s = T.unresolved_site(g, path)
             if s:
                 sites.append(dict(s, file=g['file'], fn=g))
         m = path_mark(g, path)
+        if m and m['mark'] == 'forwards':  # the target speaks for itself; the body's own throws were read as checks
+            m = dict(m, mark='guard') if g['sites'] else None
         if m:
             marks.append(m)
         if m:  # the mark settles every throw of this body
@@ -2468,6 +2567,99 @@ def unbound_owners(T):
                 if found[key]:
                     found[key][1].append(f"{f['file']}:{s['line']}")
     return [(c + '::' + m, v[0], v[1]) for (c, m), v in found.items() if v]
+
+
+def split_top_level(s, sep):
+    """The parts of `s` between the separators that stand in no bracket."""
+    parts, depth, begin = [], 0, 0
+    for i, c in enumerate(s):
+        depth += (c in '([{') - (c in ')]}')
+        if c == sep and depth == 0:
+            parts.append(s[begin:i])
+            begin = i + 1
+    return [p for p in parts + [s[begin:]] if p.strip()]
+
+
+def owner_structs(P):
+    """{struct: [(member, whether it is a std::function without an initializer)]} of the plain structs of the headers,
+    in the order that an aggregate initializer fills."""
+    out = {}
+    for rel, s in P['texts'].items():
+        if rel.startswith('tests/') or not rel.endswith('.h'):
+            continue
+        for m in re.finditer(r'\bstruct\s+(\w+)\s*\{', s):
+            members = []
+            for part in split_top_level(s[m.end():match_brace(s, m.end() - 1)], ';'):
+                declaration, _, value = part.strip().partition('=')
+                hook = re.match(r'(?:mutable\s+)?std::function\s*<', declaration)
+                name = re.search(r'(\w+)\s*(?:\{\s*\})?\s*$', declaration)
+                if not name or re.match(r'(?:using|static|struct|enum|friend)\b', declaration):
+                    continue  # a method ends with `)`, `const` or its body, which is no member
+                if declaration.rstrip().endswith(('const', 'noexcept')):
+                    continue
+                members.append((name.group(1), bool(hook) and not value.strip()))
+            if any(h for _, h in members):
+                out[m.group(1)] = members
+    return out
+
+
+# A value that leaves a std::function empty.
+EMPTY_HOOK = re.compile(r'\s*(?:nullptr|(?:std::function\s*<.*>\s*)?(?:\{\s*\}|\(\s*\)))\s*', re.S)
+
+
+def filled_members(values, members):
+    """The names of `members` that the initializer `values` (its top-level parts) gives a value other than an empty one."""
+    out = set()
+    for n, value in enumerate(values):
+        designated = re.match(r'\s*\.(\w+)\s*(?==|\{)(?:=(?!=))?', value)
+        name = designated.group(1) if designated else members[n][0] if n < len(members) else None
+        if name and not EMPTY_HOOK.fullmatch(value[designated.end():] if designated else value):
+            out.add(name)
+    return out
+
+
+def unfilled_hooks(T):
+    """[(Struct::member, [places that construct the struct], [the sites that test it])]: std::function members of an
+    owner struct that a throw of the session path tests for absence, although every place of the session code that
+    constructs the struct (`Struct{...}`, `Struct name{...}`, `Struct name;`) leaves that member out or empty and no such
+    code assigns it another value. A struct that no code constructs is not listed: nothing runs its tests. An assignment
+    to a member of the same name in another struct hides a missing one."""
+    P = T.P
+    code = {rel: s for rel, s in P['texts'].items() if not rel.startswith(('tests/', 'city_'))}
+    found = []
+    for struct, members in owner_structs(P).items():
+        made = []
+        for rel, s in code.items():
+            if struct in s:
+                made += [(f"{rel}:{s.count(chr(10), 0, m.start()) + 1}",
+                          split_top_level(s[m.end():match_brace(s, m.end() - 1)], ','))
+                         for m in re.finditer(r'(?<!struct )\b' + struct + r'\s*(?:\w+\s*)?\{', s)]
+                if not rel.endswith('.h'):  # in a header it is a member, which another place fills
+                    made += [(f"{rel}:{s.count(chr(10), 0, m.start()) + 1}", [])
+                             for m in re.finditer(r'(?<!struct )\b' + struct + r'\s+\w+\s*;', s)]
+        filled = set().union(*(filled_members(values, members) for _, values in made)) if made else set()
+        for member, hook in members:
+            if not hook or not made or member in filled:
+                continue
+            if any(not EMPTY_HOOK.fullmatch(m.group(1)) for s in code.values()
+                   for m in re.finditer(r'[\w\])]\s*(?:\.|->)\s*' + member + r'\s*=(?!=)([^;]*)', s)):
+                continue
+            absent = re.compile(r'(?:!\s*(?:\w+\s*(?:\.|->)\s*)+' + member + r'|(?:\w+\s*(?:\.|->)\s*)+' + member
+                                + r'\s*==\s*nullptr)\s*')
+            family = {rel for rel, s in code.items() if struct in s}
+            family |= {os.path.splitext(rel)[0] + '.cpp' for rel in family}
+            tests = [(f, t) for f in T.fns if f['file'] in family and 'session' in f['paths'] for t in f['sites']
+                     if t['control'] == 'if' and any(absent.fullmatch(part) for part in split_top(t['condition'], '||'))]
+            if tests:
+                found.append((struct + '::' + member, [at for at, _ in made], tests))
+    return found
+
+
+def mark_unfilled_hooks(T):
+    """The test of a hook that nothing fills is no guard: the call always stops there."""
+    for name, _, tests in unfilled_hooks(T):
+        for _, t in tests:
+            t['cls'], t['rule'] = 'unported', f'the hook `{name}` is filled by no session code'
 
 
 # =================================================================== WORK_QUEUE owners
@@ -2732,6 +2924,9 @@ def assemble(P, recs, port, queue_path):
         session_reachable_host_methods=sum(1 for r in host if r['session_reachable']),
         gate_methods=len(gate),
         session_unbound_owners=[OrderedDict(member=m, setters=w, tested_at=at) for m, w, at in unbound_owners(P['throws'])],
+        session_unfilled_hooks=[OrderedDict(member=m, constructed_at=made,
+                                            tested_at=[f"{f['file']}:{t['line']}" for f, t in tests])
+                                for m, made, tests in unfilled_hooks(P['throws'])],
         gate_by_status=OrderedDict((s, sum(1 for r in gate if r['paths']['session']['status'] == s)) for s in GATE),
         gate_by_cluster=dict(sorted(Counter(r['cluster'] for r in gate).items())),
         gate_without_owner_task=sum(1 for r in gate if not r['gate_owner_tasks']),
@@ -2987,10 +3182,14 @@ def gen_sections(d, notes=None):
     w('What the rules cannot decide, by design:\n')
     w('* Whether an object that a guard finds missing should exist. A guard for an owner that the session never binds')
     w('  counts as a guard, although play would stop there. The script looks for one kind of it: a member that only a')
-    w('  setter of its class fills, when no session code calls the setter. It does not see owners in plain structs, in')
-    w('  constructor arguments, in `std::function` hooks, or bound too late. Found on the session path: '
+    w('  setter of its class fills, when no session code calls the setter. It does not see other owners in plain structs, in')
+    w('  constructor arguments, or bound too late. Found on the session path: '
       + ('; '.join(f"`{o['member']}` ({', '.join(o['setters'])}; tested at {', '.join(o['tested_at'])})"
                    for o in t['session_unbound_owners']) or 'none') + '.')
+    w('  It also looks for a `std::function` member of a plain owner struct that every initializer in the session code')
+    w('  leaves out and that no statement assigns; its test then counts as `unported`, not as a guard. Found: '
+      + ('; '.join(f"`{o['member']}` (constructed at {', '.join(o['constructed_at'])}; tested at "
+                   f"{', '.join(o['tested_at'])})" for o in t['session_unfilled_hooks']) or 'none') + '.')
     w('* Behaviour that is missing without a throw or a count (an empty branch, a wrong constant, trails that are never drawn).')
     w('  Only a `gap` or `deviation` evidence row shows it.')
     w('* Whether play reaches an `unported` or `undecided` throw. That needs a trace of the callers and an evidence row.')
@@ -3004,7 +3203,11 @@ def gen_sections(d, notes=None):
     w('names one body and one path (or both), and carries a hash of that body (comments and white space do not count).')
     w('`anchors` can pin other bodies that the reason rests on. When a marked body or an anchor changes or disappears,')
     w('the script stops and writes nothing, and `--check` fails. A new caller of an `unreachable` body is not noticed')
-    w('unless it is in an anchor. `--hash NAME` prints the current hashes.')
+    w('unless it is in an anchor. `--hash NAME` prints the current hashes. A `forwards` row settles a')
+    w('`forward_unresolved` body: an anchor names the function it calls, and the throws of that function count. When the')
+    w('target is a lambda, the anchor is the function that binds it, and the reason says what the lambda does.')
+    w('The anchor `opcodes cityrender=HASH` pins the list of script opcodes that CityRender runs (`--hash opcodes`')
+    w('prints it): a row that says "no program contains this opcode" becomes stale when a script adds or drops one.')
     w('')
     w('Generator rules (OG-287; they supersede the counts and the role / backing rules quoted in "How the')
     w('inventory was computed", whose interface, implementation, phase and callee rules still apply):\n')
@@ -3457,10 +3660,16 @@ def main():
     ap.add_argument('--evidence', default=None, help='port/host_inventory_evidence.tsv')
     ap.add_argument('--json', default=None)
     ap.add_argument('--md', default=None)
-    ap.add_argument('--hash', metavar='NAME', help='print file, function and hash of the bodies whose name ends in NAME')
+    ap.add_argument('--hash', metavar='NAME', help='print file, function and hash of the bodies whose name ends in NAME; `opcodes` prints the '
+                    'anchor of the script opcodes that CityRender runs')
     ap.add_argument('--check', action='store_true', help='exit 1 when an output file would change')
     a = ap.parse_args()
     port = a.port
+    if a.hash == 'opcodes':
+        P = parse_port(port)
+        opcodes, unread = script_opcodes(P)
+        print(opcodes_anchor(opcodes), ', '.join(map(str, opcodes)), *(f'not read: {u}' for u in unread))
+        return
     if a.hash:
         for f in parse_port(port)['functions']:
             if ('::' + f['qual']).endswith('::' + a.hash):

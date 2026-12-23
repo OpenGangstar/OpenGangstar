@@ -227,6 +227,50 @@ class Owners(unittest.TestCase):
         self.assertEqual(self.found(vulkan_cpp='void f() { player = std::make_unique<Player>(*radio); }\n'), [])
 
 
+class Hooks(unittest.TestCase):
+    """unfilled_hooks: a std::function member of an owner struct that no session code fills (OG-355)."""
+    BODY = 'if (!o.shoot) throw std::logic_error("Thing::run: its owner is not bound."); total += n;'
+    OWNERS = ('#pragma once\nstruct ThingOwners {\n    std::function<int()> count;\n    Node &node;\n'
+              '    const int *table = &defaults();\n    std::function<void(int)> shoot;\n};\n')
+
+    def run_with(self, make, **files):
+        extra = {'world_host_owners.h': self.OWNERS, 'world_session.cpp': '#include "world_host_owners.h"\n' + make}
+        extra.update({k.replace('_cpp', '.cpp'): v for k, v in files.items()})
+        port = Port(session='ThingOwners &o = owners(); ' + self.BODY, extra=extra)
+        return [name for name, _, _ in H.unfilled_hooks(port.build()['throws'])], port.status()
+
+    def test_never_filled(self):
+        short = 'void f() { make(ThingOwners{[] { return g(1, 2); }, node, &table}); }\n'
+        self.assertEqual(self.run_with(short), (['ThingOwners::shoot'], ('partial', 'unported')))
+        self.assertEqual(self.run_with(short, city_x_cpp='void f() { o.shoot = [](int) {}; }\n')[0], ['ThingOwners::shoot'])
+
+    def test_filled(self):
+        full = 'void f() { make(ThingOwners{[] { return 1; }, node, &table, [](int) {}}); }\n'
+        self.assertEqual(self.run_with(full), ([], ('guarded', 'guard')))
+        late = 'void f() { ThingOwners t{[] { return 1; }, node}; t.shoot = [](int) {}; make(t); }\n'
+        self.assertEqual(self.run_with(late), ([], ('guarded', 'guard')))
+        self.assertEqual(self.run_with('')[0], [])  # nothing constructs the struct
+
+    def test_empty_value_is_not_filled(self):
+        make = 'void f() { make(ThingOwners{[] { return 1; }, node, &table, %s}); }\n'
+        for empty in ('nullptr', '{}', 'std::function<void(int)>{}', 'std::function<void(int)>()'):
+            self.assertEqual(self.run_with(make % empty)[0], ['ThingOwners::shoot'], empty)
+        for value in ('shootHook', '[](int) {}', 'std::function<void(int)>{shootHook}'):
+            self.assertEqual(self.run_with(make % value)[0], [], value)
+
+    def test_assignment_and_later_construction(self):
+        make = 'void f() { ThingOwners t; t.count = counter; %s make(t); }\n'
+        self.assertEqual(self.run_with(make % '')[0], ['ThingOwners::shoot'])
+        self.assertEqual(self.run_with(make % 't.shoot = nullptr;')[0], ['ThingOwners::shoot'])
+        self.assertEqual(self.run_with(make % 'if (t.shoot == other) f();')[0], ['ThingOwners::shoot'])
+        self.assertEqual(self.run_with(make % 't.shoot = shootHook;')[0], [])
+
+    def test_designated_values(self):
+        make = 'void f() { make(ThingOwners{.count = counter, .shoot = %s}); }\n'
+        self.assertEqual(self.run_with(make % 'nullptr')[0], ['ThingOwners::shoot'])
+        self.assertEqual(self.run_with(make % 'shootHook')[0], [])
+
+
 DEEP = 'if (n == 7) throw std::logic_error("Deep::part is not ported."); total += n;'
 
 
@@ -256,6 +300,31 @@ class Forwarding(unittest.TestCase):
         body = 'mystery().part(n);'
         self.assertEqual(Port(session=body, deep=DEEP).status(), ('partial', 'undecided'))
         self.assertEqual(Port(session=body).status(), ('routed', None))  # no `part` anywhere throws
+
+    def test_forwards_mark(self):
+        """A read forward of unknown type: the target that the anchor names counts, and no other of that name."""
+        def status(body, deep, target='Deep::part', session_extra=None):
+            kw = dict(session=body, deep=deep, extra=session_extra)
+            port = Port(**kw)
+            r = row('forwards', port.hash('WorldThing::run'), anchors=f"world_host_part.h {target}={port.hash(target)}")
+            port = Port(evidence=[r], **kw)
+            self.assertEqual(port.build()['evidence_errors'], [])
+            return port.status()
+        self.assertEqual(status('mystery().part(n);', DEEP), ('partial', 'unported'))
+        other = {'world_host_other.h': '#pragma once\nclass Other { public: void part(int n) { %s } };\n' % DEEP}
+        self.assertEqual(Port(session='mystery().part(n);', extra=other).status(), ('partial', 'undecided'))
+        self.assertEqual(status('mystery().part(n);', 'total += n;', session_extra=other), ('routed', None))
+        guarded = 'if (!node) throw std::logic_error("no owner set this up."); mystery().part(n);'
+        self.assertEqual(status(guarded, 'total += n;', session_extra=other), ('guarded', 'guard'))
+
+    def test_forwards_mark_errors(self):
+        kw = dict(session='mystery().part(n);', deep=DEEP)
+        bare = row('forwards', Port(**kw).hash('WorldThing::run'))
+        self.assertIn('without an anchor', Port(evidence=[bare], **kw).build()['evidence_errors'][0])
+        kw = dict(session='part.part(n);', deep=DEEP)
+        port = Port(**kw)
+        known = row('forwards', port.hash('WorldThing::run'), anchors=f"world_host_part.h Deep::part={port.hash('Deep::part')}")
+        self.assertIn('needs a row', Port(evidence=[known], **kw).build()['evidence_errors'][0])
 
     def test_guard_mark_does_not_hide_the_callee(self):
         kw = dict(session='part.part(n);', deep=DEEP)
@@ -344,6 +413,57 @@ class Evidence(unittest.TestCase):
         r = row('guard', self.hash, anchors=f'world_host_part.h Deep::part={deep}')
         self.assertEqual(self.errors(r), [])
         self.assertRegex(self.errors(r, deep='total -= n;')[0], 'anchor .* changed')
+
+    LISTS = """std::vector<int> route() {
+    for (const auto expected : {21u, 70u, 25u, 89u}) {
+        auto payload = read(expected);
+        if (expected == 25) {
+            skip();
+            continue;
+        }
+        if (expected == 21) {
+            place();
+        } else {
+            route.driveCommands.emplace_back(expected, std::move(payload));
+        }
+    }
+    route.driveCommands.emplace_back(66, payload);
+}
+"""
+    PROGRAMS = """void start() {
+    script.emplace(CityScriptProgram{{{64, route.wait}, {%s, route.next}}});
+    CityScriptProgram program(1);
+    for (const auto& [opcode, payload] : route.%s)
+        program.front().push_back({opcode, payload});
+}
+"""
+
+    def opcodes(self, assets=LISTS, second='105', filled='driveCommands'):
+        port = Port(extra={'city_assets.cpp': assets, 'vulkan.cpp': self.PROGRAMS % (second, filled)})
+        port.build()
+        return H.script_opcodes(port.P)
+
+    def test_script_opcodes(self):
+        self.assertEqual(self.opcodes(), ([64, 66, 70, 89, 105], []))  # 21 and 25 are handled outside the programs
+
+    def test_script_opcodes_not_read(self):
+        self.assertEqual(self.opcodes(second='next')[1], ['vulkan.cpp:2'])
+        self.assertEqual(self.opcodes(filled='tail')[1], ['vulkan.cpp:4'])
+        whole = 'void start2() { run(loadCityScriptProgram(assets)); }\n'
+        self.assertIn('start2 (1)', self.opcodes(assets=self.LISTS + whole)[0])
+
+    def test_opcodes_anchor(self):
+        r = row('guard', self.hash, anchors=H.opcodes_anchor(self.opcodes()[0]))
+
+        def errors(**kw):
+            extra = {'city_assets.cpp': kw.get('assets', self.LISTS),
+                     'vulkan.cpp': self.PROGRAMS % (kw.get('second', '105'), 'driveCommands')}
+            return self.errors(r, extra=extra)
+        self.assertEqual(errors(), [])
+        self.assertEqual(errors(assets=self.LISTS.replace('{21u, 70u,', '{70u, 21u, 70u,')), [])  # the same opcodes
+        self.assertRegex(errors(second='114')[0], r'opcodes .* changed; .*\(now 64, 66, 70, 89, 114\)')
+        self.assertRegex(errors(assets=self.LISTS.replace('89u', '89u, 5u'))[0], 'opcodes .* changed')
+        self.assertRegex(errors(second='next')[0], 'cannot be read: vulkan.cpp:2')
 
     def test_command_stops_on_a_stale_row(self):
         port = Port(session=THROWS.replace('7', '8'))

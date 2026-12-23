@@ -9727,8 +9727,8 @@
     {
       "id": "OG-355",
       "title": "Controls UI K44: hudSniping route + ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195 (held: retail_mission overlaps OG-354/OG-289)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope. OG-645: both remaining parts stop the retail session (skip button 0x33d3f1, sniper or camera aim 0x323abd); raise the priority."
+      "status": "DONE",
+      "notes": "From planner (post-BATCH36). OG-541 landed the mission cinematic skip button; check remaining scope. OG-645: both remaining parts stop the retail session (skip button 0x33d3f1, sniper or camera aim 0x323abd); raise the priority. Landed in BATCH249."
     },
     {
       "id": "OG-356",
@@ -11683,9 +11683,9 @@
     },
     {
       "id": "OG-665",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "~RetailWeaponManager (retail_weapon_manager.cpp:466) hides every failure with catch (...); ~RetailRocket (retail_weapon_effects.cpp:108) can throw with a NULL owner or read a dangling one.",
-      "notes": "From OG-661, exact changes in port/build/reviews/OG-661/notes.md. Read from code, not reproduced."
+      "notes": "From OG-661, exact changes in port/build/reviews/OG-661/notes.md. Read from code, not reproduced. Landed in BATCH249."
     },
     {
       "id": "OG-666",
@@ -11737,9 +11737,9 @@
     },
     {
       "id": "OG-674",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Apply the evidence rows from OG-669 (78) and OG-656's triage after an independent check of a sample, so that the inventory's undecided count reflects the audits.",
-      "notes": "port/build/reviews/OG-669/evidence.tsv; port/build/reviews/OG-656/review/triage.tsv."
+      "notes": "port/build/reviews/OG-669/evidence.tsv; port/build/reviews/OG-656/review/triage.tsv. Landed in BATCH249."
     },
     {
       "id": "OG-675",
@@ -11749,9 +11749,9 @@
     },
     {
       "id": "OG-676",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "An exception thrown inside an event raise leaves RetailEventManager::raise with its depth above 0, so refresh does nothing afterwards: a game that ends on such an error while the player is in a car can crash after it. Put a scope guard in retail_events.cpp.",
-      "notes": "From OG-664 review (port/build/reviews/OG-664/review/review.md). Read from code, not reproduced. Also check whether the main menu's separate SoundManager runs its update (0x353175)."
+      "notes": "From OG-664 review (port/build/reviews/OG-664/review/review.md). Read from code, not reproduced. Also check whether the main menu's separate SoundManager runs its update (0x353175). Landed in BATCH249."
     },
     {
       "id": "OG-677",
@@ -11791,9 +11791,9 @@
     },
     {
       "id": "OG-683",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "EventManager::refresh applies pending detaches before pending attaches, so a controller created and destroyed with no refresh between is attached after it is freed. The original has the same fault. On destruction, drop the waiting attach for that event and receiver, then queue the detach.",
-      "notes": "From OG-651 and its review. OG-665/676's reviewer holds retail_events.* and may deliver OG-676-pending-attach.patch."
+      "notes": "From OG-651 and its review. OG-665/676's reviewer holds retail_events.* and may deliver OG-676-pending-attach.patch. Landed in BATCH249."
     },
     {
       "id": "OG-684",
@@ -11824,6 +11824,24 @@
       "status": "TODO",
       "description": "Session RetailWeaponHost::removeAll (retail_actor_graph.cpp:342) is unported: check whether a character's hand node has a child of its own scene.",
       "notes": "From OG-674. OG-685 works on the hand node: check there first."
+    },
+    {
+      "id": "OG-689",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: any car that explodes within 7 m of a police officer who is getting out of his car ends the game. retailCharacterGetOutOfVehicle sets flag 0x10000 until the exit clip ends, and retailCityExplosionPreflight (retail_mission_car_explosion.cpp:148) throws on it. Original: 0x32f8ea tests the bit; a survivor only takes the damage (0x32f8fc), a dead one is hidden (0x32f8fe).",
+      "notes": "From OG-674 review (port/build/reviews/OG-674/review/review.md, finding 1), by reading. High priority."
+    },
+    {
+      "id": "OG-690",
+      "status": "TODO",
+      "description": "CityRender: a wrecked parked car that despawns while the player is getting out of it ends the game (PlayerTest::setVehicle(NULL), OG-617's throw in despawnCitySpawnSlot).",
+      "notes": "From OG-579 (port/build/reviews/OG-579/notes.md): seen once in a run; older than OG-579. High priority. Needs vulkan.cpp."
+    },
+    {
+      "id": "OG-691",
+      "status": "TODO",
+      "description": "CityRender, script 36: pairs of wheels are drawn without a car.",
+      "notes": "From OG-579: screenshots there; the base before it does the same. Compare with OG-670 (session: body missing because of the spawn type)."
     }
   ],
   "orchestrator_resources": [
