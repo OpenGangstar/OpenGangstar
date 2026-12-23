@@ -51,7 +51,7 @@
 // TrailMgr and the session host's EventManager.
 //
 // Precise blockers (they throw, naming the unported original; WORLD_LOAD.md "OG-186"):
-//   * GS3DStuff::update's unported callees (OG-250): Vehicle::initializeDriver 0x30a8bd (s_vehicle set),
+//   * GS3DStuff::update's unported callees (OG-250; Vehicle::initializeDriver 0x30a8bd is complete, OG-649):
 //     GS3DStuff::checkForDespawn 0x2dd0c1 (a non-empty list 0), checkVehicleProximity 0x2dc715,
 //     checkPickableProximity 0x2deba1. GS3DStuff::draw's Lock::render 0x2fd291 is native (OG-347). OG-254 routes
 //     ScriptManager::update 0x33f511 (updateScripts), WantedLevelManager::update 0x342fc9
@@ -773,6 +773,8 @@ class RetailWorldSession {
     RetailWorldNpcCombatBindings &npcCombatBindings() { return *npcCombatBindingsPart; }
     // K20 (OG-208): the Vehicle seat views (the K09 / K21 / K22 / K27 / K29 / K44 seat lookups).
     RetailWorldNpcVehicles &npcVehicles() { return npcVehiclesPart; }
+    // GS3DStuff::update's K23 callees (OG-272): s_vehicle->initializeDriver 0x30a8bd (OG-649) among them.
+    RetailWorldGs3d &gs3d() { return *gs3dPart; }
     // K21 (OG-271): LevelObject::canSeeLevelObject 0x317381 / CastRay 0x3179d5 (the AI's and K18's sight).
     RetailWorldLevelObjectSight &levelObjectSight() { return *levelObjectSightPart; }
     // K25 facade (OG-213) over its K25 / K26 / K44 parts; the session host's CControlManager borrows it.

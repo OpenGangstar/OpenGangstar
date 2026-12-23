@@ -57,6 +57,7 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <set>
 #include <process.h>
 #include <sstream>
 #include <string>
@@ -120,7 +121,13 @@ struct StrictAiCharacters final : RetailWorldAiCharacterCallees {
     void getOutOfVehicle(RetailNpc &, bool, bool) override { strictAi("Character::getOutOfVehicle 0x2f4ead (K21 AI binding)"); }
 };
 struct StrictAiSeats final : RetailWorldAiSeats {
-    std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &) override { strictAi("Vehicle +188 seat (K21 AI binding)"); }
+    // OG-649: the session's K20 seat views once driverStolen binds them, as the application does.
+    RetailWorldNpcVehicles *production = nullptr;
+    std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &vehicle) override {
+        if (!production)
+            strictAi("Vehicle +188 seat (K21 AI binding)");
+        return production->npcVehicle(vehicle);
+    }
 };
 struct StrictAiVehicleAttributes final : RetailWorldAiVehicleAttributes {
     RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
@@ -657,6 +664,143 @@ struct DespawnObject final : RetailLevelObject {
     std::vector<std::string> &trace;
 };
 
+// OG-649: Vehicle::initializeDriver 0x30a8bd (GS3DStuff::update's s_vehicle step, run when a Player opens a car
+// door) of the session over retail Vehicles, a low one and a tall one:
+//   0x30a8c2  +344 & 0x800 and no name (+0x1c): resetDriver 0x30a1fd spawns the +968 / +972 driver
+//             (GameObjectManager::spawnNPCInVehicle 0x316331: Character::initInVehicle leaves it hidden, in list 2)
+//             and stores it with Vehicle::setDriver 0x308e49 (+696, +968 = its metatype, +972 = its +240);
+//   0x30a8de  Character::positionInVehicle(true) 0x2f4a79 of the +696 Character;
+//   0x30a8e4  Character::show 0x2f4659 of the re-read +696: +4 |= 2, scene and shadow visible, the Vehicle's
+//             position, the seat rotation, the body at the left door's seat, GameObjectManager list 0.
+// The expected seat point is written out from 0x2f4ab2..0x2f4b7c: side * GetRight + door + ahead * GetFront over
+// 100, angle 0, (side, ahead) = (111, 11) in a low vehicle and (118, 21) otherwise.
+void initializeDriver(Application &app, RetailWorldSession &session) {
+    auto &manager = *session.loader().manager();
+    auto *player = session.player().get();
+    require(player != nullptr, "OG-649: the Player exists");
+    app.aiSeats.production = &session.npcVehicles();
+    // The rest of GS3DStuff::load step 9, which gives the Player its context 0 scene. This rig stopped before step 7,
+    // so switchContext 0x301a75 ends at the missing sky box, after the scene, the clip and the collisions.
+    session.frontier().initWeaponManager();
+    session.frontier().setWeaponManagerPlayer();
+    const auto sky = rejection([&] { session.frontier().switchPlayerContext0(); });
+    require(sky.find("getSkyBox() is NULL") != std::string::npos && player->sceneNode() && player->shadowNode(),
+            "OG-649: the Player's context 0 scene is bound: " + sky);
+    auto &gs3d = session.gs3d();
+    const auto same = [](float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+    std::set<bool> heights;
+    for (std::int32_t metatype = 0; metatype < 255 && heights.size() < 2; ++metatype) {
+        if (session.tables().category[metatype] != 3 ||
+            session.tables().poolId[metatype] == RetailLevelObjectTables::noPool)
+            continue;
+        auto &vehicle = dynamic_cast<RetailVehicle &>(manager.spawnGameObject(metatype));
+        vehicle.onSpawn();
+        if (!heights.insert(vehicle.isLowVehicle()).second)
+            continue;
+        const std::string label = "OG-649 vehicle metatype " + std::to_string(metatype) + ": ";
+        vehicle.setPosition({1200.f, -3400.f, 50.f});
+        vehicle.setRotation(retailSceneYawQuaternion(0.7f));
+        vehicle.sceneNode()->root().updateAbsolutePosition(true);
+        const auto word = player->objectWords().word(vehicle);
+        const auto seat = [&] {
+            const float side = vehicle.isLowVehicle() ? 111.f : 118.f, ahead = vehicle.isLowVehicle() ? 11.f : 21.f;
+            const auto door = vehicle.pooledScene().leftDoor->absolute();
+            const auto right = vehicle.getRight(), front = vehicle.getFront();
+            return b2Vec2(((side * right[0] + door[12]) + ahead * front[0]) / 100.f,
+                          ((side * right[1] + door[13]) + ahead * front[1]) / 100.f);
+        };
+        const auto seated = [&](RetailCharacter &driver, const std::string &when) {
+            const auto *body = driver.characterPhysics()->actor().body();
+            const auto expected = seat();
+            require(same(body->GetXForm().position.x, expected.x) && same(body->GetXForm().position.y, expected.y) &&
+                        same(body->GetAngle(), 0.f),
+                    label + when + ": the body is at the left door's seat point, angle 0");
+        };
+        const auto shown = [&](RetailNpc &driver, const std::string &when) {
+            seated(driver, when);
+            require((driver.flags() & 2u) && driver.sceneNode()->root().locallyVisible() &&
+                        driver.shadowNode()->locallyVisible(),
+                    label + when + ": Character::show set +4 bit 2, the scene and the shadow");
+            require(driver.linked() && driver.objectList() == &manager.lists().getObjectList(0),
+                    label + when + ": Character::show moved the driver to GameObjectManager list 0");
+            require(driver.getPosition() == vehicle.getPosition() &&
+                        driver.sceneNode()->root().rotation() ==
+                            retailCharacterSeatRotation(vehicle.sceneNode()->root().absolute()),
+                    label + when + ": the driver has the Vehicle's position and the seat rotation");
+        };
+
+        // Neither branch: +344 without 0x800 and no driver.
+        const auto owned = manager.ownedCount();
+        vehicle.aiFlags() &= ~0x800u;
+        gs3d.initializeDriver(word);
+        require(!vehicle.driverObject() && manager.ownedCount() == owned,
+                label + "without +344 bit 0x800 and without a driver nothing is stored");
+
+        // resetDriver, then the seat and show of the spawned driver.
+        vehicle.aiFlags() |= 0x800u;
+        vehicle.setDriverRecord(108, 1);
+        gs3d.initializeDriver(word);
+        auto *driver = dynamic_cast<RetailNpc *>(const_cast<RetailLevelObject *>(vehicle.driverObject()));
+        require(driver && driver->metatype() == 108 && driver->getWeapon() && manager.ownedCount() == owned + 2,
+                label + "resetDriver stored one spawned NPC (with its Weapon) of the +968 metatype at +696");
+        require(driver->driverBehaviorValue() && vehicle.tuning().driverMetatype == 108 &&
+                    vehicle.tuning().driverBehavior == *driver->driverBehaviorValue(),
+                label + "setDriver stored the driver's metatype and +240 at +968 / +972");
+        require(driver->getVehicle() && &session.npcVehicles().vehicle(*driver->getVehicle()) == &vehicle,
+                label + "the driver's +188 is the Vehicle");
+        shown(*driver, "spawned driver");
+
+        // A named Vehicle keeps its driver (0x30a8d0): the same Character is placed and shown again.
+        vehicle.setName("og649");
+        driver->hide();
+        driver->characterPhysics()->actor().body()->SetXForm(b2Vec2(1.f, 2.f), 0.25f);
+        require(!(driver->flags() & 2u) && driver->objectList() != &manager.lists().getObjectList(0),
+                label + "Character::hide took the driver off list 0");
+        gs3d.initializeDriver(word);
+        require(vehicle.driverObject() == driver && manager.ownedCount() == owned + 2,
+                label + "a named Vehicle keeps its driver");
+        shown(*driver, "kept driver");
+
+        // positionInVehicle runs before show, which would store the same seat point: only a driver whose +188 is NULL
+        // tells them apart. The original loads NULL +0x10 at 0x2f4a8c; show skips a NULL +188 (0x2f46a2).
+        const auto kept188 = driver->getVehicle();
+        driver->hide();
+        driver->setVehicle(nullptr);
+        const auto seatless = rejection([&] { gs3d.initializeDriver(word); });
+        require(seatless.find("Character::positionInVehicle 0x2f4a79: Character +188 is NULL") != std::string::npos &&
+                    !(driver->flags() & 2u),
+                label + "positionInVehicle reads the driver's +188 before show: " + seatless);
+        driver->setVehicle(kept188);
+        gs3d.initializeDriver(word);
+        shown(*driver, "driver seated again");
+
+        // The Player as the driver: positionInVehicle stores the seat point with SetPosition (0x2f4b80 isPlayer), and
+        // show returns after +4 bit 2, the scene and the shadow (0x2f4692: no list change).
+        retailVehicleSetDriver(vehicle, player);
+        const auto keptWord = player->carState().vehicle;
+        const auto keptXForm = player->characterPhysics()->actor().body()->GetXForm();
+        const auto keptAngle = player->characterPhysics()->actor().body()->GetAngle();
+        player->carState().vehicle = word;
+        player->hide();
+        require(!(player->flags() & 2u), label + "Character::hide cleared the Player's +4 bit 2");
+        const auto *list = player->objectList();
+        gs3d.initializeDriver(word);
+        require(vehicle.driverObject() == static_cast<RetailLevelObject *>(player) && (player->flags() & 2u) &&
+                    player->sceneNode()->root().locallyVisible() && player->shadowNode()->locallyVisible() &&
+                    player->objectList() == list,
+                label + "show of the Player stores +4 bit 2 and the visibility only");
+        const auto at = player->getPosition();
+        require(std::abs(at[0] / 100.f - seat().x) < 1e-4f && std::abs(at[1] / 100.f - seat().y) < 1e-4f,
+                label + "positionInVehicle put the Player at the seat point");
+        player->carState().vehicle = keptWord;
+        player->characterPhysics()->actor().body()->SetXForm(keptXForm.position, keptAngle);
+        retailVehicleSetDriver(vehicle, driver);
+        std::cout << "initializeDriver: vehicle metatype " << metatype << (vehicle.isLowVehicle() ? " (low)" : " (tall)")
+                  << ", spawned, kept and Player drivers seated and shown\n";
+    }
+    require(heights.size() == 2, "OG-649: a low and a tall retail Vehicle");
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -1175,6 +1319,7 @@ void retail(const std::filesystem::path &directory) {
         std::cout << "NPC / Weapon teardown: NPC list " << npcList << ", Weapon designated list " << weaponList
                   << ", RemoveAndDestroy and Clear ok\n";
     }
+    initializeDriver(*app, *session);
     std::cout << "K17 assets checks passed\n";
     // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
     // then GS3DStuff::tearDown 0x2df419's steps), then the application (its K17 / K21 owners), then the AI's

@@ -1523,6 +1523,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         eligibleVehiclesPart,
         pickableObjects,
         o.ai,
+        *npcCombatBindingsPart,
         [this] { return playerHostFacade.get(); }});
     // OG-280 (K06, OG-204): the Player host's vehicle part over GetPlayer (OG-255: the car-interaction words
     // are the Player's object words), the K45 controllers and the K08 facade (Vehicle::closeDoor).

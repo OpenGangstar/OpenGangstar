@@ -1216,7 +1216,7 @@ class (the test passes strict or rig hosts):
 
 | Call (address) | Native state | Covered by |
 | --- | --- | --- |
-| `Vehicle::initializeDriver` 0x30a8bd (s_vehicle set) | throws, world_session.cpp:485 | new (despawn / proximity slice) |
+| `Vehicle::initializeDriver` 0x30a8bd (s_vehicle set) | native (OG-272, OG-649; STATE_MACHINE.md "OG-649") | - |
 | `SceneNodeManager::update`, real time, `getCamera` | native | - |
 | `SpawnPoint::UpdateSpawnCenters` 0x307101 | stops at K07 `isInCinematic` | OG-205 |
 | GOM list-1 and list-0 `vt+0x6c Update` | native objects; NPC update reaches K19 (OG-207) and the K18 `castRay` stop (table C) | OG-207, new |

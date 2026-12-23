@@ -230,7 +230,7 @@ The port follows this:
   takes the triangle and its height (`CityPlayback::setTeleportedPlayer*`,
   `storeTeleportedPlayerFacing`, `initTeleportedPlayerPhysics`; a triangle the
   production heightmap does not have throws). `GS3DStuff::s_vehicle` is the host's
-  `doorVehicle` (its reader `initializeDriver` is unported). `CHudManager::walking`
+  `doorVehicle` (the session's reader is `RetailWorldGs3d::initializeDriver`, OG-649). `CHudManager::walking`
   checks the production walking layout, which is the car not being occupied, and
   throws if the car is still occupied.
 - The target is a Transformation (marker type 10, or a checkpoint 6 / 13). The

@@ -24,9 +24,7 @@
 // RetailNpcDespawnCallees over the NPC's own words and owners. Callees with no native owner throw
 // (see "Strict stops" in world_host_gs3d.cpp):
 //   Vehicle::isDoorClear(bool, b2Body*) 0x30a731 (OG-273: the native RetailVehicle::isDoorClear);
-//   Item::isUsable 0x2fc495, Item::add 0x2fca3d, Item::playPickupSound 0x2fcef9 (K27 Item);
-//   Character::positionInVehicle(bool) 0x2f4a79 of an NPC driver (K19), Character::show 0x2f4659 of
-//   the Player as a driver.
+//   Item::isUsable 0x2fc495, Item::add 0x2fca3d, Item::playPickupSound 0x2fcef9 (K27 Item).
 //
 // Native representation (OG-255): PlayerTest +312 / +316 / +368 are the Player's object words
 // (RetailPlayerScriptState::nearVehicle / moveToTarget, RetailPlayerObject::lastUsedVehicle;
@@ -50,6 +48,7 @@ class RetailGameObjectManager;
 class RetailItem;
 class RetailLevelObject;
 class RetailLockInstance;
+class RetailNpcCombatBindingHost;
 class RetailPlayerObject;
 class RetailSpawnPointSystem;
 class RetailVehicle;
@@ -255,8 +254,10 @@ struct RetailWorldGs3dOwners {
     std::function<bool()> inCinematic;                       // ScriptManager::isInCinematic 0x33d04d
     RetailWorldEligibleVehicles &vehicles;                   // GS3DStuff::update's vector<Vehicle*>
     const std::vector<std::weak_ptr<RetailLevelObject>> &pickables; // its vector<Item*>
-    // K21: spawnNPCInVehicle's lrand48 stream and K20 seat view, Character::show of an NPC (K17).
+    // K21: spawnNPCInVehicle's lrand48 stream and K20 seat view.
     RetailWorldAi &ai;
+    // K19 (OG-649): Character::positionInVehicle 0x2f4a79 of an NPC driver.
+    RetailNpcCombatBindingHost &npcBindings;
     // K04 (step 9): Character::positionInVehicle of the Player (RetailPlayerHost::positionInVehicle).
     std::function<RetailWorldPlayerHost *()> playerHost;
 };

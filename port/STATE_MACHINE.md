@@ -128,7 +128,7 @@ lastTime, the camera, the K22 spawn system, the GameObjectManager lists, the lev
 eligible vehicles, the session's pickables, PlayerTest, the physics world with the session's
 `RetailWorldStepState`, the trail manager and the session EventManager. `GS3DStuff::s_vehicle` is the
 session's `doorVehicle()` (the Player's K06 part forwards to it). Unported callees throw naming symbol
-and address: `Vehicle::initializeDriver` 0x30a8bd, `GS3DStuff::checkForDespawn` 0x2dd0c1,
+and address (`Vehicle::initializeDriver` 0x30a8bd is complete, see "OG-649"): `GS3DStuff::checkForDespawn` 0x2dd0c1,
 `checkVehicleProximity` 0x2dc715 and `checkPickableProximity` 0x2deba1. OG-254 routes the other three:
 `ScriptManager::update` 0x33f511 is `RetailSessionHost::updateScripts` (RetailScriptManager::update over the
 session's Script VM and the K29 `RetailWorldScriptManagerHost`, whose Revive slot is the K31
@@ -483,3 +483,35 @@ OG-343: `_Draw`'s `scene->update` / `drawAll` are not called on the switch-on pa
 render lists have a native owner (`RetailSceneManager`, SCENE_MANAGER.md) and the BulletTraceManager
 routes through it, but the root walk, the camera's OnRegisterSceneNode 0x256fbd and the 3D frame are
 not yet owned (SCENE_MANAGER.md "Switch-on path: what is drawn").
+
+## OG-649: Vehicle::initializeDriver of an occupied car
+
+`GS3DStuff::update` runs `Vehicle::initializeDriver` 0x30a8bd on `GS3DStuff::s_vehicle`, which the Player's
+`PlayerTest::updateCarInteraction` stores when it starts to open a car door. The session now runs every branch:
+
+1. +344 bit 0x800 set and no name (+0x1c): `Vehicle::resetDriver` 0x30a1fd. `GameObjectManager::spawnNPCInVehicle`
+   0x316331 spawns the +968 / +972 driver and `Vehicle::setDriver` 0x308e49 stores +696, +968 and +972.
+2. +696 set: `Character::positionInVehicle(true)` 0x2f4a79. An NPC runs the K19 body
+   `RetailWorldNpcCombatBindings::positionInVehicle` (OG-326, 160 original cases); the Player runs the K07 one. Before
+   OG-649 the NPC case threw, although its body existed.
+3. +696 read again: `Character::show` 0x2f4659, which is `RetailCharacter::show` (OG-349) for both. The old stop for a
+   Player driver is gone too.
+
+`RetailWorldGs3dOwners::npcBindings` is the new owner. `RetailWorldSession::gs3d()` gives tests the part.
+
+For a driver, `Character::show` places the body at the same left door seat that `positionInVehicle(true)` just stored, so
+the final state alone cannot tell whether step 2 ran for an NPC. A driver whose +188 is NULL can: step 2 dereferences it
+(0x2f4a8c) before step 3 shows the driver, and the test checks that.
+
+What follows was run over the retail world for the left door, the right door and a police driver (metatype 48). The
+Player pulls or ejects the driver, `Character::hijacked` 0x2f64b9 releases the driver from the car, the Player is seated
+and becomes +696, and the driver gets up and reacts. No step of the theft stops, also when the driver is named, dies or
+is despawned before being pulled out.
+
+One stop is left after it. A driver that `spawnNPCInVehicle` spawned and that dies and lies down stops in `NPC::Update`
+0x3007f4: the fade reads NPC +420, which only `NPC::clean` 0x2fd869 writes. `spawnNPCInVehicle` never runs `clean`, so
+the original reads an uninitialised heap word there.
+
+Tests: `world_host_npc_assets` (`initializeDriver`) checks a low and a tall retail Vehicle, with no driver, a spawned
+driver, a kept driver and the Player as driver: +696 / +968 / +972, +188, the body's XForm bit for bit against the
+literal seat arithmetic, +4 bit 2, the scene and shadow visibility, the seat rotation and the GameObjectManager list.

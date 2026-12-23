@@ -6,11 +6,10 @@
 // Strict stops (callees with no native owner; each throws naming the original):
 //   Vehicle::isDoorClear(bool, b2Body*) 0x30a731     checkVehicleProximity 0x2dc854 / 0x2dc938, for a
 //                                                    Vehicle inside its +928 box (K09 / K06 doors, OG-273)
-//   Character::positionInVehicle(bool) 0x2f4a79      Vehicle::initializeDriver 0x30a8de with an NPC driver
-//                                                    (the K19 RetailNpcCombatBindingHost row; the Player's
-//                                                    is the K04 RetailPlayerHost row)
-//   Character::show 0x2f4659 of the Player           Vehicle::initializeDriver 0x30a8e4 (an NPC's is the
-//                                                    K21 dependency RetailWorldAiCharacterCallees::show)
+//
+// Vehicle::initializeDriver 0x30a8bd (OG-649) has no stop left: Character::positionInVehicle 0x2f4a79 of an NPC
+// driver is the K19 RetailNpcCombatBindingHost row, the Player's the K04 RetailPlayerHost row; Character::show
+// 0x2f4659 is RetailCharacter::show for both (OG-349).
 
 #include "retail_character.h"
 #include "retail_game_object_manager.h"
@@ -427,16 +426,14 @@ struct VehicleDriver final : RetailVehicleDriverCallees {
             host->positionInVehicle(left); // K04 RetailPlayerHost::positionInVehicle
             return;
         }
-        throw std::logic_error("Character::positionInVehicle(bool) 0x2f4a79 (Vehicle::initializeDriver 0x30a8de) of an "
-                               "NPC driver has no native owner (K19 RetailNpcCombatBindingHost::positionInVehicle).");
+        // OG-649: the one NPC body of 0x2f4a79 (OG-326), over the driver's own Character +188.
+        o.npcBindings.positionInVehicle(npcObject(driver, "Vehicle::initializeDriver 0x30a8de"), left);
     }
     void show(RetailGs3dObject driver) override {
-        if (auto *npc = dynamic_cast<RetailNpc *>(driver)) {
-            o.ai.owners().dependencies.characters.show(*npc); // K17 Character::show 0x2f4659
-            return;
-        }
-        throw std::logic_error("Character::show 0x2f4659 (Vehicle::initializeDriver 0x30a8e4) of a driver that is not "
-                               "an NPC (the Player) has no native owner.");
+        auto *character = dynamic_cast<RetailCharacter *>(driver);
+        if (!character)
+            throw std::logic_error("Vehicle::initializeDriver 0x30a8e4: a Vehicle +696 driver that is not a Character.");
+        character->show(); // Character::show 0x2f4659 (OG-349); the Player returns after its scene and shadow
     }
 };
 } // namespace

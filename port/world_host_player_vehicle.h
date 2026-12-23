@@ -14,8 +14,8 @@
 // std::logic_error. A spawned Vehicle (no LevelObject name) is held exactly like a placed one.
 //
 //   setDoorVehicle / clearDoorVehicle  GS3DStuff::s_vehicle (.bss 0x4b69dc) store (0x3045f6..0x3045fa)
-//                          / `= 0` (teleportTo). Its one reader, GS3DStuff::initializeDriver, is unported;
-//                          the word is held here (doorVehicle()).
+//                          / `= 0` (teleportTo). Its reader, GS3DStuff::update 0x2e07ba, is
+//                          RetailWorldGs3d::initializeDriver (OG-649); the word is held here (doorVehicle()).
 //   moveToDoor             the door dummy (Vehicle +316 leftDoor / +320 rightDoor, the grabbed pool words
 //                          RetailVehiclePooledScene) vt+0xb8 getAbsolutePosition (the cached absolute
 //                          translation), then the Player's vt+0x40 Character::SetPosition 0x2f2c61

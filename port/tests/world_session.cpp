@@ -40,6 +40,7 @@
 #include "menu_swf.h"
 #include "world_host_ai.h"
 #include "world_host_mission.h"
+#include "retail_radio.h"
 #include "world_host_player_parts.h"
 #include "retail_gs3d_orientation.h"
 #include "retail_height.h"
@@ -432,14 +433,32 @@ struct TraceSeats final : RetailWorldAiSeats {
     }
 };
 
+// OG-649: hosts.combat / hosts.hudControls stay strict until a scenario binds the production owner.
+struct PlayerCombatSlot final : RetailPlayerCombatSource {
+    StrictPlayerCombatSource strict;
+    RetailPlayerCombatSource *production = nullptr;
+    RetailCharacterCombatContext playerCombat(RetailTargetEntity &player) override {
+        return (production ? *production : static_cast<RetailPlayerCombatSource &>(strict)).playerCombat(player);
+    }
+};
+struct HudControlsSlot final : RetailWorldHudControls {
+    StrictHudControls strict;
+    RetailWorldHudControls *production = nullptr;
+    RetailWorldHudControls &to() { return production ? *production : static_cast<RetailWorldHudControls &>(strict); }
+    void analogStickMode(std::int32_t mode) override { to().analogStickMode(mode); }
+    void enableAccelerometer() override { to().enableAccelerometer(); }
+    void disableAccelerometer() override { to().disableAccelerometer(); }
+    RetailHudElement *controlElement(std::uint16_t slot) override { return to().controlElement(slot); }
+};
+
 struct Hosts {
     StrictWeaponReloadSound reloadSound;
     RigExplosionHost explosion;
     SessionVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part): the session's playerContextHost()
-    StrictHudControls hudControls;
+    HudControlsSlot hudControls;
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
-    StrictPlayerCombatSource combat;
+    PlayerCombatSlot combat;
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
@@ -540,8 +559,9 @@ struct Application {
     RetailGS3DOrientation orientation{driver.orientation}; // GS3DStuff's orientation statics (OG-283a)
     std::int32_t targetFrameRate = -1;      // Application +0x58 (unset until step 1)
     bool drawAll = false;                   // Application +0x68 (OG-358: the session host's SetDrawAll target)
-    explicit Application(const std::filesystem::path &directory)
-        : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
+    explicit Application(const std::filesystem::path &directory,
+                         std::unique_ptr<RetailMediaBackend> media = std::make_unique<RigMedia>())
+        : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::move(media)) {
         // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168).
         retailCreateMaterialRenderers(materialRenderers);
         require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
@@ -4552,6 +4572,184 @@ void retail(const std::filesystem::path &directory) {
     // maps and the tag loaders are rebuilt; before, this construction faulted with SIGSEGV).
     retailLoadedTeardown(directory);
 }
+
+// OG-649: a media backend that records the ids SoundManager starts (no device).
+struct RecordingMedia final : RetailMediaBackend {
+    std::vector<unsigned> &played;
+    explicit RecordingMedia(std::vector<unsigned> &out) : played(out) {}
+    void playBig(unsigned id, float, bool) override { played.push_back(id); }
+    void setVolumeBig(unsigned, float) override {}
+    void stopBig(unsigned) override {}
+    void stopAll() override {}
+    void setPitch(unsigned, float) override {}
+    bool mediaPlaying(int) const override { return false; }
+    bool playing(unsigned) const override { return false; }
+    float volume(unsigned) const override { return 0; }
+    void pump() override {}
+};
+
+// OG-649: a Player steals an occupied car, from the enter press to the seat and out again, over the running retail world
+// (GSLoading to the switch, then GS3DStuff::update frames): PlayerTest::initDriving 0x301911, the walk to the door,
+// updateCarInteraction 0x30406d, GS3DStuff::update's Vehicle::initializeDriver 0x30a8bd, the driver's thrown
+// clip, Character::hijacked 0x2f64b9 and the driver getting up. Once from each door.
+void retailStealOccupiedCar(const std::filesystem::path &directory) {
+    std::vector<unsigned> played;
+    auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
+    app->audio.attachRadio(loadRetailRadio(app->files), app->randomizer);
+    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    app->session = session.get();
+    app->hosts.bind(*session);
+    session->enterLoading();
+    og486LoadSession(*app, *session);
+    auto &manager = *session->loader().manager();
+    auto *player = session->player().get();
+    // The application's owners this rig keeps strict elsewhere (ApplicationWorld::PlayerCombat / HudControls and its
+    // ScriptManager binding).
+    RetailWorldPlayerCombat combat(RetailWorldPlayerCombatOwners{session->characterCombat(), session->characterGlobals(),
+                                                                 session->combatGlobals(), *session->playerFrame(),
+                                                                 session->npcHost(), *session->playerScript()});
+    app->hosts.combat.production = &combat;
+    auto &events = session->host().events();
+    RetailAnalogStick stick(app->hudSprites, 0, 1, app->touch, events);
+    RetailWheel wheel(app->hudSprites, 115, app->touch, events);
+    RetailSlideControl slide80(app->hudSprites, 100, 101, RetailSlideControl::vertical, app->touch, events);
+    RetailSlideControl slide84(app->hudSprites, 102, 103, RetailSlideControl::horizontal, app->touch, events);
+    RetailWorldHudControlBinding controls(stick, wheel, slide80, slide84, session->host().controlManager().driving());
+    app->hosts.hudControls.production = &controls;
+    RetailWorldScriptManagerInstanceBinding scriptManager(session->host().scriptManagerInstance(),
+                                                          session->scriptManagerHost(), session->missionManagerHost());
+    session->bindScriptManager(&scriptManager);
+
+    const auto frame = [&] {
+        // The first wanted star's tutorial (GSBlockingTutorial) waits for a press; this stands in for it.
+        if (session->blockingTutorialState())
+            app->stateMachine.popState();
+        session->virtualTimer().tick();
+        events.update(33.0);
+        session->update(33.0);
+        app->menu.update();
+        session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+        if (app->drawAll) {
+            session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
+            (void)session->boundary().takeBatchDraws();
+            (void)session->boundary().takeMeshDraws();
+        }
+        app->clock.now += 33;
+    };
+    // The opening scripts run inside their cinematic, which moves the Player to the street and spawns the traffic; then
+    // ScriptManager::setState 0x33f1ed (6, then 0) ends it, so the Player can act.
+    for (int i = 0; i < 1500; ++i)
+        frame();
+    require(session->host().inCinematic(), "OG-649: the opening cinematic runs");
+    session->scriptManagerHost().setManagerState(6);
+    session->scriptManagerHost().setManagerState(0);
+    const auto occupied = [&](RetailVehicle &v) {
+        return !v.name() && (v.vehicleFlags() & 0x800u) && v.sceneNode() && v.body() && !v.driverObject() &&
+               !v.hasBeenStolen();
+    };
+    // Puts the Player beside the `left` door of the nearest traffic car whose driver is not spawned yet, as a walking
+    // player reaches it, and runs until GS3DStuff::checkVehicleProximity stores a car at +312 and the enter press
+    // (COnFootControlHandler::handleEnterCarPressed) brings the Player to its door. A moving car can leave first.
+    const auto reachDoor = [&](bool left) -> RetailVehicle * {
+        for (int attempt = 0; attempt < 40; ++attempt) {
+            for (int i = 0; attempt && i < 100; ++i)
+                frame();
+            RetailVehicle *car = nullptr;
+            float best = 0.f;
+            const auto p = player->getPosition();
+            for (auto *e = manager.lists().first(0); e; e = e->next())
+                if (auto *v = dynamic_cast<RetailVehicle *>(e); v && occupied(*v)) {
+                    const auto q = v->getPosition();
+                    const float distance = std::hypot(q[0] - p[0], q[1] - p[1]);
+                    if (!car || distance < best)
+                        car = v, best = distance;
+                }
+            if (!car)
+                continue;
+            const auto door = (left ? car->pooledScene().leftDoor : car->pooledScene().rightDoor)->absolute();
+            const auto right = car->getRight();
+            const float side = left ? 75.f : -75.f;
+            player->setPosition({door[12] + side * right[0], door[13] + side * right[1], door[14] + side * right[2]});
+            frame();
+            if (!player->objectWords().holds(player->scriptState().nearVehicle, car))
+                continue;
+            player->initDriving(true);
+            for (int i = 0; i < 900 && player->scriptState().moveToTarget; ++i)
+                frame();
+            if (player->carState().carState && player->objectWords().holds(player->carState().nearVehicle(), car) &&
+                (player->carState().door == RetailPlayerDoor::left) == left)
+                return car;
+        }
+        return nullptr;
+    };
+    for (const bool left : {true, false}) {
+        const std::string label = std::string("OG-649 ") + (left ? "left" : "right") + " door: ";
+        auto *car = reachDoor(left);
+        require(car != nullptr, label + "the Player reached the door of a traffic car");
+        std::vector<int> states{player->carState().carState};
+        RetailNpc *driver = nullptr;
+        std::set<int> driverClips;
+        played.clear();
+        bool seatChecked = false;
+        for (int i = 0; i < 1800 && !(player->flags240() & 0x400u); ++i) {
+            frame();
+            const int state = player->carState().carState;
+            require(!session->host().inCinematic(), label + "no cinematic interrupts the theft");
+            if (state && (states.empty() || states.back() != state))
+                states.push_back(state);
+            if (!driver && car->driverObject()) {
+                driver = dynamic_cast<RetailNpc *>(const_cast<RetailLevelObject *>(car->driverObject()));
+                require(driver != nullptr, label + "initializeDriver stored an NPC at +696");
+                const auto &body = *driver->characterPhysics()->actor().body();
+                const auto seat = retailCharacterSeatPosition(
+                    true, car->isLowVehicle(),
+                    {car->pooledScene().leftDoor->absolute()[12], car->pooledScene().leftDoor->absolute()[13],
+                     car->pooledScene().leftDoor->absolute()[14]},
+                    car->getRight(), car->getFront());
+                seatChecked = std::abs(body.GetPosition().x - seat[0] / 100.f) < 0.05f &&
+                              std::abs(body.GetPosition().y - seat[1] / 100.f) < 0.05f && (driver->flags() & 2u) &&
+                              driver->objectList() == &manager.lists().getObjectList(0);
+            }
+            if (driver)
+                driverClips.insert(driver->currentAnimationId());
+        }
+        require(seatChecked, label + "the spawned driver sits at the left door's seat, shown and in list 0");
+        // openingDoor 2, pullDriver 12, then left: throwingDriver 13, enter 3, entering 4, entered 5; right: enter 3,
+        // entering 4, throwingDriver 13 (the eject after the enter clip), entered 5.
+        std::string ran;
+        for (const int state : states)
+            ran += " " + std::to_string(state);
+        require(states == (left ? std::vector<int>{2, 12, 13, 3, 4, 5} : std::vector<int>{2, 12, 3, 4, 13, 5}),
+                label + "metatype " + std::to_string(car->cachedMetatype()) + " driver clip " +
+                    std::to_string(driver ? driver->currentAnimationId() : -1) + " player clip " +
+                    std::to_string(player->currentAnimationId()) + " flags " + std::to_string(player->flags240()) +
+                    ": updateCarInteraction ran the states of a car with a driver:" + ran);
+        require((player->flags240() & 0x400u) && car->driverObject() == static_cast<RetailLevelObject *>(player) &&
+                    car->hasBeenStolen(),
+                label + "the Player is seated, is +696, and the car is stolen");
+        // The driver's complaint (PlayerTest::playDriverSound: 89, 81 or 70).
+        require(std::count_if(played.begin(), played.end(), [](unsigned id) { return id == 89 || id == 81 || id == 70; }) == 1,
+                label + "one of the three driver sounds played");
+        for (int i = 0; i < 200; ++i) {
+            frame();
+            driverClips.insert(driver->currentAnimationId());
+        }
+        require(driverClips.count(164) && !driver->getVehicle() && !driver->isDead(),
+                label + "Character::hijacked played clip 164 and cleared the driver's +188");
+        require(driver->currentAnimationId() != 164, label + "the driver got up");
+        // Out again: CDrivingControlHandler's exit press. (The Player must not be in a car when the session ends: see
+        // port/build/reviews/OG-649/notes.md, ~Vehicle over the Player's own car.)
+        player->stopDriving(RetailPlayerCarState::exitDoor, true);
+        for (int i = 0; i < 600 && (player->carState().carState || (player->flags240() & 0x400u)); ++i)
+            frame();
+        require(!player->carState().carState && !player->carState().vehicle && !car->driverObject(),
+                label + "the Player left the car");
+        std::cout << label << "metatype " << static_cast<int>(car->cachedMetatype()) << " stolen, driver " << driver->metatype()
+                  << " thrown out and up again\n";
+    }
+    session.reset();
+    app->session = nullptr;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -4559,8 +4757,10 @@ int main(int argc, char **argv) {
     session_test::installTestCleanup();
     try {
         synthetic();
-        if (argc >= 3 && std::string(argv[1]) == "--assets")
+        if (argc >= 3 && std::string(argv[1]) == "--assets") {
             retail(argv[2]);
+            retailStealOccupiedCar(argv[2]);
+        }
         std::cout << "World session checks passed\n";
         return 0;
     } catch (const std::exception &error) {
