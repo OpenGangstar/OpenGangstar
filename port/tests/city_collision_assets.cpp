@@ -14,6 +14,34 @@ void verifyFailureTitles(const CityOpening::VehicleProtection& protection)
             "Opening failure did not load GSFailure's death and arrest titles (0x305a, 0x305d).");
 }
 
+// OG-646: the retail Transformations MoveTo (24) of the Player turns or moves to, against the records' other readers: the
+// script object index (names, positions) and the respawn targets (rotation, GetMatID / GetTriID).
+void verifyRetailScriptTransformations(const CityAssets& city)
+{
+    const auto transformations = loadRetailScriptTransformations(city);
+    const auto index = buildRetailScriptObjectIndex(city, city.metatypes);
+    size_t expected = 0;
+    for (const auto& [name, record] : index.objects) {
+        const bool transformation = record.tag == 6 || record.tag == 10 || record.tag == 13;
+        expected += transformation;
+        const auto found = transformations.find(name);
+        require(transformation == (found != transformations.end()),
+                ("OG-646: the Transformations are not the index's: " + name).c_str());
+        if (transformation)
+            require(found->second.position == record.position && found->second.playerTeleport &&
+                        found->second.actor == name,
+                    ("OG-646: a Transformation is not its name's first record: " + name).c_str());
+    }
+    require(expected == transformations.size() && expected > 100, "OG-646: the retail city's Transformations.");
+    const auto respawns = loadCityRespawnTargets(city);
+    const auto& prison = transformations.at("Respawn_Prison01");
+    const auto& authored = respawns.back();
+    require(authored.actor == "Respawn_Prison01" && prison.rotationDegrees == authored.rotationDegrees &&
+                prison.targetMaterial == authored.targetMaterial && prison.targetTriangle == authored.targetTriangle,
+            "OG-646: a Transformation's rotation or GetMatID / GetTriID.");
+    std::cout << "OG-646: " << expected << " retail Transformations load for MoveTo of the Player\n";
+}
+
 // OG-468: PlayerTest::Respawn's teleport candidates in the retail data: GameObjectManager list 2's metatype-125
 // objects in load order (cityparts districts in index order, records in file order).
 void verifyRetailRespawnTargets(const CityAssets& city)
@@ -2342,6 +2370,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     const auto city = loadCityAssets(assets);
     require(!city.spawnGroups.empty(), "Retail spawn group table was empty.");
     verifyRetailRespawnTargets(city);
+    verifyRetailScriptTransformations(city); // OG-646
     CitySpawnPool retailPool(city.spawnGroups);
     CityDrawData ambientGeometry;
     CityAnimationLibraries libraries(assets); // OG-389: the load's one owner, as the renderer's load passes it

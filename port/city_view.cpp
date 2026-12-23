@@ -3309,6 +3309,31 @@ bool CityPlayback::presentMissionFailure(const RetailMission& mission, int32_t& 
     return failedItself;
 }
 
+void CityPlayback::missionConditionPlayer(RetailMissionConditionSlots::Frame& frame,
+                                          const std::array<float, 3>& own) const
+{
+    struct Player final : RetailMissionPlayer {
+        const CityPlayback& playback;
+        const std::array<float, 3>& own;
+        Player(const CityPlayback& p, const std::array<float, 3>& position) : playback(p), own(position) {}
+        uint32_t playerFlags240() override
+        {
+            const auto& p = playback;
+            const bool seated = p.playerInVehicleFlag ? p.playerInVehicleFlag() : p.vehicle && p.vehicle->occupied;
+            return seated ? 0x400u : 0u;
+        }
+        bool playerHasVehicle() override
+        {
+            const auto& p = playback;
+            return p.vehicle && (p.playerHoldsCar ? p.playerHoldsCar() : p.vehicle->occupied);
+        }
+        std::array<float, 3> playerVehiclePosition() override { return playback.vehicle->position; }
+        std::array<float, 3> playerPosition() override { return own; }
+    } reads(*this, own);
+    frame.playerPosition = retailStayBetweenPlayerPosition(reads);
+    frame.stayWithinPosition = retailStayWithinPlayerPosition(reads);
+}
+
 RetailMissionConditionSlots::Frame CityPlayback::missionConditionFrame(const CityOpening& opening) const
 {
     const CityActor* actor = opening.vehicleActor ? &opening.actors.at(*opening.vehicleActor) : nullptr;
@@ -3316,7 +3341,7 @@ RetailMissionConditionSlots::Frame CityPlayback::missionConditionFrame(const Cit
         throw std::logic_error("Mission conditions are evaluated without a player or the opening vehicle.");
     RetailMissionConditionSlots::Frame frame;
     frame.cinematic = activeDialogue.has_value();
-    frame.playerPosition = player ? player->position : actor->position;
+    missionConditionPlayer(frame, player ? player->position : actor->position); // OG-646
     frame.findTarget = [this, actor](std::string_view name) -> std::optional<RetailMissionTargetState> {
         const auto npc = locoOpponents.find(name);
         if (npc != locoOpponents.end())
@@ -3570,11 +3595,16 @@ void CityPlayback::storeTeleportedPlayerFacing()
     playerFacing = {-m[4], -m[5], -m[6]};
 }
 
+namespace {
+// The pose yaw of an authored rotation: its Z angle.
+float teleportedYaw(const std::array<float, 4>& rotation) { return retailVehicleToEulerDegree(rotation)[2]; }
+}
+
 void CityPlayback::setTeleportedPlayerRotation(const std::array<float, 4>& rotation)
 {
     // sceneNode->setRotation(destination->GetRotation()): the pose yaw is the rotation's Z angle.
     if (!player) player = CityPlayerPose{{0, 0, 0}, 0};
-    player->yaw = retailVehicleToEulerDegree(rotation)[2];
+    player->yaw = teleportedYaw(rotation);
 }
 
 void CityPlayback::setTeleportedPlayerPosition(const std::array<float, 3>& position)
@@ -6118,7 +6148,7 @@ bool cityNpcMovementBranch(MeleeNpc& npc, const MeleeBody& self)
     melee.flags356 |= 0x4000u;
     npc.raiseNpcEvent(1, npc.combatSelf());
     // Character::startTurn 0x2f1781 turns only toward a non-zero Character +272 direction, which only
-    // Character::setTurnDirection 0x2f2119 (a script's, unbound for CityPlayback: RetailMissionHooks) writes; a fight
+    // Character::setTurnDirection 0x2f2119 (a script's; CityPlayback binds it for the Player only, OG-646) writes; a fight
     // NPC's and a pedestrian's stay zero, so the call changes nothing.
     return true;
 }
@@ -9690,6 +9720,75 @@ bool CityPlayback::playerGoToIdle(const CityOpening& opening, const CityTerrain&
     // (combatAnimation); combatGoToIdle then selects it.
     if (self.combatAnimation() != self.combatSpecificAnimation(165)) self.combatGoToIdle();
     return true;
+}
+
+void CityPlayback::playerStartTurn(const CityOpening& opening, const CityTerrain& terrain, float speed)
+{
+    if (!player) throw std::logic_error("OG-646: Character::startTurn 0x2f1781 without the player pose.");
+    const auto& d = playerTurn.direction;
+    if (!((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2] > 0.f)) return; // 0x2f17ca
+    playerTurn.speed = speed;
+    playerTurn.turning = true;
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    self.combatSetAnimation(201, 1.f, true, false, false); // 0x2f17f0: the literal 0xc9, no getSpecificAnimation
+}
+
+void CityPlayback::updatePlayerTurn(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (!playerTurn.turning) return; // 0x304eec
+    if (!player) throw std::logic_error("OG-646: Character::turnToward 0x2f22d5 without the player pose.");
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    // GetRight and GetFront read the scene node's cached absolute transformation, which setRotation does not refresh: the
+    // test after the turn uses the front from before it.
+    struct Heading final : RetailActorHeadingHost {
+        MeleeNpc& n;
+        const RetailActorHeadingPoint right, front;
+        explicit Heading(MeleeNpc& npc) : n(npc), right(npc.combatRight()), front(npc.combatFront()) {}
+        RetailActorHeadingPoint getPosition() override { return n.combatPosition(); }
+        RetailActorHeadingPoint getRight() override { return right; }
+        RetailActorHeadingPoint getFront() override { return front; }
+        RetailActorHeadingQuaternion getRotation() override { return n.combatRotation(); }
+        void setRotation(const RetailActorHeadingQuaternion& q) override { n.combatSetRotation(q); }
+    } heading{self};
+    if (!retailActorTurnTowardDirection(heading, playerTurn.direction, playerTurn.speed)) return;
+    self.combatSetAnimation(self.combatSpecificAnimation(165), 1.f, false, false, false); // 0x305460..0x30547c
+    playerTurn.turning = false;
+    playerTurn.direction = {}; // 0x305484..0x30548c; +0x11c keeps the speed
+}
+
+std::optional<std::array<float, 3>> CityPlayback::scriptObjectPosition(const CityOpening& opening,
+                                                                       std::string_view name) const
+{
+    if (name == "Player") return player ? std::optional(player->position) : std::nullopt;
+    if (vehicle && opening.vehicleActor && name == opening.actors.at(*opening.vehicleActor).name) return vehicle->position;
+    if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end())
+        return opponent->second.pose.position;
+    return std::nullopt;
+}
+
+void CityPlayback::bindPlayerScriptMove(RetailTravelHooks& travel, const CityOpening& opening, const CityTerrain& terrain,
+                                        const RetailScriptTransformations& transformations,
+                                        std::function<void(const CityCinematicPlacement&)> teleport)
+{
+    travel.objectFront = [&transformations](std::string_view name) -> std::optional<std::array<float, 3>> {
+        const auto found = transformations.find(name);
+        if (found == transformations.end()) return std::nullopt;
+        // Transformation::GetFront 0x30794d: its own rotation applied to (0, -1, 0), which is the GetFront 0x31782d of a
+        // Character that teleportTo gives this rotation (quaternion::operator* 0x251d99 and getMatrix_transposed 0x1c7f4d
+        // turn the same way). So it is the front of the pose the city's teleport leaves here, in the pose yaw's own sense.
+        return meleeFront(meleeRotation(teleportedYaw(cityTeleportTarget(found->second).rotation)));
+    };
+    travel.playerSetTurnDirection = [this](const std::array<float, 3>& direction) { playerSetTurnDirection(direction); };
+    travel.playerStartTurn = [this, &opening, &terrain](float speed) { playerStartTurn(opening, terrain, speed); };
+    travel.movePlayer = [&transformations, teleport = std::move(teleport)](std::string_view name) {
+        const auto found = transformations.find(name);
+        if (found == transformations.end())
+            throw RetailScriptError("unbound host: ScriptManager::moveObject 0x0033f0f9 (the Player to " +
+                                    std::string(name) + ", which is not a Transformation)");
+        teleport(found->second);
+    };
 }
 
 void CityPlayback::playerSetNextAnimation(int32_t id)

@@ -496,6 +496,7 @@ void verifyLastUsedCarRelocation(const CityActor& retailCar); // OG-495
 void verifyFailureCinematicPlayerCallees(); // OG-495
 void verifyPedestrianBodies(const CityActor& retailCar); // OG-442 / OG-487
 void verifyFightNpcCarHits(const CityActor& retailCar);  // OG-487
+void verifyPlayerScriptPosition(const CityActor& retailCar); // OG-646
 void verifyAmbientExplosionVictims(const CityActor& retailCar); // OG-427
 void verifyPedestrianFlee(const CityActor& retailCar);           // OG-501
 void verifyPedestrianCop(const CityActor& retailCar);             // OG-524
@@ -524,6 +525,7 @@ RetailPhysicsZBounds cityHullFilterBox(b2Body& chassis);
 // city_collision_assets.cpp: the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 void poseRetailDoor(const std::filesystem::path& root);
 void verifyRetailRespawnTargets(const CityAssets& city);
+void verifyRetailScriptTransformations(const CityAssets& city); // OG-646
 
 // city_collision_script.cpp (OG-468): PlayerTest::Respawn's nearest metatype-125 object.
 void verifyRespawnNearest();

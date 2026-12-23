@@ -496,6 +496,106 @@ void verifyPlayerGetVehicle()
         require(done(64, text("Gate34"), false) == !c.vehicle, name + "WaitCheckpoint 34 with the Player at the gate");
     }
 }
+
+// OG-646: MoveTo (24, 0x33b270..0x33b318 and 0x33baf6..0x33bb50) of the Player through the production adapter. Both
+// positions are always read; within 10 cm (x and y) a Player who is not seated (+0xf0 0x400 with getVehicle, 0x33baf6)
+// gets Character::setTurnDirection(-GetFront(target)) and Character::startTurn(8.0f), every other one
+// ScriptManager::moveObject.
+void verifyPlayerMoveTo()
+{
+    struct Case {
+        const char* name;
+        bool seated, hidden; // hidden: a cinematic with +0x178 clear, getVehicle NULL
+        float distance;
+        const char* calls;
+    };
+    const Case cases[] = {
+        {"on foot, far", false, false, 5000.f, "move Marker"},
+        {"on foot, 10 cm", false, false, 10.f, "front Marker direction 0.25 -1 -0.5 turn 8"},
+        {"on foot, 10.1 cm", false, false, 10.1f, "move Marker"},
+        {"seated, far", true, false, 5000.f, "move Marker"},
+        {"seated, 0 cm", true, false, 0.f, "move Marker"},
+        {"seated with getVehicle NULL, 0 cm", true, true, 0.f, "front Marker direction 0.25 -1 -0.5 turn 8"},
+    };
+    for (const auto& c : cases) {
+        RetailPlayer player;
+        GetVehicleHost host;
+        host.cinematic = c.hidden;
+        host.skipped = false;
+        player.vehicleVisibleInCinematic = !c.hidden;
+        if (c.seated) {
+            player.vehicle = RetailPlayerObjectWord(1);
+            player.flags240 |= RetailPlayer::inVehicleFlag;
+        }
+        RetailScriptObjectIndex index;
+        index.category.fill(-1);
+        index.category[0] = marker;
+        RetailScriptObjectRecord record;
+        record.tag = 10;
+        record.metatype = 0;
+        record.position = {100, 200, 900}; // the height is not in the distance
+        index.objects.emplace("Marker", record);
+        std::string calls;
+        const auto run = [&](const std::function<void(RetailTravelHooks&)>& change) {
+            calls.clear();
+            RetailTravelHooks travel;
+            travel.objects = &index;
+            travel.playerCar = &player;
+            travel.playerCarHost = &host;
+            travel.occupiedVehicle = [&]() -> std::string_view { return c.seated ? "aCooper_00" : ""; };
+            travel.objectPosition = [&](std::string_view object) -> std::optional<std::array<float, 3>> {
+                if (object != "Player") return std::nullopt;
+                return std::array<float, 3>{100 + c.distance, 200, 0};
+            };
+            travel.objectFront = [&](std::string_view object) -> std::optional<std::array<float, 3>> {
+                calls += "front " + std::string(object) + " ";
+                return std::array<float, 3>{-0.25f, 1, 0.5f};
+            };
+            const auto number = [](float value) {
+                auto shown = std::to_string(value);
+                shown.erase(shown.find_last_not_of('0') + 1);
+                if (shown.back() == '.') shown.pop_back();
+                return shown;
+            };
+            travel.playerSetTurnDirection = [&, number](const std::array<float, 3>& d) {
+                calls += "direction " + number(d[0]) + " " + number(d[1]) + " " + number(d[2]) + " ";
+            };
+            travel.playerStartTurn = [&, number](float speed) { calls += "turn " + number(speed) + " "; };
+            travel.movePlayer = [&](std::string_view object) { calls += "move " + std::string(object) + " "; };
+            if (change) change(travel);
+            auto payload = text("Marker");
+            const auto actor = text("Player");
+            payload.insert(payload.end(), actor.begin(), actor.end());
+            RetailScriptExecution scripts({{{24, std::move(payload)}}});
+            scripts.unlock(0, 0, 0);
+            scripts.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                            &travel, {}, nullptr);
+            require(scripts.state(0) == RetailScriptState::locked, "OG-646: MoveTo did not complete.");
+            if (!calls.empty()) calls.pop_back();
+        };
+        run({});
+        require(calls == c.calls, std::string("OG-646 MoveTo(Player) ") + c.name + ": " + calls);
+        // Each unset hook stays an explicit stop that names the original callee.
+        const auto stops = [&](const std::function<void(RetailTravelHooks&)>& change, const char* callee) {
+            try {
+                run(change);
+            } catch (const RetailScriptError& error) {
+                require(std::string(error.what()).find(callee) != std::string::npos,
+                        std::string("OG-646 MoveTo(Player) ") + c.name + ": " + error.what());
+                return;
+            }
+            throw std::runtime_error(std::string("OG-646 MoveTo(Player) ") + c.name + ": no stop at " + callee);
+        };
+        stops([](RetailTravelHooks& t) { t.objectPosition = {}; }, "LevelObject::GetPosition 0x0031684d");
+        if (std::string_view(c.calls).substr(0, 5) == "front") {
+            stops([](RetailTravelHooks& t) { t.objectFront = {}; }, "LevelObject::GetFront 0x0031782d");
+            stops([](RetailTravelHooks& t) { t.playerSetTurnDirection = {}; }, "Character::setTurnDirection 0x002f2119");
+            stops([](RetailTravelHooks& t) { t.playerStartTurn = {}; }, "Character::startTurn 0x002f1781");
+        } else {
+            stops([](RetailTravelHooks& t) { t.movePlayer = {}; }, "ScriptManager::moveObject 0x0033f0f9");
+        }
+    }
+}
 } // namespace
 
 int main()
@@ -504,6 +604,7 @@ int main()
         const auto sections = verifyOriginal();
         verifyUnbound();
         verifyPlayerGetVehicle();
+        verifyPlayerMoveTo();
         std::cout << "retail_mission_wait_escape: " << sections << " original scenarios matched\n";
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_wait_escape: " << error.what() << '\n';

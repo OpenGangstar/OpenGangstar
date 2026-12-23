@@ -1273,6 +1273,13 @@ struct CityPlayback {
     // test: false in a cinematic while +0x178 is clear, unless blocking commands are skipped, and during the entry clips,
     // where the occupancy is already set and the native PlayerTest holds no vehicle yet.
     bool playerSeatedInHeldCar() const { return vehicle && vehicle->occupied && (!playerHoldsCar || playerHoldsCar()); }
+    // OG-646: PlayerTest +0xf0 bit 0x400 itself, as MissionConditionStayWithin::evaluate 0x338236 reads it: the renderer
+    // binds the native PlayerTest's (RetailPlayer::flags240 & inVehicleFlag). Empty: the car's occupancy. During the exit
+    // clip the occupancy is still set while stopDriving 0x3047ee has cleared the bit.
+    std::function<bool()> playerInVehicleFlag;
+    // OG-646: the mission conditions' own position reads for a player who stands at `own`: `frame`.playerPosition is
+    // StayBetween's (retailStayBetweenPlayerPosition), stayWithinPosition StayWithin's (retailStayWithinPlayerPosition).
+    void missionConditionPlayer(RetailMissionConditionSlots::Frame& frame, const std::array<float, 3>& own) const;
     // OG-485: PlayerTest +372 (the car-interaction state) as ContactListener::Add's player guard reads it (0x320404):
     // the renderer binds the native PlayerTest's. Empty: reached by a contact, throws.
     std::function<int32_t()> playerCarState372;
@@ -1996,6 +2003,30 @@ struct CityPlayback {
     // OG-602: PlayerTest::orientTowards 0x302241 on the player pose: retailPlayerOrientTurn over LevelObject::GetRight and
     // direction.normalize(), the node rotation * quaternion(0, 0, angle), then facing = GetFront. Returns aligned.
     bool orientPlayerTowards(const std::array<float, 3>& direction, float unknown336);
+    // OG-646: the Player's in-place turn. Character +0x110 (direction), +0x11c (speed) and +0x120 (turning).
+    struct PlayerTurn {
+        std::array<float, 3> direction{};
+        float speed = 0;
+        bool turning = false;
+    } playerTurn;
+    // Character::setTurnDirection 0x2f2119.
+    void playerSetTurnDirection(const std::array<float, 3>& direction) { playerTurn.direction = direction; }
+    // Character::startTurn 0x2f1781: with a non-zero direction the speed, the turning byte and setAnimation(201, 1.0f,
+    // true, false, false).
+    void playerStartTurn(const CityOpening& opening, const CityTerrain& terrain, float speed);
+    // PlayerTest::Update 0x304eec..0x304f26 and 0x305460..0x30548e, its first step: while turning,
+    // Character::turnToward(direction, speed) 0x2f22d5; once aligned setAnimation(getSpecificAnimation(165), 1.0f, false,
+    // false, false) and the turn is cleared.
+    void updatePlayerTurn(const CityOpening& opening, const CityTerrain& terrain);
+    // LevelObject::GetPosition of the objects this playback moves, by script name: the Player (seated or not: his scene
+    // node's position), the car and the fight NPCs; nullopt for any other.
+    std::optional<std::array<float, 3>> scriptObjectPosition(const CityOpening& opening, std::string_view name) const;
+    // What MoveTo (24) of the Player reaches (RetailTravelHooks objectFront / playerSetTurnDirection / playerStartTurn /
+    // movePlayer). `teleport` is ScriptManager::moveObject 0x33f0f9 of him to a Transformation. A target that is not a
+    // Transformation has no GetFront or teleport here and throws. Everything passed must outlive the hooks.
+    void bindPlayerScriptMove(RetailTravelHooks& travel, const CityOpening& opening, const CityTerrain& terrain,
+                              const RetailScriptTransformations& transformations,
+                              std::function<void(const CityCinematicPlacement&)> teleport);
     // OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1 only (OG-614 put the run on the Character clock: playerMoveToRunAnimation):
     // the OG-602 STAND-IN (partial; OG-602 review follow-up): replaces Character::updateAnimation 0x2f3489's root motion
     // of moveTo's run (+149 set, +150 clear: the sampled root delta in the node's frame, ROOT_MOTION.md), not ported

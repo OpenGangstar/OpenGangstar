@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <string>
 #include <stdexcept>
 #include <utility>
@@ -263,9 +264,12 @@ public:
         if (opcode() == 21) return;
         unbound("LevelObject::SetRotation 0x00316881");
     }
-    RetailScriptVec3 front(Object) override
+    RetailScriptVec3 front(Object object) override
     {
         if (fusedOpcode()) return nan3();
+        // OG-646: MoveTo's target (0x33bb0a..0x33bb14, vt+0x3c).
+        if (t().objectFront)
+            if (const auto live = t().objectFront(name(object))) return {(*live)[0], (*live)[1], (*live)[2]};
         unbound("LevelObject::GetFront 0x0031782d");
     }
     uint16_t materialId(Object) override
@@ -348,16 +352,31 @@ public:
         if (opcode() == 101 && !m().objectMotion)
             if (const auto held = playbackObject(character); held && held->inVehicle)
                 return *held->inVehicle ? 0x400u : 0u;
+        // OG-646: MoveTo (24) reads only bit 0x400 of the Player's Character +0xec, which is PlayerTest +0xf0: the
+        // native occupancy, as playerFlags reads it.
+        if (opcode() == 24 && character == player() && !m().objectMotion && t().occupiedVehicle)
+            return t().occupiedVehicle().empty() ? 0u : 0x400u;
         return motion(character, "Character +236").flags;
     }
     void walkToLocation(Object, const RetailScriptVec3&) override { moveActor(25, "Character::walkToLocation 0x002f400d"); }
     void runToLocation(Object, const RetailScriptVec3&) override { moveActor(26, "Character::runToLocation 0x002f3fa5"); }
-    void setTurnDirection(Object, const RetailScriptVec3&) override
+    void setTurnDirection(Object character, const RetailScriptVec3& direction) override
     {
         if (fusedOpcode()) return;
+        if (character == player() && t().playerSetTurnDirection) { // OG-646
+            t().playerSetTurnDirection({direction.x, direction.y, direction.z});
+            return;
+        }
         unbound("Character::setTurnDirection 0x002f2119");
     }
-    void startTurn(Object, float) override { unbound("Character::startTurn 0x002f1781"); }
+    void startTurn(Object character, float speed) override
+    {
+        if (character == player() && t().playerStartTurn) { // OG-646
+            t().playerStartTurn(speed);
+            return;
+        }
+        unbound("Character::startTurn 0x002f1781");
+    }
     void initInVehicle(Object, Object) override { unbound("Character::initInVehicle 0x002f48b1"); }
     void goToVehicle(Object, Object, bool, bool, bool, bool) override { unbound("Character::goToVehicle 0x002f2ed9"); }
     void getOutOfVehicle(Object, bool, bool) override { unbound("Character::getOutOfVehicle 0x002f4ead"); }
@@ -986,8 +1005,11 @@ public:
     }
     void moveObject(Object object, Object target) override
     {
-        need(m().placeActor, "ScriptManager::moveObject 0x0033f0f9 (placeActor)")(
-            {CityScriptActorAction::moveTo, name(object), name(target)});
+        // OG-646: the Player's own branch (0x33f182: teleportTo, or the seat in a vehicle target).
+        if (object == player() && t().movePlayer) t().movePlayer(name(target));
+        else
+            need(m().placeActor, "ScriptManager::moveObject 0x0033f0f9 (placeActor)")(
+                {CityScriptActorAction::moveTo, name(object), name(target)});
         // ScriptManager::moveObject seats the player in a vehicle target and stores it as +312
         // (ScriptManager.cpp:1894); the placement itself is the native placeActor.
         if (object == player() && t().player && objectCategory(target) == 3) t().player->nearVehicle = playerObjectWord(name(target));
@@ -1895,6 +1917,47 @@ std::array<float, 3> retailStayWithinPlayerPosition(RetailMissionPlayer& player)
     return player.playerPosition();            // 0x338288 GetPlayer, (+4) vt+0x30 GetPosition
 }
 
+std::array<float, 3> retailStayBetweenPlayerPosition(RetailMissionPlayer& player)
+{
+    // 0x337dda GetPlayer; 0x337de6..0x337df0 vt+0x1c getVehicle, NULL: the Player (+4); 0x337df2..0x337dfa getVehicle
+    // again; 0x337dfc vt+0x30 GetPosition of the one chosen.
+    return player.playerHasVehicle() ? player.playerVehiclePosition() : player.playerPosition();
+}
+
+RetailScriptTransformations loadRetailScriptTransformations(const CityAssets& city)
+{
+    RetailScriptTransformations found;
+    std::set<std::string, std::less<>> names; // the first record of a name, whatever its type, owns the name
+    for (const auto& district : city.districts) {
+        CityDataStream stream(district.objectsPath, district.objects); // GameObjectManager::Load 0x315d41's framing
+        const auto count = stream.readInt();
+        for (int32_t i = 0; i < count; ++i) {
+            const auto size = stream.readInt();
+            const auto end = static_cast<int64_t>(stream.tell()) + size;
+            if (const auto tag = stream.peek4(); tag != 9) { // a SpawnPoint returns NULL, never linked
+                const auto basic = stream.readGameObjectBasic();
+                const bool first = names.insert(basic.name).second;
+                if (first && (tag == 6 || tag == 10 || tag == 13)) {
+                    CityCinematicPlacement target{};
+                    target.actor = basic.name;
+                    target.position = basic.position;
+                    target.rotationDegrees = basic.rotation;
+                    target.visible = true;
+                    target.playerTeleport = true;
+                    const auto unknown72 = stream.readInt(); // Structs::Marker +72 / +76
+                    const auto unknown76 = stream.readInt();
+                    const auto ids = cityTransformationTriangle(unknown72, unknown76);
+                    target.targetMaterial = ids[0];
+                    target.targetTriangle = ids[1];
+                    found.emplace(basic.name, std::move(target));
+                }
+            }
+            stream.seek(end);
+        }
+    }
+    return found;
+}
+
 RetailStayWithin::RetailStayWithin(int32_t distanceCm, int32_t warningTextId)
     // ctor 0x3381e8: __aeabi_idiv(distance, 100), `muls r3, r0, r3` (int32 wrap) -> +8
     : radiusSquared(static_cast<int32_t>(static_cast<uint32_t>(distanceCm / 100) *
@@ -2146,7 +2209,10 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     }
     if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
         const auto target = findTarget(entry.target);
-        const auto value = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
+        if (!target || target->dead) return false;
+        // OG-646: evaluate 0x337dda..0x337e04 reads the Player (or his Vehicle) position itself.
+        const auto value = distance->gauge(
+            missionPlayer ? retailStayBetweenPlayerPosition(*missionPlayer) : playerPosition, target->position);
         if (!value) return false;
         if (speculative) return true; // wouldFail: evaluate 0x337db8's tests without its Gauge::setPercentage
         // the +152 (0x98) load and Gauge::setPercentage 0x327f91 (the bl at 0x337ea8)
@@ -2195,6 +2261,11 @@ int32_t RetailMissionConditions::cause(size_t slot) const
     return const_cast<RetailMissionConditions*>(this)->entry(slot).failureCause;
 }
 
+bool RetailMissionConditions::isStayWithin(size_t slot) const
+{
+    return std::holds_alternative<RetailStayWithin>(const_cast<RetailMissionConditions*>(this)->entry(slot).condition);
+}
+
 size_t RetailMissionConditionSlots::checked(int32_t slot) const
 {
     if (slot < 0 || static_cast<size_t>(slot) >= list.size())
@@ -2208,7 +2279,9 @@ bool RetailMissionConditionSlots::evaluate(int32_t slot, int32_t elapsedMs)
     if (last.size() < list.size()) last.resize(list.size());
     last[index] = {};
     if (!frame.findTarget) throw std::logic_error("RetailMissionConditionSlots::evaluate before setFrame.");
-    return list.evaluate(index, elapsedMs, frame.cinematic, frame.playerPosition, frame.findTarget, last[index]);
+    const auto& position =
+        frame.stayWithinPosition && list.isStayWithin(index) ? *frame.stayWithinPosition : frame.playerPosition;
+    return list.evaluate(index, elapsedMs, frame.cinematic, position, frame.findTarget, last[index]);
 }
 
 int32_t RetailMissionConditionSlots::cause(int32_t slot) const

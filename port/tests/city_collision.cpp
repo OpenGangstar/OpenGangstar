@@ -24,6 +24,7 @@ int wmain(int argc, wchar_t** argv)
             verifyLastUsedCarRelocation(retailCar);
             verifyPedestrianBodies(retailCar);
             verifyFightNpcCarHits(retailCar);
+            verifyPlayerScriptPosition(retailCar); // OG-646
             verifyAmbientExplosionVictims(retailCar);
             verifyPedestrianFlee(retailCar);
             verifyPedestrianCop(retailCar);

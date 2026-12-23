@@ -1473,3 +1473,58 @@ objectPosition("Player") answers the CityPlayback player's pose (bindRetailScrip
 measure from it instead of throwing. Two things stay as they were before OG-635: that pose is not moved while the car
 drives, and with getVehicle non-NULL objectPosition("Player") still answers nothing, so a MoveTo (24) of a seated Player
 through this adapter throws `unbound host: LevelObject::GetPosition`.
+
+## The Player's position in MoveTo and the distance conditions (OG-646)
+
+This supersedes the end of the OG-635 section above: objectPosition("Player") now answers in every state, so a MoveTo of a
+seated Player no longer throws.
+
+MoveTo (24, 0x33b270..0x33b318 and 0x33baf6..0x33bb50) always reads both objects' GetPosition (vt+0x30). For a target of
+s_type 5 or 8 at most 10 cm away (x and y), it tests +0xec 0x400 with getVehicle. Seated: ScriptManager::moveObject
+0x33f0f9, as at any larger distance. Not seated: GetFront (vt+0x3c) of the marker, negated, goes to
+Character::setTurnDirection 0x2f2119, then Character::startTurn(8.0f) 0x2f1781 plays clip 201 (`move_turn`, looping) and
+sets the turning byte +0x120. PlayerTest::Update's first step (0x304eec..0x304f26) then runs Character::turnToward
+0x2f22d5 every Update until it is aligned, and plays getSpecificAnimation(165) and clears the turn (0x305460..0x30548e).
+
+CityRender's host stopped in every state: seated at any distance (`LevelObject::GetPosition 0x0031684d`), on foot at most
+10 cm away (`Character +236`, behind which `LevelObject::GetFront 0x0031782d`, `Character::setTurnDirection 0x002f2119` and
+`Character::startTurn 0x002f1781` were unbound too), and on foot farther away (moveObject had no CityRender body for the
+Player: `placeActor`). RetailTravelHooks now has:
+
+| Hook | Original | CityRender |
+|---|---|---|
+| objectPosition("Player") | GetPosition | CityPlayback::scriptObjectPosition: the player's pose, seated or not |
+| objectFront | Transformation::GetFront 0x30794d | the front of the pose that a teleport to the marker leaves |
+| playerSetTurnDirection, playerStartTurn | 0x2f2119, 0x2f1781 | CityPlayback::playerTurn |
+| movePlayer | moveObject 0x33f0f9 of the Player | teleportCityPlayer (PlayerTest::teleportTo 0x304895) |
+
+CityPlayback::updatePlayerTurn is the per-Update step; vulkan.cpp runs it at the start of the pass, before CheckDestination.
+An object that is not a Transformation (record types 6, 10 and 13) still stops with "unbound host": a vehicle, an NPC or a
+camera has no GetFront here, and the seat that moveObject gives the Player in a vehicle target is not bound.
+
+The retail scripts hold 294 MoveTo commands of the Player. CityRender plays the ones it reaches as cinematic placements
+(CityCinematicPlacement), not through the Script VM: the programs it builds for the VM do not contain opcode 24, and of the
+whole script file it gives the VM only the startup script (94), the start of script 17 (commands 0 and 1) and the failure
+scenes (90 to 92) run, which have none. So no shipped CityRender path reached the throws, and none runs the in-place turn
+yet. (The world session runs script 17's MoveTo through its own host.)
+
+Two things are open. First, the retail data often moves the Player between two markers at the same point with different
+rotations: of the scripts CityRender plays, 20 (156, then 190), 25 (213, 220), 31 (35, 63), 32 (3, 25), 33 (5, 26) and 36
+(49, 56). There the cinematic placement teleports him to the new rotation at once, where the original, unless he has moved
+between the two commands, turns him 8 degrees each Update with clip 201.
+
+Second, CityRender mirrors authored yaws: a marker of yaw t has the front (-sin t, -cos t) in the original, and a teleport
+in CityRender leaves the Player facing (sin t, -cos t). objectFront follows the teleport, so the turn ends where the teleport
+would, and both read the yaw through teleportedYaw: one correction there moves both.
+
+MissionConditionStayWithin::evaluate (0x338232..0x338294) measures from the Vehicle when +0xf0 0x400 is set and getVehicle
+is not NULL. MissionConditionStayBetween::evaluate (0x337dda..0x337e04) does the same without the 0x400 test. The city
+frames used the player's pose for both, and that pose stays where the seat began while the car drives.
+CityPlayback::missionConditionPlayer now fills both positions through retailStayWithinPlayerPosition and
+retailStayBetweenPlayerPosition. They differ during the exit clip, when stopDriving 0x3047ee has cleared 0x400 and the
+vehicle word is still set. RetailMissionConditions uses the StayBetween body for a bound Player as well, so the strict world
+session, which also measured StayBetween from the Player himself, is corrected with it.
+
+Tests: tests/retail_mission_wait_escape.cpp (verifyPlayerMoveTo), tests/city_collision_vehicles.cpp
+(verifyPlayerScriptPosition), tests/city_collision_assets.cpp (verifyRetailScriptTransformations) and
+tests/retail_mission_stay_within.cpp (verifyStayBetweenPlayer).

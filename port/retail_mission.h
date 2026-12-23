@@ -154,7 +154,21 @@ struct RetailTravelHooks {
     std::function<std::optional<RetailPlaybackObject>(std::string_view)> playbackObject;
     std::function<void(std::string_view, int32_t)> playbackShowHighlight;
     std::function<void(std::string_view, bool)> playbackDisplayOnMinimap;
+    // OG-646: MoveTo (24) of the Player, what 0x33b270..0x33b318 / 0x33baf6..0x33bb50 reach for him. `objectFront`:
+    // LevelObject::GetFront (vt+0x3c) of the target, nullopt for an object without a native answer. The next two are
+    // Character::setTurnDirection 0x2f2119 and Character::startTurn 0x2f1781 on him. `movePlayer`:
+    // ScriptManager::moveObject 0x33f0f9(Player, the named object). Unset, those calls are unbound.
+    std::function<std::optional<std::array<float, 3>>(std::string_view)> objectFront;
+    std::function<void(const std::array<float, 3>&)> playerSetTurnDirection;
+    std::function<void(float)> playerStartTurn;
+    std::function<void(std::string_view)> movePlayer;
 };
+
+// OG-646: the Transformation objects (record types 6, 10 and 13) of the level data by name, the first record of each name
+// (GameObjectManager's lookup, as RetailScriptObjectIndex): each as the MoveTo(Player) placement cityTeleportTarget reads
+// (position, authored rotation in degrees, and the GetMatID / GetTriID words Transformation::Load 0x30785d stored).
+using RetailScriptTransformations = std::map<std::string, CityCinematicPlacement, std::less<>>;
+RetailScriptTransformations loadRetailScriptTransformations(const CityAssets& city);
 
 // OG-500: the one binding of a checkpoint whose native marker is its LevelObject +4 bit 0. `setActive` is the enable /
 // disable a WaitCheckpoint(Car) (64 / 105) makes (LevelObject::enable 0x316f55: +4 |= 3; LevelObject::disable
@@ -697,6 +711,10 @@ public:
 // else the Player's. The flag is read first; getVehicle is called only with it set.
 std::array<float, 3> retailStayWithinPlayerPosition(RetailMissionPlayer& player);
 
+// OG-646: MissionConditionStayBetween::evaluate 0x337dda..0x337e04: getVehicle's position when it is not NULL, else the
+// Player's. Unlike StayWithin it does not test +0xf0 bit 10.
+std::array<float, 3> retailStayBetweenPlayerPosition(RetailMissionPlayer& player);
+
 // MissionConditionStayWithin (ctor 0x3381a9, evaluate 0x33820d, dtor setText(15/16, NULL)):
 // +8 distanceSquared = (distance / 100) * (distance / 100) (`muls`, int32 wrap), +0xc timer, +0x10 timer
 // limit (both 10000), +0x14 the warning text id.
@@ -918,6 +936,7 @@ public:
     bool evaluate(size_t slot, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
                   const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& presentation);
     int32_t cause(size_t slot) const; // IMissionCondition::cause (vt+0x10): the registered failure cause
+    bool isStayWithin(size_t slot) const; // OG-646: the conditions Frame::stayWithinPosition is for
     // delete conditions[slot] (vt+4): the condition's destructor (OG-166: ~MissionConditionDriveWell
     // hides the spy gauge); the entry stays until the list is cleared. clear() destroys every entry first.
     void destroy(size_t slot);
@@ -962,8 +981,9 @@ public:
     // +0xf0 bit 10 and getVehicle) and not the caller's playerPosition. The production world session's
     // mission host binds its Player (RetailWorldMissionHost: RetailPlayerObject flags240 / getVehicle ->
     // K06/K20 RetailCharacterVehicle::getPosition). Unbound, the caller's playerPosition is the position
-    // (the city playback's frame, which resolves player-or-opening-vehicle itself: vulkan.cpp
-    // cityMissionConditionFrame / CityPlayback::missionConditionFrame).
+    // (the city playback's frame: vulkan.cpp cityMissionConditionFrame / CityPlayback::missionConditionFrame.
+    // OG-646: those frames run the same retailStayWithinPlayerPosition into Frame::stayWithinPosition).
+    // OG-646: bound, a StayBetween evaluates retailStayBetweenPlayerPosition(player) likewise.
     void bindPlayer(RetailMissionPlayer* player) { missionPlayer = player; }
     RetailMissionPlayer* boundPlayer() const { return missionPlayer; }
 
@@ -998,6 +1018,10 @@ public:
         bool cinematic = false;
         std::array<float, 3> playerPosition{};
         RetailMissionTargetLookup findTarget;
+        // OG-646: what a StayWithin measures from when it differs from playerPosition's reads: StayWithin tests PlayerTest
+        // +0xf0 bit 10 before getVehicle (retailStayWithinPlayerPosition), StayBetween does not
+        // (retailStayBetweenPlayerPosition). nullopt: playerPosition.
+        std::optional<std::array<float, 3>> stayWithinPosition;
     };
     void setFrame(Frame value) { frame = std::move(value); }
     bool evaluate(int32_t slot, int32_t elapsedMs); // IMissionCondition::evaluate (vt+8)

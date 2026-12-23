@@ -1391,6 +1391,7 @@ struct CityRender : CityMaterialPipelines {
     std::map<const CityMissionCinematic*, size_t> missionCaptionBases;
     // OG-115: retail level records the Script VM reads (categories, metatypes, checkpoint data).
     std::optional<RetailScriptObjectIndex> scriptObjects;
+    RetailScriptTransformations scriptTransformations; // OG-646: the markers and checkpoints MoveTo (24) turns or moves to
     // OG-115: the one Mission's message/objective state and the one PlayerTest's +312/+368, shared
     // by every script execution (the original singletons).
     RetailMissionTextState scriptMissionText;
@@ -4887,6 +4888,12 @@ void bindCityAiManager(CityRender& city)
     else manager->spawnCrew = [render = &city](RetailVehicle& vehicle) { return cityCrewSpawn(*render, vehicle); };
 
     city.playback.playerHoldsCar = [render = &city] { return cityPlayerVehicleIsPlaybackCar(*render); };
+    // OG-646: PlayerTest +0xf0 0x400 as the mission conditions read it.
+    city.playback.playerInVehicleFlag = [render = &city] {
+        if (render->opening.vehicleCharacterClips)
+            return (render->scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0;
+        return render->playback.vehicle && render->playback.vehicle->occupied;
+    };
     // OG-485: PlayerTest +372 for ContactListener::Add's player guard: the native PlayerTest's car state (none without
     // the player car clips: no native PlayerTest, +372 stays 0).
     city.playback.playerCarState372 = [render = &city] {
@@ -4949,7 +4956,7 @@ RetailMissionConditionSlots::Frame cityMissionConditionFrame(CityRender& city)
     const auto& tail = city.opening.payphone->postFight.nextCheckpoint->postLcTail;
     RetailMissionConditionSlots::Frame frame;
     frame.cinematic = false;
-    frame.playerPosition = city.playback.player->position;
+    city.playback.missionConditionPlayer(frame, city.playback.player->position); // OG-646
     frame.findTarget = [&city, &tail](std::string_view actor) -> std::optional<RetailMissionTargetState> {
         const auto position = cityTailingActorPosition(tail, actor, city.terrain, *city.postLcTailMs);
         if (position) return RetailMissionTargetState{*position};
@@ -6924,7 +6931,9 @@ void cityLoadPlayerJumpOutClips(CityOpening& opening, CityAnimationLibraries& li
                                      [](const CityActor& actor) { return actor.name == "Player"; });
     if (player == opening.actors.end()) return; // no Player actor: no PlayerTest car interaction to answer
     const auto& library = *libraries.require(retailActorAnimationResource);
-    std::vector<std::pair<int32_t, const char*>> clips{{7, "car_eject_low_left"}, {8, "car_eject_low_right"}};
+    // OG-646: 201 is Character::startTurn 0x2f1781's clip (a script's MoveTo of the Player who already stands there).
+    std::vector<std::pair<int32_t, const char*>> clips{
+        {7, "car_eject_low_left"}, {8, "car_eject_low_right"}, {201, "move_turn"}};
     // OG-622: PlayerTest::move 0x3026b9's and stopMoving 0x3019c9's clips beside cityMeleeClipNames' 165, 166, 188, 189 and
     // 202: the unarmed starts, stops and backward runs, and getSpecificAnimation 0x2f1a31's two-handed 167, 168, 190, 191
     // and 203..205. The rocket launcher's (149, 155, 170 ...) are not reached: CityRender's player carries no type 7 gun
@@ -14075,22 +14084,19 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
         return playback.vehicle && playback.vehicle->occupied ? vehicleName() : std::string_view{};
     };
     if (!travel.occupiedVehicle) travel.occupiedVehicle = playerVehicle;
-    travel.objectPosition = [&city, &playback, vehicleName, playerVehicle](std::string_view name)
-        -> std::optional<std::array<float, 3>> {
-        // PlayerTest position on foot (the VM reads the vehicle's position while driving). OG-635: also while
-        // PlayerTest::getVehicle is NULL for a seated player (a cinematic with +0x178 clear), as the VM measures then.
-        if (name == "Player") {
-            if (playback.player && (playerVehicle().empty() || !cityPlayerVehicleIsPlaybackCar(city)))
-                return playback.player->position;
-            return std::nullopt;
-        }
-        if (playback.vehicle && name == vehicleName()) return playback.vehicle->position;
-        if (const auto opponent = playback.locoOpponents.find(name); opponent != playback.locoOpponents.end())
-            return opponent->second.pose.position;
+    travel.objectPosition = [&city](std::string_view name) -> std::optional<std::array<float, 3>> {
+        // The PlayerTest's own position, on foot and seated: the VM itself reads the vehicle's position while driving
+        // (OG-635: getVehicle), except MoveTo (24), which reads the Player's in every state (OG-646).
+        if (const auto held = city.playback.scriptObjectPosition(city.opening, name)) return held;
         if (city.locoCooper && city.cooperActor && name == city.opening.actors.at(*city.cooperActor).name)
             return city.locoCooper->position;
         return std::nullopt;
     };
+    // OG-646: MoveTo (24) of the Player.
+    playback.bindPlayerScriptMove(travel, city.opening, city.terrain, city.scriptTransformations,
+                                  [&city](const CityCinematicPlacement& target) {
+                                      teleportCityPlayer(city, target, city.scriptPlayerCinematic);
+                                  });
     // OG-140: PlayerTest +372 is the native PlayerTest state machine (retail_player.h), which
     // feedCityPlayerDoorAnimation drives from the door animation; WaitCheckpoint's store and
     // stopDriving/finishedStopDriving reach it. It needs the native player car clips.
@@ -19742,6 +19748,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // reload's and the lock block's test): seated (+0xf0 0x400, from case 5's startDriving to stopDriving) or
                 // sniping, the second part runs neither (OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1: both, as before).
                 const bool doorFeedSplit = doorStepBeforeDrive && !cityOg633LegacyDoorBeforeLock();
+                // OG-646: PlayerTest::Update's first step, the script turn (0x304eec), before CheckDestination 0x304f5a.
+                if (!cityGs3dUpdateBlocked(*cityRender))
+                    playback.updatePlayerTurn(cityRender->opening, cityRender->terrain);
                 CityDoorSounds feedDoorSounds;
                 if (doorStepBeforeDrive) {
                     takePlayerVehicleHidden();
@@ -23096,6 +23105,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     render->startup.emplace(std::move(scriptProgram), opening.startupScript);
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
+                    render->scriptTransformations = loadRetailScriptTransformations(city);
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
                     render->audio = std::make_unique<RetailAudio>(*assets, openingSmokeTest ? &cityMediaClock : nullptr);

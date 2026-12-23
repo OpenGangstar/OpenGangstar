@@ -20,6 +20,7 @@
 //     SetUsUpTheBomb 0x337b65 (+ ctor 0x337bc9, Vehicle::explode): +4 is formatted before the subtraction
 //     (sprintf 0x336b6e / 0x33743c), stored, then the guard aborts; RetailBeQuick / RetailPhotographQuickly /
 //     RetailSetUsUpTheBomb throw there with +4 already stored.
+#include "retail_hud.h"
 #include "retail_mission.h"
 
 #include <array>
@@ -431,6 +432,40 @@ void replayVehicle()
             "unbound: the caller's position");
 }
 
+// OG-646: MissionConditionStayBetween::evaluate's Player reads (0x337dda..0x337e04): getVehicle (vt+0x1c) without a +0xf0
+// test, then the Vehicle's GetPosition or the Player's. The Player above logs getVehicle's NULL test as vt+0xbc.
+void verifyStayBetweenPlayer()
+{
+    struct Gauge final : RetailSpyGaugeHud {
+        void showSpyGauge(bool) override {}
+        void useSpyBGInSpyGauge() override {}
+        void useDriveBadBGInSpyGauge() override {}
+        void useDriveWellBGInSpyGauge() override {}
+        void setSpyGaugePercentage(float value) override { shown = value; }
+        const RetailHudSpyGauge& spyGaugeComponent() const override { throw std::logic_error("no SpyGauge is drawn"); }
+        float shown = -1;
+    } hud;
+    Player listed;
+    listed.position = {600, 0, 0};
+    listed.vehiclePosition = {0, 1100, 0};
+    RetailMissionConditions list;
+    list.bindSpyGauge(&hud);
+    list.bindPlayer(&listed);
+    require(list.add(RetailStayBetween{2100, 100}, "marker"), "StayBetween: added");
+    RetailMissionConditionSlots slots(list);
+    slots.setFrame({false, {1e6f, 0, 0}, markerAt({0, 0, 0})}); // the caller's position is far outside
+    const auto shows = [&](uint32_t flags, bool vehicle, float percentage, const char* reads) {
+        listed.flags = flags;
+        listed.vehicle = vehicle;
+        require(slots.evaluate(0, 16) && hud.shown == percentage, std::string("StayBetween: the gauge after ") + reads);
+        const auto made = listed.take();
+        require(made == reads, "StayBetween: reads '" + made + "'");
+    };
+    shows(0x400, true, 0.5f, "vt+0xbc,vt+0x1c,vehicle vt+0x30");
+    shows(0, true, 0.5f, "vt+0xbc,vt+0x1c,vehicle vt+0x30"); // no +0xf0 test, unlike StayWithin
+    shows(0x400, false, 0.25f, "vt+0xbc,player vt+0x30");
+}
+
 void replayTimer(const TimerScenario& t)
 {
     const auto where = "timer " + t.kind + " " + t.name;
@@ -508,6 +543,7 @@ int main()
         for (const auto& s : scenarios) replay(s);
         for (const auto& row : formats) replayFormat(row);
         replayVehicle();
+        verifyStayBetweenPlayer();
         std::vector<std::string> timerNames;
         for (const auto& t : timers) timerNames.push_back(t.kind + " " + t.name);
         require(timerNames == std::vector<std::string>{"BeQuick limit", "BeQuick before", "BeQuick expire",

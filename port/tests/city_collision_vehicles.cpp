@@ -2281,6 +2281,188 @@ void verifyFightNpcCarHits(const CityActor& retailCar)
                  "Character::hitByCar, NPC::die, the down part and 164 get-up, the dead clip), and the player's clip 19.\n";
 }
 
+// OG-646: what a script and the mission conditions read of the Player's position over the CityPlayback car: StayWithin
+// (0x338232..0x338294: +0xf0 0x400 and getVehicle), StayBetween (0x337dda..0x337e04: getVehicle only), and MoveTo (24) of
+// the Player through CityPlayback's own hooks: seated, on foot far away, and on foot where he stands (the in-place turn
+// PlayerTest::Update steps at 0x304eec). Fixtures on the heap.
+void verifyPlayerScriptPosition(const CityActor& retailCar)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    const std::string carName = car.name;
+    world->actors.push_back(std::move(car));
+    CityActor actor{};
+    actor.name = "Player";
+    actor.scale = {1, 1, 1};
+    actor.combatClips = meleeTestClips();
+    actor.combatClips.emplace(201, meleeTestClip(201, "move_turn"));
+    world->actors.push_back(std::move(actor));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+    }
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain());
+    auto playback = std::make_unique<CityPlayback>();
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->playerMoveOnClock = true;
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    require(playback->vehicle && playback->vehicle->occupied, "The OG-646 fixture's player is not seated.");
+    const std::array<float, 3> own{5000, 4000, 0};
+    playback->player->position = own;
+    const auto at = playback->vehicle->position;
+
+    // The conditions' positions. A StayWithin of the car runs out of its 10 seconds only when it is measured from the
+    // Player's own position, 64 m away.
+    const auto measured = [&](const char* name, bool within, bool between) {
+        const auto frame = playback->missionConditionFrame(*world);
+        require(frame.stayWithinPosition == std::optional(within ? at : own),
+                (std::string("OG-646: MissionConditionStayWithin's position, ") + name).c_str());
+        require(frame.playerPosition == (between ? at : own),
+                (std::string("OG-646: MissionConditionStayBetween's position, ") + name).c_str());
+        RetailMissionConditions conditions;
+        require(conditions.add(RetailStayWithin(1000, 7), carName), "OG-646: StayWithin was not registered.");
+        RetailMissionConditionSlots slots(conditions);
+        slots.setFrame(frame);
+        require(slots.evaluate(0, 10000) == within,
+                (std::string("OG-646: MissionConditionStayWithin::evaluate, ") + name).c_str());
+    };
+    measured("a seated player without a native PlayerTest", true, true);
+    bool flag = true, holds = true;
+    playback->playerInVehicleFlag = [&flag] { return flag; };
+    playback->playerHoldsCar = [&holds] { return holds; };
+    measured("seated", true, true);
+    holds = false;
+    measured("seated, getVehicle NULL", false, false);
+    flag = false;
+    holds = true;
+    measured("the exit clip (0x400 clear, the vehicle word and the occupancy still set)", false, true);
+    holds = false;
+    measured("on foot beside an occupied car", false, false);
+    playback->vehicle->occupied = false;
+    playback->playerInVehicleFlag = {};
+    playback->playerHoldsCar = {};
+    measured("on foot without a native PlayerTest", false, false);
+
+    // MoveTo (24) of the Player.
+    RetailScriptTransformations transformations;
+    RetailScriptObjectIndex index;
+    index.category.fill(-1);
+    index.category[0] = 10;
+    const auto place = [&](const char* name, std::array<float, 3> position, float yaw) {
+        CityCinematicPlacement target{};
+        target.actor = name;
+        target.position = position;
+        target.rotationDegrees = {0, 0, yaw};
+        target.playerTeleport = true;
+        transformations.emplace(name, target);
+        RetailScriptObjectRecord record;
+        record.tag = 10;
+        record.metatype = 0;
+        record.position = position;
+        index.objects.emplace(name, record);
+    };
+    place("Here", {own[0] + 6, own[1] - 8, 0}, 90);
+    place("Far", {0, 9000, 0}, 0);
+    {
+        // A name the index knows and the Transformations do not (a camera record): no GetFront, no teleport.
+        RetailScriptObjectRecord record;
+        record.tag = 7;
+        record.metatype = 0;
+        record.position = own;
+        index.objects.emplace("Camera", record);
+    }
+    std::string seat, teleported;
+    const auto moveTo = [&](const char* marker) {
+        teleported.clear();
+        RetailTravelHooks travel;
+        travel.objects = &index;
+        travel.occupiedVehicle = [&]() -> std::string_view { return seat; };
+        travel.objectPosition = [&](std::string_view name) { return playback->scriptObjectPosition(*world, name); };
+        playback->bindPlayerScriptMove(travel, *world, *terrain, transformations,
+                                       [&](const CityCinematicPlacement& target) { teleported = target.actor; });
+        auto payload = scriptText(marker);
+        const auto name = scriptText("Player");
+        payload.insert(payload.end(), name.begin(), name.end());
+        RetailScriptExecution script({{{24, std::move(payload)}}});
+        script.unlock(0, 0, 0);
+        script.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+        require(script.state(0) == RetailScriptState::locked, "OG-646: MoveTo(Player) did not complete.");
+    };
+    seat = carName;
+    playback->vehicle->occupied = true;
+    moveTo("Far");
+    require(teleported == "Far" && !playback->playerTurn.turning, "OG-646: MoveTo of the seated Player.");
+    moveTo("Here");
+    require(teleported == "Here" && !playback->playerTurn.turning, "OG-646: MoveTo of the seated Player within 10 cm.");
+    seat.clear();
+    playback->vehicle->occupied = false;
+    moveTo("Far");
+    require(teleported == "Far" && !playback->playerTurn.turning, "OG-646: MoveTo of the Player on foot.");
+
+    playback->updatePlayerTurn(*world, *terrain); // no turn: nothing
+    moveTo("Here"); // 10 cm exactly
+    auto& turn = playback->playerTurn;
+    auto& clock = playback->playerCombat.clock;
+    require(teleported.empty() && turn.turning && turn.speed == 8 && clock.animation == 201 && clock.loop,
+            "OG-646: MoveTo within 10 cm did not start the turn (Character::startTurn(8), clip 201 looping).");
+    // Transformation::GetFront of the 90 degree marker is the front of the Player whom teleportTo leaves there: the pose
+    // yaw 90, (1, 0, 0). The direction is its negation.
+    const std::array<float, 3> front{1, 0, 0};
+    require(std::abs(turn.direction[0] + 1) < 1e-5f && std::abs(turn.direction[1]) < 1e-5f && turn.direction[2] == 0,
+            "OG-646: MoveTo's turn direction is not the marker's GetFront negated.");
+    const auto facing = [&] {
+        const float yaw = playback->player->yaw * 0.017453292f;
+        return std::sin(yaw) * front[0] - std::cos(yaw) * front[1];
+    };
+    require(std::abs(facing()) < 1e-3f, "OG-646: the turn's fixture starts a quarter turn away.");
+    const float startYaw = playback->player->yaw;
+    int steps = 0;
+    float last = facing();
+    for (; turn.turning && steps < 100; ++steps) {
+        playback->updatePlayerTurn(*world, *terrain);
+        require(!turn.turning || facing() > last, "OG-646: Character::turnToward turned away from the marker's front.");
+        last = facing();
+    }
+    // Eight degrees each Update. The test reads the front from before the step, so the step after dot > 0.99 (88 degrees,
+    // the twelfth's start) still turns: twelve steps, 96 degrees.
+    require(steps == 12 && std::abs(facing() - std::cos(6 * 0.017453292f)) < 1e-3f,
+            ("OG-646: the turn took " + std::to_string(steps) + " Updates.").c_str());
+    require(startYaw == 0 && std::abs(playback->player->yaw - 96) < 1e-2f,
+            "OG-646: the turn does not end at the yaw a teleport to the marker gives (90), within one step.");
+    require(turn.direction == std::array<float, 3>{} && clock.animation == 165 && !clock.loop &&
+                playback->player->position == own,
+            "OG-646: the turn's end (clip 165, +0x110 cleared, no movement).");
+    // Character::startTurn with a zero direction changes nothing (0x2f17ce).
+    playback->playerStartTurn(*world, *terrain, 8);
+    require(!turn.turning && clock.animation == 165, "OG-646: startTurn without a direction.");
+    for (const char* callee : {"LevelObject::GetFront 0x0031782d", "ScriptManager::moveObject 0x0033f0f9"}) {
+        bool stopped = false;
+        try {
+            moveTo("Camera");
+        } catch (const RetailScriptError& error) {
+            stopped = std::string(error.what()).find(callee) != std::string::npos;
+        }
+        require(stopped, (std::string("OG-646: a target that is not a Transformation did not stop at ") + callee).c_str());
+        seat = carName; // the second pass: seated, so moveObject
+    }
+    playback.reset();
+    std::cout << "OG-646: the mission conditions' player positions and MoveTo of the Player (seated, on foot, in place: a "
+                 "quarter turn in "
+              << steps << " Updates).\n";
+}
+
 // OG-419: the deepest Box2D 2.0.1 narrow-phase separation between the chassis' solid shapes and the static bodies of its
 // world, by the b2Collide* functions b2Contact::Evaluate runs, at the bodies' current transforms.
 // OG-587: `every`, when given, also receives each static shape's deepest point (one entry per overlapping shape pair).
