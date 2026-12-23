@@ -7,6 +7,10 @@
 // The rig is the shared Player test fixture (tests/retail_player_fixture.h, OG-262).
 #include "retail_player_fixture.h"
 
+#include "retail_animation.h"
+
+#include <limits>
+
 namespace {
 using namespace retail_player_fixture;
 
@@ -44,6 +48,13 @@ struct PlayerHost final : PlayerFixtureHost {
     void justStoleCar(RetailPlayerObjectWord) override { notReached("justStoleCar"); }
     void immobilize(RetailPlayerObjectWord) override { notReached("immobilize"); }
     float vehicleSpeed(RetailPlayerObjectWord) override { notReached("speed"); }
+    // OG-643: PlayerTest::Stop's and switchAnim's callees (not reached by the OG-158 families).
+    void vehicleStop(RetailPlayerObjectWord v) override { log("Vehicle::Stop(" + testLabel(v) + ")"); }
+    std::function<void()> onReady; // what the Player holds when Character::ready is called
+    void ready(float value) override {
+        log("Character::ready(" + fb(value) + ")");
+        if (onReady) onReady();
+    }
 };
 using World = FixtureWorld<PlayerHost>;
 
@@ -227,6 +238,161 @@ void og179Checks() {
             "teleportTo forwarded callees");
 }
 
+// OG-643: this Player over the bodies it shares with CityRender's player (retail_player.h): move 0x3026b9, setAnim
+// 0x3018d1, Character::Stop 0x2f1d3d and switchAnim's idle cases, hand-computed from the ARM.
+struct AimTarget final : RetailLevelObject {
+    RetailActorHeadingPoint at{};
+    int reads = 0;
+    using RetailLevelObject::RetailLevelObject;
+    std::int32_t levelCategory() override { return 5; }
+    RetailActorHeadingPoint getPosition() override {
+        ++reads;
+        return at;
+    }
+};
+void og643Checks() {
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    World w;
+    w.weapons.init();
+    auto player = createPlayer(w);
+    player->switchContext(0, false);
+    std::vector<std::int32_t> q(pCommonParamCount, 0);
+    q[pMaterial] = 1; // not water (0)
+    configureCaseScene(w, *player, q); // at (10, 20, 0), identity rotation: front (0, -1, 0)
+    auto &m = player->movementState();
+    auto &clock = m.animation;
+    clock.speedMultiplier = 1;
+    require(near(player->getFront()[1], -1.f), "the fixture's front is not -Y");
+
+    // ---- setAnim's root cache is the clock's, the word the next root step is measured from (0x2f351c).
+    clock.cachedRoot = {10.f, -64.f, 7.f};
+    player->setAnim(188, true, true, false, 1.f);
+    require((clock.animation == 188 && clock.cachedRoot == std::array<float, 3>{1.5f, -2.5f, 7.f}),
+            "setAnim did not store the root node's X / Y into the clock's cache (0x301906 / 0x301908)");
+    CityAnimationChannel root{};
+    root.transform = CityAnimationTransform::translation;
+    root.keys = CityAnimationKeys{{188000, {1.5f, -2.5f, 7.f, 0.f}}, {188100, {1.5f, -42.5f, 7.f, 0.f}}};
+    const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto step = advanceRetailAnimation(clock, 10.f, &root, identity, true);
+    require(step.bodyVelocity && near((*step.bodyVelocity)[0], 0.f) && near((*step.bodyVelocity)[1], -4.f),
+            "the first step after setAnim does not start from the new clip's own root (4 m/s ahead)");
+    clock.cachedRoot = {3.f, 4.f, 5.f};
+    player->setAnim(188, true, true, false, 1.f); // the same clip: setAnimation returns 0 (0x2f1e4a)
+    player->setAnimation(165, 1.f, true, false, false); // vt+0xa0 alone
+    require((clock.animation == 165 && clock.cachedRoot == std::array<float, 3>{3.f, 4.f, 5.f}),
+            "a refused setAnim or a plain setAnimation moved the root cache");
+
+    // ---- move with a locked target 5 m ahead.
+    auto target = std::make_shared<AimTarget>(w.level);
+    target->at = {10.f, -480.f, 0.f};
+    player->setPlayerTarget(target, false);
+    require(player->targetLocked, "_SetTarget did not lock");
+    const auto offset = player->cameraOffset;
+    const auto idle = [&] {
+        player->setAnimation(165, 1.f, true, false, false);
+        m.movementFlags = 0x10000001u;
+        target->reads = 0;
+        w.lines.clear();
+    };
+    idle();
+    player->unknown357 = true;
+    player->move(0.f, 1.f);
+    require(clock.animation == 179 && !clock.loop && clock.rootMotion && clock.directionalMotion &&
+                m.movementFlags == 0x10000204u && !player->unknown357 && player->unknown308 == 100.f,
+            "the locked run forward: 179, mode 0x204, +0x165 0, +308 100");
+    require(near(player->facing[0], 0.f) && near(player->facing[1], -1.f) && player->cameraOffset == offset &&
+                w.lines.empty(),
+            "the locked run's facing; no camera read or offset step");
+    require(target->reads == 2, "the target's GetPosition is read at 0x302780 and 0x302906, got " +
+                                    std::to_string(target->reads));
+    idle();
+    player->move(3.1415927f, 1.f);
+    require(clock.animation == 173 && clock.directionalMotion && near(player->facing[1], 1.f), "the locked run back: 173");
+    idle();
+    player->move(3.1415927f, .5f);
+    require(clock.animation == 150 && m.movementFlags == 0x10000202u && near(clock.rate, 1.f),
+            "the locked walk back: 150, mode 0x202, setAnim's rate");
+    target->at = {10.f, -30.f, 0.f}; // 50 cm: only sideways or back
+    idle();
+    player->move(0.f, 1.f);
+    require(near(player->facing[0], 0.f) && near(player->facing[1], 0.f), "a locked move into a target within 100 cm");
+    clock.animation = 164;
+    player->unknown357 = true;
+    player->move(0.f, 1.f);
+    require(clock.animation == 164 && player->unknown357, "move over the get-up 164");
+    clock.animation = 165;
+
+    // ---- the water clamp of an unordered magnitude (0x302c6c: not less than the limit, so the limit).
+    player->setPlayerTarget(nullptr, false);
+    q[pWater] = q[pMaterial];
+    configureCaseScene(w, *player, q);
+    idle();
+    m.movementFlags = 2u | 0x200u; // the walk's start clip still runs: no setAnim over the rate
+    player->move(0.f, std::numeric_limits<float>::quiet_NaN());
+    require(near(clock.rate, 1.4f) && w.lines == Lines{"CameraManager::getPosition"}, "the water clamp of a NaN magnitude");
+
+    // ---- Character::Stop within PlayerTest::Stop, on foot and with a vehicle.
+    auto &body = *player->characterPhysics()->actor().body();
+    for (const bool seated : {false, true}) {
+        if (seated)
+            player->carState().vehicle = testWord("car");
+        idle();
+        m.movementFlags = 0x10000204u;
+        body.SetLinearVelocity(b2Vec2(3.f, 4.f));
+        body.SetAngularVelocity(1.f);
+        clock.cachedRoot = {3.f, 4.f, 5.f};
+        player->RetailPlayerObject::stop();
+        require(clock.animation == 212 && !clock.loop && !clock.rootMotion && m.movementFlags == 0x10000201u &&
+                    clock.cachedRoot[0] == 3.f,
+                "Character::Stop: mode 1, 212 without root motion, the cache untouched");
+        require(body.GetLinearVelocity().x == 0.f && body.GetLinearVelocity().y == 0.f && body.GetAngularVelocity() == 0.f,
+                "PlayerTest::Stop's body stores");
+        const bool stopped = !w.lines.empty() && w.lines.front() == "Vehicle::Stop(" + testLabel(testWord("car")) + ")";
+        require(stopped == seated, "PlayerTest::Stop's vehicle->Stop");
+        clock.animation = 164;
+        player->RetailPlayerObject::stop();
+        require(clock.animation == 164, "the get-up 164 did not refuse Character::Stop's 212");
+        clock.animation = 165;
+    }
+    player->carState().vehicle.reset();
+
+    // ---- stopMoving's clip and its end (0x303eee), and 96's (0x303dcc).
+    w.host.frameEnded = 1;
+    const auto readies = [&] {
+        return std::count(w.lines.begin(), w.lines.end(), "Character::ready(" + fb(1.f) + ")");
+    };
+    for (const bool combat : {false, true}) {
+        player->carState().combatMode = combat;
+        idle();
+        m.movementFlags = 0x204u;
+        player->stopMoving(false);
+        require(clock.animation == 198 && clock.rootMotion && m.movementFlags == 0x201u, "stopMoving's 198 and mode 1");
+        player->updateAnim(16.f);
+        require(clock.animation == 165 && clock.loop && m.movementFlags == 1u && readies() == int(combat),
+                "198's end: the idle, ready in combat, 0x200 cleared");
+        player->setAnimation(96, 1.f, false, false, false);
+        w.lines.clear();
+        player->updateAnim(16.f);
+        require(clock.animation == (combat ? 96 : 165) && readies() == int(combat), "96's end: ready or the idle");
+    }
+    // 0x303f0c..0x303f26: after the idle is selected, and with targetLocked (+0x162) alone too; 0x303dcc reads only
+    // combatMode (+0x164).
+    player->carState().combatMode = false;
+    player->targetLocked = true;
+    std::int32_t atReady = 0;
+    w.host.onReady = [&] { atReady = clock.animation; };
+    idle();
+    player->setAnimation(198, 1.f, false, true, false);
+    player->updateAnim(16.f);
+    require(clock.animation == 165 && readies() == 1 && atReady == 165, "198's end with a locked target: the idle, then ready");
+    player->setAnimation(96, 1.f, false, false, false);
+    w.lines.clear();
+    player->updateAnim(16.f);
+    require(clock.animation == 165 && readies() == 0, "96's end reads no targetLocked");
+    w.host.onReady = nullptr;
+    player->targetLocked = false;
+}
+
 void og170Checks() {
     // ---- Factions
     RetailFactions factions;
@@ -331,6 +497,12 @@ int main(int argc, char **argv) {
         og179Checks();
     } catch (const std::exception &e) {
         std::cerr << "OG-179 check: " << e.what() << '\n';
+        ++failures;
+    }
+    try {
+        og643Checks();
+    } catch (const std::exception &e) {
+        std::cerr << "OG-643 check: " << e.what() << '\n';
         ++failures;
     }
     std::size_t index = 0, lineTotal = 0;

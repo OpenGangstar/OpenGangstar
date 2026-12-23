@@ -3,6 +3,7 @@
 #include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
+#include "retail_player.h"
 #include "retail_scene.h"
 #include "retail_timeline.h"
 
@@ -466,9 +467,12 @@ void RetailCharacter::characterRunToLocation(const RetailActorHeadingPoint &poin
 }
 
 void RetailCharacter::characterStop() {
-    // LevelObject::Stop0x316839 is an empty body.
-    movement.movementFlags = (movement.movementFlags & 0xffffff00u) | 1;
-    setAnimation(getSpecificAnimation(212), 1.f, false, false, false);
+    // OG-643: Character::Stop 0x2f1d3d, the one body (retail_player.h).
+    retailCharacterStop(
+        movement.movementFlags, [this](std::int32_t request) { return getSpecificAnimation(request); },
+        [this](std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) {
+            return setAnimation(id, speed, loop, rootMotion, directional);
+        });
 }
 
 void RetailCharacter::startTurn(float speed) {

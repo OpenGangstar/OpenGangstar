@@ -3534,6 +3534,7 @@ void testPlayerMoveBody()
         float rate = -1, weight = 0, seconds = 0.016f, yaw = 0; // yaw: front (sin yaw, -cos yaw), radians
         bool water = false, rocket = false, locked = false;
         std::optional<Vector> target;
+        std::function<void()> onSetAnim; // OG-643: what the world holds after setAnim
         uint32_t flags = 0x10000001u;
         Vector basis{0, -1, 0}, offset{0, 1, 0}, face{0, 0, 0};
         std::string set;
@@ -3562,6 +3563,7 @@ void testPlayerMoveBody()
         void setAnim(int32_t id, bool loop, bool root, bool mirror, float speed) override
         {
             set = std::to_string(id) + (loop ? "L" : "") + (root ? "R" : "") + (mirror ? "M" : "") + "@" + num(speed);
+            if (onSetAnim) onSetAnim();
         }
         void playCurAnimFromStart() override { ++restarts; }
         uint32_t& flags240() override { return flags; }
@@ -3659,6 +3661,40 @@ void testPlayerMoveBody()
         require(std::hypot(host.face[0], host.face[1]) < 1e-6f, "a locked move into a target within 100 cm");
         retailPlayerMove(host, 3.1415927f, 1);
         require(std::abs(host.face[1] - 1) < 1e-6f, "a locked move back from a target within 100 cm");
+    }
+    {
+        // OG-643: irr::core::clamp in water (0x302c52..0x302c7a) is min(max(magnitude, 0), limit) with "less than" tests:
+        // an unordered magnitude and one over a negative limit both become the limit.
+        const float unordered = rate(std::numeric_limits<float>::quiet_NaN(), 1, true), negative = rate(-1, -1, true);
+        require(std::abs(unordered - 1.4f) < 1e-6f, "the water clamp of an unordered magnitude, rate " + num(unordered));
+        require(std::abs(negative - .8f) < 1e-6f, "the water clamp over a negative limit, rate " + num(negative));
+        // +0x165 = 0 (0x3026fe), also in a host that leaves the word to the base; not on the two early returns.
+        Host host;
+        host.unknown357() = true;
+        host.animation = 164;
+        retailPlayerMove(host, 0, 1);
+        require(host.unknown357(), "move cleared +0x165 over the get-up 164");
+        host.animation = 165;
+        retailPlayerMove(host, 0, 1);
+        require(!host.unknown357(), "move did not clear +0x165");
+        // 0x3028f8..0x302906: the 100 cm test reads both positions after setAnim.
+        host.locked = true;
+        host.target = RetailPlayerMoveHost::Vector{0, -500, 0};
+        host.flags = 1;
+        host.yaw = 0;
+        host.onSetAnim = [&host] { host.target = RetailPlayerMoveHost::Vector{0, -50, 0}; };
+        retailPlayerMove(host, 0, 1);
+        require(std::hypot(host.face[0], host.face[1]) < 1e-6f, "the 100 cm test used the position before setAnim");
+        host.target = RetailPlayerMoveHost::Vector{0, -500, 0};
+        host.flags = 1;
+        host.onSetAnim = [&host] { host.target.reset(); };
+        bool threw = false;
+        try {
+            retailPlayerMove(host, 0, 1);
+        } catch (const std::logic_error&) {
+            threw = true;
+        }
+        require(threw, "a target gone after setAnim (the original's NULL dereference) passed");
     }
     std::cout << "OG-622: PlayerTest::move's clips, rates, mode byte, turn, +308 and facing\n";
 }

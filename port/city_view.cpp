@@ -4390,11 +4390,18 @@ bool meleeSetAnimation(MeleeBody& body, int32_t id, float speed, bool loop, bool
 // updateAnimation yet: the clock has no sample to replace) the cache stays.
 void cityPlayerSetAnim(MeleeBody& player, int32_t id, bool loop, bool rootMotion, bool directional, float speed)
 {
-    if (!meleeSetAnimation(player, id, speed, loop, rootMotion, directional)) return;
+    // OG-643: the one body, the retail session's Player's too (retail_player.h).
     auto& melee = *player.melee;
-    if (!melee.rootPosition) return;
-    melee.clock.cachedRoot[0] = melee.rootPosition->at(0);
-    melee.clock.cachedRoot[1] = melee.rootPosition->at(1);
+    retailPlayerSetAnim(
+        id, loop, rootMotion, directional, speed,
+        [&](int32_t clip, float rate, bool loops, bool root, bool stored) {
+            return meleeSetAnimation(player, clip, rate, loops, root, stored);
+        },
+        [&]() -> std::optional<std::array<float, 3>> {
+            if (!melee.rootPosition) return std::nullopt;
+            return *melee.rootPosition;
+        },
+        melee.clock.cachedRoot);
 }
 
 // The Fists weapon (WeaponManager::createWeapon(0), metatype 50): the scalar reads the melee code makes.
@@ -6532,9 +6539,13 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             // OG-622: the stop clips of PlayerTest::stopMoving and Character::Stop (190 / 193 and 204 / 207 are 198's and
             // 212's two-handed and rocket clips; PlayerTest.cpp:791): getSpecificAnimation(165), then Character::ready
             // 0x2f26ad with combatMode (+0x164) or targetLocked (+0x162); then the common tail.
-            self.combatSetAnimation(self.combatSpecificAnimation(165), 1.f, true, false, false);
-            if (playback.attackControl.combatMode || playback.playerTargetLocked || playback.locoLockTarget)
-                retailCharacterReady(self.context().characterContext(), 1.f);
+            retailPlayerSwitchAnimToIdle(
+                animation, playback.attackControl.combatMode, playback.playerTargetLocked || playback.locoLockTarget,
+                [&](int32_t request) { return self.combatSpecificAnimation(request); },
+                [&](int32_t id, float rate, bool loop, bool root, bool directional) {
+                    return self.combatSetAnimation(id, rate, loop, root, directional);
+                },
+                [&](float speed) { retailCharacterReady(self.context().characterContext(), speed); });
             playback.playerCombat.movementFlags &= ~0x200u;
             return;
         // OG-504 (the OG-498 latent): every animation whose jump table word is the common tail's 0x303cac, and every
@@ -6700,17 +6711,22 @@ void CityPlayback::playerCharacterStop(const CityOpening& opening)
     if (!playerMoveOnClock) return;
     const auto& actor = openingPlayer(opening);
     MeleeBody self{&playerCombat, &*player, &playerHealth, &actor, nullptr, "Player", true};
-    playerCombat.movementFlags = retailPlayerMovementMode(playerCombat.movementFlags, 1u); // 0x2f1d42..0x2f1d50
-    meleeSetAnimation(self, cityPlayerSpecificAnimation(*this, actor, 212), 1.f, false, false, false);
+    retailCharacterStop(
+        playerCombat.movementFlags, [&](int32_t request) { return cityPlayerSpecificAnimation(*this, actor, request); },
+        [&](int32_t id, float rate, bool loop, bool root, bool directional) {
+            return meleeSetAnimation(self, id, rate, loop, root, directional);
+        });
 }
 
 void CityPlayback::playerRespawnAnimation(const CityOpening& opening)
 {
     if (!player || !playerMoveOnClock) return;
     MeleeBody self{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true};
-    meleeSetAnimation(self, -1, 1.f, false, false, false);  // 0x304bbc
-    meleeSetAnimation(self, 165, 1.f, false, false, false); // 0x304bd0
-    playerCombat.clock.nextAnimation = -1;                  // 0x304bd6
+    retailPlayerRespawnAnimation(
+        [&](int32_t id, float rate, bool loop, bool root, bool directional) {
+            return meleeSetAnimation(self, id, rate, loop, root, directional);
+        },
+        playerCombat.clock.nextAnimation);
 }
 
 // ---------------------------------------------------------------- OG-485: the Characters' bodies

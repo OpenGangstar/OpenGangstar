@@ -6,7 +6,7 @@
 //   * the OG-140 car-interaction state machine (`RetailPlayer`), whose Character words are bound to
 //     this Character's one movement/animation state (RetailPlayerCharacterWords);
 //   * the OG-018 direct player controller (`RetailDirectPlayerController`) for the scripted
-//     walk/run wrappers and the on-foot Stop, over the same RetailDirectPlayerState;
+//     walk/run wrappers, over the same RetailDirectPlayerState;
 //   * the OG-153 `RetailWeaponManager` (getWeapon is its getCurrentWeapon) and the PlayerTest
 //     weapon/cash words (`RetailPlayerWeaponState`);
 //   * the OG-111 Character functions (setAnimation, getSpecificAnimation, turnToward,
@@ -254,7 +254,7 @@ class RetailPlayerObject : public RetailCharacter {
 
     // ---- PlayerTest functions
     void update();                                     // Update 0x304ec9
-    void move(float direction, float magnitude);       // move 0x3026b9
+    void move(float direction, float magnitude);       // move 0x3026b9 (OG-643: the one body, retailPlayerMove)
     void updateAnim(float elapsed);                    // updateAnim 0x303fe9
     void updateSceneNode();                            // UpdateSceneNode 0x302685
     void switchContext(std::int32_t context, bool save); // switchContext 0x301a75
@@ -370,7 +370,9 @@ class RetailPlayerObject : public RetailCharacter {
 
     // ---- PlayerTest words (PlayerTest.h names; Character words are Character offsets)
     std::array<float, 3> cameraOffset{};    // Character +0x50 (get/setCameraOffset)
-    float root68 = 0, root72 = 0;           // Character +0x44 / +0x48 (setAnim's root bone X/Y)
+    // Character +0x44 / +0x48: setAnim's root bone X / Y. OG-643: names for the clock's one root cache, which
+    // Character::updateAnimation 0x2f351c / 0x2f3526 reads and stores (they were a copy nothing read).
+    float &root68 = movementState().animation.cachedRoot[0], &root72 = movementState().animation.cachedRoot[1];
     RetailActorFloorState floor;            // Character +0xa0 shadowBaseHeight
     float unknown308 = 0;                   // +308 camera-offset speed
     RetailPlayerObjectWord lastUsedVehicle;     // +316 (OG-255: an object word)
@@ -406,8 +408,10 @@ class RetailPlayerObject : public RetailCharacter {
   private:
     struct CarHost;
     struct ControllerHost;
+    struct MoveHost; // OG-643: retailPlayerMove's words and callees, answered by this Player
     friend struct CarHost;
     friend struct ControllerHost;
+    friend struct MoveHost;
     void switchAnimCombatCase(std::int32_t animation);
     void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {

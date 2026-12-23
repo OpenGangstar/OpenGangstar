@@ -1611,8 +1611,6 @@ CityRender's own parts, not the original's:
 - The camera direction handed to move has no Z. The turn uses its horizontal part only.
 - The rocket launcher's clips (149, 155 and the type 7 variants) are selected but not loaded: the player never carries one.
   Selecting one throws.
-- RetailPlayerObject::move (retail_player_object.cpp) is still a second body of 0x3026b9. It should delegate to
-  retailPlayerMove.
 - The player's +0xf0 is held in two words: RetailPlayer::flags240 (the door machine) and playerCombat.movementFlags (the
   Character clock). cityPlayerTestFlags240 reads both ORed. The first never holds a mode of 2 or 4, so the OR adds no false
   0xfe. They can still disagree: a stopMoving on the door machine's word leaves the clock's mode and picks no stop clip.

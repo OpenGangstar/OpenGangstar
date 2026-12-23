@@ -24,19 +24,6 @@ using Point = RetailActorHeadingPoint;
     throw RetailPlayerNullDereference(std::string("PlayerTest NULL dereference: ") + where);
 }
 Point sub(const Point &a, const Point &b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-Point scale(const Point &a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
-// irr::core::vector3d<float>::getLength (sqrt of the double of the float sum, then to float).
-float length(const Point &v) {
-    return static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])));
-}
-// irr::core::clamp(value, low, high) = min_(max_(value, low), high).
-float clamp(float value, float low, float high) {
-    const float raised = value < low ? low : value;
-    return raised < high ? raised : high;
-}
-std::uint32_t withMode(std::uint32_t flags, std::uint32_t mode) {
-    return static_cast<std::uint32_t>(static_cast<std::int32_t>(flags) >> 8) << 8 | mode;
-}
 } // namespace
 
 // ---- the OG-140 car state machine's self calls, answered by this Character -------------------
@@ -236,7 +223,7 @@ RetailPlayerObject::RetailPlayerObject(RetailPlayerWorld &world, b2World &box2d)
     contextWord = -1;
     // s_player = this: RetailCharacterHost::player() must answer this object from here on.
     auto &m = movementState();
-    m.movementFlags = withMode(m.movementFlags, 1);
+    m.movementFlags = retailPlayerMovementMode(m.movementFlags, 1);
     m.animation.animation = 999999;
     unknown332 = 0;
     adoptCharacterPhysics(host.createPhysicAttributes(owners.owner)); // new PhysicAttributes(1, 0)
@@ -337,13 +324,18 @@ void RetailPlayerObject::showMesh() {
 }
 void RetailPlayerObject::playCurAnimFromStart() { movementState().animation.cursor = 0.f; }
 void RetailPlayerObject::setAnim(std::int32_t id, bool loop, bool force, bool mirror, float speed) {
-    // setAnimation(id, speed, loop, force, mirror) (vt+0xa0); then, when the AnimationInfo root
-    // node (+168) exists, unknown68/72 = its getPosition() X/Y.
-    if (setAnimation(id, speed, loop, force, mirror) && hasAnimationBinding()) {
-        const auto root = host.rootBonePosition();
-        root68 = root[0];
-        root72 = root[1];
-    }
+    // OG-643: PlayerTest::setAnim 0x3018d1, the one body over the clock's root cache.
+    retailPlayerSetAnim(
+        id, loop, force, mirror, speed,
+        [this](std::int32_t clip, float rate, bool loops, bool rootMotion, bool directional) {
+            return setAnimation(clip, rate, loops, rootMotion, directional);
+        },
+        [this]() -> std::optional<std::array<float, 3>> {
+            if (!hasAnimationBinding())
+                return std::nullopt;
+            return host.rootBonePosition();
+        },
+        movementState().animation.cachedRoot);
 }
 void RetailPlayerObject::setSpeedFromBody() {
     const auto v = body().GetLinearVelocity();
@@ -420,11 +412,13 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
     clearPhotoTargets(); // bl PlayerTest::clearPhotoTargets 0x301061 (0x304b9c, r0 = this)
     note("Factions::init");
     owners.factions.init(); // Factions::init 0x2fbf79
-    note("Character::setAnimation(-1,3f800000,0,0,0)");
-    setAnimation(-1, 1.f, false, false, false); // vt+0xa0 Character::setAnimation 0x2f1d91
-    note("Character::setAnimation(165,3f800000,0,0,0)");
-    setAnimation(165, 1.f, false, false, false);
-    nextAnimationWord() = -1; // +0xf8 (Character +244)
+    // OG-643: 0x304bbc..0x304bd6, the one body (vt+0xa0 Character::setAnimation 0x2f1d91; +0xf8 is Character +244).
+    retailPlayerRespawnAnimation(
+        [this](std::int32_t id, float rate, bool loop, bool rootMotion, bool directional) {
+            note("Character::setAnimation(" + std::to_string(id) + ",3f800000,0,0,0)");
+            return setAnimation(id, rate, loop, rootMotion, directional);
+        },
+        nextAnimationWord());
 }
 
 // OG-603: PlayerTest::moveTo 0x302361, the one body (RetailPlayer::moveTo) over this Player, with `doors` bound
@@ -464,28 +458,25 @@ bool RetailPlayerObject::isFacingTarget() {
 }
 
 void RetailPlayerObject::switchAnimCombatCase(std::int32_t animation) {
-    // PlayerTest.cpp:800-810.
-    if (animation == 54 || animation == 58 || animation == 63 || animation == 96) {
-        if (car.combatMode)
-            host.ready(1.f);
-        else
-            setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
-        return;
-    }
-    setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
-    if (car.combatMode || targetLocked)
-        host.ready(1.f);
+    // OG-643: the one body of the two case groups (PlayerTest.cpp:791-810).
+    retailPlayerSwitchAnimToIdle(
+        animation, car.combatMode, targetLocked, [this](std::int32_t request) { return getSpecificAnimation(request); },
+        [this](std::int32_t id, float rate, bool loop, bool rootMotion, bool directional) {
+            return setAnimation(id, rate, loop, rootMotion, directional);
+        },
+        [this](float speed) { host.ready(speed); });
 }
 
 // ---- virtual slots --------------------------------------------------------------------------
 void RetailPlayerObject::stop() {
     // PlayerTest::Stop 0x301a3d: Character::Stop, vehicle->Stop, body velocity 0, _SetTarget(0, false).
-    if (!car.vehicle) {
-        controller->stop(); // the composed on-foot Stop (the same four statements)
-        return;
-    }
-    characterStop();
-    host.vehicleStop(car.vehicle);
+    retailCharacterStop(
+        movementState().movementFlags, [this](std::int32_t request) { return getSpecificAnimation(request); },
+        [this](std::int32_t id, float rate, bool loop, bool rootMotion, bool directional) {
+            return setAnimation(id, rate, loop, rootMotion, directional);
+        });
+    if (car.vehicle) // 0x301a4a
+        host.vehicleStop(car.vehicle);
     body().SetLinearVelocity(b2Vec2(0.f, 0.f));
     body().SetAngularVelocity(0.f);
     setPlayerTarget(nullptr, false);
@@ -561,165 +552,56 @@ void RetailPlayerObject::updateAnim(float elapsed) {
 }
 
 // ---- move 0x3026b9 --------------------------------------------------------------------------
+// OG-643: retailPlayerMove (retail_player.cpp, CityRender's too) over this Player's words.
+struct RetailPlayerObject::MoveHost final : RetailPlayerMoveHost {
+    RetailPlayerObject &p;
+    explicit MoveHost(RetailPlayerObject &player) : p(player) {}
+    std::int32_t currentAnimation() override { return p.currentAnimationId(); }
+    std::int32_t carState() override { return p.car.carState; }
+    std::int32_t speedMultiplier() override { return p.movementState().animation.speedMultiplier; }
+    void setAnimationRate(float rate) override { p.movementState().animation.rate = rate; }
+    bool groundIsWater() override { return p.materialBuffer() == p.owners.globals.materialTypes->water(); }
+    bool weaponIsRocket() override {
+        auto *weapon = p.getWeapon();
+        return weapon && weapon->weaponType() == 7;
+    }
+    bool targetLocked() override { return p.targetLocked; }
+    std::optional<Vector> targetPosition() override {
+        const auto target = p.targetObject();
+        return target ? std::optional<Vector>(target->getPosition()) : std::nullopt;
+    }
+    Vector position() override { return p.getPosition(); }
+    Vector moveBasis() override {
+        // 0x302a4c..0x302ab6: the camera is read with a target too, then replaced.
+        const auto fromCamera = sub(p.getPosition(), p.host.cameraPosition());
+        const auto target = p.targetObject();
+        return target ? sub(target->getPosition(), p.getPosition()) : fromCamera;
+    }
+    Vector front() override { return p.getFront(); }
+    Vector right() override { return p.getRight(); }
+    void turnNode(float radians) override {
+        auto &node = p.scene().root();
+        node.setRotation(retailActorQuaternionMultiply(node.rotation(), retailSceneYawQuaternion(radians)));
+    }
+    Vector turnedFront(float radians) override {
+        return retailVehicleRotate(retailSceneYawQuaternion(radians), p.RetailLevelObject::getFront()); // 0x302b46
+    }
+    Vector normalize(const Vector &vector) override { return retailSceneNormalizeVector(vector); }
+    std::int32_t specificAnimation(std::int32_t request) override { return p.getSpecificAnimation(request); }
+    void setAnim(std::int32_t id, bool loop, bool rootMotion, bool mirror, float speed) override {
+        p.setAnim(id, loop, rootMotion, mirror, speed);
+    }
+    void playCurAnimFromStart() override { p.playCurAnimFromStart(); }
+    std::uint32_t &flags240() override { return p.movementState().movementFlags; }
+    float &unknown308() override { return p.unknown308; }
+    float unknown336() override { return p.unknown336; }
+    Vector &cameraOffset() override { return p.cameraOffset; }
+    Vector &facing() override { return p.facing; }
+    bool &unknown357() override { return p.unknown357; }
+};
 void RetailPlayerObject::move(float direction, float magnitude) {
-    auto &m = movementState();
-    if (!retailAnimationCanBeInterrupted(currentAnimationId()))
-        return;
-    if (car.carState == 14 || car.carState == 15)
-        return;
-    unknown357 = false;
-    const float multiplier = static_cast<float>(m.animation.speedMultiplier);
-    const float walkLimit = multiplier * 0.5f;
-    if (materialBuffer() == owners.globals.materialTypes->water())
-        magnitude = clamp(magnitude, 0.f, walkLimit);
-    if (magnitude <= walkLimit) {
-        const float low = multiplier * 0.3f, high = multiplier * 2.5f;
-        m.animation.rate = magnitude * (high - low) + low;
-    } else {
-        const float low = multiplier * 0.75000006f, high = multiplier * 1.25f;
-        m.animation.rate = magnitude * (high - low) + low;
-    }
-    const auto weaponIsRocket = [&] {
-        auto *w = getWeapon();
-        return w && getWeapon()->weaponType() == 7;
-    };
-    if (targetLocked && targetObject()) {
-        auto t = targetObject();
-        const auto aim = retailSceneNormalizeVector(sub(t->getPosition(), getPosition()));
-        auto front = getFront();
-        auto right = getRight();
-        const float frontAngle = std::atan2(front[1], front[0]);
-        const float aimAngle = std::atan2(aim[1], aim[0]);
-        auto &node = scene().root();
-        node.setRotation(retailActorQuaternionMultiply(node.rotation(), retailSceneYawQuaternion(frontAngle - aimAngle)));
-        front = getFront();
-        right = getRight();
-        const bool forward = std::fabs(direction) < 1.5707964f;
-        const auto flags = m.movementFlags;
-        if (magnitude <= walkLimit) {
-            if (!(flags & 2)) {
-                if (flags & 4) {
-                    if (forward)
-                        setAnim(getSpecificAnimation(200), false, true, true, 1.f);
-                    else
-                        setAnim(150, false, true, true, 1.f);
-                } else if (!forward) {
-                    setAnim(150, false, true, true, 1.f);
-                } else {
-                    setAnim(getSpecificAnimation(180), false, true, true, 1.f);
-                }
-                m.movementFlags = withMode(m.movementFlags, 0x202);
-                playCurAnimFromStart();
-            } else if (!(flags & 0x200)) {
-                if (forward)
-                    setAnim(getSpecificAnimation(202), true, true, true, 1.f);
-                else if (weaponIsRocket())
-                    setAnim(155, true, true, true, 1.f);
-                else
-                    setAnim(154, true, true, true, 1.f);
-            }
-            if (unknown308 < 200.f)
-                unknown308 += 100.f;
-            else if (unknown308 > 200.f)
-                unknown308 = 200.f;
-        } else {
-            if (!(flags & 4)) {
-                if (flags & 2) {
-                    if (forward)
-                        setAnim(getSpecificAnimation(0), false, true, true, 1.f);
-                    else
-                        setAnim(156, false, true, true, 1.f);
-                } else if (!forward) {
-                    setAnim(173, false, true, true, 1.f);
-                } else {
-                    setAnim(getSpecificAnimation(179), false, true, true, 1.f);
-                }
-                m.movementFlags = withMode(m.movementFlags, 0x204);
-                playCurAnimFromStart();
-            } else if (!(flags & 0x200)) {
-                if (forward)
-                    setAnim(getSpecificAnimation(188), true, true, true, 1.f);
-                else if (weaponIsRocket())
-                    setAnim(149, true, true, true, 1.f);
-                else
-                    setAnim(148, true, true, true, 1.f);
-            }
-            if (unknown308 < 625.f)
-                unknown308 += 100.f;
-            else if (unknown308 > 625.f)
-                unknown308 = 625.f;
-        }
-        const float angle = -direction;
-        const auto offset = sub(getPosition(), t->getPosition());
-        const bool far = length(offset) >= 100.f;
-        if (!far && !(std::cos(angle) < 0.f)) {
-            facing = scale(right, std::sin(angle)); // close in front of the target: strafe only
-            return;
-        }
-        facing = scale(front, std::cos(angle));
-        const auto strafe = scale(right, std::sin(angle));
-        facing[0] += strafe[0];
-        facing[1] += strafe[1];
-        facing[2] += strafe[2];
-        return;
-    }
-    auto toCamera = sub(getPosition(), host.cameraPosition());
-    if (auto t = targetObject())
-        toCamera = sub(t->getPosition(), getPosition());
-    toCamera = retailSceneNormalizeVector(toCamera);
-    // up (0,0,1) x toCamera.
-    Point side{0.f * toCamera[2] - 1.f * toCamera[1], 1.f * toCamera[0] - 0.f * toCamera[2],
-               0.f * toCamera[1] - 0.f * toCamera[0]};
-    side = retailSceneNormalizeVector(side);
-    const auto rotation = retailSceneYawQuaternion(direction);
-    const auto heading = retailVehicleRotate(rotation, RetailLevelObject::getFront()); // quaternion * vector 0x251d99
-    const float dot = side[0] * heading[0] + side[1] * heading[1] + side[2] * heading[2];
-    float turn;
-    if (dot > 0.1f)
-        turn = (dot - 0.1f) * -90.f * magnitude;
-    else if (dot < -0.1f)
-        turn = (dot + 0.1f) * -90.f * magnitude;
-    else
-        turn = dot * (-700.f * magnitude * unknown336);
-    auto &node = scene().root();
-    node.setRotation(retailActorQuaternionMultiply(node.rotation(), retailSceneYawQuaternion(turn * -0.017453292519943295f)));
-    const auto flags = m.movementFlags;
-    if (magnitude <= walkLimit) {
-        if (!(flags & 2)) {
-            if (flags & 4)
-                setAnim(getSpecificAnimation(200), false, true, false, 1.f);
-            else
-                setAnim(getSpecificAnimation(180), false, true, false, 1.f);
-            m.movementFlags = withMode(m.movementFlags, 0x202);
-            playCurAnimFromStart();
-        } else if (!(flags & 0x200)) {
-            setAnim(getSpecificAnimation(202), true, true, false, 1.f);
-        }
-        if (unknown308 < 200.f)
-            unknown308 += 100.f;
-        else if (unknown308 > 200.f)
-            unknown308 = 200.f;
-    } else {
-        if (!(flags & 4)) {
-            if (flags & 2)
-                setAnim(getSpecificAnimation(0), false, true, false, 1.f);
-            else
-                setAnim(getSpecificAnimation(179), false, true, false, 1.f);
-            m.movementFlags = withMode(m.movementFlags, 0x204);
-            playCurAnimFromStart();
-        } else if (!(flags & 0x200)) {
-            setAnim(getSpecificAnimation(188), true, true, false, 1.f);
-        }
-        if (unknown308 < 625.f)
-            unknown308 += 100.f;
-        else if (unknown308 > 625.f)
-            unknown308 = 625.f;
-    }
-    const auto front = getFront();
-    const auto delta = scale(scale(Point{-front[0], -front[1], -front[2]}, unknown308 / 600.f), unknown336);
-    cameraOffset = {cameraOffset[0] + delta[0], cameraOffset[1] + delta[1], cameraOffset[2] + delta[2]};
-    cameraOffset = retailSceneNormalizeVector(cameraOffset);
-    facing = front;
+    MoveHost moveHost(*this);
+    retailPlayerMove(moveHost, direction, magnitude);
 }
 
 // ---- UpdateSceneNode 0x302685 ---------------------------------------------------------------

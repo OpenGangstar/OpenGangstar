@@ -529,6 +529,53 @@ void retailPlayerStopMoving(uint32_t& flags240, bool fast, const std::function<i
     flags240 = retailPlayerMovementMode(flags240, 1u);
 }
 
+void retailPlayerSetAnim(int32_t id, bool loop, bool rootMotion, bool directional, float speed,
+                         const RetailPlayerSetAnimation& setAnimation,
+                         const std::function<std::optional<std::array<float, 3>>()>& rootPosition,
+                         std::array<float, 3>& cachedRoot)
+{
+    if (!setAnimation(id, speed, loop, rootMotion, directional)) return; // 0x3018ec..0x3018f0
+    const auto root = rootPosition(); // +0xac, 0x3018f4..0x301900
+    if (!root) return;
+    cachedRoot[0] = (*root)[0]; // 0x301906
+    cachedRoot[1] = (*root)[1]; // 0x301908
+}
+
+void retailCharacterStop(uint32_t& flags240, const RetailPlayerSpecificAnimation& specific,
+                         const RetailPlayerSetAnimation& setAnimation)
+{
+    // LevelObject::Stop 0x316839 is an empty body.
+    flags240 = retailPlayerMovementMode(flags240, 1u); // 0x2f1d42..0x2f1d56
+    setAnimation(specific(212), 1.f, false, false, false);
+}
+
+void retailPlayerSwitchAnimToIdle(int32_t endedAnimation, bool combatMode, bool targetLocked,
+                                  const RetailPlayerSpecificAnimation& specific,
+                                  const RetailPlayerSetAnimation& setAnimation, const std::function<void(float)>& ready)
+{
+    // PlayerTest.cpp:791-810; the jump table's words at 0x303f34.
+    switch (endedAnimation) {
+    case 54: case 58: case 63: case 96: // 0x303dcc: ready alone in combat, else the idle alone
+        if (combatMode) ready(1.f);
+        else setAnimation(specific(165), 1.f, true, false, false);
+        return;
+    case 190: case 193: case 198: case 204: case 207: case 212: // 0x303eee: the idle, then ready
+        setAnimation(specific(165), 1.f, true, false, false);
+        if (combatMode || targetLocked) ready(1.f); // 0x303f0c..0x303f26
+        return;
+    default:
+        throw std::logic_error("PlayerTest::switchAnim 0x303bb9 has no idle case for animation " +
+                               std::to_string(endedAnimation) + ".");
+    }
+}
+
+void retailPlayerRespawnAnimation(const RetailPlayerSetAnimation& setAnimation, int32_t& nextAnimation)
+{
+    setAnimation(-1, 1.f, false, false, false);  // 0x304bbc
+    setAnimation(165, 1.f, false, false, false); // 0x304bd0, the id as given (no getSpecificAnimation)
+    nextAnimation = -1;                          // 0x304bd6
+}
+
 namespace {
 using MoveVector = RetailPlayerMoveHost::Vector;
 MoveVector moveScale(const MoveVector& v, float s) { return {v[0] * s, v[1] * s, v[2] * s}; }
@@ -547,17 +594,21 @@ bool retailPlayerMove(RetailPlayerMoveHost& host, float direction, float magnitu
     // PlayerTest::move 0x3026b9 (PlayerTest.cpp:1740; ARM: port/build/reviews/OG-622/arm/PlayerTest_move_0x3026b9.txt).
     if (!retailAnimationCanBeInterrupted(host.currentAnimation())) return false; // 1..23, 86, 164, 175
     if (host.carState() == 14 || host.carState() == 15) return false;
-    // +0x165 = 0: its only stores are this one and the constructor's; nothing reads it.
+    host.unknown357() = false; // 0x3026fe
     const float multiplier = static_cast<float>(host.speedMultiplier());
     const float walkLimit = multiplier * 0.5f;
-    if (host.groundIsWater()) magnitude = magnitude < 0.f ? 0.f : magnitude > walkLimit ? walkLimit : magnitude;
+    if (host.groundIsWater()) {
+        // irr::core::clamp(magnitude, 0, walkLimit) = min_(max_(magnitude, 0), walkLimit), 0x302c52..0x302c7a: whatever is
+        // not below the limit becomes the limit (an unordered value too, and 0 over a negative limit).
+        const float raised = magnitude < 0.f ? 0.f : magnitude;
+        magnitude = raised < walkLimit ? raised : walkLimit;
+    }
     const bool walk = magnitude <= walkLimit;
     // +0x94: the rate of the clip on the clock from here on. A setAnim that changes the clip stores speed * multiplier
     // over it (0x2f1e20), so a start clip's and a loop's first frame play at 1 and the loop then follows the stick.
     const float low = multiplier * (walk ? 0.3f : 0.75000006f), high = multiplier * (walk ? 2.5f : 1.25f);
     host.setAnimationRate(magnitude * (high - low) + low);
     auto& flags = host.flags240();
-    const auto target = host.targetPosition();
     // One clip choice for both halves: `mirror` (+150, the root motion along the stored direction) and the back clips are
     // the locked half's. The mode byte is stored after setAnim (0x302c4a / 0x302ce8 / 0x302d50) with bit 0x200, the start
     // clip's, which switchAnim's tail 0x303cac clears at that clip's end: the loop follows on the next move.
@@ -584,10 +635,10 @@ bool retailPlayerMove(RetailPlayerMoveHost& host, float direction, float magnitu
             moveWeight(host.unknown308(), 625.f);
         }
     };
-    if (host.targetLocked() && target) {
-        const auto position = host.position();
-        const auto aim = host.normalize(
-            {(*target)[0] - position[0], (*target)[1] - position[1], (*target)[2] - position[2]});
+    const auto aimed = host.targetLocked() ? host.targetPosition() : std::nullopt; // 0x302766..0x302780
+    if (aimed) {
+        const auto from = host.position();
+        const auto aim = host.normalize({(*aimed)[0] - from[0], (*aimed)[1] - from[1], (*aimed)[2] - from[2]});
         const auto before = host.front();
         const float frontAngle = std::atan2(before[1], before[0]);
         const float aimAngle = std::atan2(aim[1], aim[0]);
@@ -596,6 +647,10 @@ bool retailPlayerMove(RetailPlayerMoveHost& host, float direction, float magnitu
         const auto right = host.right();
         select(std::fabs(direction) < 1.5707964f, true);
         const float angle = -direction;
+        // 0x3028f8..0x302906: GetPosition and +0x108 with its GetPosition, read again after setAnim.
+        const auto position = host.position();
+        const auto target = host.targetPosition();
+        if (!target) throw std::logic_error("PlayerTest::move 0x302902: the locked target +0x108 is NULL after setAnim.");
         const MoveVector offset{position[0] - (*target)[0], position[1] - (*target)[1], position[2] - (*target)[2]};
         const float distance = static_cast<float>(
             std::sqrt(static_cast<double>((offset[0] * offset[0] + offset[1] * offset[1]) + offset[2] * offset[2])));

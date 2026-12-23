@@ -371,6 +371,7 @@ RetailPlayerOrientTurn retailPlayerOrientTurn(const std::array<float, 3>& right,
 
 // OG-622: PlayerTest::move 0x3026b9 (the stick's run) over its words and callees. PlayerTest is a Character at +4, so the
 // ARM's PlayerTest offsets are Character's + 4 (+0xf0 is Character +0xec, movementFlags).
+// OG-643: both PlayerTests run it: CityRender's (CityPlayerMoveHost) and the retail session's (RetailPlayerObject::move).
 // Host inventory: K07 (the player's animation side; vulkan.cpp's CityRender answers it through CityPlayback).
 class RetailPlayerMoveHost {
 public:
@@ -383,7 +384,7 @@ public:
     virtual bool groundIsWater() = 0;                // the PhysicInfo's buffer == PhysicAttributes::MATERIAL_TYPE_WATER
     virtual bool weaponIsRocket() = 0;               // getWeapon() && getWeaponType() == 7
     virtual bool targetLocked() = 0;                 // +0x162
-    virtual std::optional<Vector> targetPosition() = 0; // +0x108's GetPosition; none: NULL
+    virtual std::optional<Vector> targetPosition() = 0; // +0x108's GetPosition; none: NULL (read again after setAnim)
     virtual Vector position() = 0;                   // GetPosition
     // GetPosition() - CameraManager::getPosition(), or target - GetPosition() with +0x108 set (locked or not).
     virtual Vector moveBasis() = 0;
@@ -405,6 +406,12 @@ public:
     virtual float unknown336() = 0;                  // +336 (0x150): the last Update's seconds
     virtual Vector& cameraOffset() = 0;              // +0x54
     virtual Vector& facing() = 0;                    // +0x3c
+    // +0x165 (unknown357), cleared at 0x3026fe. Only the constructor stores to it besides and nothing reads it, so a host
+    // without the word (CityRender's) lets the store go to this one.
+    virtual bool& unknown357() { return ownUnknown357; }
+
+private:
+    bool ownUnknown357 = false;
 };
 // The stick's move: `direction` in radians (0 forward, counterclockwise), `magnitude` 0..1. False: 0x3026d4 / 0x3026e6
 // returned before anything was stored (an animation canAnimationBeInterrupted refuses, or +372 14 / 15).
@@ -415,6 +422,29 @@ void retailPlayerStopMoving(uint32_t& flags240, bool fast, const std::function<i
                             const std::function<void(int32_t, bool, bool, bool, float)>& setAnim);
 // The mode byte store of stopMoving (0x3019e0) and Character::Stop 0x2f1d3d: +0xf0 = ((int)+0xf0 >> 8) << 8 | mode.
 uint32_t retailPlayerMovementMode(uint32_t flags240, uint32_t mode);
+
+// OG-643: the other PlayerTest animation bodies the two players share, over their own words.
+using RetailPlayerSpecificAnimation = std::function<int32_t(int32_t)>; // Character::getSpecificAnimation 0x2f1a31
+// Character::setAnimation 0x2f1d91 (vt+0xa0): id, speed, loop, root motion, directional; true when it accepted.
+using RetailPlayerSetAnimation = std::function<bool(int32_t, float, bool, bool, bool)>;
+// PlayerTest::setAnim 0x3018d1: setAnimation, then, when it accepted and the AnimationInfo has a root node (+0xac), the
+// node's getPosition X / Y into the root cache (0x3018fa..0x301908). `cachedRoot` is Character +0x44..+0x4c, the word
+// Character::updateAnimation 0x2f351c / 0x2f3526 measures the next root step from; Z stays. `rootPosition`: none for NULL.
+void retailPlayerSetAnim(int32_t id, bool loop, bool rootMotion, bool directional, float speed,
+                         const RetailPlayerSetAnimation& setAnimation,
+                         const std::function<std::optional<std::array<float, 3>>()>& rootPosition,
+                         std::array<float, 3>& cachedRoot);
+// Character::Stop 0x2f1d3d: mode 1, then setAnimation(getSpecificAnimation(212)) without loop or root motion.
+void retailCharacterStop(uint32_t& flags240, const RetailPlayerSpecificAnimation& specific,
+                         const RetailPlayerSetAnimation& setAnimation);
+// PlayerTest::switchAnim's cases for the ended 54 / 58 / 63 / 96 (0x303dcc) and the ended stop clips 190 / 193 / 198 / 204 /
+// 207 / 212 (0x303eee), without the common tail 0x303cac: the idle getSpecificAnimation(165) and Character::ready
+// 0x2f26ad(1.0f) with combatMode (+0x164) or, after a stop clip, targetLocked (+0x162).
+void retailPlayerSwitchAnimToIdle(int32_t endedAnimation, bool combatMode, bool targetLocked,
+                                  const RetailPlayerSpecificAnimation& specific,
+                                  const RetailPlayerSetAnimation& setAnimation, const std::function<void(float)>& ready);
+// PlayerTest::Respawn's tail 0x304bbc..0x304bd6: setAnimation(-1), setAnimation(165), +0xf8 = -1.
+void retailPlayerRespawnAnimation(const RetailPlayerSetAnimation& setAnimation, int32_t& nextAnimation);
 
 // One GS3DStuff::update 0x2e078d frame, in its order (GS3DStuff.cpp:2614-2644):
 //   PlayerTest::Update: the +372 dispatch (update), then updateAnim -> switchAnim when an

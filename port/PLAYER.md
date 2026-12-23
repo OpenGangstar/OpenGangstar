@@ -16,11 +16,11 @@ their original addresses; none has a default.
 | +372 car state, +324 door, +376/+377, +356, the car functions (updateCarInteraction, switchAnim, stopDriving, finishedStopDriving, initDriving, startDriving, onTargetReached) | the one `RetailPlayer` (OG-140), its Character words (`flags240`, current/next animation, animation speed, Character +256) **bound by reference** to the Character's own `RetailDirectPlayerState` and exit-pending byte (`RetailPlayerCharacterWords`) |
 | switchAnim cases 54/58/63/96 and 190/193/198/204/207/212 | `RetailPlayerCombatCases`, bound by the Player (a standalone `RetailPlayer` keeps the OG-140 behaviour) |
 | +312 / +368 | the Player's `RetailPlayerScriptState` (the Script VM's `player` hook borrows it) |
-| walkToLocation 0x301535 / runToLocation 0x3014ed, the on-foot Stop | the one `RetailDirectPlayerController` (OG-018) over the same `RetailDirectPlayerState` |
+| walkToLocation 0x301535 / runToLocation 0x3014ed | the one `RetailDirectPlayerController` (OG-018) over the same `RetailDirectPlayerState` |
 | getWeapon 0x301745 (`WeaponManager::getCurrentWeapon`), isWeaponUsableFromVehicle, Weapon::show/hide | the application `RetailWeaponManager` (OG-153) and its `RetailWeaponState`s |
 | +0x1a0 rich, +0x1a4 cash, +0x1f8 weapon-switch lock | `RetailPlayerWeaponState` (OG-153) |
 | +428 context | the application word that `RetailWeaponAmmo` borrows (`RetailPlayerWorld::context`) |
-| Character +0x38 facing, +0x50 cameraOffset, +0x44/+0x48, +0xa0 shadowBaseHeight | Player members (`facing`, `cameraOffset`, `root68/72`, `floor`) |
+| Character +0x38 facing, +0x50 cameraOffset, +0x44/+0x48, +0xa0 shadowBaseHeight | Player members (`facing`, `cameraOffset`, `floor`); +0x44/+0x48 are the clock's `cachedRoot[0]` / `[1]`, which `root68` / `root72` name (OG-643) |
 | Update's floor statements (GetPosition, GetHeight(GetPosition(), 0, false), setPosition, updateAbsolutePosition) | `updateRetailActorFloor` (ACTOR_FLOOR.md) |
 | UpdateSceneNode's Character::updatePosition 0x2f42cd | `updateRetailActorPosition` (ACTOR_POSITION.md) |
 | quaternion set(0,0,z) 0x2185c9, operator* 0x24eb35, operator*(vector) 0x251d99, vector normalize 0x20a2d1, rotationFromTo 0x2f03a1 | `retailSceneYawQuaternion`, `retailActorQuaternionMultiply`, `retailVehicleRotate`, `retailSceneNormalizeVector`, `retailSceneRotationFromTo` |
@@ -206,8 +206,9 @@ the kept-scene path, the same-context return and the save rule, and applyDamage'
 * `Character::setAnimation` compares the stored frame count (end - start); a clock no accept
   wrote (the ctor's 999999 over the cleared interval) has 0, as in the original. The shared
   guard (`retail_animation.cpp`) previously threw an interval error there.
-* Stop with a vehicle runs the Character Stop, `vehicleStop`, the body clear and `_SetTarget`;
-  on foot it is the composed controller's identical Stop.
+* Stop 0x301a3d is one sequence on foot and with a vehicle (OG-643): Character::Stop (`retailCharacterStop`),
+  `vehicleStop` when there is a vehicle, the body clear and `_SetTarget(0, false)`. The composed controller's own
+  Stop is not used.
 
 ### teleportTo (OG-179)
 
@@ -245,3 +246,45 @@ the Vehicle field reads of vehicleFields (0x307e15 / 0x307e1d / 0x307e25 / 0x307
 the production binding of the application ScriptManager is pending). PlayerTest::justStoleCar
 0x301759 with a Vehicle still throws: RetailVehicle has no +0x1f8 stolen byte, getUniqueId or
 public resetPreviousPos.
+
+## One animation body for both players (OG-643)
+
+`RetailPlayerObject::move` was a second body of PlayerTest::move 0x3026b9. It now builds a `RetailPlayerMoveHost`
+(`RetailPlayerObject::MoveHost`) over this Player's words and runs `retailPlayerMove` (retail_player.cpp), the body
+CityRender's player has run since OG-622. Each owner keeps its own state.
+
+The two bodies were compared line by line and each difference was settled from the ARM. In all four the shared body was
+wrong and is fixed:
+
+| Difference | ARM | Shared body before |
+| --- | --- | --- |
+| +0x165 (`unknown357`) = 0 | stored at 0x3026fe, after the two early returns | no store; `RetailPlayerMoveHost::unknown357` now takes it |
+| The water clamp | 0x302c52..0x302c7a: min(max(magnitude, 0), limit) with "less than" tests | an unordered magnitude stayed, and a magnitude below 0 over a negative limit became 0; both become the limit |
+| The locked half's 100 cm test | GetPosition and +0x108 with its GetPosition are read again after setAnim (0x3028f8..0x302906) | used the positions read before setAnim |
+| The locked target's first read | only with +0x162 set (0x302766..0x302780) | read on every move |
+
+None of the four changes a value CityRender produces today: its magnitude is 0..1, its multiplier is positive and its
+setAnim moves nobody.
+
+The other functions OG-622 ported:
+
+* **setAnim 0x3018d1**: `retailPlayerSetAnim`. The session was wrong here. The ARM stores the root node's X / Y to
+  PlayerTest +0x48 / +0x4c (0x301906 / 0x301908), which is Character +0x44 / +0x48, the root cache that
+  Character::updateAnimation reads at 0x2f351c / 0x2f3526. `root68` / `root72` were a separate copy that nothing read, so
+  the clock's cache kept the previous clip's last sample, and the first step after setAnim was measured from it. They are now
+  names for `movementState().animation.cachedRoot[0]` / `[1]`.
+* **Character::Stop 0x2f1d3d**: `retailCharacterStop`. `RetailPlayerObject::stop` now has the ARM's one sequence (Character::Stop,
+  the vehicle's Stop when there is one, the body stores, `_SetTarget(0, false)`). It no longer goes through the on-foot
+  controller's Stop.
+* **switchAnim's idle cases** 54 / 58 / 63 / 96 (0x303dcc) and 190 / 193 / 198 / 204 / 207 / 212 (0x303eee):
+  `retailPlayerSwitchAnimToIdle`. No difference.
+* **Respawn's tail 0x304bbc..0x304bd6**: `retailPlayerRespawnAnimation`. No difference.
+* **stopMoving 0x3019c9** (OG-545) and **orientTowards 0x302241** (`retailPlayerOrientTurn`, OG-625) already had one body.
+
+CityRender's setAnim, Character::Stop, stop-clip case and Respawn's tail (city_view.cpp) and `RetailCharacter::characterStop`
+(retail_character.cpp) call these bodies too. Character::Stop is still written out in `MeleeNpc::npcStop` (city_view.cpp),
+in the City door machine's `stop` (vulkan.cpp) and in `RetailDirectPlayerController::stop`, which only its test reaches.
+
+Tests: the OG-158 / OG-110 original cases (tests/retail_player_object.cpp, tests/retail_player_update.cpp) replay through the
+shared body with unchanged digests. `og643Checks` adds what they do not reach: the root cache and the step after it, the locked
+half, the water clamp, Stop on foot and seated, and the ends of 198 and 96.
