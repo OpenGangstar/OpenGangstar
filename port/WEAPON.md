@@ -228,6 +228,12 @@ creators), the WeaponManager built at step 9 and K28's `PlayerTest::switchWeapon
   built, or a `RetailActorSceneNode` that `getSceneNodeFromUID` found below one of those. Each call resolves
   the identity against the live owners: the constructions the host holds and the global root's actor edges.
   An identity that no live owner knows throws. The host never casts an unknown pointer.
+  OG-685: `WeaponManager::setWeapon` 0x331821 empties the hand with `removeAll` 0x273b4d before it adds the new
+  gun, so the old gun has no parent and no edge. The original gun lives on: `LevelObject::Load` 0x316fed adds the
+  scene to the root and never drops the `constructScene` reference, `~LevelObject` 0x3172e5 does. Natively
+  `RetailLevelObject::constructedScene` is that reference. The host therefore also asks the WeaponManager's
+  Weapons (`RetailWeaponManager::weaponOfScene`), and `addChild` 0x273479 grabs the scene from there. An NPC
+  needs none of this: `NPC::equipWeapon` 0x2fe269 deletes its Weapon and creates a new one each time.
 * `constructFlash` is `CColladaDatabase::constructScene(name, true, DefaultFactory)` 0x297e45. It makes one
   `RetailActorLoadedResource` per name and a fresh DefaultFactory scene. Then it runs `constructScene(bool)`
   0x297d8d: `constructAnimator()` const is added to the root. `constructSecondary` is 0x297ddd: the
@@ -275,3 +281,6 @@ Tests: `world_host_weapon` replays original executions (`tests/world_host_weapon
   now constructs the `gun_rpg-node` subtree (no root animator), and its Load trace (10 calls, from
   `port/build/reviews/OG-247/og247_weapon_oracle.py`, the OG-210 oracle with the RPG rows) completes. The three swap traces complete, including setWeapon's removeAll and the gun's
   addChild under `r_h_weapon-node`.
+* OG-685: `world_host_script_manager_assets` equips every ordered weapon pair and then the first weapon again on a
+  loaded session. After each change the right hand holds that gun alone, the left hand the second gun of a double
+  weapon only, and the gun is at the hand.

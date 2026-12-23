@@ -47,6 +47,7 @@
 #include "world_session.h"
 #include "world_session_strict_hosts.h"
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -1452,6 +1453,133 @@ void gunAttacks(Application &app, RetailWorldSession &session) {
     std::cout << "  the on-foot and drive-by attacks fire on the loaded session\n";
 }
 
+// OG-685: script 36's MissionProtectNPC(Juan_00) with Juan_00 far from the Player, so without a scene.
+// MissionConditionProtectNPC::evaluate 0x337931 calls isDead (vt+0x54) only; StayWithin 0x33820d calls GetPosition.
+// OG-685 review: a seated NPC without a scene is asked for its position all the same and answers with its Vehicle's (NPC::
+// GetPosition 0x2fd70d: +0xec bit 10 set and +4 bit 1 clear).
+void missionTargetWithoutScene(Application &app, RetailWorldSession &session) {
+    RetailNpc *npc = nullptr;
+    RetailVehicle *car = nullptr;
+    for (int list = 0; list < 3; ++list)
+        for (auto *entry = session.loader().manager()->lists().first(list); entry; entry = entry->next())
+            if (auto *object = dynamic_cast<RetailNpc *>(entry); !npc && object && object->name() && *object->name() &&
+                                                                !object->sceneNode() && !object->isDead() &&
+                                                                !object->hasVehicleField())
+                npc = object;
+            else if (auto *vehicle = dynamic_cast<RetailVehicle *>(entry); !car && vehicle && vehicle->sceneNode())
+                car = vehicle;
+    require(npc && car, "a living named NPC without a scene and a car with one");
+    const std::string name = npc->name();
+    const RetailMissionTargetLookup lookup = [&](std::string_view target) { return session.missionTargets().target(target); };
+    const auto evaluate = [&](CityMissionConditionType type, const std::string &target) {
+        RetailMissionConditions conditions;
+        CityMissionConditionCommand command;
+        command.type = type;
+        command.target = target;
+        command.argument = 1000;
+        conditions.add(command);
+        RetailMissionConditionUpdate shown;
+        return conditions.evaluate(0, 33, false, {0, 0, 0}, lookup, shown);
+    };
+    require(evaluate(CityMissionConditionType::protectNpc, name), "ProtectNPC passes for " + name + " without a scene");
+    std::string error;
+    try {
+        (void)evaluate(CityMissionConditionType::stayWithin, name);
+    } catch (const std::exception &e) {
+        error = e.what();
+    }
+    require(error.find("0x33820d") != std::string::npos && error.find(name) != std::string::npos,
+            "StayWithin reports the target without a scene, not a made-up position: " + error);
+    // MissionConditionStayBetween::evaluate 0x337db9 fails for a removed target (+0x14) before it reads any position.
+    RetailMissionConditions spying;
+    spying.bindSpyGauge(&app.hud);
+    CityMissionConditionCommand spy;
+    spy.type = CityMissionConditionType::stayBetween;
+    spy.target = name;
+    spy.argument = 2000;
+    spy.minimumDistanceCm = 200;
+    spying.add(spy);
+    spying.targetRemoved(name);
+    RetailMissionConditionUpdate spied;
+    require(!spying.evaluate(0, 33, false, {0, 0, 0}, lookup, spied), "StayBetween fails for a removed target");
+    require(!(npc->flags() & 2) && !(npc->flags240() & 0x400), "the NPC without a scene is on foot");
+    auto &words = session.player()->objectWords();
+    npc->setVehicle(session.playerFrame()->vehicleObject(words.word(*car)));
+    npc->movementState().movementFlags |= 0x400;
+    const auto seated = session.missionTargets().target(name);
+    const auto at = car->getPosition();
+    require(seated && seated->getPosition && seated->getPosition() == std::array<float, 3>{at[0], at[1], at[2]},
+            "a seated NPC without a scene stands where its Vehicle does");
+    evaluate(CityMissionConditionType::stayWithin, name); // no stop
+    npc->movementState().movementFlags &= ~0x400u;
+    npc->setVehicle(nullptr);
+    // A Transformation has no scene either and keeps its own position (0x30783d).
+    const auto placed = session.missionTargets().target("Checkpoint_C3M2_01");
+    require(placed && !placed->getPosition && std::hypot(placed->position[0], placed->position[1]) > 1000.0f,
+            "Checkpoint_C3M2_01 keeps its position");
+    std::cout << "  a protected NPC without a scene passes its condition on the loaded session\n";
+}
+
+// OG-685: WeaponManager::setWeapon 0x331821 empties the hand (removeAll 0x273b4d) and hangs the current gun under it. The
+// guns taken out keep their LevelObject +16 scene without a parent and go back into the hand: every ordered weapon pair.
+void weaponReequip(Application &, RetailWorldSession &session) {
+    auto &player = *session.player();
+    auto &weapons = *session.weaponManager();
+    session.host().setCinematicState(0);
+    const auto hand = [&](const char *uid) -> RetailActorSceneNode & {
+        auto *node = player.sceneNode()->root().findUid(uid);
+        require(node, std::string("the Player's ") + uid);
+        return *node;
+    };
+    const auto sceneRoot = [](RetailWeaponNode scene) { return &static_cast<RetailActorScene *>(scene)->root(); };
+    const auto equip = [&](std::int32_t type, const std::string &after) {
+        const auto what = "weapon " + std::to_string(type) + " after " + after;
+        session.playerWeaponHost().hudSwitchWeapon(type);
+        session.playerWeaponHost().characterSwitchWeapon();
+        auto &weapon = *weapons.getCurrentWeapon();
+        require(weapon.weaponType() == type, what + " is the current weapon");
+        const auto &right = hand("r_h_weapon-node").children();
+        const auto &left = hand("l_h_weapon-node").children();
+        if (type == 0) {
+            require(right.empty() && left.empty(), what + ": empty hands");
+            return;
+        }
+        auto *gun = sceneRoot(weapon.self().sceneNode());
+        require(right == std::vector<RetailActorSceneNode *>{gun} && gun->visible(), what + ": that gun alone in the right hand");
+        require(weapon.isDouble() ? left == std::vector<RetailActorSceneNode *>{sceneRoot(weapon.nodes().second)} : left.empty(),
+                what + ": the left hand holds the second gun of a double weapon only");
+        gun->updateAbsolutePosition(true);
+        const auto at = gun->absolute(), holder = hand("r_h_weapon-node").absolute();
+        require(std::hypot(at[12] - holder[12], at[13] - holder[13], at[14] - holder[14]) < 60.0f, what + ": the gun is at the hand");
+    };
+    for (std::int32_t first = 0; first < 10; ++first)
+        for (std::int32_t second = 0; second < 10; ++second) {
+            equip(first, "the previous pair");
+            equip(second, std::to_string(first));
+            equip(first, std::to_string(first) + ", " + std::to_string(second));
+        }
+    // The Weapon is what holds a gun out of the hand: a constructScene reference and no edge.
+    equip(1, "all pairs");
+    auto *beretta = weapons.getCurrentWeapon();
+    equip(0, "the beretta");
+    require(!sceneRoot(beretta->self().sceneNode())->parent() &&
+                beretta->self().levelObject()->constructedScene().use_count() == 1 &&
+                session.weaponHost().liveNode(beretta->self().sceneNode()) == sceneRoot(beretta->self().sceneNode()),
+            "the beretta out of the hand has no parent, its Weapon alone holds it, and the host still finds it");
+    // The same after ISceneNode::remove 0x2728fd, and the host takes no reference of its own (from OG-681's follow-up).
+    auto &host = session.weaponHost();
+    const auto gun = beretta->self().sceneNode();
+    auto *holder = host.sceneNodeFromUid(player.sceneNode(), "r_h_weapon-node");
+    host.setVisible(gun, true);
+    host.addChild(holder, gun);
+    require(sceneRoot(gun)->parent() == &hand("r_h_weapon-node"), "addChild takes the beretta back into the hand");
+    host.remove(gun);
+    require(!sceneRoot(gun)->parent() && host.liveNode(gun) == sceneRoot(gun) && host.heldReferences(gun) == 0 &&
+                beretta->self().levelObject()->constructedScene().use_count() == 1,
+            "the beretta removed from the hand is still found, and the host holds no reference");
+    std::cout << "  every weapon pair goes into and out of the hand on the loaded session\n";
+}
+
 // PlayerTest::attack 0x305a1d with Fists: Character::punch 0x2f710d takes its clips from s_fistsCombatSequence, which the
 // Player's bindAnimation 0x2f23fd filled (0x2f2542..0x2f2560).
 void fists(Application &app, RetailWorldSession &session) {
@@ -1521,6 +1649,8 @@ void run(const std::filesystem::path &directory) {
     for (const auto &[name, test] : {std::pair{"weapon tutorial", &weaponTutorial}, std::pair{"last used car", &lastUsedVehicle},
                                      std::pair{"skip button", &skipCutscene}, std::pair{"sniping", &sniping},
                                      std::pair{"gun attacks", &gunAttacks}, std::pair{"fists", &fists},
+                                     std::pair{"weapon re-equip", &weaponReequip},
+                                     std::pair{"mission target without a scene", &missionTargetWithoutScene},
                                      std::pair{"failure retry", &failureRetry}})
         try {
             test(*app, *session);

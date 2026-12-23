@@ -352,6 +352,8 @@ class RetailWeaponManager {
     std::int32_t previous(std::int32_t context) const { return previousIndex.at(checked(context)); } // +28
     std::int32_t limitedTo(std::int32_t context) const { return limit.at(checked(context)); }
     const void *playerCharacter() const { return player; }
+    // OG-685: the listed Weapon (either context) whose LevelObject +16 is `node`, NULL for none.
+    RetailWeaponState *weaponOfScene(RetailWeaponNode node) const;
     void setCurrent(std::int32_t context, std::int32_t id) { currentIndex.at(checked(context)) = id; }
     void setPrevious(std::int32_t context, std::int32_t id) { previousIndex.at(checked(context)) = id; }
     RetailWeaponAmmo &ammunitionStore() { return ammo; }

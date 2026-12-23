@@ -397,6 +397,19 @@ void ammo(const RetailSprite& sprite)
         expectDraws("ammo case " + std::to_string(i), out, c.draws);
         ++checks;
     }
+    // OG-685: clip -1 (the double submachine gun's shot with one round): sprintf's '-' reads clip table entry -3 at
+    // 0x325f52, the reserve digit 7, painted left of the 1.
+    RetailHudAmmo ammo(38);
+    ammo.show();
+    RetailHudDrawList one, minusOne;
+    ammo.draw2d(sprite, RetailHudWeaponAmmo{1, 30, 1}, one);
+    ammo.draw2d(sprite, RetailHudWeaponAmmo{1, 30, -1}, minusOne);
+    expectEqual("ammo clip -1 draws", minusOne.size(), one.size() + 1);
+    expectEqual("ammo clip -1 keeps the 1", minusOne[one.size() - 1].frame, ammo.clipDigits[1]);
+    expectEqual("ammo clip -1 sign frame", minusOne.back().frame, ammo.reserveDigits[7]);
+    expectEqual("ammo clip -1 sign x", minusOne.back().x,
+                one.back().x + 4 - retailSpriteFrameWidth(sprite, ammo.reserveDigits[7]));
+    ++checks;
 }
 
 void marker(const RetailSprite& sprite)

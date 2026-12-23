@@ -575,6 +575,17 @@ RetailWeaponState *RetailWeaponManager::getWeaponInList(std::int32_t id, std::in
     return row(slot)[static_cast<std::size_t>(id)];
 }
 
+RetailWeaponState *RetailWeaponManager::weaponOfScene(RetailWeaponNode node) const {
+    if (!node)
+        return nullptr;
+    for (std::size_t context = 0; context < lists.size(); ++context)
+        if (listed[context])
+            for (auto *weapon : lists[context])
+                if (weapon && weapon->self().sceneNode() == node)
+                    return weapon;
+    return nullptr;
+}
+
 void RetailWeaponManager::unlockAllWeapons() {
     const auto context = playerContext();
     if (!listed[context])

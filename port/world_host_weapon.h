@@ -52,8 +52,11 @@
 // Scene identities. A RetailWeaponNode is a LevelObject +16 identity (a RetailActorScene, whose
 // ISceneNode is its root), a scene these hosts constructed, or a RetailActorSceneNode found below
 // one of them by getSceneNodeFromUID. Every call resolves the identity against the live owners (the
-// scenes these hosts hold, the global root's actor children); an identity no live owner knows
-// throws. A RetailWeaponTimeline is the RetailTimeline of a node's first animator (firstTimeline).
+// scenes these hosts hold, the global root's actor children, the WeaponManager's Weapons); an
+// identity no live owner knows throws. OG-685: WeaponManager::setWeapon 0x331821's removeAll takes the
+// gun in the hand out of the hierarchy. The gun lives on: LevelObject::Load 0x316fed never drops the
+// constructScene reference, ~LevelObject 0x3172e5 does. So the Weapon is asked for a scene without a parent.
+// A RetailWeaponTimeline is the RetailTimeline of a node's first animator (firstTimeline).
 //
 // Precise blockers (they throw, naming the unported owner; WEAPON.md "OG-210"):
 //   * Moving or dropping an AUTHORED scene node (addChild of a getSceneNodeFromUID node, removeAll /
@@ -161,6 +164,8 @@ struct RetailWorldWeaponOwners {
     std::function<RetailBulletTraceManager *()> bulletManager; // GS3DStuff::s_bulletManager (step 12)
     std::function<RetailPlayerObject *()> player;              // GS3DStuff::playerTest (step 9)
     std::function<RetailPlayerTargetHost *()> playerTargets;   // K03 RetailWorldPlayerTargets (step 9)
+    // OG-685: Application +0x50 WeaponManager, whose Weapons hold their scenes while those have no parent.
+    std::function<RetailWeaponManager *()> weaponManager;
 };
 
 // ---------------------------------------------------------------- RetailWeaponHost
@@ -217,6 +222,8 @@ class RetailWorldWeaponHost final : public RetailWeaponHost {
         RetailActorScene *scene = nullptr; // the owning scene
         RetailActorSceneNode *node = nullptr;
     };
+    // The reference a listed Weapon holds on its LevelObject +16 scene (RetailLevelObject::constructedScene).
+    std::shared_ptr<RetailActorScene> weaponScene(const void *identity) const;
     RetailActorScene *liveScene(const void *identity) const;
     Resolved resolve(const void *identity) const;
     RetailActorSceneNode &node(RetailWeaponNode, const char *call);

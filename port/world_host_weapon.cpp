@@ -73,6 +73,12 @@ RetailWorldWeaponHost::RetailWorldWeaponHost(const RetailWorldWeaponOwners &owne
 
 RetailWorldWeaponHost::~RetailWorldWeaponHost() = default;
 
+std::shared_ptr<RetailActorScene> RetailWorldWeaponHost::weaponScene(const void *identity) const {
+    const auto *manager = o.weaponManager ? o.weaponManager() : nullptr;
+    auto *weapon = manager ? manager->weaponOfScene(const_cast<void *>(identity)) : nullptr;
+    return weapon ? weapon->self().levelObject()->constructedScene() : nullptr;
+}
+
 RetailActorScene *RetailWorldWeaponHost::liveScene(const void *identity) const {
     if (!identity)
         return nullptr;
@@ -82,7 +88,10 @@ RetailActorScene *RetailWorldWeaponHost::liveScene(const void *identity) const {
     // A LevelObject +16 identity: the scene of an actor edge of the global hierarchy (LevelObject::Load's
     // root addChild, the Player's switchContext, a gun WeaponManager::setWeapon moved under a hand), at any
     // depth (a scene nested under another scene's node by ISceneNode::addChild 0x273479).
-    return RetailActorGraph::identify(o.graph.root(), identity, false).scene;
+    if (auto *scene = RetailActorGraph::identify(o.graph.root(), identity, false).scene)
+        return scene;
+    // OG-685: a gun setWeapon's removeAll 0x273b4d took out of the hand has no edge; its Weapon still holds it.
+    return weaponScene(identity).get();
 }
 
 RetailWorldWeaponHost::Resolved RetailWorldWeaponHost::resolve(const void *identity) const {
@@ -137,13 +146,16 @@ RetailTimeline &RetailWorldWeaponHost::timeline(RetailWeaponTimeline identity, c
 }
 
 // The reference addChild grabs for a child identity: a scene these hosts constructed (alive while a
-// construction reference or an edge holds it), or the grab of the scene's current parent edge.
+// construction reference or an edge holds it), the grab of the scene's current parent edge, or the
+// reference of the Weapon whose scene has no parent (OG-685).
 RetailActorGraphReference RetailWorldWeaponHost::reference(RetailWeaponNode identity, const char *call) {
     auto &self = node(identity, call);
     if (auto scene = constructedScene(identity))
         return RetailActorGraph::reference(std::move(scene));
     if (self.edgeGrabbed())
         return RetailActorGraph::edgeReference(self);
+    if (auto scene = weaponScene(identity))
+        return RetailActorGraph::reference(std::move(scene));
     if (resolve(identity).scene && &resolve(identity).scene->root() != &self)
         refuse(std::string(call) + " of the authored scene node '" + self.uid() +
                "': its scene's vectors own it, so moving it to another parent is unported (SCENE_GRAPH.md).");

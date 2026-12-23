@@ -32,7 +32,7 @@ covers external `draw2d` methods, unported constructors and Application/ScriptMa
 | Oracle | Original code executed | Cases | C++ test |
 | --- | --- | --- | --- |
 | `hud_element` | HudElement ctor 0x32894d, draw2d 0x3288a1 | 256 (2 ctors x 32 flag words x 4 blink timers) | `hudElement` |
-| `ammo` | Ammo ctor 0x326125, draw2d 0x325f95, drawNumber 0x325edd | 12 (no weapon, hidden, types -1/6, 0..99999) | `ammo` |
+| `ammo` | Ammo ctor 0x326125, draw2d 0x325f95, drawNumber 0x325edd | 12 (no weapon, hidden, types -1/6, 0..99999); OG-685 adds a native case for clip -1 (0x325f38 / 0x325f52) | `ammo` |
 | `target_marker` | TargetMarker::draw 0x32be75, CMatrix4::setRotationRadians | 6 (angles 0, 0.5, -1.25, pi, pi/2, disabled) | `marker` (transform bits exact) |
 | `message` | Message ctor/setMessage(int)/setMessage(char*)/update/draw2d/isDisplayed, AnimObject | 9 scripts, 336 steps | `message` (state, AnimObject frame bits, setText calls, paints) |
 | `huds_show` | CWalkingHud/CDrivingHud ctor, show 0x3256dd/0x3230ad, hide | 31 (flag words x vehicle metatypes) | `hudShow` |

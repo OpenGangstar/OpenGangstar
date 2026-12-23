@@ -191,6 +191,9 @@ class RetailLevelObject : public RetailTargetEntity,
     void storeFlags4(std::uint32_t value) { flags4 = value; }
     bool enabled() const { return flags4 & 1; }
     RetailActorScene *sceneNode() const { return scene; }
+    // OG-685: the reference this object holds on its +16 scene from Load's constructScene until its destructor
+    // (0x3172e5), whether or not the scene has a parent. NULL for a pooled scene (the pool holds that one).
+    const std::shared_ptr<RetailActorScene> &constructedScene() const { return constructed; }
     RetailActorScene *highlightNode() const { return highlight; }
     std::uint8_t highlightPool() const { return highlightPoolId; }
     std::uint8_t cachedMetatype() const { return metatypeByte; }

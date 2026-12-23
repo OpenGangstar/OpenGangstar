@@ -398,15 +398,16 @@ RetailHudAmmo::RetailHudAmmo(int32_t firstFrame) : RetailHudElement(firstFrame, 
 
 namespace {
 // Ammo::drawNumber 0x325edd: sprintf("%i") into a five-byte buffer, painted right to left.
-void drawNumber(const RetailSprite& sprite, int32_t value, const std::array<int32_t, 10>& digits, int32_t& x,
-                int32_t y, int32_t spacing, RetailHudDrawList& out)
+// `minusFrame` is the word three entries before the table, which '-' (0x2d) indexes at 0x325f38 / 0x325f52.
+void drawNumber(const RetailSprite& sprite, int32_t value, const std::array<int32_t, 10>& digits,
+                std::optional<int32_t> minusFrame, int32_t& x, int32_t y, int32_t spacing, RetailHudDrawList& out)
 {
-    // A negative count indexes the table with '-' and six or more digits overflow the retail
-    // buffer; neither is a reachable ammo count.
-    if (value < 0 || value > 99999) throw std::out_of_range("Ammo::drawNumber count outside 0..99999.");
+    // Six or more characters overflow the retail buffer.
+    if (value < (minusFrame ? -9999 : 0) || value > 99999)
+        throw std::out_of_range("Ammo::drawNumber count outside " + std::string(minusFrame ? "-9999" : "0") + "..99999.");
     const auto text = std::to_string(value);
     for (auto it = text.rbegin(); it != text.rend(); ++it) {
-        const auto frame = digits[size_t(*it - '0')];
+        const auto frame = *it == '-' ? *minusFrame : digits[size_t(*it - '0')];
         x -= spacing + retailSpriteFrameWidth(sprite, frame);
         out.push_back(paint(frame, x, y));
     }
@@ -422,11 +423,13 @@ void RetailHudAmmo::draw2d(const RetailSprite& sprite, const std::optional<Retai
     out.push_back(reset);
     if (weapon->ammoType <= -1 || weapon->ammoType == 6) return;
     int32_t x = 470;
-    drawNumber(sprite, weapon->reserve, reserveDigits, x, 55, -7, out);
+    drawNumber(sprite, weapon->reserve, reserveDigits, std::nullopt, x, 55, -7, out);
     x = x + 9 - retailSpriteFrameWidth(sprite, separatorFrame);
     out.push_back(paint(separatorFrame, x, 55));
     x -= 3;
-    drawNumber(sprite, weapon->clip, clipDigits, x, 55, -4, out);
+    // The double submachine gun takes two rounds a shot (Weapon::shoot 0x331021), so its last single round leaves
+    // clip -1. The clip table (+0x68) follows the reserve table (+0x40): the word at +0x5c is the reserve digit 7.
+    drawNumber(sprite, weapon->clip, clipDigits, reserveDigits[7], x, 55, -4, out);
 }
 
 // ---------------------------------------------------------------- TargetMarker

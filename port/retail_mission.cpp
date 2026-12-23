@@ -2182,6 +2182,19 @@ void RetailMissionConditions::targetRemoved(std::string_view name)
     }
 }
 
+namespace {
+// The target's GetPosition (vt+0x30). A target it cannot be read from (the original dereferences NULL) is named.
+std::array<float, 3> targetPosition(const RetailMissionTargetState& target, const std::string& name, const char* caller)
+{
+    if (!target.getPosition) return target.position;
+    try {
+        return target.getPosition();
+    } catch (const std::exception& error) {
+        throw std::runtime_error(std::string(caller) + ", condition target " + name + ": " + error.what());
+    }
+}
+}
+
 bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic,
                                             const std::array<float, 3>& playerPosition,
                                             const RetailMissionTargetLookup& findTarget,
@@ -2210,9 +2223,11 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
         const auto target = findTarget(entry.target);
         if (!target || target->dead) return false;
+        if (distance->targetRemoved) return false; // 0x337dce: before either GetPosition
         // OG-646: evaluate 0x337dda..0x337e04 reads the Player (or his Vehicle) position itself.
         const auto value = distance->gauge(
-            missionPlayer ? retailStayBetweenPlayerPosition(*missionPlayer) : playerPosition, target->position);
+            missionPlayer ? retailStayBetweenPlayerPosition(*missionPlayer) : playerPosition,
+            targetPosition(*target, entry.target, "MissionConditionStayBetween::evaluate 0x337e0e"));
         if (!value) return false;
         if (speculative) return true; // wouldFail: evaluate 0x337db8's tests without its Gauge::setPercentage
         // the +152 (0x98) load and Gauge::setPercentage 0x327f91 (the bl at 0x337ea8)
@@ -2232,7 +2247,8 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     if (auto* distance = std::get_if<RetailStayWithin>(&entry.condition)) {
         // OG-321: evaluate 0x338232..0x338294 reads the Player (or its Vehicle) position itself.
         const auto position = missionPlayer ? retailStayWithinPlayerPosition(*missionPlayer) : playerPosition;
-        const bool passes = distance->evaluate(position, target->position, elapsedMs);
+        const bool passes = distance->evaluate(
+            position, targetPosition(*target, entry.target, "MissionConditionStayWithin::evaluate 0x33820d"), elapsedMs);
         result.warningText = distance->warningText();
         result.timerMs = distance->timerText();
         return passes;

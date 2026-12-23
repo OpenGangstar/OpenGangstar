@@ -25374,8 +25374,55 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cout << smoke << ": weapon " << type << " aimed, clip " << clip << " to "
                                   << weapons.getCurrentWeapon()->clip() << ", and left its sight.\n" << std::flush;
                     }
+                    // OG-685: a short fight. Each gun fires until it is empty and reloads, goes out of the hand for
+                    // another one and comes back (WeaponManager::setWeapon 0x331821's removeAll and addChild). Three
+                    // rounds are left in the clip, so a few presses are enough.
+                    const auto equip = [&](int32_t type) {
+                        session->playerWeaponHost().hudSwitchWeapon(type);
+                        session->playerWeaponHost().characterSwitchWeapon();
+                        settle("the weapon in hand");
+                        const auto* hand = session->player()->sceneNode()->root().findUid("r_h_weapon-node");
+                        const auto* gun = static_cast<RetailActorScene*>(weapons.getCurrentWeapon()->self().sceneNode());
+                        if (weapons.getCurrentWeapon()->weaponType() != type || !hand || !gun ||
+                            hand->children().size() != 1 || hand->children().front() != &gun->root())
+                            throw std::runtime_error(std::string(smoke) + ": the hand does not hold weapon " +
+                                                     std::to_string(type) + " alone.");
+                    };
+                    for (int32_t type = 1; type <= 6; ++type) {
+                        weapons.unlockWeapon(type);
+                        weapons.setAmmo(weapons.getWeaponInList(type)->ammoType(), 200);
+                        equip(type);
+                        equip(8);
+                        equip(type);
+                        weapons.getCurrentWeapon()->setClip(3);
+                        int32_t rounds = 0, reloads = 0, presses = 0;
+                        for (; presses < 60 && !reloads; ++presses) {
+                            auto clip = weapons.getCurrentWeapon()->clip();
+                            press(hudAttack, "the attack button", [&, n = 0]() mutable {
+                                const auto now = weapons.getCurrentWeapon()->clip();
+                                now > clip ? ++reloads : rounds += clip - now;
+                                clip = now;
+                                return ++n == 5;
+                            });
+                        }
+                        if (rounds < 2 || !reloads) // the last shot reloads in its own frame
+                            throw std::runtime_error(std::string(smoke) + ": weapon " + std::to_string(type) +
+                                                     " did not fire and reload (" + std::to_string(rounds) + " rounds, " +
+                                                     std::to_string(reloads) + " reloads).");
+                        std::cout << smoke << ": weapon " << type << " went out of the hand and back, fired " << rounds
+                                  << " rounds and reloaded.\n" << std::flush;
+                    }
+                    // The double submachine gun takes two rounds a shot: with one round and no reserve left, the HUD
+                    // draws clip -1 (Ammo::drawNumber 0x325edd).
+                    weapons.setAmmo(weapons.getCurrentWeapon()->ammoType(), 0);
+                    weapons.getCurrentWeapon()->setClip(1);
+                    press(hudAttack, "the attack button", [n = 0]() mutable { return ++n == 5; });
+                    settle("the clip of -1 on the HUD");
+                    if (weapons.getWeaponInList(6)->clip() != -1)
+                        throw std::runtime_error(std::string(smoke) + ": the last single round left clip " +
+                                                 std::to_string(weapons.getWeaponInList(6)->clip()) + ", not -1.");
                     quitApplication();
-                    std::cout << smoke << ": the cinematic's skip and both sights ran.\n" << std::flush;
+                    std::cout << smoke << ": the cinematic's skip, both sights and the fight ran.\n" << std::flush;
                     return;
                 }
                 if (driveRadioTest) {

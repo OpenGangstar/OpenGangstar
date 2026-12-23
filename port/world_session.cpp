@@ -1301,7 +1301,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         // GS3DStuff::s_bulletManager: the session host's own BulletTraceManager (non-const object).
         [this]() { return const_cast<RetailBulletTraceManager *>(sessionHost ? sessionHost->bulletManager() : nullptr); },
         [this]() { return playerTest.get(); },
-        [this]() -> RetailPlayerTargetHost * { return playerTargetHost.get(); }};
+        [this]() -> RetailPlayerTargetHost * { return playerTargetHost.get(); },
+        [this]() { return weapons.get(); }};
     weaponHostPart = std::make_unique<RetailWorldWeaponHost>(weaponOwners);
     weaponManagerHostPart = std::make_unique<RetailWorldWeaponManagerHost>(weaponOwners);
     playerWeaponHostPart = std::make_unique<RetailWorldPlayerWeaponHost>(weaponOwners);
@@ -1921,8 +1922,16 @@ std::optional<RetailMissionTargetState> RetailWorldSessionMissionTargets::target
                                "\": the GameObjectManager list holds an object that is not a LevelObject.");
     const auto object = RetailWorldScriptGame::handle(level);
     RetailMissionTargetState state;
-    const auto position = s.scriptObjects().position(object); // vt+0x30 GetPosition
-    state.position = {position.x, position.y, position.z};
+    // vt+0x30 GetPosition. OG-685: an object without a scene (an NPC far from the Player) is asked only when a distance
+    // condition calls it. Its own override answers: a seated NPC stands where its Vehicle does (0x2fd70d).
+    const auto position = [&objects = s.scriptObjects(), object] {
+        const auto value = objects.position(object);
+        return std::array<float, 3>{value.x, value.y, value.z};
+    };
+    if (level->sceneNode() || dynamic_cast<RetailTransformation *>(level)) // the latter keeps its own (0x30783d)
+        state.position = position();
+    else
+        state.getPosition = position;
     state.dead = s.scriptObjects().isDead(object); // vt+0x54 isDead
     state.exploded = dynamic_cast<RetailVehicle *>(level) && s.scriptVehicles().vehicleExploding(object); // +0x1a5
     state.photographed = s.scriptObjects().isPhotographed(object); // vt+0x68 isPhotographed

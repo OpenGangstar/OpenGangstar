@@ -896,6 +896,10 @@ struct RetailMissionTargetState {
     bool dead = false;
     bool exploded = false;
     bool photographed = false;
+    // OG-685: the target's GetPosition (vt+0x30), when `position` was not read. Only StayBetween (0x337e0e) and StayWithin
+    // (0x33826c / 0x3382a0) call it: an NPC far from the Player has no scene to read it from (0x31684d), and ProtectNPC
+    // 0x337931, ProtectCar 0x3376b9 and PhotographQuickly 0x3373d1 never ask.
+    std::function<std::array<float, 3>()> getPosition;
 };
 
 using RetailMissionCondition = std::variant<RetailBeQuick, RetailPhotographQuickly,
