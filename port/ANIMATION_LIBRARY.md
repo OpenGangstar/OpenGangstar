@@ -162,7 +162,8 @@ constructAnimator() const 0x297c51 applies to every SAnimation:
   key words unchecked, so this is a native domain limit, not original behaviour;
   the retail data has none.
 
-The clipped readers are unchanged and never see visibility.
+The clip readers keep the visibility tracks since OG-589 (see below), with one staged
+exception: `cityParticleClip`.
 
 ### OG-538: the shared clip cut keeps every float-keyed class
 
@@ -220,6 +221,30 @@ OG-538's ownership:
   no model would lose its node. No door or actor library holds a CFloat track.
 - city_view.cpp: drop the CVisibility append in `readCityCopLightsClip`, and
   give `applyAnimationChannel` the CPositionX / Y and CVisibility cases.
+
+### OG-589: the CityAssets clip reader is the shared cut
+
+This closes the first follow-up of OG-538 and supersedes its "current cut" wording.
+
+- `readClipIndexed` (city_assets.cpp) delegates to `cutRetailAnimationClip`; its
+  own four-class copy is deleted. Every CityAssets clip (actors, doors,
+  highlights, checkpoints, effects, the actor catalogue) now holds each library
+  track but the material colour ones.
+- `retailAnimationTargetNode` (retail_animation.h) is the one binding rule: the
+  node of the target's name, or for a CFloat track the node holding that emitter.
+  The cut and `bindCityAnimationTracks` both call it.
+- `cityParticleClip` leaves CVisibility channels out, as a staged exception.
+  `readCityCopLightsClip` (city_view.cpp) still appends the two cop_lights tracks
+  itself, so keeping both would bind each track twice. The exception goes together
+  with that append.
+
+`applyAnimationChannel` (city_view.cpp) still has no case for CPositionX / Y and
+CFloat, so the channels a clip gained move nothing there. The clips that gained
+some are p_explosion_00, p_fire_00 and p_smoke_00 (CFloat, which the emitter reads
+from `CityParticleEmitter::tracks`). beretta_flash (CPositionX) and
+anim_car_explode (CVisibility) are not drawn through a CityAssets clip. The
+remaining city_view / vulkan changes are in
+`port/build/reviews/OG-589/OG-589-followup-city_view.patch`.
 
 ## Original validation
 

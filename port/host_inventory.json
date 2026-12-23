@@ -1579,7 +1579,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2375 load",
+      "city_assets.cpp:2333 load",
       "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
@@ -1655,8 +1655,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -10119,7 +10119,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_vehicle_physics.cpp:2402 addAI",
       "city_vehicle_physics.cpp:2442 addAI",
       "city_vehicle_physics.h:119 Side::?",
@@ -12299,7 +12299,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_vehicle_physics.cpp:2402 addAI",
       "city_vehicle_physics.cpp:2442 addAI",
       "city_vehicle_physics.h:119 Side::?",
@@ -14633,10 +14633,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailAnimationPoseEvaluator::evaluate@171",
+   "id": "RetailAnimationPoseEvaluator::evaluate@176",
    "interface": "RetailAnimationPoseEvaluator",
    "method": "evaluate",
-   "header": "retail_animation.h:171",
+   "header": "retail_animation.h:176",
    "signature": "std::array<float, 3> evaluate(int32_t relativeMs, int32_t absoluteMs)",
    "role": "seam",
    "open": false,
@@ -14699,7 +14699,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:372 bindCityStopWaits",
-      "city_assets.cpp:4344 record",
+      "city_assets.cpp:4309 record",
       "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3496 std::sqrt",
       "city_view.h:1680 AiScope::failureScreenDestroyed",
@@ -18956,7 +18956,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3637 retailVehicleEnterAnimIsLow",
+      "city_assets.cpp:3602 retailVehicleEnterAnimIsLow",
       "city_assets.h:1640 CityBresTexture::loadCitySpawnCars",
       "city_vehicle_physics.h:624 SceneNodeWords::?",
       "retail_character_vehicle.h:20 ?",
@@ -21908,8 +21908,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -22359,8 +22359,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -26902,7 +26902,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_view.cpp:5264 addNpcAi",
       "city_view.cpp:7734 ?",
       "city_view.cpp:7987 ?",
@@ -32599,7 +32599,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_view.cpp:5264 addNpcAi",
       "city_view.cpp:7734 ?",
       "city_view.cpp:7987 ?",
@@ -34191,7 +34191,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3637 retailVehicleEnterAnimIsLow",
+      "city_assets.cpp:3602 retailVehicleEnterAnimIsLow",
       "city_assets.h:1640 CityBresTexture::loadCitySpawnCars",
       "city_vehicle_physics.h:624 SceneNodeWords::?",
       "retail_character_vehicle.h:20 ?",
@@ -37122,7 +37122,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:709 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4708 ?",
@@ -41951,8 +41951,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3587 bindCityVehicleRecord",
-      "city_assets.cpp:3664 readCityVehicleDefinition",
+      "city_assets.cpp:3552 bindCityVehicleRecord",
+      "city_assets.cpp:3629 readCityVehicleDefinition",
       "city_assets.h:429 CityMetatypeCatalog::readCityVehicleDefinition",
       "city_assets.h:765 CityActor::?",
       "city_assets.h:1636 CityBresTexture::?",
@@ -42127,7 +42127,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2474 std::runtime_error",
+      "city_assets.cpp:2432 std::runtime_error",
       "city_view.h:896 CityPedestrianNpc::?",
       "retail_npc.h:224 RetailNpc::load",
       "retail_world_load.h:131 RetailCanonicalGameObjectFactory::createNpc"
@@ -42496,7 +42496,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:7421 signedInteger",
+      "city_assets.cpp:7386 signedInteger",
       "city_assets.h:831 CityCinematicPlacement::cityTransformationTriangle",
       "retail_level_object_kinds.h:224 RetailTransformation::load",
       "retail_world_load.h:151 RetailCanonicalGameObjectFactory::createTransformation"
@@ -42522,8 +42522,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:4485 signedInteger",
-      "city_assets.cpp:7421 signedInteger",
+      "city_assets.cpp:4450 signedInteger",
+      "city_assets.cpp:7386 signedInteger",
       "city_assets.h:821 CityCinematicPlacement::?",
       "city_assets.h:831 CityCinematicPlacement::cityTransformationTriangle",
       "city_assets.h:840 CityCinematicPlacement::loadCityRespawnTargets",
@@ -47477,7 +47477,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:372 bindCityStopWaits",
-      "city_assets.cpp:4344 record",
+      "city_assets.cpp:4309 record",
       "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3496 std::sqrt",
       "city_view.h:1680 AiScope::failureScreenDestroyed",
@@ -49590,7 +49590,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:372 bindCityStopWaits",
-      "city_assets.cpp:4344 record",
+      "city_assets.cpp:4309 record",
       "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3496 std::sqrt",
       "city_view.h:1680 AiScope::failureScreenDestroyed",
@@ -60582,8 +60582,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -67728,8 +67728,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -72025,7 +72025,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2493 emplace",
+      "city_assets.cpp:2451 emplace",
       "city_view.cpp:4112 ?",
       "city_view.cpp:7485 ?",
       "city_view.cpp:7504 sfx",
@@ -72428,7 +72428,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:709 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4708 ?",
@@ -78921,7 +78921,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2502 _stricmp",
+      "city_assets.cpp:2460 _stricmp",
       "city_view.cpp:2856 cityPlayerRunReplacesClip",
       "city_view.cpp:2961 ?",
       "city_view.cpp:4116 ?",
@@ -80669,8 +80669,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -84086,7 +84086,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:709 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4708 ?",
@@ -84614,7 +84614,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:711 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4705 ?",
@@ -95232,8 +95232,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -95315,7 +95315,7 @@
      "source": "trailing",
      "native_citations": [
       "city_assets.cpp:372 bindCityStopWaits",
-      "city_assets.cpp:4344 record",
+      "city_assets.cpp:4309 record",
       "city_assets.h:999 BlockingTutorial::?",
       "city_view.cpp:3496 std::sqrt",
       "city_view.h:1680 AiScope::failureScreenDestroyed",
@@ -100672,7 +100672,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_view.cpp:5264 addNpcAi",
       "city_view.cpp:7734 ?",
       "city_view.cpp:7987 ?",
@@ -105701,7 +105701,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6387 std::runtime_error",
+      "city_assets.cpp:6352 std::runtime_error",
       "city_assets.h:817 CityCinematicPlacement::?",
       "city_assets.h:824 CityCinematicPlacement::?",
       "city_assets.h:858 CityCinematicWalk::?",
@@ -110186,8 +110186,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -111646,7 +111646,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2502 _stricmp",
+      "city_assets.cpp:2460 _stricmp",
       "city_view.cpp:2856 cityPlayerRunReplacesClip",
       "city_view.cpp:2961 ?",
       "city_view.cpp:4116 ?",
@@ -111961,7 +111961,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_view.cpp:5264 addNpcAi",
       "city_view.cpp:7734 ?",
       "city_view.cpp:7987 ?",
@@ -114501,7 +114501,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2492 emplace",
+      "city_assets.cpp:2450 emplace",
       "city_view.cpp:5264 addNpcAi",
       "city_view.cpp:7734 ?",
       "city_view.cpp:7987 ?",
@@ -115356,7 +115356,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2375 load",
+      "city_assets.cpp:2333 load",
       "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
@@ -119665,7 +119665,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2757 require",
+      "city_assets.cpp:2724 require",
       "city_assets.h:1678 ?",
       "city_assets.h:1683 ?",
       "city_assets.h:1704 CityAnimationLibraries::loadCityDoorClips",
@@ -124402,7 +124402,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2375 load",
+      "city_assets.cpp:2333 load",
       "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
@@ -134814,7 +134814,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2375 load",
+      "city_assets.cpp:2333 load",
       "world_session.cpp:445 loadCityVisual"
      ]
     },
@@ -134826,7 +134826,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2376 load",
+      "city_assets.cpp:2334 load",
       "city_assets.h:1608 CityBresTexture::?",
       "retail_actor_graph.h:50 RetailActorGraphReference::?",
       "retail_batch_grid.h:392 Assumptions::retailLoadCityPartMaterialFlags",
@@ -151773,7 +151773,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:711 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4705 ?",
@@ -152449,8 +152449,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:6499 find",
-      "city_assets.cpp:7397 std::runtime_error",
+      "city_assets.cpp:6464 find",
+      "city_assets.cpp:7362 std::runtime_error",
       "city_assets.h:784 CityActor::?",
       "city_items.cpp:621 ?",
       "city_vehicle_physics.cpp:892 raisePlayerEvent4",
@@ -153670,7 +153670,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2502 _stricmp",
+      "city_assets.cpp:2460 _stricmp",
       "city_view.cpp:2856 cityPlayerRunReplacesClip",
       "city_view.cpp:2961 ?",
       "city_view.cpp:4116 ?",
@@ -156546,7 +156546,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:711 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4705 ?",
@@ -157002,7 +157002,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2375 load",
+      "city_assets.cpp:2333 load",
       "city_assets.h:1607 CityBresTexture::?",
       "city_items.h:170 DropRecord::?",
       "retail_sky.h:9 ?",
@@ -162394,7 +162394,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:2493 emplace",
+      "city_assets.cpp:2451 emplace",
       "city_vehicle_physics.cpp:1022 attackTarget",
       "city_view.cpp:4112 ?",
       "city_view.cpp:4113 ?",
@@ -166091,7 +166091,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:2494 emplace",
+      "city_assets.cpp:2452 emplace",
       "city_assets.h:711 CityMeleeClipName::?",
       "city_assets.h:730 CityMeleeClipName::?",
       "city_view.cpp:4705 ?",

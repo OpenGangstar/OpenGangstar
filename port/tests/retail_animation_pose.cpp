@@ -257,6 +257,25 @@ void clipCut() {
     for (size_t i = 0; i < 5; ++i)
         require(bound.channels[i].node == nodes[i] && bound.channels[i].transform == order[i],
                 "OG-538: each kept track binds to its node");
+    // OG-589: the CityAssets cut is this one, and rebinding an unbound cut (doors, the actor catalogue) gives
+    // the bound cut's nodes, the CFloat channel's emitter holder included.
+    CityAnimationLibrary ranged = library;
+    ranged.clips.pop_back(); // the catalogue cuts every clip, and "broken" stops
+    auto rebound = cityAnimationCatalog(ranged);
+    require(rebound.size() == 1 && rebound[0].channels.size() == plain.channels.size(),
+            "OG-589: the catalogue keeps every class the shared cut keeps");
+    for (size_t i = 0; i < plain.channels.size(); ++i)
+        require(rebound[0].channels[i].transform == order[i] && !rebound[0].channels[i].node &&
+                    &rebound[0].channels[i].keys[0] == &plain.channels[i].keys[0],
+                "OG-589: a catalogue channel is the shared cut's");
+    bindCityAnimationTracks(rebound, model);
+    for (size_t i = 0; i < 5; ++i)
+        require(rebound[0].channels[i].node == bound.channels[i].node, "OG-589: rebinding is the cut's binding rule");
+    require(!rebound[0].channels[5].node, "OG-589: a target the model lacks stays unbound");
+    // An emitter's name is no node name, and a node's name is no emitter name.
+    require(!retailAnimationTargetNode(model, T::translation, "dust-emitter") &&
+                !retailAnimationTargetNode(model, T::emitterParameter, "root-node"),
+            "OG-589: the two target spaces are apart");
     rejects([&] { cutRetailAnimationClip(library, nullptr, 1, "broken", true); }, "OG-538: a clip without a range");
     rejects([&] { cutRetailAnimationClip(library, nullptr, 2, "absent", true); }, "OG-538: a clip index out of range");
     CityScene empty;

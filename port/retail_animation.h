@@ -109,8 +109,8 @@ std::array<float, 4> sampleRetailAnimationChannelAt(const CityAnimationChannel&,
 void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimationChannel&,
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 
-// OG-538: the clip cut of a decoded library: the shared reader the CityAssets clip loader
-// (readClipIndexed, city_assets.cpp) is to delegate to. The original has no per-clip track filter:
+// OG-538: the clip cut of a decoded library: the one reader the CityAssets clip loader
+// (readClipIndexed, city_assets.cpp) delegates to (OG-589). The original has no per-clip track filter:
 // CColladaDatabase::constructAnimator() 0x297c51 adds every non-NULL constructAnimation(i) 0x297c3d /
 // 0x297495 track of the library to the CSceneNodeAnimator (addAnimationTrack 0x2af67d, the loop at
 // 0x297cc4..0x297cf6), and the clip (SLibraryAnimationClips) only bounds the timeline. So a clip channel
@@ -126,6 +126,11 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimat
 // With a model, a track whose target the model lacks stays unbound (no channel); without one, every
 // kept track is a channel with no node. A clip with no channel throws unless allowEmpty.
 bool retailAnimationClipKeeps(CityAnimationTransform);
+// OG-589: the model node a kept track's target selects, the one rule of the cut and of
+// bindCityAnimationTracks: the node of that name (forceBind 0x2b3614's getSceneNodeFromUID), or for a CFloat
+// track the node holding the emitter of that name (forceBind's getParticleSystem 0x2b31a5 lookup).
+std::optional<size_t> retailAnimationTargetNode(const CityScene& model, CityAnimationTransform,
+    const std::string& target);
 CityAnimationClip cutRetailAnimationClip(const CityAnimationLibrary&, const CityScene* model, uint32_t index,
     const std::string& name, bool allowEmpty);
 // Full signed source-domain counterpart, sharing the existing search/typed

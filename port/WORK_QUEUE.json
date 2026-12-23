@@ -11226,9 +11226,9 @@
     },
     {
       "id": "OG-589",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Wire cutRetailAnimationClip: readClipIndexed (city_assets.cpp) delegates to it and its own body is deleted; bindCityAnimationTracks shares the emitter-holder rule for CFloat; drop readCityCopLightsClip's CVisibility append; give city_view applyAnimationChannel CPositionX/Y and unblended CVisibility cases.",
-      "notes": "OG-538 follow-up; exact steps in port/build/reviews/OG-538/review/review.md."
+      "notes": "Landed in BATCH243: readClipIndexed delegates to cutRetailAnimationClip, and retailAnimationTargetNode holds the one binding rule. cityParticleClip still drops CVisibility for cop_lights until OG-642."
     },
     {
       "id": "OG-590",

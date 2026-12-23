@@ -300,6 +300,23 @@ bool retailAnimationClipKeeps(CityAnimationTransform transform)
     throw std::logic_error("Unsupported original animation track class.");
 }
 
+std::optional<size_t> retailAnimationTargetNode(const CityScene& model, CityAnimationTransform transform,
+    const std::string& target)
+{
+    const auto& nodes = model.nodes;
+    const auto node = std::find_if(nodes.begin(), nodes.end(), [&](const CityNode& entry) {
+        if (transform != CityAnimationTransform::emitterParameter) return entry.name == target;
+        const auto& emitters = entry.particleEmitters;
+        return std::find(emitters.begin(), emitters.end(), target) != emitters.end();
+    });
+    if (node == nodes.end()) return std::nullopt;
+    return static_cast<size_t>(node - nodes.begin());
+}
+
+// OG-386: a clip is cut from the decoded library (readCityAnimationLibrary), never decoded again. Each
+// channel is the library track's own key array (CityAnimationLibraryTrack::keys, shared) plus the clip
+// start, so the library and every clip cut from it hold one decoded copy, owned by the arrays' shared
+// pointers; nothing is keyed by the identity of a byte buffer.
 CityAnimationClip cutRetailAnimationClip(const CityAnimationLibrary& library, const CityScene* model, uint32_t index,
     const std::string& name, bool allowEmpty)
 {
@@ -312,19 +329,20 @@ CityAnimationClip cutRetailAnimationClip(const CityAnimationLibrary& library, co
         if (!retailAnimationClipKeeps(track.transform)) continue;
         std::optional<size_t> nodeIndex;
         if (model) {
-            const auto& nodes = model->nodes;
-            const auto node = track.transform == CityAnimationTransform::emitterParameter
-                ? std::find_if(nodes.begin(), nodes.end(), [&](const CityNode& entry) {
-                      return std::find(entry.particleEmitters.begin(), entry.particleEmitters.end(), track.target) !=
-                             entry.particleEmitters.end();
-                  })
-                : std::find_if(nodes.begin(), nodes.end(),
-                               [&](const CityNode& entry) { return entry.name == track.target; });
-            if (node == nodes.end()) continue;
-            nodeIndex = static_cast<size_t>(node - nodes.begin());
+            nodeIndex = retailAnimationTargetNode(*model, track.transform, track.target);
+            if (!nodeIndex) continue;
         }
-        // OG-379: the whole library track plus the clip start (the shared decoded array, OG-386); an empty
-        // track never reaches here (readCityAnimationLibrary stops on it).
+        // OG-379: the channel is the whole library track plus the clip start, not a trimmed, rebased copy
+        // of the keys inside [begin, end]. CSceneNodeAnimator::applyAnimationValues 0x2af335 applies every
+        // bound track at the absolute time the timeline holds (CTimelineController+4, read at 0x2af364;
+        // without a timeline the time modulo the library period, 0x2af422, RetailColladaAnimator::
+        // detachedTime), and each CAnimationTrack::applyValue searches the whole raw key array
+        // (retailAnimationKeyIndex). So:
+        // - no key order is validated (OG-376), decreasing times included;
+        // - a channel with no key inside the clip still applies (its held or interpolated value);
+        // - a clip edge between two keys interpolates across the boundary, as the original does, rather
+        //   than holding the nearest in-range key (sparse retail channels).
+        // An empty track never reaches here: readCityAnimationLibrary stops on it (the original's key[-1]).
         result.channels.push_back(CityAnimationChannel{nodeIndex, track.transform, track.keys, track.target,
                                                        source.startMs, track.interpolationSelector});
     }

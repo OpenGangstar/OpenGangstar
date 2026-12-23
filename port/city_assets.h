@@ -535,13 +535,13 @@ class CityAnimationKeys {
 };
 
 // OG-169: `visibility` is the full-library CVisibility track (SChannel property 20,
-// one float lane; key value >= 1.0f shows the node). Clipped channels never carry it.
-// translationX / translationY (OG-191): CPositionX / CPositionY (SChannel property 2 / 3), library
-// tracks only (readCityAnimationLibrary); clip readers never produce them.
+// one float lane; key value >= 1.0f shows the node).
+// translationX / translationY (OG-191): CPositionX / CPositionY (SChannel property 2 / 3).
 // OG-246: materialColor (CColorCommonVirtual diffuse classes, SChannel properties 21..25) and
-// emitterParameter (CFloat, properties 28..32 / 34..38 / 40..46) are library tracks only
-// (readCityAnimationLibrary): the plain animator binds them to a root library material and to an
-// IParticleContext parameter (forceBind 0x2b3614). Clip readers never produce them.
+// emitterParameter (CFloat, properties 28..32 / 34..38 / 40..46): the plain animator binds them to a
+// root library material and to an IParticleContext parameter (forceBind 0x2b3614).
+// OG-589: a clip (cutRetailAnimationClip) carries every class but materialColor, whose byte keys stay in
+// the library track (CityAnimationLibraryTrack::color).
 enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility, translationX, translationY,
                                     materialColor, emitterParameter };
 

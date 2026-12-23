@@ -1221,12 +1221,12 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
 }
 } // namespace
 
-// OG-538: every retail scene's clips through the shared cut (cutRetailAnimationClip) against the current
-// CityAssets cut (cityAnimationCatalog -> readClipIndexed): the current channels are an ordered subset of
-// the shared cut's, and the shared cut adds exactly the CVisibility / CPositionX / CPositionY / CFloat
-// tracks the original animator binds (constructAnimator() 0x297c51 adds every non-NULL track). The scenes
-// holding such tracks are enumerated (port/build/reviews/OG-538/arm/audit_out.txt is the same census over
-// the raw SChannel words), and each of their kept tracks binds to a node of the scene's own model.
+// OG-538 / OG-589: every retail scene's clips through CityAssets (cityAnimationCatalog -> readClipIndexed ->
+// cutRetailAnimationClip): each clip holds every library track but the material colour ones, in library order,
+// as the original animator binds them (constructAnimator() 0x297c51 adds every non-NULL track). The scenes
+// holding tracks beyond the four transform classes (CVisibility / CPositionX / CPositionY / CFloat) are
+// enumerated (port/build/reviews/OG-538/arm/audit_out.txt is the same census over the raw SChannel words), and
+// each of their kept tracks binds to a node of the scene's own model.
 void clipCutCensus(const std::filesystem::path &directory) {
     ResourceFileSystem files(directory);
     std::vector<std::string> names;
@@ -1243,35 +1243,35 @@ void clipCutCensus(const std::filesystem::path &directory) {
         const auto library = loadCityAnimationLibrary(files, path);
         if (library.clips.empty())
             continue;
-        const auto current = cityAnimationCatalog(library);
+        const auto catalog = cityAnimationCatalog(library);
+        require(catalog.size() == library.clips.size(), "OG-589: " + name + " one catalogue clip per library clip");
         for (std::uint32_t i = 0; i < library.clips.size(); ++i) {
-            const auto cut = cutRetailAnimationClip(library, nullptr, i, library.clips[i].name, true);
-            require(cut.durationMs == current[i].durationMs && cut.source && current[i].source &&
-                        cut.source->startMs == current[i].source->startMs,
+            const auto &cut = catalog[i];
+            const auto &range = *library.clips[i].source;
+            require(cut.durationMs == static_cast<uint32_t>(std::int64_t(range.endMs) - range.startMs) && cut.source &&
+                        cut.source->startMs == range.startMs,
                     "OG-538: " + name + " clip range");
             size_t next = 0;
-            for (const auto &channel : cut.channels) {
-                const auto &old = current[i].channels;
-                if (next < old.size() && old[next].transform == channel.transform && old[next].target == channel.target &&
-                    &old[next].keys[0] == &channel.keys[0] && old[next].clipStartMs == channel.clipStartMs &&
-                    old[next].node == channel.node && old[next].interpolationSelector == channel.interpolationSelector) {
-                    ++next;
-                    continue;
-                }
+            for (const auto &track : library.tracks) {
+                if (track.transform == CityAnimationTransform::materialColor)
+                    continue; // CityAnimationLibraryTrack::color is its one carrier
+                require(next < cut.channels.size(), "OG-589: " + name + " drops the track " + track.target);
+                const auto &channel = cut.channels[next++];
+                require(channel.transform == track.transform && channel.target == track.target && !channel.node &&
+                            &channel.keys[0] == &track.keys[0] && channel.clipStartMs == range.startMs &&
+                            channel.interpolationSelector == track.interpolationSelector,
+                        "OG-589: " + name + " channel differs from the library track " + track.target);
                 switch (channel.transform) {
-                case CityAnimationTransform::visibility:
-                case CityAnimationTransform::translationX:
-                case CityAnimationTransform::translationY:
-                case CityAnimationTransform::emitterParameter:
+                case CityAnimationTransform::translation:
+                case CityAnimationTransform::translationZ:
+                case CityAnimationTransform::rotation:
+                case CityAnimationTransform::scale: break;
+                default:
                     ++added[channel.transform];
                     ++scenes[name];
-                    break;
-                default:
-                    throw std::runtime_error("OG-538: " + name + " track " + channel.target +
-                                             " differs from the current cut");
                 }
             }
-            require(next == current[i].channels.size(), "OG-538: " + name + " current channels are kept in order");
+            require(next == cut.channels.size(), "OG-589: " + name + " holds a channel of no library track");
             ++clips;
             kept += cut.channels.size();
         }
@@ -1298,8 +1298,15 @@ void clipCutCensus(const std::filesystem::path &directory) {
             }
             for (const auto &channel : cut.channels)
                 require(channel.node.has_value(), "OG-538: " + name + " channel without a node");
+            // OG-589: the catalogue clip rebound to the model has the nodes of the clip cut with it.
+            auto rebound = cityAnimationCatalog(library);
+            bindCityAnimationTracks(rebound, model);
+            require(rebound[i].channels.size() == cut.channels.size(), "OG-589: " + name + " rebound channel count");
+            for (size_t c = 0; c < cut.channels.size(); ++c)
+                require(rebound[i].channels[c].node == cut.channels[c].node,
+                        "OG-589: " + name + " rebinds " + cut.channels[c].target + " to another node");
         }
-        std::cout << "OG-538 " << name << ": " << count << " channels the current cut drops\n";
+        std::cout << "OG-538 " << name << ": " << count << " channels beyond the four transform classes\n";
     }
     std::cout << "OG-538 clip census: " << clips << " clips, " << kept << " channels; added CVisibility "
               << added[CityAnimationTransform::visibility] << ", CPositionX "
@@ -1309,7 +1316,30 @@ void clipCutCensus(const std::filesystem::path &directory) {
     require(added[CityAnimationTransform::visibility] == 10 &&
                 added[CityAnimationTransform::translationX] == 1 && added[CityAnimationTransform::translationY] == 0 &&
                 added[CityAnimationTransform::emitterParameter] == 10 && scenes.size() == 9,
-            "OG-538: the census of the tracks the current cut drops");
+            "OG-538: the census of the tracks beyond the four transform classes");
+    // OG-589, staged: readCityCopLightsClip appends cop_lights.bdae's two CVisibility tracks itself, so
+    // cityParticleClip leaves them out of the scene's clip until that append goes.
+    const auto copLights = loadCityScene(files, "./cop_lights.bdae");
+    const auto copLibrary = loadCityAnimationLibrary(files, "./cop_lights.bdae");
+    const auto visibilityChannels = [](const CityAnimationClip &clip) {
+        return std::count_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel &channel) {
+            return channel.transform == CityAnimationTransform::visibility;
+        });
+    };
+    require(visibilityChannels(cityAnimationCatalog(copLibrary).at(0)) == 2 &&
+                visibilityChannels(cityParticleClip(copLibrary, copLights)) == 0,
+            "OG-589: cop_lights.bdae's CVisibility tracks reach its clip once, through readCityCopLightsClip");
+    // The exception costs no other clip a track: the only other scene with CVisibility tracks is anim_car_explode.bdae
+    // (RetailColladaAnimator's), and the drawn effect clips keep every channel of the cut.
+    require(scenes["cop_lights.bdae"] == 2 && scenes["anim_car_explode.bdae"] == 8,
+            "OG-589: the CVisibility tracks are cop_lights.bdae's and anim_car_explode.bdae's");
+    for (const char *path : {"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"}) {
+        const auto effectLibrary = loadCityAnimationLibrary(files, path);
+        const auto expected = cityAnimationCatalog(effectLibrary).at(0).channels.size();
+        const auto effect = cityParticleClip(effectLibrary, loadCityScene(files, path));
+        require(expected > 0 && effect.channels.size() == expected,
+                std::string("OG-589: the effect clip of ") + path + " loses a channel of the cut");
+    }
 }
 
 int main(int argc, char **argv) {
