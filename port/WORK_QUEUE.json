@@ -11525,9 +11525,9 @@
     },
     {
       "id": "OG-639",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Model PlayerTest +0xf0 bit 0x800 (hideMesh/showMesh) in RetailPlayer: Character::setAnimation refuses while it is set (0x2f1dba), which also blocks updateCarInteraction case 5's setAnimation(-1) at 0x3042a4; and make updatePlayerAnimation / updatePlayerReaction (updateAnim) skip the driving half as PlayerTest::Update's hidden-mesh path does.",
-      "notes": "From the OG-636 worker and review. Today the port applies case 5's setAnimation(-1) (currentAnimation -1 while seated instead of the close-door clip); nothing reads it before the exit clip, jump-out or Respawn overwrites it, so no visible change. Needs a legacy toggle implied by OG636_LEGACY_HIDDEN_MESH_FEED if output moves."
+      "notes": "From the OG-636 worker and review. Today the port applies case 5's setAnimation(-1) (currentAnimation -1 while seated instead of the close-door clip); nothing reads it before the exit clip, jump-out or Respawn overwrites it, so no visible change. Needs a legacy toggle implied by OG636_LEGACY_HIDDEN_MESH_FEED if output moves. Landed in BATCH240 (reviewed; comment/doc fixes only). No output moved. Refusals seen while seated (instrumented in the review): case 5's setAnimation(-1), goToIdle's setAnimation(165) and State0's setNextAnimation(-1) at the pier/payphone cinematics, all on the native copy. Gap: CityPlayerCarHost's hideMesh/showMesh wiring and refused-setAnimation early returns have no unit test."
     }
   ],
   "orchestrator_resources": [

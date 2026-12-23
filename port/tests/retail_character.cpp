@@ -1927,6 +1927,33 @@ void nextAnimationSingleOwner() {
             "setAnimation0x2f1d91's accept store of -1 (0x2f1dde) clears the word combat reads");
 }
 
+// OG-639: Character::setAnimation 0x2f1d91's first test (0x2f1db4..0x2f1dbc: `ldr r3, [r0, #0xec]; lsls r2, r3, #0x14;
+// bmi 0x2f1e4a`) returns 0 while +0xec has 0x800 (PlayerTest::hideMesh's bit), before the -1 clear (0x2f1dbe), the repeat
+// and the deferral: the clock, +0xf4 and the flags stay. It is the shared body (selectRetailActorAnimation /
+// guardRetailAnimationSelection) of every Character, NPCs included, though only PlayerTest::hideMesh stores the bit.
+// Character::init 0x2f1728 zeroes +0xec (vt+0x7c, PlayerTest does not override it).
+void setAnimationRefusedWhileMeshHidden() {
+    World w;
+    Rig r(w, "pos=0,0,0;right=1,0,0;front=0,1,0");
+    auto &c = r.c;
+    auto &clock = c.movementState().animation;
+    clock.animation = -1;
+    require(c.RetailCharacter::setAnimation(40, 1.f, true, false, false) && clock.animation == 40, "40 accepted");
+    c.movementState().movementFlags |= 0x800u;
+    const auto before = clock;
+    for (const std::int32_t id : {-1, 41, 40, 86}) {
+        require(!c.RetailCharacter::setAnimation(id, 1.f, false, false, false), "OG-639: setAnimation(" +
+                std::to_string(id) + ") accepted while +0xec has 0x800");
+        require(clock.animation == before.animation && clock.nextAnimation == before.nextAnimation &&
+                    clock.cursor == before.cursor && clock.loop == before.loop && c.movementState().movementFlags == 0x800u,
+                "OG-639: a refused setAnimation(" + std::to_string(id) + ") changed the clock or the flags");
+    }
+    c.RetailCharacter::init();
+    require(c.movementState().movementFlags == 0, "OG-639: Character::init 0x2f1728 did not zero +0xec");
+    c.RetailCharacter::setAnimation(-1, 1.f, false, false, false); // the clear (0x2f1e74) returns no acceptance
+    require(clock.animation == -1, "OG-639: setAnimation(-1) refused after init");
+}
+
 void checkedDomains() {
     {
         World w;
@@ -2278,6 +2305,7 @@ int main() {
         constructorDefaults();
         realAnimationComposition();
         nextAnimationSingleOwner();
+        setAnimationRefusedWhileMeshHidden();
         checkedDomains();
         levelObjectPositionIsCachedAbsolute();
         checkDestinationUsesGetPositionZ();

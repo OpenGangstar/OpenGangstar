@@ -2635,6 +2635,17 @@ bool cityOg636LegacyHiddenMeshFeed()
     return on || cityOg633LegacyDoorBeforeLock();
 }
 
+bool cityOg639LegacyNoMeshBit()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT");
+        return value && std::string_view(value) == "1";
+    }();
+    // The legacy hidden-mesh feed (and every toggle implying it) keeps the OG-636 driving half, +0xf0 0x400; the no-arrest
+    // diagnostic's Respawn does not zero the Character clock's copy of the word: each keeps its pre-OG-639 output.
+    return on || cityOg636LegacyHiddenMeshFeed() || cityOg532NoArrest();
+}
+
 bool cityOg614LegacyRootMotion()
 {
     static const bool on = [] {
@@ -9997,7 +10008,9 @@ void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain
     // OG-415: GS3DStuff hands each update its whole-millisecond elapsed time; the AI's real time advances with it.
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
     meleeRealTimeMs += static_cast<uint32_t>(elapsed);
-    if (!playerMeshHidden()) updatePlayerReaction(*this, opening, terrain, elapsed); // OG-504: updateAnim's branch
+    // OG-504: updateAnim's branch. OG-639: the bit also holds startDriving's hideMesh (playerTestHideMesh), so the seated
+    // frames between case 5 and the exit press skip it too, as 0x304f92 skips 0x30539a.
+    if (!playerMeshHidden()) updatePlayerReaction(*this, opening, terrain, elapsed);
     updateFightNpcs(opening, terrain, deltaMs, false);
     animateCityBulletTraces(*this);
 }
@@ -10022,6 +10035,7 @@ void CityPlayback::updatePlayerAnimation(const CityOpening& opening, const CityT
     // follows too: 0x304f92 goes on to 0x304fc2).
     animationFrameMarked = true;
     animationWorldFrames = terrain.heightmap ? std::optional{terrain.heightmap->vehicleWorld().frames()} : std::nullopt;
+    // OG-639: not on the hidden-mesh path, sniping or (startDriving's hideMesh, playerTestHideMesh) seated.
     if (!player || !opening.payphone || playerMeshHidden()) return;
     updatePlayerReaction(*this, opening, terrain, static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)));
 }
@@ -10590,7 +10604,7 @@ void CityPlayback::fpsEnter(const CityOpening& opening, const CityTerrain& terra
     if (!snipingHooks.clearPlayerTarget)
         throw std::logic_error("OG-504: FPSCamera::enter's PlayerTest::_SetTarget(NULL, false) is unbound.");
     snipingHooks.clearPlayerTarget();
-    playerCombat.movementFlags |= 0x800u; // PlayerTest::hideMesh
+    playerTestHideMesh(true); // PlayerTest::hideMesh 0x333fa6
     controlUnlock();
     ++fpsEnters;
 }
@@ -10608,8 +10622,16 @@ void CityPlayback::fpsExit(const CityOpening& opening, const CityTerrain& terrai
             state.exitSniping(false);
         }
     }
-    playerCombat.movementFlags &= ~0x800u; // PlayerTest::showMesh
+    playerTestHideMesh(false); // PlayerTest::showMesh 0x3340de
     ++fpsExits;
+}
+
+void CityPlayback::playerTestHideMesh(bool hidden)
+{
+    // 0x300d86..0x300d90 / 0x301596..0x3015a0: the +0xf0 store comes first, then the scene node's setVisible (vt+0x50).
+    if (hidden) playerCombat.movementFlags |= 0x800u;
+    else playerCombat.movementFlags &= ~0x800u;
+    if (!cityOg639LegacyNoMeshBit() && playerTestMeshStore) playerTestMeshStore(hidden);
 }
 
 // FPSCamera::scroll 0x333e41 / SniperControlHandler A / D: PlayerTest::SetRotation(GetRotation() * quaternion().set(0, 0,
@@ -10822,11 +10844,14 @@ bool CityPlayback::playerTestOnFootPath(const CityOpening& opening) const
 
 bool CityPlayback::playerTestMeshHidden() const
 {
-    if (playerMeshHidden()) return true; // FPSCamera::enter's hideMesh (sniping)
+    // FPSCamera::enter's hideMesh (sniping); OG-639: also startDriving's (the Character clock's copy of the word).
+    if (playerMeshHidden()) return true;
     // OG-636: the driving half: +0xf0 0x400, set right after startDriving's hideMesh and cleared right after stopDriving's
     // showMesh. The occupancy (the legacy toggle, or no native PlayerTest bound) is set from case 1's door clip
     // (beginPlayerCarEntry) to the end of the exit clip, so it also covers the entry before case 5 and the exit after
     // stopDriving, which the original runs on the on-foot path.
+    // OG-639: the hook reads the stored bit itself (the native PlayerTest's RetailPlayer::flags240 & 0x800), not the 0x400
+    // stand-in (kept under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1, the binding's choice).
     if (cityOg636LegacyHiddenMeshFeed() || !playerTestSeatFlag) return vehicle && vehicle->occupied;
     return playerTestSeatFlag();
 }

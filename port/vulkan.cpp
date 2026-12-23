@@ -4890,10 +4890,20 @@ void bindCityAiManager(CityRender& city)
     };
     // OG-636: PlayerTest +0xf0 0x400 for playerTestMeshHidden's driving half: the native PlayerTest's, as CarBar's seatFlag
     // reads it (the car's occupancy without the player car clips: no native PlayerTest).
+    // OG-639: the bit itself (RetailPlayer::flags240 & 0x800, stored by CityPlayback::playerTestHideMesh); the 0x400
+    // stand-in under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1.
     city.playback.playerTestSeatFlag = [render = &city] {
         if (render->opening.vehicleCharacterClips)
-            return (render->scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0;
+            return (render->scriptPlayerCar.flags240 & (cityOg639LegacyNoMeshBit() ? RetailPlayer::inVehicleFlag
+                                                                                   : RetailPlayer::meshHiddenFlag)) != 0;
         return render->playback.vehicle && render->playback.vehicle->occupied;
+    };
+    // OG-639: PlayerTest::hideMesh / showMesh's +0xf0 store on the native PlayerTest's copy of the word (with the player
+    // car clips; without them there is no native PlayerTest, and Respawn's 0x304a2e store skips its flags240 too).
+    city.playback.playerTestMeshStore = [render = &city](bool hidden) {
+        if (!render->opening.vehicleCharacterClips) return;
+        auto& flags = render->scriptPlayerCar.flags240;
+        flags = hidden ? flags | RetailPlayer::meshHiddenFlag : flags & ~RetailPlayer::meshHiddenFlag;
     };
     // OG-531: PlayerTest +312 / +368 as the AIManager reads them (CopVehicleController::onEvent's EvNPCVehicle 23 guard,
     // Vehicle::isDrivenByPlayer). The native PlayerTest's words name opening actors (cityPlayerObjectWord): the
@@ -7098,7 +7108,9 @@ public:
             throw RetailScriptError("unbound host: Character::setAnimation on " +
                                     cityPlayerObjectName(city, actor, "Character::setAnimation") +
                                     " (no production driver Character)");
-        characterSetAnimation(id); // the clip the door animation plays
+        // OG-639: refused while +0xec has 0x800 (0x2f1dba): the one Character clock keeps its animation, so neither the
+        // native PlayerTest's +124 nor CityPlayback's clock (the run's end, the jump-out clips) changes.
+        if (!characterSetAnimation(id)) return; // the clip the door animation plays
         // OG-614: another animation of the native PlayerTest ends moveTo's run on the Character clock.
         if (!cityOg614LegacyRootMotion() && city.playback.doorWalkOnPlayerTest)
             city.playback.playerMoveToRunAnimation(city.opening, false, false, false, false, 1.f);
@@ -7109,7 +7121,8 @@ public:
     }
     void setAnim(int32_t id, bool loop, bool force, bool mirror, float speed) override
     {
-        characterSetAnimation(id);
+        // OG-639: PlayerTest::setAnim 0x3018d1's Character::setAnimation refused (0x2f1dba): no clock changes.
+        if (!characterSetAnimation(id)) return;
         if (cityOg614LegacyRootMotion()) {
             // OG-602: PlayerTest::moveTo's run (setAnim(getSpecificAnimation(188)) 0x3024a2, RetailPlayer's one setAnim of
             // 188) is Character::setAnimation 0x2f1d91 on the Character clock too, which CityPlayback keeps for the
@@ -7196,8 +7209,19 @@ public:
     void showWeapon(bool) override { playbackPlayer("PlayerTest::getWeapon Weapon::show / hide"); }
     bool weaponUsableFromVehicle() override { return true; } // the native HUD shows no weapon while driving
     // PlayerTest::hideMesh 0x300d85 / showMesh 0x301595: vehicleCharacterFrame draws the seated player.
-    void hideMesh() override { playbackPlayer("PlayerTest::hideMesh 0x00300d85"); }
-    void showMesh() override { playbackPlayer("PlayerTest::showMesh 0x00301595"); }
+    // OG-639: and the +0xf0 bit 0x800 store (0x300d8e orr / 0x30159e and 0xfffff7ff) on both copies of the player's
+    // Character word (CityPlayback::playerTestHideMesh), from startDriving 0x303b26 (case 5's enterCar) / stopDriving
+    // 0x3047cc. Not under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1.
+    void hideMesh() override
+    {
+        playbackPlayer("PlayerTest::hideMesh 0x00300d85");
+        if (!cityOg639LegacyNoMeshBit()) city.playback.playerTestHideMesh(true);
+    }
+    void showMesh() override
+    {
+        playbackPlayer("PlayerTest::showMesh 0x00301595");
+        if (!cityOg639LegacyNoMeshBit()) city.playback.playerTestHideMesh(false);
+    }
     void justStoleCar(RetailPlayerObjectWord vehicle) override
     {
         // PlayerTest::justStoleCar 0x301759: NULL returns. Otherwise AchievementManager::recordCarStolen
@@ -7379,10 +7403,10 @@ public:
     {
         auto& player = city.scriptPlayerCar;
         player.flags240 = (static_cast<uint32_t>(static_cast<int32_t>(player.flags240) >> 8) << 8) | 1u;
-        characterSetAnimation(specificAnimation(212));
         // OG-614: PlayerTest::Stop's setAnimation(212) is Character::setAnimation on the one Character clock, so it also
-        // ends moveTo's run there (onTargetCancelled 0x301570 reaches it while the run 188 plays).
-        if (!cityOg614LegacyRootMotion())
+        // ends moveTo's run there (onTargetCancelled 0x301570 reaches it while the run 188 plays). OG-639: neither while
+        // it is refused (+0xec 0x800, 0x2f1dba).
+        if (characterSetAnimation(specificAnimation(212)) && !cityOg614LegacyRootMotion())
             city.playback.playerMoveToRunAnimation(city.opening, false, false, false, false, 1.f);
         city.playback.playerTestStop(city.opening, city.terrain, cityPlayerHoldsVehicleWord(city),
                                      city.payphoneTargetLocked);
@@ -7452,13 +7476,18 @@ private:
     // changes nothing; a new one stores nextAnimation = -1 and currentAnimation. The deferral of a
     // non-interruptible running clip (Character.cpp:560-566: setNextAnimation outside a cinematic)
     // is not modelled: the native door animation keeps no clip frame or loop state for it.
-    void characterSetAnimation(int32_t id)
+    // OG-639: false when refused by the lock (0x2f1db4..0x2f1dbc: `lsls r2, r3, #0x14` of +0xec, `bmi 0x2f1e4a`), which
+    // CityPlayback::playerTestHideMesh now stores into this copy of the word (startDriving's / FPSCamera::enter's
+    // hideMesh); the callers then leave CityPlayback's copy of the clock alone too. Under
+    // OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 nothing stores it, as before.
+    bool characterSetAnimation(int32_t id)
     {
         auto& player = city.scriptPlayerCar;
-        if (player.flags240 & 0x800u) return;
-        if (id != -1 && id == player.currentAnimation) return;
+        if (player.flags240 & 0x800u) return false;
+        if (id != -1 && id == player.currentAnimation) return true;
         if (id != -1) player.nextAnimation = -1;
         player.currentAnimation = id;
+        return true;
     }
 
     // OG-602: Vehicle +316 (left) / +320 (right), the door dummy PlayerTest::moveTo reads (retailDrivingDoorNode: the

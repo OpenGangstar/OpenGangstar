@@ -499,6 +499,15 @@ bool cityOg633LegacyDoorBeforeLock();
 // (CityPlayback::playerTestMeshHidden), as before OG-636. Also under OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1 and
 // every toggle implying it: their smokes and matrices stay the pre-OG-636 ones.
 bool cityOg636LegacyHiddenMeshFeed();
+// OG-639 review diagnostic only: OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 keeps PlayerTest::startDriving's hideMesh /
+// stopDriving's showMesh (CityPlayerCarHost) from storing PlayerTest +0xf0 bit 0x800, keeps FPSCamera::enter / exit's
+// store off the native PlayerTest's copy of the word (RetailPlayer::flags240), lets CityPlayerCarHost::setAnimation /
+// setAnim / Stop run whatever that copy holds, and keeps +0xf0 0x400 as the driving half of
+// CityPlayback::playerTestMeshHidden, as before OG-639. Also under OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 (and so
+// every toggle implying it) and OPENGANGSTAR_OG532_NO_ARREST=1 (whose PlayerTest::Respawn leaves the Character clock's
+// copy of the word alone, so a 0x800 stored while seated would outlive a death in the car): their smokes and matrices
+// stay the pre-OG-639 ones.
+bool cityOg639LegacyNoMeshBit();
 // OG-602: the smoke harness's test of a stand spot for the walk to a car door: CityPlayback's run step (walk() and
 // runPlayerMoveTo) from `from` to `to` would be refused by its ground (CityTerrain::groundContact) or wall (28 cm) guard
 // along the way (10 cm samples).
@@ -1234,7 +1243,14 @@ struct CityPlayback {
     // OG-636: PlayerTest +0xf0 bit 0x400 (updateCarInteraction case 5's orr 0x3042b4, stopDriving's bic 0x3047ee) as
     // playerTestMeshHidden reads it for the driving half of +0xf0 bit 0x800: the renderer binds the native PlayerTest's
     // (RetailPlayer::flags240 & inVehicleFlag). Empty: the car's occupancy.
+    // OG-639: the bit itself, stored by playerTestHideMesh: the renderer binds the native PlayerTest's
+    // RetailPlayer::flags240 & 0x800 (& inVehicleFlag under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1; the car's occupancy
+    // without the player car clips, no native PlayerTest).
     std::function<bool()> playerTestSeatFlag;
+    // OG-639: the native PlayerTest's copy of PlayerTest +0xf0 (RetailPlayer::flags240) as playerTestHideMesh stores bit
+    // 0x800 into it (true: orr, false: and 0xfffff7ff). The renderer binds it with the player car clips (the native
+    // PlayerTest, whose flags240 PlayerTest::Respawn's 0x304a2e store also zeroes only then). Empty: no native PlayerTest.
+    std::function<void(bool)> playerTestMeshStore;
     // OG-531: PlayerTest +312 (nearVehicle, false) / +368 (moveToTarget, true) as the AIManager reads them
     // (CityAiManager::Player::object312 / object368): NULL for the empty word, the CityPlayback car's Vehicle for the
     // word naming it, CityAiManager::foreignObject for an object the AI holds no LevelObject for. The renderer binds the
@@ -1471,7 +1487,18 @@ struct CityPlayback {
     void rotatePlayer(const CityOpening& opening, float angleRadians);
     // OG-504: PlayerTest::Update 0x304ec9 takes its 0x304f92 branch (Character +0xec & 0x800: PlayerTest::hideMesh,
     // FPSCamera::enter's), which skips the on-foot part (the weapon reload, the lock block, updateAnim, the floor).
+    // OG-639: the Character clock's copy of the word (playerCombat.movementFlags), which playerTestHideMesh stores for
+    // startDriving / stopDriving too: sniping or seated after case 5's enterCar (updateAnim 0x30539a is on the on-foot
+    // path only; Character::setAnimation 0x2f1dba refuses on this clock).
     bool playerMeshHidden() const { return (playerCombat.movementFlags & 0x800u) != 0; }
+    // OG-639: PlayerTest::hideMesh 0x300d85 (true: +0xf0 |= 0x800 at 0x300d8e, before the scene node's vt+0x50
+    // setVisible(false) 0x300d9e) / showMesh 0x301595 (false: +0xf0 &= 0xfffff7ff at 0x30159e, before setVisible(true)),
+    // the word's store on both of CityRender's copies of the player's Character word: the Character clock's
+    // (playerCombat.movementFlags) and the native PlayerTest's (playerTestMeshStore, RetailPlayer::flags240). Callers:
+    // FPSCamera::enter 0x333fa6 / exit 0x3340de (fpsEnter / fpsExit) and startDriving 0x303b26 / stopDriving 0x3047cc
+    // (CityPlayerCarHost::hideMesh / showMesh). The setVisible is the drawing's (citySurfaceVisible, poseCityActors,
+    // vehicleCharacterFrame). Under OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 the native copy is left alone.
+    void playerTestHideMesh(bool hidden);
     // OG-631: PlayerTest::Update 0x304ec9 reaches its 0x304f92 test on every pass (the turnToward, animation-id and death
     // branches all rejoin 0x304f28 / 0x304f72 / 0x304f84) and takes the on-foot path 0x305104 unless Character +0xec &
     // 0x800 (PlayerTest::hideMesh while sniping, or driving): here a player with the payphone route, not seated in an
@@ -1488,6 +1515,9 @@ struct CityPlayback {
     // 0x304a2e and Character::init 0x2f1728 zero the whole word (0x800 and 0x400 together; OG-636 review). So at every
     // 0x304f92 test the driving half equals +0xf0 0x400 (playerTestSeatFlag). OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1
     // keeps the pre-OG-636 driving half, the car's occupancy.
+    // OG-639: the bit is stored (playerTestHideMesh): the Character clock's copy (playerMeshHidden, both halves), or the
+    // native PlayerTest's (playerTestSeatFlag: RetailPlayer::flags240 & 0x800). OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1
+    // keeps the OG-636 stand-in, +0xf0 0x400, for the driving half (the binding's).
     bool playerTestMeshHidden() const;
     // OG-504: Character::checkForWeaponReload 0x2f207d on the Player (the on-foot part of PlayerTest::Update).
     // OG-630 / OG-631: with weaponReloadBeforeLock it also marks the reload for this pass's updatePlayerLock; a second

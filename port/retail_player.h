@@ -142,6 +142,8 @@ public:
     virtual void showWeapon(bool visible) = 0;                 // PlayerTest::getWeapon, Weapon::show/hide
     // PlayerTest::getWeapon, Weapon::getWeaponType, WeaponManager::isWeaponUsableFromVehicle.
     virtual bool weaponUsableFromVehicle() = 0;
+    // OG-639: each is the whole body: the +0xf0 bit 0x800 store (RetailPlayerObject::hideMesh on its Character word,
+    // CityPlayerCarHost through CityPlayback::playerTestHideMesh on CityRender's two copies) and the scene node's setVisible.
     virtual void hideMesh() = 0;                               // PlayerTest::hideMesh 0x300d85
     virtual void showMesh() = 0;                               // PlayerTest::showMesh 0x301595
     virtual void justStoleCar(RetailPlayerObjectWord vehicle) = 0; // PlayerTest::justStoleCar 0x301759
@@ -228,6 +230,11 @@ public:
 struct RetailPlayer {
     static constexpr uint32_t inVehicleFlag = 0x400u, moveToTargetFlag = 0x1000u, flag200 = 0x200u,
                               driverEjectFlag = 0x80000u;
+    // OG-639: +0xf0 bit 0x800, stored only by PlayerTest::hideMesh 0x300d85 (orr) / showMesh 0x301595 (and 0xfffff7ff),
+    // which the host's hideMesh / showMesh are (startDriving 0x303b26 / stopDriving 0x3047cc call them here); zeroed with
+    // the whole word by PlayerTest::Respawn 0x304a2e and Character::init 0x2f1728. Character::setAnimation 0x2f1dba and
+    // setNextAnimation 0x2f1f40 refuse while it is set.
+    static constexpr uint32_t meshHiddenFlag = 0x800u;
     RetailPlayer() : RetailPlayer(RetailPlayerCharacterWords{owned.flags240, owned.currentAnimation,
                                                              owned.nextAnimation, owned.animationSpeed,
                                                              owned.unknown260}) {}

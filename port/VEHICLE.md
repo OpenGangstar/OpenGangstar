@@ -4741,3 +4741,110 @@ Tests: tests/retail_player.cpp testDoorFeedHiddenMeshDispatch (the gated entry's
 seated dispatch that would act is skipped; the exit press re-enables the next frame's case 6; an exit observed in one
 frame runs its catch-up dispatches; sniping skips the dispatch) and testCityPlayerTestMeshHidden. Mutation: reading
 meshHidden once per frame instead of at each dispatch fails the one-frame exit case.
+
+# OG-639: PlayerTest +0xf0 bit 0x800 stored on the port's player; Character::setAnimation refuses while it is set
+
+ARM (port/build/reviews/OG-639/arm; llvm-objdump --mcpu=arm1136jf-s, libsanangeles.so sha256 b322b642...ea8a;
+arm/OG639_excerpts.txt):
+- PlayerTest::hideMesh 0x300d85 stores first (`orrs` 0x800 into +0xf0 at 0x300d8e), then calls the +0xb4 scene node's
+  vt+0x50 setVisible(false). showMesh 0x301595 is the same with `ands` 0xfffff7ff (0x30159e) and setVisible(true).
+- The direct `bl` callers in .text (arm/direct_callers.txt) are the ones OG-636 found: startDriving 0x303b26, stopDriving
+  0x3047cc, FPSCamera::enter 0x333fa6 / exit 0x3340de, SniperControlHandler::onKeyboardEvent 0x32f29c / 0x32f290 (the
+  '4' / '3' debug keys). The OG-636 review's other writers zero the whole word: PlayerTest::Respawn 0x304a2e and
+  Character::init 0x2f1728 (vt+0x7c, _ZTV10PlayerTest's 0x4aafe8: PlayerTest does not override it).
+- Character::setAnimation 0x2f1d91 tests the bit first: 0x2f1db4..0x2f1dbc `ldr r3, [r0, #0xec]; lsls r2, r3, #0x14;
+  bmi 0x2f1e4a`, and 0x2f1e4a returns 0. The -1 clear (0x2f1dbe -> 0x2f1e74), the repeat test (0x2f1dc6) and the
+  deferral all come after it. Character +0xec is PlayerTest +0xf0 (Character sits at PlayerTest +4).
+  setNextAnimation 0x2f1f35 has the same test (0x2f1f3a / 0x2f1f3c) before its +0xf4 store (0x2f1f40).
+- Every Character::setAnimation on the player is the vtable call: the PlayerTest's Character vtable (address point
+  0x4aaf6c) has 0x2f1d91 at vt+0xa0 (0x4ab00c; arm/vt_PlayerTest.txt). updateCarInteraction case 5 (0x304294..0x3042a4),
+  PlayerTest::setAnim 0x3018e2, Character::Stop 0x2f1d58, Character::goToIdle 0x2f1d18, Respawn 0x304bbc / 0x304bd0 all
+  load +0xa0. The only direct `bl` is Character::Character's 0x2f330c.
+- Case 5 runs enterCar 0x304282 (-> startDriving -> hideMesh 0x303b26), unlock 0x304288, then setAnimation(-1) at
+  0x3042a4. So that -1 is refused: the clip switchAnim's case 1..4 selected (Vehicle::getSeatedAnimation, 25 for a low
+  car, 24 for a high one) stays Character +0x7c while seated. stopDriving's showMesh 0x3047cc clears the bit before
+  case 6 / 9 store their exit clips (accepted).
+- updateAnim 0x303fe9's only caller is PlayerTest::Update 0x30539a, on the on-foot path (0x304f96 `b 0x305104`). So
+  no updateAnim (no Character::updateAnimation, no switchAnim) runs while the bit is set, seated or sniping.
+
+The port before: CityRender keeps the player's Character word in two copies, the Character clock's
+(CityPlayback::playerCombat.movementFlags: Character::setAnimation's guard, updateAnim, the melee code) and the native
+PlayerTest's (RetailPlayer::flags240, CityPlayerCarHost::characterSetAnimation's guard, RetailPlayer::setNextAnimation).
+Respawn's 0x304a2e store already zeroes both (cityRespawnPlayer), and ScriptManager's setNextAnimation(-1) writes both.
+hideMesh did not: FPSCamera::enter / exit stored 0x800 into the clock's copy only, and startDriving / stopDriving's
+hideMesh / showMesh (CityPlayerCarHost) stored nothing. So the native copy never held 0x800 and the port applied case
+5's setAnimation(-1); the clock's copy held only the sniping half, so updateAnim ran while seated. The world session's
+Player (RetailPlayerObject::hideMesh) already stored the bit into its one Character word.
+
+The change:
+- CityPlayback::playerTestHideMesh(bool) is PlayerTest::hideMesh / showMesh's store, on both copies: the clock's
+  movementFlags, and the native PlayerTest's flags240 through the playerTestMeshStore hook (bound by bindCityAiManager
+  with the player car clips; without them there is no native PlayerTest, as for Respawn's flags240 store). fpsEnter /
+  fpsExit (FPSCamera) and CityPlayerCarHost::hideMesh / showMesh (startDriving / stopDriving) call it. The setVisible
+  half stays the drawing's (citySurfaceVisible, poseCityActors, vehicleCharacterFrame).
+- RetailPlayer::meshHiddenFlag = 0x800 names the bit; RetailPlayer::setNextAnimation tests it.
+- Character::setAnimation's refusal: the shared guard (guardRetailAnimationSelection, behind selectRetailAnimation,
+  selectRetailActorAnimation, meleeSetAnimation and RetailCharacter::setAnimation: every Character, NPCs included)
+  already tested movementFlags & 0x800, and CityPlayerCarHost::characterSetAnimation tested flags240 & 0x800; both now
+  see the stored bit. characterSetAnimation returns false when refused, and CityPlayerCarHost::setAnimation / setAnim /
+  stop then leave CityPlayback's copy of the clock alone too (moveTo's run end, the jump-out clips): one refused
+  Character::setAnimation changes neither copy of the one clock. Character::Stop's mode store (`asr 8, lsl 8, | 1`)
+  precedes its setAnimation and still runs.
+- CityPlayback::playerTestMeshHidden (the 0x304f92 test) reads the stored bit: the clock's copy (playerMeshHidden), or
+  the native PlayerTest's (playerTestSeatFlag, now bound to flags240 & 0x800 instead of the OG-636 0x400 stand-in; the
+  occupancy without the player car clips, as before).
+- updatePlayerAnimation / updateLocoFight / updatePlayerFight (updateAnim's updatePlayerReaction) test playerMeshHidden,
+  which now holds the driving half too: they skip the seated frames between case 5 and the exit press.
+- Toggle OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 (cityOg639LegacyNoMeshBit: the variable, cityOg636LegacyHiddenMeshFeed()
+  and so every toggle implying it, or OPENGANGSTAR_OG532_NO_ARREST=1, whose Respawn leaves the clock's copy alone so a
+  seated 0x800 would outlive a death in the car): CityPlayerCarHost stores nothing, playerTestHideMesh leaves the
+  native copy alone, and the binding reads 0x400. That is the pre-OG-639 behaviour.
+
+The port's setAnimation call sites, and which can run while the bit is set (the original refuses each of those):
+- Native PlayerTest copy (CityPlayerCarHost::setAnimation / setAnim / stop, via RetailPlayer):
+  - updateCarInteraction case 5's setAnimation(-1) (retail_player.cpp, 0x3042a4): always, right after enterCar's
+    hideMesh. Refused now: currentAnimation stays 25 / 24 while seated.
+  - cityPlayerGoToIdleFrom (Character::goToIdle, ScriptManager::setState State1) and ScriptManager's setNextAnimation(-1)
+    (0x33f426): whenever a script reaches them while the player is seated or sniping. Refused now on both copies.
+  - Cases 1, 3, 12 (on foot, before the entry), switchAnim (only at a door clip's end, never seated; its only original
+    caller is updateAnim), cases 6, 9, 14 (after stopDriving's showMesh), Vehicle::disable 0x311114 and teleportTo
+    (stopDriving first), resetPlayerTest (teleportTo's, after that), initDriving / moveTo's setAnim (on foot, behind
+    the enter press's !inVehicle), PlayerTest::Stop (onTargetCancelled, on foot) and cityRespawnPlayer's 165 (after
+    flags240 = 0): never with the bit set.
+- Character clock copy (meleeSetAnimation, combatSetAnimation's player 165, playerMoveToRunAnimation,
+  cityPlayerRunReplacesClip, playerJumpOutAnimation):
+  - updatePlayerReaction's switchAnim / get-up (164) and the off-clock root cache: they are updateAnim's, which no longer
+    runs while the bit is set.
+  - The reactions of the player Character (punched, shot, hit by a car, the death clips) and playerGoToIdle: refused by
+    the shared guard while seated or sniping, as in the original.
+  - The jump-out clips 7 / 8 and moveTo's run: after stopDriving's showMesh / on foot.
+- NPCs: never set the bit (no hideMesh caller is an NPC; NPC::init is Character::init, 0x2fdab2), so the shared guard's
+  test never refuses them.
+
+What moved: nothing. The 34 smoke logs (frame timing lines ignored) and the 20 matrix cases (run239's list, 18+gun and
+18+snipe included) are byte-identical to the references, and so are they under the toggle; the legacy-480 matrix
+equals b229L. Why nothing reads the difference:
+- Case 5's refused -1 leaves the seated clip (25 / 24) as the native PlayerTest's currentAnimation instead of -1. Its
+  readers are isCurrentAnimation (cases 8 / 10 / 15, after stopDriving), switchAnim (only at a door clip's end, none
+  while seated) and moveTo's run test (on foot). The exit clip, the jump-out's 7 and Respawn's / teleportTo's /
+  Vehicle::disable's 165 differ from 25 / 24, so each is accepted as before.
+- The skipped seated updateAnim: CityPlayback's clock is -1 while seated (the run ended at the door, the door clips are
+  CityVehiclePose's), so it only refreshed the off-clock root cache. The first on-foot updateAnim after the exit press
+  (stopDriving clears the bit before the exit clip) refreshes it before any clip on that clock starts from it.
+- The other refusals left no trace either. The OG-639 review instrumented every refusal (scratch build, not kept) over
+  the smokes and the matrix. Seated, the only ones are on the native copy: case 5's -1, ScriptManager::setState State1's
+  goToIdle (setAnimation(165) with +372 = 0 after case 5, the pier and payphone cinematics: cont, ped, retry, arrest*,
+  death18 and every matrix case with a seated cinematic) and State0's setNextAnimation(-1). On CityPlayback's clock
+  goToIdle never calls setAnimation (its -1 reads as the idle 165), and setNextAnimation is refused there as before.
+  The exit clip (case 6) overwrites the native +124 and +0xf4 before anything logged reads them. No player reaction,
+  death clip, Stop or setAnim is refused while seated. Sniping, the only refusal is the clock's request for 71 at the
+  exit sight button (ped, 18+snipe), as before OG-639.
+
+Tests: tests/retail_player.cpp testDoorEntryMeshBit (the door feed's entry and exit on RetailPlayer with RecordingHost,
+whose hideMesh / showMesh / setAnimation now model the bit as the production hosts do: case 5's -1 after hideMesh is
+refused, setNextAnimation refused while seated, showMesh before case 6's exit clip) and testCityPlayerTestHideMesh
+(CityPlayback::playerTestHideMesh on both copies; playerTestMeshHidden reads 0x800, not 0x400; the clock refuses clip 7
+and updateAnim does not run while it is set); tests/retail_character.cpp setAnimationRefusedWhileMeshHidden (the shared
+RetailCharacter::setAnimation body refuses -1, a new clip, the current one and a protected one, changing nothing;
+Character::init zeroes +0xec). Mutation: playerTestHideMesh without the playerTestMeshStore call fails
+testCityPlayerTestHideMesh.

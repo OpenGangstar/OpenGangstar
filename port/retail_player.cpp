@@ -462,7 +462,7 @@ RetailPlayerObjectWord RetailPlayer::getVehicle(RetailPlayerHost& host) const
 void RetailPlayer::setNextAnimation(int32_t id)
 {
     // Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35 (Character.cpp:593).
-    if (!(flags240 & 0x800u)) nextAnimation = id;
+    if (!(flags240 & meshHiddenFlag)) nextAnimation = id;
 }
 
 bool RetailPlayer::vehicleDisabled(RetailPlayerHost& host, RetailPlayerObjectWord car)

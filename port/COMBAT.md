@@ -1460,3 +1460,23 @@ VEHICLE.md "OG-636" has the ARM and the car's side. The player's side:
   restores the occupancy.
 - What moved: nothing. No smoke or matrix case has an empty clip or a held lock target during a door clip. initDriving
   clears the target before the entry, and case 6 clears it before the exit clip.
+
+# OG-639: hideMesh's bit on both copies of the player's Character word
+
+VEHICLE.md "OG-639" has the ARM and the car's side. The player's side:
+- Character::setAnimation 0x2f1d91 returns 0 while +0xec has 0x800 (0x2f1db4..0x2f1dbc, before every other path), and
+  setNextAnimation 0x2f1f35 stores nothing (0x2f1f3a). The shared guard (guardRetailAnimationSelection: meleeSetAnimation,
+  RetailCharacter::setAnimation, the actor binding) already tested its word; the bit simply was not stored for driving.
+- CityPlayback::playerTestHideMesh is PlayerTest::hideMesh / showMesh's store. FPSCamera::enter / exit (fpsEnter /
+  fpsExit, the sniping half) and startDriving / stopDriving (CityPlayerCarHost, the driving half) both use it, and it
+  writes both copies: playerCombat.movementFlags (the Character clock) and, with the player car clips, the native
+  PlayerTest's RetailPlayer::flags240. Before, the sniping store reached only the clock's copy and the driving one
+  neither.
+- So, seated after case 5 as already while sniping: the player's reactions, the death clips, the get-up, playerGoToIdle
+  and the setNextAnimation stores are refused on the clock; CityPlayerCarHost's setAnimation / setAnim / Stop refuse
+  on the native PlayerTest (and leave the clock alone); and updateAnim (updatePlayerAnimation, updateLocoFight,
+  updatePlayerFight: playerMeshHidden) does not run, since its only call 0x30539a is on PlayerTest::Update's on-foot path.
+- The weapon reload and the lock block keep asking playerTestMeshHidden (OG-636), which now reads the stored bit.
+- Toggle OPENGANGSTAR_OG639_LEGACY_NO_MESH_BIT=1 (implied by OPENGANGSTAR_OG636_LEGACY_HIDDEN_MESH_FEED=1 and its
+  implications, and by OPENGANGSTAR_OG532_NO_ARREST=1) keeps the driving half unstored and the native copy unwritten.
+- What moved: nothing (VEHICLE.md "OG-639").

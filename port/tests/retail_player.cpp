@@ -1035,9 +1035,11 @@ public:
             num(speed) + ")");
         if (tracked) track(id);
     }
-    // Character::setAnimation's stores for a new animation: nextAnimation = -1, currentAnimation = id.
+    // Character::setAnimation's stores for a new animation: nextAnimation = -1, currentAnimation = id. OG-639: none
+    // while +0xec has 0x800 (0x2f1dba, hideMesh's bit, which hideMesh below stores as the production hosts do).
     void track(int32_t id)
     {
+        if (tracked->flags240 & RetailPlayer::meshHiddenFlag) return;
         if (id != -1 && id == tracked->currentAnimation) return;
         if (id != -1) tracked->nextAnimation = -1;
         tracked->currentAnimation = id;
@@ -1083,8 +1085,18 @@ public:
         add("WeaponManager::isWeaponUsableFromVehicle(3)");
         return get("usable", "1") == "1";
     }
-    void hideMesh() override { add("PlayerTest::hideMesh()"); }
-    void showMesh() override { add("PlayerTest::showMesh()"); }
+    // OG-639: PlayerTest::hideMesh 0x300d85 / showMesh 0x301595's +0xf0 store (0x300d8e / 0x30159e) on the tracked
+    // player, as RetailPlayerObject::hideMesh and CityPlayerCarHost (CityPlayback::playerTestHideMesh) make it.
+    void hideMesh() override
+    {
+        add("PlayerTest::hideMesh()");
+        if (tracked) tracked->flags240 |= RetailPlayer::meshHiddenFlag;
+    }
+    void showMesh() override
+    {
+        add("PlayerTest::showMesh()");
+        if (tracked) tracked->flags240 &= ~RetailPlayer::meshHiddenFlag;
+    }
     void justStoleCar(RetailPlayerObjectWord v) override { add("PlayerTest::justStoleCar(" + label(v) + ")"); }
     void setVehicle(RetailPlayerObjectWord v) override { add("PlayerTest::setVehicle(" + label(v) + ")"); }
     uint32_t lrand48() override
@@ -3243,6 +3255,131 @@ void testCityPlayerTestMeshHidden()
     std::cout << "OG-636: PlayerTest::Update's 0x304f92 test from +0xf0 0x400 (startDriving / stopDriving) and the sniping\n";
 }
 
+// OG-639: PlayerTest +0xf0 bit 0x800 is stored by hideMesh 0x300d85 (orr at 0x300d8e) / showMesh 0x301595 (and
+// 0xfffff7ff at 0x30159e) only. startDriving 0x303b26 calls hideMesh inside updateCarInteraction case 5's enterCar
+// (0x304282), before that case's own setAnimation(-1) (vt+0xa0 = Character::setAnimation 0x2f1d91, `blx r5` at 0x3042a4),
+// which Character::setAnimation refuses (0x2f1dba: `lsls r2, r3, #0x14` of +0xec, `bmi 0x2f1e4a`): the seated clip
+// (switchAnim's case 1..4 setAnimation(getSeatedAnimation()), 25 for a low car) stays current while seated, and
+// setNextAnimation 0x2f1f40 stores nothing. stopDriving's showMesh (0x3047cc) clears the bit before case 6's exit clip
+// (0x3041e0's setAnimation), which is accepted.
+void testDoorEntryMeshBit()
+{
+    DoorWorld w;
+    const auto frame = [&w](Phase phase) {
+        w.seatedNatively = phase != Phase::onFoot;
+        w.feed.frame(w.player, w.host, RetailPlayerDoorObservation{phase, testWord("car"), RetailPlayerDoor::left, true});
+    };
+    frame(Phase::onFoot);
+    for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated}) frame(p);
+    require(w.player.currentAnimation == 25 && w.player.carState == RetailPlayerCarState::entered &&
+                !(w.player.flags240 & RetailPlayer::meshHiddenFlag),
+            "OG-639: the close-door clip's end did not select the seated clip 25 with +372 = 5 and the mesh shown (" +
+                std::to_string(w.player.currentAnimation) + ", " + std::to_string(w.player.carState) + ").");
+    const auto logged = w.host.log.size();
+    frame(Phase::seated); // case 5
+    const auto& log = w.host.log;
+    const auto hide = std::find(log.begin() + logged, log.end(), "PlayerTest::hideMesh()");
+    const auto clear = std::find(log.begin() + logged, log.end(), "Character::setAnimation(-1,1,0,0,0)");
+    require(hide != log.end() && clear != log.end() && hide < clear,
+            "OG-639: case 5's setAnimation(-1) (0x3042a4) did not follow enterCar's hideMesh (0x303b26).");
+    require((w.player.flags240 & RetailPlayer::meshHiddenFlag) && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
+                w.player.currentAnimation == 25,
+            "OG-639: the seated player's setAnimation(-1) was not refused (+0xec 0x800, 0x2f1dba): current animation " +
+                std::to_string(w.player.currentAnimation));
+    w.player.setNextAnimation(165);
+    require(w.player.nextAnimation == -1, "OG-639: setNextAnimation 0x2f1f40 stored while +0xec has 0x800.");
+    frame(Phase::seated);
+    frame(Phase::exiting); // the exit press: stopDriving's showMesh, then the next dispatch's case 6
+    require(!(w.player.flags240 & RetailPlayer::meshHiddenFlag) && !(w.player.flags240 & RetailPlayer::inVehicleFlag),
+            "OG-639: stopDriving's showMesh (0x3047cc) did not clear +0xf0 0x800.");
+    frame(Phase::exiting);
+    require(w.player.carState == RetailPlayerCarState::exiting && w.player.currentAnimation >= 13 &&
+                w.player.currentAnimation <= 16,
+            "OG-639: case 6's exit clip was not accepted after showMesh: current animation " +
+                std::to_string(w.player.currentAnimation));
+    w.player.setNextAnimation(165);
+    require(w.player.nextAnimation == 165, "OG-639: setNextAnimation refused with the mesh shown.");
+    std::cout << "OG-639: case 5's setAnimation(-1) refused after enterCar's hideMesh; showMesh before the exit clip\n";
+}
+
+// OG-639: CityPlayback::playerTestHideMesh, PlayerTest::hideMesh / showMesh's +0xf0 store on CityRender's two copies of
+// the player's Character word: CityPlayback's clock (playerCombat.movementFlags) and the native PlayerTest's
+// (playerTestMeshStore, here a RetailPlayer as CityRender binds it with the player car clips). With the bit:
+// - playerTestMeshHidden (0x304f92) reads it (playerTestSeatFlag bound to RetailPlayer::flags240 & 0x800), not 0x400;
+// - Character::setAnimation (0x2f1dba) refuses on CityPlayback's clock: the jump-out clip 7 does not start;
+// - updateAnim (0x30539a, on the on-foot path only) does not run: the off-clock root cache stays (the idle's root is
+//   (-50, 0, 5) once it runs).
+void testCityPlayerTestHideMesh()
+{
+    const auto terrain = flatPlayerTestTerrain();
+    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
+    opening->payphone.emplace();
+    auto& self = opening->actors.emplace_back();
+    self.name = "Player";
+    self.rotationDegrees = {0, 0, 0};
+    self.scale = {1, 1, 1};
+    CityNode root{};
+    root.name = "Bip01-node";
+    root.parent = -1;
+    root.translation = {0, 0, 0};
+    root.rotation = {0, 0, 0, 1};
+    root.scale = {1, 1, 1};
+    self.model.nodes.push_back(root);
+    const auto clip = [](const char* name, int32_t start, std::array<float, 3> at) {
+        CityAnimationChannel channel{};
+        channel.node = 0;
+        channel.transform = CityAnimationTransform::translation;
+        channel.target = "Bip01-node";
+        channel.clipStartMs = start;
+        channel.keys = CityAnimationKeys{{start, {at[0], at[1], at[2], 0}}, {start + 1000, {at[0], at[1], at[2], 0}}};
+        return CityAnimationClip{name, 1000, {channel}, CityAnimationSource{0, start, start + 1000}};
+    };
+    self.combatClips.emplace(7, clip("car_eject_low_left", 70000, {0, 0, 5}));
+    const auto idle = clip("idle", 90000, {-50, 0, 5});
+    self.animations.push_back(CityActorAnimation{0, idle, idle});
+    RetailPlayer native;
+    auto playback = std::make_unique<CityPlayback>();
+    playback->player = CityPlayerPose{{0, 0, 0}, 0};
+    playback->playerAnimationBeforeWorldStep = true;
+    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    playback->vehicle->occupied = true; // the door clips and the seat
+    playback->playerTestSeatFlag = [&native] { return (native.flags240 & RetailPlayer::meshHiddenFlag) != 0; };
+    playback->playerTestMeshStore = [&native](bool hidden) {
+        native.flags240 = hidden ? native.flags240 | RetailPlayer::meshHiddenFlag : native.flags240 & ~RetailPlayer::meshHiddenFlag;
+    };
+    native.flags240 = RetailPlayer::inVehicleFlag; // +0x400 alone is no longer the test
+    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
+            "OG-639: +0xf0 0x400 without 0x800 took the hidden-mesh path.");
+    playback->playerTestHideMesh(true); // startDriving's hideMesh
+    require((playback->playerCombat.movementFlags & 0x800u) && (native.flags240 & RetailPlayer::meshHiddenFlag) &&
+                (native.flags240 & RetailPlayer::inVehicleFlag) && playback->playerMeshHidden() &&
+                playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
+            "OG-639: hideMesh did not store +0xf0 0x800 on both copies of the word.");
+    playback->updatePlayerAnimation(*opening, *terrain, 16);
+    require(playback->playerCombat.clock.cachedRoot != std::array<float, 3>{-50.f, 0.f, 5.f},
+            "OG-639: updateAnim ran on the hidden-mesh path (the idle's root cache).");
+    require(playback->playerJumpOutAnimation(*opening, *terrain, 7, 1.f, false, true, false) &&
+                playback->playerCombat.clock.animation == -1,
+            "OG-639: Character::setAnimation (0x2f1dba) did not refuse clip 7 on CityPlayback's clock.");
+    playback->playerTestHideMesh(false); // stopDriving's showMesh
+    require(!(playback->playerCombat.movementFlags & 0x800u) && !(native.flags240 & RetailPlayer::meshHiddenFlag) &&
+                (native.flags240 & RetailPlayer::inVehicleFlag) && !playback->playerTestMeshHidden(),
+            "OG-639: showMesh did not clear +0xf0 0x800 on both copies (and only that bit).");
+    playback->updatePlayerAnimation(*opening, *terrain, 16);
+    require(playback->playerCombat.clock.cachedRoot == std::array<float, 3>{-50.f, 0.f, 5.f},
+            "OG-639: updateAnim did not run on the on-foot path.");
+    require(playback->playerJumpOutAnimation(*opening, *terrain, 7, 1.f, false, true, false) &&
+                playback->playerCombat.clock.animation == 7,
+            "OG-639: clip 7 was refused with the mesh shown.");
+    // Without the native PlayerTest (no player car clips) only CityPlayback's copy holds it.
+    auto bare = std::make_unique<CityPlayback>();
+    bare->playerTestHideMesh(true);
+    require(bare->playerMeshHidden() && bare->playerTestMeshHidden(), "OG-639: hideMesh without a native PlayerTest.");
+    bare->playerTestHideMesh(false);
+    require(!bare->playerMeshHidden(), "OG-639: showMesh without a native PlayerTest.");
+    std::cout << "OG-639: PlayerTest::hideMesh / showMesh's +0xf0 0x800 on both copies: 0x304f92, setAnimation, updateAnim\n";
+}
+
 int main()
 {
     try {
@@ -3278,6 +3415,8 @@ int main()
         testCityLockBeforeDoorFeed();
         testDoorFeedHiddenMeshDispatch();
         testCityPlayerTestMeshHidden();
+        testDoorEntryMeshBit();
+        testCityPlayerTestHideMesh();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
