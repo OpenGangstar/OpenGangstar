@@ -64,7 +64,9 @@ public:
     // then every pending attach, in queue order.
     void refresh();
     // raise 0x0035494d: refresh, then call onEvent on every receiver of the first
-    // group whose event id equals event.eventId() (read once per group visited).
+    // group whose event id equals event.eventId() (read once per group visited). An
+    // exception of a receiver (or of eventId) leaves through it unchanged, with
+    // dispatchDepth lowered again.
     void raise(const RetailEvent& event);
     // update 0x003549e1: raises and deletes queued[0] while the count is positive.
     // Retail never decrements the count, so its second pass re-raises the deleted

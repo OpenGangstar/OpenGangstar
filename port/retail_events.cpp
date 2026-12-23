@@ -194,13 +194,20 @@ void RetailEventManager::refresh()
 void RetailEventManager::raise(const RetailEvent& event)
 {
     refresh();
-    ++depth;
+    // 0x354962 / 0x3549c6: +4 is raised by 1 and lowered by 1. The original cannot leave a receiver early; natively one
+    // can throw, and a depth left raised would make every later refresh do nothing (OG-676).
+    struct Dispatching {
+        int32_t& depth;
+        explicit Dispatching(int32_t& d) : depth(d) { ++depth; }
+        ~Dispatching() { --depth; }
+        Dispatching(const Dispatching&) = delete;
+        Dispatching& operator=(const Dispatching&) = delete;
+    } dispatching(depth);
     for (int32_t i = 0; i < groupsUsed; ++i) {
         if (groups[i].eventId != event.eventId()) continue;
         for (int32_t j = 0; j < groups[i].count; ++j) groups[i].receivers[j]->onEvent(event, *this);
         break;
     }
-    --depth;
 }
 
 void RetailEventManager::update(double)

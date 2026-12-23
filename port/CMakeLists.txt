@@ -1616,6 +1616,18 @@ if(BUILD_TESTING)
     add_test(NAME retail_world_session COMMAND retail_world_session_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_world_session_assets COMMAND retail_world_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+        # OG-676: the same rig (tests/world_session.cpp is compiled in): a session that ends after a receiver's error.
+        add_executable(retail_session_event_error_test tests/world_session_event_error.cpp city_view.cpp menu_runtime.cpp
+            menu_font.cpp menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
+        target_include_directories(retail_session_event_error_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
+        target_link_libraries(retail_session_event_error_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC
+            gameswf_core opengangstar_session opengangstar_assets opengangstar_physics)
+        if(MSVC)
+            target_compile_options(retail_session_event_error_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312
+                /wd4505) # the rig's functions this test does not call
+        endif()
+        add_test(NAME retail_session_event_error COMMAND retail_session_event_error_test
+            --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 

@@ -1122,7 +1122,10 @@ function `matched`): `_attach` 0x00354665, `_detach` 0x00354725, `attach`
 - **raise.** It calls `refresh`, increments `dispatchDepth`, and scans the
   groups. It calls `getEventID()` once per group visited. Only the first group
   with that id dispatches, to every receiver in order. Changes queued during
-  dispatch, including nested raises, wait for the next top-level `raise`.
+  dispatch, including nested raises, wait for the next top-level `raise`. A
+  receiver of the port can throw, which the original cannot. The depth is then
+  lowered as the exception leaves (OG-676), the exception itself is not
+  touched, and the changes queued until then are applied by the next refresh.
 - **update and raiseAsync.** No retail code calls `raiseAsync`. `update` raises
   and deletes `queued[0]` while `queuedCount > 0`, but never decrements the
   count. The oracle shows it re-raising and re-deleting the same event 29 times

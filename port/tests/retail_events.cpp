@@ -17,6 +17,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 namespace {
@@ -156,6 +157,59 @@ void testOracleSequence()
     require(threw && deleted && take() == "getEventID e9|getEventID e9",
             "update must raise and delete queued[0] once, then report the retail non-terminating loop");
     require(state(*m) == "depth 0 groups 5:xc 11:a attach 0 detach 0 queued 1", "update state: " + state(*m));
+}
+
+// OG-676: a receiver that throws. The original has no exceptions, so the expected states are the ones its raise leaves
+// after a complete dispatch: +4 back where it was (0x3549c6), the deferred changes still queued for the next refresh.
+void testThrowingReceiver()
+{
+    auto m = std::make_unique<RetailEventManager>();
+    TraceReceiver a("a"), b("b"), c("c"), d("d");
+    const TraceEvent e5("e5", 5), e7("e7", 7);
+    m->attachNow(5, &a);
+    m->attachNow(5, &b);
+    m->attachNow(7, &c);
+    const std::runtime_error original("the receiver's own error");
+    const auto raised = [&](const TraceEvent& event) -> std::string {
+        try {
+            m->raise(event);
+        } catch (const std::runtime_error& error) {
+            require(typeid(error) == typeid(std::runtime_error), "the receiver's exception keeps its type");
+            return error.what();
+        }
+        return "no exception";
+    };
+
+    // The first receiver queues changes and throws: the second is not called and the depth is lowered.
+    a.during = [&](RetailEventManager& manager) {
+        manager.detach(5, &b);
+        manager.attach(5, &d);
+        throw original;
+    };
+    require(raised(e5) == original.what() && take() == "getEventID e5|onEvent a e5 1",
+            "the receiver's error leaves raise unchanged");
+    require(state(*m) == "depth 0 groups 5:ab 7:c attach 1 detach 1 queued 0", "after the error: " + state(*m));
+    m->refresh(); // ApplicationWorld::quit and AIManager::clean's detaches depend on this one
+    require(state(*m) == "depth 0 groups 5:ad 7:c attach 0 detach 0 queued 0", "refresh after the error: " + state(*m));
+
+    // Nested: the inner raise throws through the outer one.
+    a.during = [&](RetailEventManager& manager) { manager.raise(e7); };
+    c.during = [&](RetailEventManager&) { throw original; };
+    require(raised(e5) == original.what() && m->dispatchDepth() == 0, "an error through two raises lowers both depths");
+    take();
+
+    // A receiver that handles the inner error itself is still inside its own dispatch: depth 1, nothing applied.
+    a.during = [&](RetailEventManager& manager) {
+        require(raised(e7) == original.what(), "the inner error reaches the outer receiver");
+        manager.detach(5, &d);
+        manager.refresh();
+        trace.push_back("handled " + state(manager));
+    };
+    m->raise(e5);
+    require(take() == "getEventID e5|onEvent a e5 1|getEventID e7|getEventID e7|onEvent c e7 2|"
+                      "handled depth 1 groups 5:ad 7:c attach 0 detach 1 queued 0|onEvent d e5 1",
+            "a handled inner error leaves the outer dispatch as it was");
+    require(m->dispatchDepth() == 0, "the outer raise ends at depth 0");
 }
 
 void testCapacity()
@@ -1010,6 +1064,7 @@ int main(int argc, char** argv)
 {
     try {
         testOracleSequence();
+        testThrowingReceiver();
         testCapacity();
         testWaitTiming();
         testUnboundHost();
