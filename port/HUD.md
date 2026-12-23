@@ -1921,3 +1921,40 @@ was not full. It now draws them as the original does.
 Tests: `retail_video_rect` compares the clip with original execution (tests/retail_sprite_clip_original.inc) and checks
 the pixels of cut quads and of the three bars at several fill levels. `retail_sprite_paint` compares PaintModule's clip
 rectangles. `retail_hud_assets` does the bars over huds.bsprite, vertices and pixels.
+
+## OG-355: the skip button and the sniper / camera sight in the retail session
+
+`ScriptManager::skipCutscene` 0x33d3f1 is `RetailWorldScriptManagerHost::skipCutscene`: nothing when +0x4d is set or
+`isInCinematic` 0x33d04d (+0x10 in 1..6) is false; else `hideSkipButton` 0x33d195, `skipBlockingCommands` 0x33d035
+(++ +0x14), +0x4d = 1 and `Mission::update(0)`. `COnFootControlHandler::onEvent` 0x32ed9a and
+`CDrivingControlHandler::onEvent` 0x32db3e reach it from the released button (type 18) after sound 214. The scripts then
+run through their blocking commands on the next `ScriptManager::update`, and `setState` 3 / 6 takes the count and +0x4d
+back.
+
+The handlers' ScriptManager +0x18 = 0 store after the call has no native write, because nothing can read it: the event is
+raised by `ScriptManager::update`'s own `VirtualButton::update` (0x33f8ca), and `checkScreenPress` (0x33f8fa) stores +0x18
+again before the scripts, its only readers, run.
+
+`CControlManager::enterSniping` 0x32d299 shows the sight through the K11 `RetailWorldHud::sniping` (OG-277).
+`FPSCamera::enter` calls it a second time when the 0.3 s camera transition ends, as in the original.
+
+`PlayerTest::attack` 0x305a1d and `Vehicle::shoot` 0x310909 had a port (OG-276) that the session never bound, so every
+attack stopped the session: fists, guns, the sniper rifle, the camera and the drive-by. The session now builds
+`RetailWorldPlayerAttack` in load step 9 and binds both.
+
+The fists need `Character::s_fistsCombatSequence`, which the Player's `Character::bindAnimation` 0x2f23fd fills with
+`s_timelineController` (0x2f2542..0x2f2560). The session copies it from its animation globals to the combat globals in load
+step 9. Without it `Character::punch` 0x2f710d played clip 0 and hit nobody after the first punch.
+
+The press on the failure screen (`GSFailure::update` 0x2e20dd) starts a cutscene script with `Script::setState` 0x33922d
+(0x2e22ce) outside `ScriptManager::update`, so the session binds its script host for that call. Every death, arrest or
+failed mission stopped the session there.
+
+Original behaviour that may look like a fault:
+
+- A cinematic that starts while the player aims hides the sight and gives it back when it ends; it does not call
+  `exitSniping`. The skip button does nothing in it, because `SniperControlHandler::onEvent` 0x32f391 returns while the
+  controls are locked.
+- The sight's sprite is authored for the 480 wide screen. A wider window shows the scene beside it.
+
+The loaded-session tests are `skipCutscene`, `sniping` and `gunAttacks` in `tests/world_host_script_manager.cpp`.

@@ -42,10 +42,8 @@
 // and the K12 row setListener: SoundManager::setListenerPos 0x352841, a `bx lr` on Android
 // (RetailWorldSound::setListener, OG-199).
 //
-// Strict dependency: CHudManager::sniping 0x323abd swaps the active IHud to the CHudManager sniper
-// (+0x10) or camera (+0x14) IHud by the Player's weapon type, which RetailHud does not model (K11,
-// retail_hud.h); the session's hudSniping owner throws naming it, so fpsEnter stops there as the
-// original's first callee.
+// fpsEnter's first callee is CHudManager::sniping 0x323abd, which swaps the active IHud to the CHudManager sniper
+// (+0x10) or camera (+0x14) IHud by the Player's weapon type: the K11 RetailWorldHud::sniping (OG-277, OG-355).
 
 #include "retail_object_views.h"
 #include "retail_player_camera.h"
@@ -76,7 +74,7 @@ struct RetailWorldCameraOwners {
     RetailWorldSound &sound;             // K12: SoundManager (setListenerPos, playRadio)
     // Application +0x48 CControlManager (RetailSessionHost::controlManager()).
     std::function<RetailControlManager &()> controls;
-    // CHudManager::sniping 0x323abd on Application +0x4c (K11; see the strict dependency above).
+    // CHudManager::sniping 0x323abd on Application +0x4c (K11 RetailWorldHud::sniping).
     std::function<void()> hudSniping;
     // The RetailVehicleRadioHost of Vehicle::onCameraEnter on `vehicle` (CHudManager::hide / show,
     // ScriptManager::isInCinematic): the session's RetailWorldVehicleRadioHost.

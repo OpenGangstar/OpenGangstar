@@ -630,6 +630,15 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             s.npcVehiclesPart,
             s.o.files,
             *s.saveSourcePart}); // K41 (OG-254: the session's RetailWorldSave)
+        // OG-355: the attack functions (OG-276) over K18, the K19 attackable world, the K21 sight, the application
+        // CameraManager, K11, Lock::s_lock, the K05 frame above, the K17 events and combat Weapons and the K05 combat
+        // view.
+        s.playerAttackPart = std::make_unique<RetailWorldPlayerAttack>(RetailWorldPlayerAttackOwners{
+            *s.characterCombatPart, s.npcCombatPart->attackableWorld(), *s.levelObjectSightPart, s.o.camera,
+            [&s = s]() -> RetailWorldHud & { return *s.worldHud; },
+            [&s = s]() -> RetailLockInstance & { return *s.lockInstance; }, *s.playerFramePart, *s.npcHostPart,
+            [&s = s]() { return s.playerTest.get(); }, s.o.playerCombat, [&s = s]() { return s.weapons.get(); },
+            [&s = s](RetailWeapon &weapon) -> RetailWeaponState & { return s.npcHostPart->weaponState(weapon); }});
         // OG-205 (K07): the car interaction's ScriptManager / CControlManager / CameraManager / EventManager
         // callees over the session host, the application CameraManager with the OG-173 Player camera host, the
         // application lrand48 stream; OG-255: the car-interaction words resolve through the Player's object words.
@@ -658,6 +667,9 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
+        // The Player's bind is the session's first Character::bindAnimation 0x2f23fd: with s_timelineController it stores
+        // Character::s_fistsCombatSequence (0x2f2542..0x2f2560), which Character::punch 0x2f710d and kick read here.
+        s.combat.fistsCombatSequence = s.animationGlobals->fistsCombatSequence();
         if (s.levelTables.category[type] != s.playerPhysicsOwner.levelCategory)
             throw std::logic_error("The Player's physics identity is not its LevelObject::s_type category.");
         return type;
@@ -1066,8 +1078,16 @@ struct RetailWorldSession::FailureStateHost final : RetailGSFailureHost {
         return static_cast<std::int32_t>(script(id, "Script::getState 0x3390e1").state(static_cast<std::uint32_t>(id)));
     }
     void startScript(std::int32_t id) override {
-        script(id, "Script::setState 0x33922d")
-            .setState(static_cast<std::uint32_t>(id), RetailScriptVm::State::running, RetailScriptVm::anyContext);
+        // setState(State2) reads the player context through the VM's host. GSFailure::update runs outside
+        // ScriptManager::update, which binds the K33 facade only for its own pass, so it is bound for this call.
+        auto &vm = script(id, "Script::setState 0x33922d");
+        struct Rebind {
+            RetailScriptVm &vm;
+            RetailScriptHost *previous;
+            ~Rebind() { vm.bind(previous); }
+        } rebind{vm, vm.boundHost()};
+        vm.bind(&s.scriptHost());
+        vm.setState(static_cast<std::uint32_t>(id), RetailScriptVm::State::running, RetailScriptVm::anyContext);
     }
     void respawnFromBustedOrDie(bool busted) override {
         s.scriptManager("ScriptManager::respawnFromBustedOrDie 0x33e7ed").respawnFromBustedOrDie(busted);
@@ -1495,13 +1515,15 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         [this]() -> RetailRandomPosition & {
             return o.ai.randomPosition("PhysicAttributes::GetRandomDestination 0x31aa5d (CDrivingControlHandler)");
         },
-        *vehiclePhysicsPart, &materialTypeTable});
+        *vehiclePhysicsPart, &materialTypeTable,
+        [this](bool first) { return playerAttack("PlayerTest::attack 0x305a1d").attack(first); }});
     // K26 (OG-214): the driving / radio callees over the K25 identities, the K04 vehicleObject, the K20 seats
     // and the application SoundManager.
     controlsDrivePart = std::make_unique<RetailWorldControlsDrive>(RetailWorldControlsDriveOwners{
         [this](RetailControlObject vehicle) { return controlsFootPart->vehicleWord(vehicle); },
         [this]() -> RetailPlayerObjectHost * { return playerHostFacade.get(); }, npcVehiclesPart, o.audio,
-        [this]() -> RetailWorldHud & { return *worldHud; }});
+        [this]() -> RetailWorldHud & { return *worldHud; },
+        [this](RetailVehicle &vehicle) { playerAttack("Vehicle::shoot 0x310909").vehicleShoot(vehicle); }});
     // K44 (OG-215): the ScriptManager / CHudManager / CameraManager / SoundManager / MenuManager / tutorial
     // callees over this session and the application CameraManager / MenuManager / tutorial owner.
     controlsUiOwners =
@@ -1834,6 +1856,12 @@ RetailWorldSession::~RetailWorldSession() {
 }
 
 RetailWorldLoadHost &RetailWorldSession::frontier() { return *frontierHost; }
+
+RetailWorldPlayerAttack &RetailWorldSession::playerAttack(const char *callee) {
+    if (!playerAttackPart)
+        throw std::logic_error(std::string(callee) + " before GS3DStuff::load step 9 built the Player's attack part.");
+    return *playerAttackPart;
+}
 
 // ---------------------------------------------------------------- OG-254: GS3DStuff::update rows 12 / 16
 // OG-280b: the Script VM's world calls (Script::execute 0x33cf55's opcodes) reach the ScriptManager / Mission /

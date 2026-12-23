@@ -19520,7 +19520,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
-                   bool arriveSeatedTest = false)
+                   bool arriveSeatedTest = false, bool skipAimTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -24433,6 +24433,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const char* smoke = quitToMenuTest     ? "Quit-to-menu smoke"
                                     : missionStartTest ? "Mission start smoke"
                                     : driveRadioTest   ? "Drive-radio smoke"
+                                    : skipAimTest      ? "Skip-aim smoke"
                                                        : "Pause smoke";
                 sessionContinue(readSessionSave());
                 auto* session = &applicationWorld->session();
@@ -24478,12 +24479,56 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 };
                 while (!pauseButtonUp()) {
                     if (++waited > 6000) throw std::runtime_error(std::string(smoke) + " did not reach the HUD pause button.");
-                    if (waited % 30 == 0 && !applicationHud->hud.isVisible()) {
+                    if (skipAimTest && session->scriptManagerHost().skipButton().isVisible()) {
+                        // OG-355: ScriptManager::skipCutscene 0x33d3f1; the button is hidden at the release.
+                        const auto& at = session->scriptManagerHost().skipButton().touchRegion;
+                        const auto shown = [&] { return session->scriptManagerHost().skipButton().isVisible(); };
+                        tap((at[0] + at[2]) / 2, (at[1] + at[3]) / 2, "the skipped cinematic", [&] { return !shown(); });
+                        std::cout << smoke << ": the skip button ended a cinematic.\n" << std::flush;
+                    } else if (waited % 30 == 0 && !applicationHud->hud.isVisible()) {
                         ++dialogTaps;
                         tap(240, 160, "a dialog tap", [] { return true; });
                     } else {
                         step();
                     }
+                }
+                if (skipAimTest) {
+                    // OG-355: CControlManager::enterSniping 0x32d299 for the sniper rifle and the camera: the walking
+                    // attack button, the tutorial's btnClose, the sight's attack and exit buttons.
+                    auto& hud = applicationHud->hud;
+                    auto& weapons = *session->weaponManager();
+                    const auto press = [&](uint16_t slot, const char* what, const std::function<bool()>& done) {
+                        if (!hud.componentVisible(slot)) throw std::runtime_error(std::string(smoke) + ": no button for " + what);
+                        const auto at = hud.component(slot)->touchRegion;
+                        return tap((at[0] + at[2]) / 2, (at[1] + at[3]) / 2, what, done);
+                    };
+                    const auto settle = [&](const char* what) { frames(what, 40, [n = 0]() mutable { return ++n == 40; }); };
+                    for (const int32_t type : {8, 9}) {
+                        weapons.unlockWeapon(type);
+                        weapons.setAmmo(weapons.getWeaponInList(type)->ammoType(), 20);
+                        session->playerWeaponHost().hudSwitchWeapon(type);
+                        session->playerWeaponHost().characterSwitchWeapon();
+                        settle("the weapon in hand");
+                        const auto sight = type == 8 ? RetailHud::ActiveHud::sniper : RetailHud::ActiveHud::camera;
+                        press(hudAttack, "the sight", [&] { return hud.activeHud() == sight; });
+                        settle("the sight's tutorial");
+                        if (const auto close = menu->centreOf("btnClose"))
+                            tap(float(close->first), float(close->second), "the closed tutorial",
+                                [&] { return menu->menuHost().depth() == 0; });
+                        settle("the sight");
+                        const auto clip = weapons.getCurrentWeapon()->clip();
+                        press(hudButton124, "the shot", [] { return true; });
+                        settle("the shot");
+                        if (type == 8 && weapons.getCurrentWeapon()->clip() >= clip)
+                            throw std::runtime_error(std::string(smoke) + ": the sniper rifle did not fire.");
+                        press(hudButton120, "the walking HUD", [&] { return hud.activeHud() == RetailHud::ActiveHud::walking; });
+                        settle("the follow camera");
+                        std::cout << smoke << ": weapon " << type << " aimed, clip " << clip << " to "
+                                  << weapons.getCurrentWeapon()->clip() << ", and left its sight.\n" << std::flush;
+                    }
+                    quitApplication();
+                    std::cout << smoke << ": the cinematic's skip and both sights ran.\n" << std::flush;
+                    return;
                 }
                 if (driveRadioTest) {
                     // OG-664: every input is a left-button touch on a shown HUD element. The smoke only stands the player
@@ -25233,7 +25278,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 return;
             }
-            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest)) {
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest)) {
                 sessionStateSmoke();
                 return;
             }
@@ -31469,13 +31514,13 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
-                    bool savedOptionsTest, bool arriveSeatedTest)
+                    bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest);
+                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest);
 }
 
 bool retailSessionRequested()

@@ -13,6 +13,7 @@
 #include "retail_state_machine.h"
 #include "retail_vehicle.h"
 #include "world_host_hud.h"
+#include "world_host_script_manager.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_wanted.h"
@@ -116,6 +117,7 @@ const RetailRace *RetailWorldSessionControlsUiOwners::race() {
 RetailScenePoolTimer &RetailWorldSessionControlsUiOwners::timer() { return s.timer(); }
 RetailWorldSound &RetailWorldSessionControlsUiOwners::sound() { return s.sound(); }
 RetailWorldHud &RetailWorldSessionControlsUiOwners::hud() { return s.hud(); }
+RetailWorldScriptManagerHost &RetailWorldSessionControlsUiOwners::scriptManager() { return s.scriptManagerHost(); }
 void RetailWorldSessionControlsUiOwners::setMinimapFollowed(const RetailLevelObject *object) {
     s.setMinimapFollowed(object);
 }
@@ -171,10 +173,11 @@ bool RetailWorldControlsUi::tutorialsEnabled() { return o.scriptTutorialsArmed()
 // +0x18 = 0.
 void RetailWorldControlsUi::skipCutscene() {
     o.sound().playBracketed(214, false);
-    unported("ScriptManager::skipCutscene 0x33d3f1 (COnFootControlHandler::onEvent 0x32edc6): the session's "
-             "ScriptManager has no public skip (RetailScriptExecution::skipCutscene is private to tick's "
-             "skipBlockingCommands and omits ScriptManager::hideSkipButton 0x33d195); the ScriptManager +0x18 "
-             "screenPressed store after it is not reached.");
+    // OG-355. The +0x18 store has no native write because nothing can read it: the button's Released comes from
+    // ScriptManager::update's own VirtualButton::update (0x33f8ca) with no touch left that began on the button, so the
+    // region test after it (0x33f8d6) answers -1 again and checkScreenPress (0x33f8fa) stores +0x18 anew before the
+    // scripts, its only readers, run (HUD.md OG-355).
+    o.scriptManager().skipCutscene();
 }
 
 // Application::GetInstance()->device (+0x24) vt+0x38 getTimer, vt+0x8 getRealTime.
@@ -189,10 +192,7 @@ void RetailWorldControlsUi::setPlayerCombatMode(bool value) {
 void RetailWorldControlsUi::hudWalking() { o.hud().walking(); } // 0x323b01
 void RetailWorldControlsUi::hudDriving() { o.hud().driving(); } // 0x323b35
 
-void RetailWorldControlsUi::hudSniping() {
-    unported("CHudManager::sniping 0x323abd (CControlManager::enterSniping 0x32d2ae): the CHudManager sniper / "
-             "camera IHud (+0x10 / +0x14) are not modelled by RetailHud (K11).");
-}
+void RetailWorldControlsUi::hudSniping() { o.hud().sniping(); } // 0x323abd (enterSniping 0x32d2ae; OG-355)
 
 // `ldr r3, [hud, #0x88]; cmp r3, #0; beq; str object, [r3, #0x44]`.
 void RetailWorldControlsUi::minimapFollow(RetailControlCameraTarget which) {

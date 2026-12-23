@@ -23,6 +23,8 @@
 #include "../core/Rect.h"
 #include "filesystem.h"
 #include "retail_achievements.h"
+#include "retail_actor_scene.h"
+#include "retail_controls.h"
 #include "retail_events.h"
 #include "retail_gs3d_orientation.h"
 #include "retail_loading_screen.h"
@@ -38,6 +40,7 @@
 #include "world_host_hud.h"
 #include "world_host_mission.h"
 #include "world_host_mission_flow.h"
+#include "world_host_player.h"
 #include "world_host_player_parts.h"
 #include "world_host_script_flow.h"
 #include "world_host_wanted.h"
@@ -121,6 +124,8 @@ struct Session final : RetailWorldScriptManagerSession {
     bool cutsceneSkipped() override { return row("cutsceneSkipped"), skipped; }
     void clearCutsceneSkipped() override { skipped = false, row("clearCutsceneSkipped"); }
     void resumeBlockingCommands() override { row("resumeBlockingCommands"); }
+    void setCutsceneSkipped() override { skipped = true, row("setCutsceneSkipped"); }
+    void skipBlockingCommands() override { row("skipBlockingCommands"); }
     void setCameraTouchScreenInputs(bool v) override { row(fmt("setCameraTouchScreenInputs %d", v ? 1 : 0)); }
     void cameraUpdateUpVector(float a) override { row(fmt("cameraUpdateUpVector %g", static_cast<double>(a))); }
     void lockControls() override { row("lockControls"); }
@@ -938,16 +943,30 @@ struct RigHudControls final : RetailWorldHudControls { // K25: the control bindi
     void enableAccelerometer() override {}
     void disableAccelerometer() override {}
 };
+// OG-355: the application's K05 combat view (vulkan.cpp ApplicationWorld::PlayerCombat) over the session.
+struct SessionPlayerCombat final : RetailPlayerCombatSource {
+    RetailWorldSession *session = nullptr;
+    std::unique_ptr<RetailWorldPlayerCombat> source;
+    RetailCharacterCombatContext playerCombat(RetailTargetEntity &player) override {
+        auto &s = bound(session, "RetailPlayerCombatSource");
+        if (!source)
+            source = std::make_unique<RetailWorldPlayerCombat>(RetailWorldPlayerCombatOwners{
+                s.characterCombat(), s.characterGlobals(), s.combatGlobals(), *s.playerFrame(), s.npcHost(),
+                *s.playerScript()});
+        return source->playerCombat(player);
+    }
+};
 struct Hosts {
     StrictWeaponReloadSound reloadSound;
     RigExplosionHost explosion;
     SessionVehicleSceneFiltering vehicleSceneFiltering;
     RigHudControls hudControls;
-    StrictPlayerCombatSource combat;
+    SessionPlayerCombat combat;
     StrictPlayerRespawn respawn;
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
         explosion.session = &session;
+        combat.session = &session;
         vehicleSceneFiltering.session = &session;
     }
 };
@@ -1208,6 +1227,289 @@ void lastUsedVehicle(Application &, RetailWorldSession &session) {
     std::cout << "  ScriptManager::setState moves the last used car on the loaded session\n";
 }
 
+// ---------------------------------------------------------------- OG-355: the skip button and the sniper / camera aim
+std::array<short, 2> centreOf(const std::array<float, 4> &region) {
+    return {static_cast<short>((region[0] + region[2]) / 2), static_cast<short>((region[1] + region[3]) / 2)};
+}
+void raiseButton(RetailWorldSession &session, std::int32_t action, std::int32_t type) {
+    session.host().events().raise(RetailVirtualButtonEvent(action, type));
+}
+
+// ScriptManager::skipCutscene 0x33d3f1 from a touch on the skip button: ScriptManager::update's VirtualButton::update
+// 0x32c475, EvVButton(Released, 18), COnFootControlHandler::onEvent 0x32ed9a.
+void skipCutscene(Application &app, RetailWorldSession &session) {
+    auto &host = session.scriptManagerHost();
+    auto &vm = session.host().scripts()->vm();
+    const auto &skipped = session.host().scripts()->worldFields().cutsceneSkipped;
+    const auto cursor = [&] { return static_cast<std::int32_t>(vm.manager().commandCursor); };
+    const auto tap = [&] {
+        const auto at = centreOf(host.skipButton().touchRegion);
+        app.touch.touchBegan({at[0], at[1]}, 7);
+        host.updateSkipButton();
+        app.touch.touchEnded({at[0], at[1]}, 7);
+        host.updateSkipButton();
+        host.updateSkipButton();
+    };
+    // setState 3 / 6 run inside ScriptManager::update, whose VM the session binds to its script host.
+    struct Rebind {
+        RetailScriptVm &vm;
+        RetailScriptHost *previous;
+        ~Rebind() { vm.bind(previous); }
+    } rebind{vm, vm.boundHost()};
+    vm.bind(&session.scriptHost());
+    session.host().setCinematicState(0);
+    host.setManagerState(0);
+    const auto before = cursor();
+    // 0x33d402: outside a cinematic nothing happens.
+    session.controlsUi().skipCutscene();
+    require(!skipped && cursor() == before, "0x33d406: no skip outside a cinematic");
+    for (const std::int32_t shown : {1, 4}) {
+        host.setManagerState(shown);
+        require(host.skipButton().isVisible() && session.host().controlManager().isLocked(),
+                "setState 1 / 4 shows the skip button and locks the controls");
+        missionState(session, 3); // Mission::update(0): state 3 ends at once, blocking commands skipped (0x33d41e)
+        tap();
+        require(!host.skipButton().isVisible(), "0x33d40c: hideSkipButton");
+        require(cursor() == before + 1, "0x33d412: skipBlockingCommands counts +0x14 up once");
+        require(skipped, "0x33d418: +0x4d = 1");
+        require(session.host().mission()->getState() == 4, "0x33d41e: Mission::update(0)");
+        // A second press: the hidden button raises nothing, and a second call stops at +0x4d.
+        tap();
+        session.controlsUi().skipCutscene();
+        require(cursor() == before + 1 && skipped, "0x33d3fa: the second skip of a cinematic does nothing");
+        missionState(session, 0);
+        // setState 3 / 6: resumeBlockingCommands and +0x4d = 0.
+        host.setManagerState(shown + 2);
+        require(cursor() == before && !skipped && !app.inCutscene, "setState 3 / 6 takes the skip back");
+        host.setManagerState(0);
+        require(!session.host().controlManager().isLocked(), "setState 0 unlocks the controls");
+    }
+    // CDrivingControlHandler::onEvent 0x32db3e reaches the same call; so does state 6's last frame.
+    session.host().setCinematicState(6);
+    session.controlHost().skipCutscene();
+    require(skipped && cursor() == before + 1, "isInCinematic 0x33d04d covers state 6");
+    session.host().setCinematicState(0);
+    vm.resumeBlockingCommands();
+    session.host().scripts()->worldFields().cutsceneSkipped = false;
+    std::cout << "  ScriptManager::skipCutscene runs on the loaded session\n";
+}
+
+// CControlManager::enterSniping 0x32d299 / exitSniping 0x32d45d for the sniper rifle (8) and the camera (9).
+void sniping(Application &app, RetailWorldSession &session) {
+    using Hud = RetailHud::ActiveHud;
+    auto &controls = session.host().controlManager();
+    auto &player = *session.player();
+    auto &weapons = *session.weaponManager();
+    session.host().setCinematicState(0);
+    missionState(session, 0);
+    session.scriptManagerHost().setTutorialsEnabled(true);
+    app.hud.minimap(); // the HUD exists
+    session.hud().show();
+    RetailControlManager::sniperTutorialShown = RetailControlManager::cameraTutorialShown = false;
+    auto &cameraHost = session.host().playerCameraHost();
+    // EventManager::raise 0x35494d applies the pending handler attaches / detaches first (a player re-enters the
+    // sight through a raised event); CameraManager::update 0x332771 runs FPSCamera::enter once the 0.3 s
+    // transition is over.
+    const auto transition = [&] {
+        session.host().events().refresh();
+        for (int i = 0; i < 15; ++i)
+            app.camera.update(cameraHost, 33.f);
+    };
+    const auto graph = [&] { player.sceneNode()->root().updateAbsolutePosition(true); };
+    for (const std::int32_t type : {8, 9}) {
+        const std::string name = type == 8 ? "sniper" : "camera";
+        weapons.unlockWeapon(type);
+        weapons.setAmmo(weapons.getWeaponInList(type)->ammoType(), 20);
+        session.playerWeaponHost().hudSwitchWeapon(type);
+        session.playerWeaponHost().characterSwitchWeapon();
+        require(weapons.getCurrentWeapon()->weaponType() == type, "the " + name + " is the current weapon");
+        app.hosts.menuHost.stack.clear();
+        // COnFootControlHandler::handleAttackPressed's path for weapon types 8 / 9 is retail_controls' own test.
+        controls.lock();
+        controls.enterSniping(true);
+        const auto shown = type == 8 ? Hud::sniper : Hud::camera;
+        // enterSniping's own call (0x32d2ae); FPSCamera::enter makes a second one after the transition.
+        require(app.hud.activeHud() == shown, "0x32d2ae: enterSniping swaps to the " + name + " IHud at once");
+        transition();
+        require(app.hud.activeHud() == shown && app.hud.isVisible(), "0x323abd: the " + name + " IHud is active and shown");
+        require(app.hud.componentVisible(hudButton120) && app.hud.componentVisible(hudButton124) &&
+                    app.hud.componentVisible(hudSniperSight) == (type == 8) &&
+                    app.hud.componentVisible(hudBackground) == (type == 9),
+                "the " + name + "'s sight and buttons");
+        require(controls.active() == RetailControlHandlerKind::sniper && !controls.isLocked(),
+                "the sniper handler is active and FPSCamera::enter unlocked the controls");
+        require(app.camera.mode == 4 && app.camera.fps.entered, "CameraManager::enterMode(4)");
+        require((player.flags240() & 0x800u) && !player.sceneNode()->root().visible(), "FPSCamera::enter hides the Player");
+        std::int32_t text = 0, title = 0;
+        app.menu.getTutorialIds(text, title);
+        require(text == (type == 8 ? 12422 : 12424) && title == 12423 &&
+                    app.hosts.menuHost.stack == std::vector<std::string>{"Tutorial"},
+                "0x32d314: the " + name + " tutorial");
+        app.hosts.menuHost.stack.clear();
+        // FPSCamera::scroll 0x333e41: a drag to the right turns the Player to the right (OG-659's sense).
+        graph();
+        const auto before = player.getFront();
+        app.menu.consumedCursorCount = 0;
+        app.touch.touchBegan({200, 160}, 3);
+        app.camera.fps.update(cameraHost, app.camera.node, 0.033f);
+        app.touch.touchMoved({260, 160}, 3);
+        app.camera.fps.update(cameraHost, app.camera.node, 0.033f);
+        app.touch.touchEnded({260, 160}, 3);
+        app.camera.fps.update(cameraHost, app.camera.node, 0.033f);
+        graph();
+        const auto after = player.getFront();
+        require(after[0] * before[1] - after[1] * before[0] > 0.1f, "a drag to the right turns the " + name + " right");
+        // SniperControlHandler::handleAttackPressed 0x32f159: PlayerTest::attack 0x305a1d, snipe / photo.
+        app.clock.now += 5000;
+        const auto clip = weapons.getCurrentWeapon()->clip();
+        app.hud.message().clearMessage(true);
+        player.photoTargets.clear();
+        player.photoTargets.push_back(&player); // a target that is never in front of the lens
+        const auto photo = [&] { return static_cast<const RetailHudBackground *>(app.hud.component(hudBackground))->photoTaken; };
+        raiseButton(session, RetailVirtualButtonEvent::pressed, RetailButtonType::attack);
+        if (type == 8) {
+            require(weapons.getCurrentWeapon()->clip() == clip - 1 && !photo(), "PlayerTest::snipe 0x30577d fires one round");
+        } else {
+            require(photo() && weapons.getCurrentWeapon()->clip() == clip, "Weapon::photo 0x330ecd closes the shutter");
+            require(app.hud.message().textId == 0x3057, "PlayerTest::photo 0x3032ac: the missed photo's message");
+        }
+        player.photoTargets.clear();
+        raiseButton(session, RetailVirtualButtonEvent::released, RetailButtonType::attack);
+        const auto left = [&](const std::string &how) {
+            require(app.hud.activeHud() == Hud::walking && app.hud.isVisible() && !app.hud.componentVisible(hudButton120) &&
+                        !app.hud.componentVisible(hudSniperSight) && !app.hud.componentVisible(hudBackground),
+                    how + ": the walking HUD is back");
+            require(controls.active() == RetailControlHandlerKind::onFoot && !controls.isLocked(), how + ": on foot, unlocked");
+            require(!app.camera.fps.entered && app.camera.mode == 0 && app.camera.fov() == 49, how + ": the follow camera");
+            require(!(player.flags240() & 0x800u) && player.sceneNode()->root().visible(), how + ": the Player is shown");
+        };
+        // The exit button (type 10), then damage: PlayerTest::applyDamage 0x30142d calls exitSniping first.
+        app.camera.fps.zoom(app.camera.node, 20);
+        raiseButton(session, RetailVirtualButtonEvent::released, RetailButtonType::exitSight);
+        left("the " + name + "'s exit button");
+        session.host().events().refresh();
+        controls.enterSniping(true);
+        transition();
+        require(app.hud.activeHud() == shown && app.hosts.menuHost.stack.empty(), "the " + name + " again, without its tutorial");
+        const auto health = player.getHealth();
+        player.applyDamage(1, nullptr, true);
+        require(player.getHealth() == health - 1, "the damage counts");
+        left("damage at the " + name);
+        session.host().events().refresh();
+        // A cinematic hides the sight and gives it back: setState 1 / 0 only hide and show the active IHud, and the
+        // locked sniper handler ignores the skip button (SniperControlHandler::onEvent 0x32f39a).
+        controls.enterSniping(true);
+        transition();
+        session.scriptManagerHost().setManagerState(1);
+        require(!app.hud.isVisible() && !app.hud.componentVisible(hudButton120), "a cinematic hides the " + name);
+        raiseButton(session, RetailVirtualButtonEvent::released, RetailButtonType::skip);
+        require(!session.host().scripts()->worldFields().cutsceneSkipped, "0x32f39a: no skip from the locked sniper handler");
+        session.scriptManagerHost().setManagerState(3);
+        session.scriptManagerHost().setManagerState(0);
+        require(app.hud.activeHud() == shown && app.hud.isVisible(), "the " + name + " is back after the cinematic");
+        raiseButton(session, RetailVirtualButtonEvent::released, RetailButtonType::exitSight);
+        left("the " + name + " after a cinematic");
+        session.host().events().refresh();
+    }
+    std::cout << "  the sniper and camera aim, fire and leave on the loaded session\n";
+}
+
+// CDrivingControlHandler's attack: Vehicle::shoot 0x310909 on the Player's car, and PlayerTest::attack 0x305a1d on foot
+// with a gun, through the session's control host.
+void gunAttacks(Application &app, RetailWorldSession &session) {
+    auto &player = *session.player();
+    auto &weapons = *session.weaponManager();
+    auto &host = session.controlHost();
+    session.host().setCinematicState(0);
+    weapons.unlockWeapon(5);
+    weapons.setAmmo(weapons.getWeaponInList(5)->ammoType(), 60);
+    session.playerWeaponHost().hudSwitchWeapon(5);
+    session.playerWeaponHost().characterSwitchWeapon();
+    auto &gun = *weapons.getCurrentWeapon();
+    require(gun.weaponType() == 5, "the submachine gun is the current weapon");
+    app.clock.now += 5000;
+    // The round leaves at the clip's frame (Character::update); the press starts the shooting clip.
+    player.goToIdle();
+    const auto idle = player.currentAnimationId();
+    host.attack(true);
+    require(idle != 52 && player.currentAnimationId() == 52, "PlayerTest::attack 0x305a1d starts the shooting clip");
+    // A held button (first = false) from the idle readies the gun first (0x305a64).
+    player.goToIdle();
+    player.movementState().movementFlags &= ~0x04000000u;
+    host.attack(false);
+    require(player.currentAnimationId() == 140, "0x305ac2: the held button readies the gun before it shoots");
+    player.goToIdle();
+    require(static_cast<bool>(player.lastUsedVehicle), "the rented car");
+    auto &vehicle = dynamic_cast<RetailVehicle &>(player.objectWords().require(player.lastUsedVehicle, "test"));
+    player.setVehicleWord(player.lastUsedVehicle);
+    vehicle.setDriver(&player, nullptr);
+    app.clock.now += 5000;
+    const auto clip = gun.clip();
+    host.vehicleShoot(host.playerVehicle());
+    vehicle.setDriver(nullptr, nullptr);
+    player.setVehicleWord({});
+    require(gun.clip() < clip, "Vehicle::shoot 0x310909 fires the driver's gun");
+    std::cout << "  the on-foot and drive-by attacks fire on the loaded session\n";
+}
+
+// PlayerTest::attack 0x305a1d with Fists: Character::punch 0x2f710d takes its clips from s_fistsCombatSequence, which the
+// Player's bindAnimation 0x2f23fd filled (0x2f2542..0x2f2560).
+void fists(Application &app, RetailWorldSession &session) {
+    auto &player = *session.player();
+    session.host().setCinematicState(0);
+    require(session.combatGlobals().fistsCombatSequence == std::array<std::int32_t, 7>{144, 94, 92, 93, 95, 90, 91},
+            "Character::s_fistsCombatSequence after the Player's bind");
+    session.playerWeaponHost().hudSwitchWeapon(0);
+    session.playerWeaponHost().characterSwitchWeapon();
+    require(session.weaponManager()->getCurrentWeapon()->weaponType() == 0, "Fists are the current weapon");
+    player.goToIdle();
+    app.clock.now += 5000;
+    session.controlHost().attack(true);
+    require(player.currentAnimationId() == 144, "the first punch from the idle is clip 144");
+    std::cout << "  the punch takes its clip on the loaded session\n";
+}
+
+// The application ScriptManager's part in GSFailure: paused and resumed, and a mission failure (s_failure 0) that
+// respawns nobody.
+struct FailureInstance final : RetailWorldScriptManagerInstance {
+    explicit FailureInstance(const RetailSprite &sprite) : sprite(sprite) {}
+    const RetailSprite &sprite;
+    bool paused = false;
+    void pause() override { paused = true; }
+    void resume() override { paused = false; }
+    std::int32_t failureCause() override { return 0; }
+    void respawnFromBustedOrDie(bool) override { throw std::logic_error("a mission failure respawned the Player"); }
+    const RetailSprite &cinematicsHudSprite() override { return sprite; }
+};
+
+// GSFailure::update 0x2e20dd, the press that retries: Script::setState(2, -1) 0x33922d (0x2e22ce) outside
+// ScriptManager::update.
+void failureRetry(Application &app, RetailWorldSession &session) {
+    auto &vm = session.host().scripts()->vm();
+    session.host().setCinematicState(0);
+    app.hosts.menuHost.stack.clear();
+    app.failure = {};
+    app.failure.die = app.failure.busted = true; // the mission failure cutscene, script 92, is left
+    static const RetailScriptManagerSprites sprites = loadRetailScriptManagerSprites(app.files, 480);
+    static FailureInstance instance(sprites.cinematicsHud); // outlives the session, whose teardown resumes it
+    session.bindScriptManager(&instance);
+    session.missionFlowStates().pushFailure();
+    auto *failure = session.failureState();
+    require(failure && instance.paused && vm.state(92) != RetailScriptVm::State::running, "pushState<GSFailure>");
+    for (int i = 0; i < 40 && failure->timer() > 0; ++i)
+        failure->update(&app.stateMachine);
+    const auto *previous = vm.boundHost();
+    app.touch.touchBegan({240, 160}, 7);
+    failure->update(&app.stateMachine);
+    app.touch.touchEnded({240, 160}, 7);
+    for (int i = 0; i < 3 && session.failureState(); ++i)
+        failure->update(&app.stateMachine);
+    require(!session.failureState() && !instance.paused && app.failure.missionFailed, "the press ends GSFailure");
+    require(vm.state(92) == RetailScriptVm::State::running && vm.boundHost() == previous,
+            "Script::setState 0x33922d runs script 92 and leaves the VM's host as it was");
+    std::cout << "  the failure screen's press starts its cutscene on the loaded session\n";
+}
+
 void run(const std::filesystem::path &directory) {
     // As tests/retail_script_manager_draw.cpp: the session goes first, then the application.
     const auto app = std::make_unique<Application>(directory);
@@ -1216,7 +1518,10 @@ void run(const std::filesystem::path &directory) {
     app->session = session.get();
     load(*app, *session);
     std::string failures;
-    for (const auto &[name, test] : {std::pair{"weapon tutorial", &weaponTutorial}, std::pair{"last used car", &lastUsedVehicle}})
+    for (const auto &[name, test] : {std::pair{"weapon tutorial", &weaponTutorial}, std::pair{"last used car", &lastUsedVehicle},
+                                     std::pair{"skip button", &skipCutscene}, std::pair{"sniping", &sniping},
+                                     std::pair{"gun attacks", &gunAttacks}, std::pair{"fists", &fists},
+                                     std::pair{"failure retry", &failureRetry}})
         try {
             test(*app, *session);
         } catch (const std::exception &e) {

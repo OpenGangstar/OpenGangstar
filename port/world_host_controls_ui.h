@@ -16,14 +16,16 @@
 //   skipCutscene           COnFootControlHandler::onEvent 0x32ed9a..0x32edce (CDrivingControlHandler::onEvent
 //                          the same): SoundManager +0x8c = 1, playEx(214, NULL, false, 1.0f, 0, true, 1.0f,
 //                          NULL) 0x352b69, +0x8c = 0 (the K12 RetailWorldSound::playBracketed), then
-//                          ScriptManager::skipCutscene 0x33d3f1 and ScriptManager +0x18 (screenPressed) = 0
+//                          ScriptManager::skipCutscene 0x33d3f1 (RetailWorldScriptManagerHost, K29; OG-355) and
+//                          ScriptManager +0x18 (screenPressed) = 0, which the same update overwrites unread
 //   realTime               Application +0x24 device vt+0x38 getTimer, vt+0x8 getRealTime (CControlManager::
 //                          enterCombat 0x32d4d0): the session's device timer
 //   setPlayerCombatMode    CControlManager::exitCombat 0x32d1ed / enterCombat 0x32d4ee: GetPlayer() +0x164
 //                          byte store (no NULL test): RetailPlayer::combatMode
 //   hudWalking / hudDriving  Application +0x4c CHudManager::walking 0x323b01 / driving 0x323b35: the
 //                          session's K11 RetailWorldHud
-//   hudSniping             CHudManager::sniping 0x323abd: strict (see below)
+//   hudSniping             CHudManager::sniping 0x323abd: RetailWorldHud::sniping (OG-277, OG-355), the sniper
+//                          (+0x10) or camera (+0x14) IHud by the Player's weapon type
 //   minimapFollow          CControlManager::exitCar 0x32d51c..0x32d532 / enterCar 0x32d3e0..0x32d3f4:
 //                          `if (CHudManager +0x88) MiniMap +0x44 = object`, object GetPlayer() ? GetPlayer()+4
 //                          : NULL (player) or GetPlayer() vt+0x1c getVehicle (vehicle): the session's MiniMap
@@ -50,11 +52,6 @@
 //   debugKey               the development keys (see below)
 //
 // Strict stops (each throws std::logic_error naming the original symbol and address):
-//   * hudSniping: CHudManager::sniping 0x323abd swaps the active IHud to the sniper (+0x10) or camera (+0x14)
-//     IHud by the Player's weapon type; RetailHud does not model them (K11; as RetailWorldCamera's fpsEnter).
-//   * skipCutscene: ScriptManager::skipCutscene 0x33d3f1 has no public native owner (RetailScriptExecution's
-//     private skipCutscene runs only inside tick(skipBlockingCommands) and omits hideSkipButton 0x33d195).
-//     The SoundManager bracket before it runs; the screenPressed store after it is not reached.
 //   * debugKey: the original development keys write the handlers' function-local statics (`car`, `path`,
 //     `v`, `next`), spawn points, the Lock target, items and the vehicle tuning. They throw naming the key's
 //     branch and callees, except the ones whose callees are all native: on-foot F22 / F23 (133 / 134,
@@ -78,6 +75,7 @@ class RetailPlayerObject;
 class RetailScenePoolTimer;
 class RetailSpawnSeatVehicles;
 class RetailWorldHud;
+class RetailWorldScriptManagerHost;
 class RetailWorldSession;
 class RetailWorldSound;
 class RetailWorldWantedTutorial;
@@ -100,6 +98,8 @@ class RetailControlsUiOwners {
     virtual RetailWorldSound &sound() = 0;
     // Application +0x4c CHudManager (K11).
     virtual RetailWorldHud &hud() = 0;
+    // ScriptManager::getInstance 0x33d361 with its skip button (K29): skipCutscene 0x33d3f1 (OG-355).
+    virtual RetailWorldScriptManagerHost &scriptManager() = 0;
     // CHudManager +0x88 MiniMap +0x44 (followedObject).
     virtual void setMinimapFollowed(const RetailLevelObject *object) = 0;
     // K20: the Vehicle LevelObject behind the Player's Character vehicle seat (PlayerTest::getVehicle 0x301231
@@ -136,6 +136,7 @@ class RetailWorldSessionControlsUiOwners final : public RetailControlsUiOwners {
     RetailScenePoolTimer &timer() override;
     RetailWorldSound &sound() override;
     RetailWorldHud &hud() override;
+    RetailWorldScriptManagerHost &scriptManager() override;
     void setMinimapFollowed(const RetailLevelObject *object) override;
     RetailLevelObject &seatVehicle(RetailCharacterVehicle &seat) override;
     RetailCameraManager &camera() override;

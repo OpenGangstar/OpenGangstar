@@ -441,6 +441,8 @@ struct Rig final : RetailControlsUiOwners {
             throw std::logic_error("K11 RetailWorldHud needs huds.bsprite (--assets)");
         return *hudPart;
     }
+    // K29 is a loaded session's (tests/world_host_script_manager.cpp runs the skip there): here the read is the record.
+    RetailWorldScriptManagerHost &scriptManager() override { throw std::logic_error("ScriptManager::getInstance"); }
     void setMinimapFollowed(const RetailLevelObject *object) override {
         followed = object;
         followedSet = true;
@@ -669,7 +671,7 @@ void soundRows() {
     }
     {
         // The skip-cutscene branch: the SoundManager bracket (playEx(214, NULL, false, 1.0f, 0, true, 1.0f, NULL)
-        // with +0x8c set) runs as the K12 playBracketed; ScriptManager::skipCutscene is the strict stop.
+        // with +0x8c set) runs as the K12 playBracketed, then the K29 ScriptManager is asked (OG-355).
         const auto rows = section("skip locked=1 button=0x12 action=2");
         require(rows.size() == 3 && rows[0] == "playEx 214 0 0 3f800000 0 1 3f800000 0 u140=1" &&
                     rows[1] == "ScriptManager::skipCutscene" && contains(rows[2], "+0x8c 0"),
@@ -682,7 +684,7 @@ void soundRows() {
         require(!reference.rows.empty() && s.rows == reference.rows && contains(s.rows.front(), "u140=1"),
                 "skipCutscene's SoundManager bracket as playBracketed(214, false)");
         require(!s.audio.unknown140(), "SoundManager +0x8c is cleared after playEx");
-        require(contains(error, "ScriptManager::skipCutscene 0x33d3f1"), "skipCutscene stops at ScriptManager: " + error);
+        require(error == "ScriptManager::getInstance", "skipCutscene asks the ScriptManager after the sound: " + error);
     }
 }
 
@@ -840,7 +842,6 @@ struct PlayerShadow {
 void strictRows() {
     auto r = rig();
     auto &p = r->playerTest();
-    require(contains(rejection([&] { r->part.hudSniping(); }), "CHudManager::sniping 0x323abd"), "hudSniping");
     // CDrivingControlHandler::onEvent 0x32dbbc reads GS3DStuff::s_orientation (.data 3; 1 selects the
     // accelerometer branch): the application's RetailGS3DOrientation (OG-283a).
     require(r->part.orientation() == 3, "orientation: s_orientation .data 3");
@@ -941,6 +942,7 @@ void boundaryRows() {
 // ------------------------------------------------------------------ CHudManager (--assets)
 struct ScriptedPlayer final : RetailWorldHudPlayer {
     std::optional<std::int32_t> vehicleMetatype() override { return std::nullopt; }
+    std::int32_t weaponType() override { return 9; }
 };
 struct RecordedControls final : RetailWorldHudControls {
     std::vector<std::int32_t> calls;
@@ -974,6 +976,11 @@ void hudRows(const RetailSprite &sprite) {
     require(controls.calls == referenceControls.calls && cutscene == referenceCutscene &&
                 world.isVisible() == reference.isVisible() && !controls.calls.empty(),
             "CHudManager::walking as the K11 call");
+    r->part.hudSniping(); // OG-355
+    reference.sniping();
+    require(hud.activeHud() == RetailHud::ActiveHud::camera && hud.activeHud() == referenceHud.activeHud() &&
+                world.isVisible() == reference.isVisible(),
+            "CHudManager::sniping as the K11 call");
     // The CControlManager car rows with the HUD rows reaching the K11 owner.
     carRows(&world);
     require(contains(rejection([&] { rig()->part.hudWalking(); }), "huds.bsprite"), "no HUD without the sprite");

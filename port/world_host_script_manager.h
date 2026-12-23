@@ -214,6 +214,9 @@ class RetailWorldScriptManagerSession {
     virtual bool cutsceneSkipped() = 0;                      // +0x4d (ldrb 0x33f3d0)
     virtual void clearCutsceneSkipped() = 0;                 // +0x4d = 0 (strb 0x33f49a)
     virtual void resumeBlockingCommands() = 0;               // ScriptManager::resumeBlockingCommands 0x33d3d1
+    // OG-355: the ScriptManager::skipCutscene 0x33d3f1 stores.
+    virtual void setCutsceneSkipped() = 0;   // +0x4d = 1 (strb 0x33d418)
+    virtual void skipBlockingCommands() = 0; // ScriptManager::skipBlockingCommands 0x33d035 (++ +0x14)
     virtual void setCameraTouchScreenInputs(bool value) = 0; // CameraManager::setTouchScreenInputs 0x331de5
     virtual void cameraUpdateUpVector(float angle) = 0;      // CameraManager::updateUpVector 0x332081
     virtual void lockControls() = 0;                         // CControlManager::lock 0x32d1bd (Application +0x48)
@@ -258,6 +261,8 @@ class RetailWorldScriptManagerSessionBinding final : public RetailWorldScriptMan
     bool cutsceneSkipped() override;
     void clearCutsceneSkipped() override;
     void resumeBlockingCommands() override;
+    void setCutsceneSkipped() override;
+    void skipBlockingCommands() override;
     void setCameraTouchScreenInputs(bool value) override;
     void cameraUpdateUpVector(float angle) override;
     void lockControls() override;
@@ -381,6 +386,11 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, publi
     bool introAnimationOver() override;
     void updateIntroAnimation(std::int32_t elapsed) override;
     bool updateRevive(std::int32_t elapsed) override;
+
+    // OG-355: ScriptManager::skipCutscene 0x33d3f1, the skip button's action (COnFootControlHandler::onEvent
+    // 0x32edc6, CDrivingControlHandler::onEvent 0x32db3e). A second call in the same cinematic does nothing (+0x4d
+    // stays set until setState 3 / 6 clears it).
+    void skipCutscene();
 
     // ---- the setup objects (state views and the other ScriptManager writers' entries)
     const RetailScriptManagerSprites &sprites() const { return setupSprites; }

@@ -160,6 +160,14 @@ void RetailWorldScriptManagerSessionBinding::resumeBlockingCommands()
 {
     scripts("ScriptManager::resumeBlockingCommands 0x33d3d1").vm().resumeBlockingCommands();
 }
+void RetailWorldScriptManagerSessionBinding::setCutsceneSkipped()
+{
+    scripts("ScriptManager +0x4d (ScriptManager::skipCutscene 0x33d3f1)").worldFields().cutsceneSkipped = true;
+}
+void RetailWorldScriptManagerSessionBinding::skipBlockingCommands()
+{
+    scripts("ScriptManager::skipBlockingCommands 0x33d035").vm().skipBlockingCommands();
+}
 // CameraManager::getInstance()->setTouchScreenInputs 0x331de5 / updateUpVector 0x332081 on the application
 // CameraManager (the session host's and the K25 owner's binding of it).
 void RetailWorldScriptManagerSessionBinding::setCameraTouchScreenInputs(bool value)
@@ -415,6 +423,21 @@ void RetailWorldScriptManagerHost::hideSkipButton()
 {
     skip->hide();
     (void)o.menu.setText(3, -1, nullptr);
+}
+
+// ScriptManager::skipCutscene 0x33d3f1: `if (+0x4d || !isInCinematic()) return;` (isInCinematic 0x33d04d: +0x10 in
+// 1..6), hideSkipButton, skipBlockingCommands (++ +0x14), +0x4d = 1, then Mission::update(0) on +0x3c. The scripts run
+// on through their blocking commands in the next executeRunningScripts; setState 3 / 6 takes the count back.
+// RetailScriptExecution::skipCutscene is CityRender's: it leaves the hideSkipButton call to its host.
+void RetailWorldScriptManagerHost::skipCutscene()
+{
+    const auto state = o.session.cinematicState();
+    if (o.session.cutsceneSkipped() || state < 1 || state > 6)
+        return;
+    hideSkipButton();
+    o.session.skipBlockingCommands();
+    o.session.setCutsceneSkipped();
+    missionUpdate(0);
 }
 
 // ScriptManager::setState 0x33f1ed. The jump table 0x42f270 (`cmp r2, #6; bls`, then pc-relative words): State0

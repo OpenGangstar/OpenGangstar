@@ -187,6 +187,7 @@
 #include "world_host_save.h"
 #include "world_host_script_facade.h"
 #include "world_host_script_manager.h"
+#include "world_host_player_attack.h"
 #include "world_host_player_frame.h"
 #include "world_host_player_vehicle.h"
 #include "world_host_player_script.h"
@@ -656,6 +657,9 @@ class RetailWorldSession {
     // OG-284: the K05 RetailWorldPlayerFrame (null before step 9), the frame part of the application's
     // RetailWorldPlayerCombat (RetailWorldSessionOwners::playerCombat, built over this session's parts).
     RetailWorldPlayerFrame *playerFrame() { return playerFramePart.get(); }
+    // OG-355: PlayerTest::attack 0x305a1d / Vehicle::shoot 0x310909, the CControlManager handlers' attack callees. The
+    // step-9 part; a call before step 9 throws naming `callee`.
+    RetailWorldPlayerAttack &playerAttack(const char *callee);
     // OG-326 + OG-284: the K07 player script part (Character::positionInVehicle 0x2f4a79) the application's
     // RetailWorldPlayerCombat routes to; null before GS3DStuff::load builds the player parts.
     RetailWorldPlayerScript *playerScript() { return playerScriptPart.get(); }
@@ -1086,6 +1090,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldPlayerTargets> playerTargetHost;
     std::unique_ptr<RetailWorldPlayerContext> playerContextPart;
     std::unique_ptr<RetailWorldPlayerFrame> playerFramePart; // K05 (OG-203)
+    std::unique_ptr<RetailWorldPlayerAttack> playerAttackPart; // K05 / K25 / K26 (OG-276, bound by OG-355)
     std::unique_ptr<RetailWorldPlayerScript> playerScriptPart; // K07 (OG-205)
     std::unique_ptr<RetailWorldPlayerHost> playerHostFacade;
     std::unique_ptr<RetailCharacterWorld> playerCharacterWorld;
