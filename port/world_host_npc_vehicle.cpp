@@ -20,28 +20,32 @@ RetailActorHeadingPoint absolutePosition(const RetailActorSceneNode &node) {
 // ---------------------------------------------------------------- Vehicle::getCollisionRect 0x30ae3d
 std::array<RetailActorHeadingPoint, 4> retailVehicleCollisionCorners(b2Body &body) {
     // 0x30ae5a..0x30af10: for (shape = body->m_shapeList (+0x64); shape; shape = shape->m_next (+8))
-    // the four m_vertices (+0x58) through m_xf, times 100.0f (0x42c80000), into one stack array.
-    std::array<RetailActorHeadingPoint, 4> corners{};
-    bool written = false;
-    const b2XForm &xf = body.GetXForm();
-    for (b2Shape *shape = body.GetShapeList(); shape; shape = shape->GetNext()) {
-        if (shape->GetType() != e_polygonShape)
-            reject("Vehicle::getCollisionRect 0x30ae3d reads b2PolygonShape +0x58 vertices of a body shape that is "
-                   "not a polygon.");
-        const auto &polygon = *static_cast<const b2PolygonShape *>(shape);
-        if (polygon.GetVertexCount() < 4)
-            reject("Vehicle::getCollisionRect 0x30ae3d reads four vertices of a polygon with fewer (unwritten "
-                   "m_vertices slots).");
-        const b2Vec2 *v = polygon.GetVertices();
-        for (std::size_t i = 0; i < 4; ++i) {
-            const float x = v[i].x * xf.R.col1.x + v[i].y * xf.R.col2.x;
-            const float y = v[i].x * xf.R.col1.y + v[i].y * xf.R.col2.y + xf.position.y;
-            corners[i] = {(x + xf.position.x) * 100.0f, y * 100.0f, 0.0f}; // 0x30af12..: z 0 (0x30b124)
-        }
-        written = true;
-    }
-    if (!written)
+    // the four word pairs at +0x58 (b2PolygonShape::m_vertices) through m_xf, times 100.0f (0x42c80000), into one
+    // stack array. The loop tests neither the type nor the vertex count, stores all eight words for every shape and
+    // carries nothing else from one shape to the next, so only the last shape's corners survive. Vehicle::CreateBody
+    // 0x30fac9 creates the hull first and CreateShape 0x3f0a11 prepends, so that shape is the hull; the shapes before
+    // it (OG-681: the sensor and the two b2CircleShape caps, whose +0x58 words are not vertices) are overwritten and
+    // are not read here.
+    b2Shape *last = body.GetShapeList();
+    if (!last)
         reject("Vehicle::getCollisionRect 0x30ae3d of a body without shapes copies an unwritten stack array.");
+    while (last->GetNext())
+        last = last->GetNext();
+    if (last->GetType() != e_polygonShape)
+        reject("Vehicle::getCollisionRect 0x30ae3d reads b2PolygonShape +0x58 vertices of a last body shape that is "
+               "not a polygon.");
+    const auto &polygon = *static_cast<const b2PolygonShape *>(last);
+    if (polygon.GetVertexCount() < 4)
+        reject("Vehicle::getCollisionRect 0x30ae3d reads four vertices of a polygon with fewer (unwritten "
+               "m_vertices slots).");
+    std::array<RetailActorHeadingPoint, 4> corners{};
+    const b2XForm &xf = body.GetXForm();
+    const b2Vec2 *v = polygon.GetVertices();
+    for (std::size_t i = 0; i < 4; ++i) {
+        const float x = v[i].x * xf.R.col1.x + v[i].y * xf.R.col2.x;
+        const float y = v[i].x * xf.R.col1.y + v[i].y * xf.R.col2.y + xf.position.y;
+        corners[i] = {(x + xf.position.x) * 100.0f, y * 100.0f, 0.0f}; // 0x30af12..: z 0 (0x30b124)
+    }
     return corners;
 }
 

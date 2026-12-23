@@ -12,6 +12,8 @@
 #include "retail_vehicle.h"
 #include "world_session_strict_hosts.h"
 
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -185,6 +187,54 @@ void collisionRectOracle(Rig &rig) {
     empty->CreateShape(&circle);
     rejects([&] { retailVehicleCollisionCorners(*empty); }, "not a polygon", "a circle shape rejects");
     rig.world->DestroyBody(empty);
+
+    // OG-681: a car's own body. Vehicle::CreateBody 0x30fac9 creates the hull, the two b2CircleShape caps and
+    // the sensor box; CreateShape prepends, so the list is sensor, cap, cap, hull and the hull's corners are the last ones
+    // written. The caps' words at +0x58 are overwritten: a car with caps answers exactly what its hull alone does.
+    const auto corners = [&](bool caps, bool hull, int hullVertices) {
+        b2BodyDef at;
+        at.position = b2Vec2(3.5f, -8.25f);
+        at.angle = 0.7f;
+        b2Body *body = rig.world->CreateBody(&at);
+        b2PolygonDef shape;
+        shape.vertexCount = hullVertices;
+        const b2Vec2 outline[5] = {b2Vec2(-0.9f, -2.1f), b2Vec2(0.9f, -2.1f), b2Vec2(0.9f, 2.1f), b2Vec2(-0.9f, 2.1f),
+                                   b2Vec2(-1.2f, 0.0f)};
+        for (int i = 0; i < hullVertices; ++i)
+            shape.vertices[i] = outline[i];
+        if (hull)
+            body->CreateShape(&shape);
+        if (caps) {
+            for (const float y : {2.1f, -2.1f}) {
+                b2CircleDef cap;
+                cap.radius = 0.9f;
+                cap.localPosition = b2Vec2(0.0f, y);
+                body->CreateShape(&cap);
+            }
+            b2PolygonDef sensor;
+            sensor.SetAsBox(4.0f, 9.0f);
+            sensor.isSensor = true;
+            body->CreateShape(&sensor);
+        }
+        std::array<RetailActorHeadingPoint, 4> out{};
+        try {
+            out = retailVehicleCollisionCorners(*body);
+        } catch (...) {
+            rig.world->DestroyBody(body);
+            throw;
+        }
+        rig.world->DestroyBody(body);
+        return out;
+    };
+    const auto car = corners(true, true, 4);
+    require(hex(car) == hex(corners(false, true, 4)), "a car's caps and sensor change nothing: the hull's corners survive");
+    require(std::abs(car[0][0] - (3.5f + -0.9f * std::cos(0.7f) + 2.1f * std::sin(0.7f)) * 100.0f) < 0.01f &&
+                std::abs(car[0][1] - (-8.25f + -0.9f * std::sin(0.7f) - 2.1f * std::cos(0.7f)) * 100.0f) < 0.01f,
+            "the car's first corner is the hull's first vertex in the world");
+    // The loop reads exactly four vertices: a fifth is ignored, a triangular hull has no fourth.
+    require(hex(corners(true, true, 5)) == hex(car), "a hull's fifth vertex is not read");
+    rejects([&] { corners(true, true, 3); }, "with fewer", "a triangular hull rejects");
+    rejects([&] { corners(true, false, 4); }, "not a polygon", "a body whose last shape is a cap rejects");
 }
 
 // ---------------------------------------------------------------- oracle: getNearestDoorDummy 0x30b22d

@@ -54,8 +54,9 @@ class RetailWorldNpcVehicleError : public std::logic_error {
 // the corners (z 0). Then GetRight / GetFront (passed in, evaluated by the caller after the walk):
 //   c0 += front * margin * 3, += right * margin      c1 += front * margin * 3, -= right * margin
 //   c2 -= front * margin * 3, -= right * margin      c3 -= front * margin * 3, += right * margin
-// A body without shapes leaves the original's stack array unwritten (undefined): rejected. A shape
-// that is not a 4+ vertex polygon has no vertices +0x58..+0x74 to read: rejected.
+// A body without shapes leaves the original's stack array unwritten (undefined): rejected. A last
+// shape that is not a 4+ vertex polygon has no vertices +0x58..+0x74 to read: rejected. The shapes
+// before the last one may be of any kind (OG-681: a car's caps and sensor).
 std::array<RetailActorHeadingPoint, 4> retailVehicleCollisionCorners(b2Body &body);
 void retailVehicleCollisionMargin(std::array<RetailActorHeadingPoint, 4> &corners, const RetailActorHeadingPoint &right,
                                   const RetailActorHeadingPoint &front, float margin);

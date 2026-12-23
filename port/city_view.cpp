@@ -7020,24 +7020,7 @@ bool cityNpcIsUnderCar(RetailVehicle* car, const std::array<float, 3>& pos)
         if (!vehicle.body())
             throw std::logic_error("OG-489: Vehicle::getCollisionRect 0x30ae3d reads the body (+632) shape list without a "
                                    "body (original NULL dereference).");
-        // 0x30ae5a..0x30af10 store each shape's four +0x58 words (through m_xf, x 100) into the same corners, so the
-        // last shape of m_shapeList is the one whose corners survive. Vehicle::initPhysic creates the hull, the two
-        // caps (b2CircleShape: the reads land past their fields) and the sensor, and CreateShape prepends: the list
-        // ends with the hull. retailVehicleCollisionCorners refuses the caps' reads, so the hull's corners are read
-        // alone (only when it is the last shape).
-        b2Shape* last = nullptr;
-        for (b2Shape* shape = vehicle.body()->GetShapeList(); shape; shape = shape->GetNext()) last = shape;
-        if (!last || last->GetType() != e_polygonShape || static_cast<b2PolygonShape*>(last)->GetVertexCount() < 4)
-            throw std::logic_error("OG-489: Vehicle::getCollisionRect 0x30ae3d whose last body shape is not a "
-                                   "four-vertex polygon (the corners would be another shape's words).");
-        const auto& polygon = *static_cast<const b2PolygonShape*>(last);
-        const b2XForm& xf = vehicle.body()->GetXForm();
-        const b2Vec2* v = polygon.GetVertices();
-        for (size_t i = 0; i < 4; ++i) {
-            const float x = v[i].x * xf.R.col1.x + v[i].y * xf.R.col2.x;
-            const float y = v[i].x * xf.R.col1.y + v[i].y * xf.R.col2.y + xf.position.y;
-            c[i] = {(x + xf.position.x) * 100.0f, y * 100.0f, 0.0f};
-        }
+        c = retailVehicleCollisionCorners(*vehicle.body()); // the hull, the last shape of the list (OG-681)
         retailVehicleCollisionMargin(c, vehicle.getRight(), vehicle.getFront(), 50.f);
     }
     const auto side = [&](const RetailActorHeadingPoint& a, const RetailActorHeadingPoint& b) {
