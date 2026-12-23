@@ -493,10 +493,14 @@ void RetailPlayerObject::clean() {
     car.vehicle.reset();
 }
 
-std::shared_ptr<RetailCharacterVehicle> RetailPlayerObject::getVehicle() {
+RetailPlayerObjectWord RetailPlayerObject::getVehicleWord() const {
     if (host.isInCinematic() && !car.vehicleVisibleInCinematic && !host.areBlockingCommandsSkipped())
-        return nullptr;
-    return car.vehicle ? host.vehicleObject(car.vehicle) : nullptr;
+        return {};
+    return car.vehicle;
+}
+std::shared_ptr<RetailCharacterVehicle> RetailPlayerObject::getVehicle() {
+    const auto word = getVehicleWord();
+    return word ? host.vehicleObject(word) : nullptr;
 }
 void RetailPlayerObject::setVehicle(std::shared_ptr<RetailCharacterVehicle> value) {
     setVehicleWord(host.vehicleWord(value.get())); // vehicleWord(NULL) is the empty word
@@ -906,6 +910,14 @@ bool RetailPlayerObjectWords::holds(RetailPlayerObjectWord word, const RetailLev
     for (const auto &entry : entries)
         if (entry.id == word.id())
             return entry.address == object && !entry.identity.expired();
+    return false;
+}
+
+bool RetailPlayerObjectWords::names(RetailPlayerObjectWord word, const RetailLevelObject &object) const {
+    const std::weak_ptr<const RetailLevelObject> identity = object.weak_from_this();
+    for (const auto &entry : entries)
+        if (entry.id == word.id())
+            return !entry.identity.owner_before(identity) && !identity.owner_before(entry.identity);
     return false;
 }
 

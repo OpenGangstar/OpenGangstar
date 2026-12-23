@@ -310,6 +310,14 @@ const RetailVehicle *RetailWorldVehiclePhysics::playerMoveTarget() {
     return vehicle;
 }
 
+bool RetailWorldVehiclePhysics::playerVehicleIs(const RetailVehicle &vehicle) {
+    return requirePlayer("~Vehicle 0x3114e0").getVehicleIs(vehicle);
+}
+
+bool RetailWorldVehiclePhysics::playerMoveTargetIs(const RetailVehicle &vehicle) {
+    return requirePlayer("~Vehicle 0x3114f0").moveTargetIs(vehicle);
+}
+
 void RetailWorldVehiclePhysics::playerLeaveDestroyedVehicle() {
     auto &player = requirePlayer("~Vehicle 0x311690");
     player.stopDriving(7, true);                  // 0x311696 PlayerTest::stopDriving 0x304701

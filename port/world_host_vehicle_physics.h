@@ -162,6 +162,10 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     // ~Vehicle 0x3114e6: GetPlayer() +368 (initMoveTo's word, RetailPlayerScriptState::moveToTarget) as
     // the Vehicle it names (K21 RetailAiWorld::playerUnknown368).
     const RetailVehicle *playerMoveTarget();
+    // ~Vehicle 0x3114e0 / 0x3114f0 on GetPlayer(): its words compared as identities, so one whose object died earlier (a
+    // car that died while a cinematic hid it from getVehicle) is only unequal. No Player throws.
+    bool playerVehicleIs(const RetailVehicle &);
+    bool playerMoveTargetIs(const RetailVehicle &);
     // ~Vehicle 0x311690 on GetPlayer(): stopDriving(7, true) 0x304701, vt+0x10 setVehicle(0), +312 = 0,
     // setLastUsedVehicle(0) 0x301ebd. No Player throws (~Vehicle tests GetPlayer first).
     void playerLeaveDestroyedVehicle();

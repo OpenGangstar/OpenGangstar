@@ -196,6 +196,8 @@ struct RetailWorldSession::VehicleHost final : RetailVehicleHost {
     void siren(RetailVehicle &v, bool on) override { s.vehiclePhysics().siren(v, on); }
     void enableSkinning(RetailVehicle &v, bool on) override { s.vehiclePhysics().enableSkinning(v, on); }
     const RetailVehicle *playerMoveTarget() override { return s.vehiclePhysics().playerMoveTarget(); }
+    bool playerVehicleIs(const RetailVehicle &v) override { return s.vehiclePhysics().playerVehicleIs(v); }
+    bool playerMoveTargetIs(const RetailVehicle &v) override { return s.vehiclePhysics().playerMoveTargetIs(v); }
     void playerLeaveDestroyedVehicle() override { s.vehiclePhysics().playerLeaveDestroyedVehicle(); }
     void playerStopMovingTo() override { s.vehiclePhysics().playerStopMovingTo(); }
     RetailTrailManager &trailManager() override { return s.vehiclePhysics().trailManager(); }
@@ -1949,6 +1951,16 @@ void RetailWorldSession::bindManagerOwners() {
             levelObjectDestroyGuard(object);
         } catch (const std::exception &e) {
             retailTeardownAbort("GameObjectManager D2 of an object in no list", e.what());
+        }
+        // OG-661: Vehicle D2 0x311499 up to its Player block (0x3114f0) runs here, while the car is still owned: the
+        // Player's stopDriving, the control handler and the EvPlayer listeners all reach it through references that
+        // expire with the last owner.
+        if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object)) {
+            try {
+                vehicle->beginDestruction();
+            } catch (const std::exception &e) {
+                retailTeardownAbort("Vehicle D2 0x311499 (its sounds, minimap and Player block)", e.what());
+            }
         }
     });
 }

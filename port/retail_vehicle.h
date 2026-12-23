@@ -301,6 +301,11 @@ class RetailVehicleHost {
     virtual RetailCharacterLastHitVehicle &playerLastHitVehicle() = 0;
     // ~Vehicle0x311499 Player and resource teardown.
     virtual const RetailVehicle *playerMoveTarget() = 0;    // PlayerTest+368
+    // OG-661: its two pointer compares, getVehicle() == this (0x3114e0) and +368 == this (0x3114f0), which read nothing
+    // through the Player's words. A host that holds plain pointers compares its two rows above. One whose words can
+    // name a dead object (the world session) must override both: there the rows throw for such a word.
+    virtual bool playerVehicleIs(const RetailVehicle &vehicle) { return playerVehicle() == &vehicle; }
+    virtual bool playerMoveTargetIs(const RetailVehicle &vehicle) { return playerMoveTarget() == &vehicle; }
     // stopDriving(MovingOut, true), setVehicle(0), +312 = 0, setLastUsedVehicle(0).
     virtual void playerLeaveDestroyedVehicle() = 0;
     virtual void playerStopMovingTo() = 0;                  // initMoveTo(0), stopMoving(false), flags240 &= ~0x1000
@@ -535,6 +540,13 @@ class RetailVehicle : public RetailLevelObject,
     // Original Vehicle(int)0x30a955 defaults. World must outlive the vehicle.
     RetailVehicle(RetailLevelObjectWorld &, b2World &, RetailVehicleHost &);
     ~RetailVehicle() override;
+    // OG-661: the start of Vehicle D2 0x311499, up to and including its Player block (0x3114f0): _cleanupSounds,
+    // stopSiren, the target's highlight and minimap icon, then the Player's stopDriving / setVehicle(0) for its own car
+    // and initMoveTo(0) / stopMoving for its +368 target. The Player's callees reach this Vehicle through references
+    // that expire with its last owner, so whoever is about to destroy it calls this first, once, while it still owns it
+    // (RetailWorldSession: GameObjectManager's setDestroying). The destructor runs it for a Vehicle nobody began, and
+    // ends the process with the reason if the Player still names that Vehicle.
+    void beginDestruction();
     // PhysicAttributes::MATERIAL_TYPE_CLIFF / _WATER / _DEATH_WATER, read at each call site: the
     // world session's runtime table (LoadArrays fills it). Unbound: the .data image.
     void bindMaterialTypes(const RetailPhysicMaterialTypes &table) { materialTypes = &table; }
@@ -1083,6 +1095,7 @@ class RetailVehicle : public RetailLevelObject,
     std::int32_t clipIndex964 = 999999;              // +964 animationClipIndex
     bool beenStolen = false;                         // +504 (OG-329; Vehicle(int) 0x30ab1e stores 0)
     RetailVehicleDisableHost *disableHost = nullptr; // OG-336: vt+0x78's callees, bound at creation
+    bool destructionBegun = false;                   // OG-661: beginDestruction ran (port state)
 };
 
 // OG-441: Vehicle::playHorn 0x312fb9 up to its SoundManager call, shared by the world session's ContactListener host

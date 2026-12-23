@@ -20,7 +20,10 @@
 #include "retail_vehicle.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "retail_player_fixture.h"
+#include "world_host_npc_strict_hosts.h"
 #include "world_host_vehicle_attributes.h"
+#include "world_host_vehicle_physics.h"
 #include "world_session_strict_hosts.h"
 
 #include "Box2D.h"
@@ -569,6 +572,307 @@ void vehicleRows() {
     require(throwsType<std::logic_error>([&] { empty.part->setDriverToPlayer(RetailPlayerObjectWord(9999)); }), "no PlayerTest throws");
     require(throwsType<std::logic_error>([&] { empty.part->syncBodyToPosition(); }), "no PlayerTest throws");
 }
+
+// ------------------------------------------------------------------ OG-661: ~Vehicle over its Player
+// Vehicle D2 0x311499's Player block (0x3114d6..0x3114f2, 0x311674..0x3116ba) with the production Player, its object
+// words, the K06 rows and the K09 rows. The strict seat and AI world owners prove that D2 compares the
+// Player's words and resolves nothing through them.
+namespace og661 {
+namespace fixture = retail_player_fixture;
+struct World;
+struct Host final : fixture::PlayerFixtureHost {
+    using fixture::PlayerFixtureHost::PlayerFixtureHost;
+    RetailWorldPlayerVehicle *part = nullptr;
+    bool hudIsNearShop() override { fixture::notReached("isNearShop"); }
+    void hudNearShop() override { fixture::notReached("nearShop"); }
+    void hudNotNearShop() override { fixture::notReached("notNearShop"); }
+    void raiseNpcVehicleEvent(std::int32_t, RetailPlayerObjectWord) override { fixture::notReached("EvNPCVehicle"); }
+    bool vehicleIsDead(RetailPlayerObjectWord) override { fixture::notReached("vehicle isDead"); }
+    bool moveTo(RetailPlayerObjectWord) override { fixture::notReached("moveTo"); }
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override { fixture::notReached("vehicleFields"); }
+    void justStoleCar(RetailPlayerObjectWord) override { fixture::notReached("justStoleCar"); }
+    void immobilize(RetailPlayerObjectWord) override { fixture::notReached("immobilize"); }
+    void lockControls() override { log("CControlManager::lock"); }
+    void retypeUsedVehicle(RetailPlayerObjectWord) override {}
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *seat) override {
+        require(!seat, "~Vehicle stores only setVehicle(0)");
+        return {};
+    }
+    void positionInVehicle(bool left) override { log("Character::positionInVehicle(" + std::to_string(left) + ")"); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord v) override {
+        log("rotateSceneToVehicle");
+        part->rotateSceneToVehicle(v);
+    }
+    void vehicleStopDriving(RetailPlayerObjectWord v) override {
+        log("Vehicle::stopDriving");
+        part->vehicleStopDriving(v);
+    }
+    // The fixture cars have no body, so no PhysicAttributes: the row resolves its Vehicle and copies nothing.
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord v) override {
+        log("SetPhysicInfo from metatype " + std::to_string(part->metatype(v)));
+    }
+    float vehicleSpeed(RetailPlayerObjectWord v) override {
+        log("Vehicle::GetSpeed");
+        return part->vehicleSpeed(v);
+    }
+    void releaseRentedVehicle(RetailPlayerObjectWord v) override {
+        log("setLastUsedVehicle releases metatype " + std::to_string(part->metatype(v)));
+    }
+};
+struct CarHost final : StrictVehicleHost {
+    World *w = nullptr;
+    RetailTrailManager trails;
+    const RetailLevelObject *player() override;
+    RetailVehicle *playerVehicle() override;
+    const RetailVehicle *playerMoveTarget() override;
+    bool playerVehicleIs(const RetailVehicle &) override;
+    bool playerMoveTargetIs(const RetailVehicle &) override;
+    void playerLeaveDestroyedVehicle() override;
+    void playerStopMovingTo() override;
+    void saveAndStopRadio(RetailVehicle &) override {}
+    void stopSound(std::int32_t) override {}
+    void stopCarSounds(RetailVehicle &) override {}
+    void updateCarSounds(RetailVehicle &, float, std::uint32_t) override {}
+    RetailTrailManager &trailManager() override { return trails; }
+    void vehicleDestroyed(RetailVehicle &) override;
+    void destroyCarSounds(RetailVehicle &) override {}
+    void dropExplosionAnimator(RetailVehicle &) override {}
+    bool hasNode(RetailVehicle &, RetailVehicleNode) override { return false; }
+};
+struct Bindings final : RetailSpawnAiBindings {
+    RetailAiManager &manager() override { throw std::logic_error("AIManager (not reached)"); }
+    RetailAiNpc &npc(RetailLevelObject &) override { throw std::logic_error("AI npc view (not reached)"); }
+    RetailAiVehicle &vehicle(RetailLevelObject &) override { throw std::logic_error("AI vehicle view (not reached)"); }
+};
+struct Seats final : RetailSpawnSeatVehicles {
+    RetailVehicle &vehicle(RetailCharacterVehicle &) override { throw std::logic_error("seat vehicle (not reached)"); }
+};
+struct LastHit final : RetailVehicleLastHitCharacters {
+    std::vector<RetailCharacterLastHitVehicle *> npcLastHitVehicles() override {
+        throw std::logic_error("last hit (not reached)");
+    }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { throw std::logic_error("last hit (not reached)"); }
+};
+struct World : fixture::FixtureWorld<Host> {
+    CarHost carHost;
+    RetailWorldVehicleAttributes attributes{
+        RetailWorldVehicleAttributesOwners{[this]() { return &terrain; }, physicsWorld}};
+    Bindings bindings;
+    StrictAiWorld aiWorld;
+    Seats seats;
+    LastHit lastHit;
+    RetailRandom48 random48;
+    std::shared_ptr<fixture::TestPlayer> owned;
+    std::function<void(RetailVehicle &)> inDestructor; // called from the EvVehicleDestroyed row
+    RetailWorldPlayerVehicle part{RetailWorldPlayerVehicleOwners{[this]() { return player; }, attributes, carHost}};
+    RetailWorldVehiclePhysics k09{RetailWorldVehiclePhysicsOwners{
+        bindings, aiWorld, seats, attributes,
+        []() -> RetailEventManager & { throw std::logic_error("EventManager (not reached)"); },
+        [this]() { return &carHost.trails; }, random48, [this]() { return player; },
+        [this]() -> RetailScenePoolTimer & { return timer; }, lastHit}};
+    World() {
+        carHost.w = this;
+        host.part = &part;
+        for (std::size_t i = 1; i < 4; ++i) {
+            metatypes.records[i].name = "car_" + std::to_string(i);
+            metatypes.records[i].type = 3;
+            metatypes.records[i].sourceNameLength = 5;
+        }
+        weapons.init();
+        owned = fixture::createPlayer(*this);
+        owned->switchContext(0, false);
+        lines.clear();
+    }
+    std::shared_ptr<RetailVehicle> car(int metatype) {
+        auto result = std::make_shared<RetailVehicle>(level, physicsWorld, carHost);
+        static_cast<RetailLevelObject &>(*result).load(
+            Rig::basic("car_" + std::to_string(metatype), {100.f * metatype, 0, 0}), factory);
+        result->sceneNode()->root().setRotation(retailSceneEulerQuaternion(0.f, 0.f, 0.25f * metatype));
+        result->sceneNode()->root().updateAbsolutePosition(true);
+        return result;
+    }
+    // updateCarInteraction case 5's stores: +188 / +316, +312, flags240 bit 0x400, the Vehicle's driver.
+    RetailPlayerObjectWord seat(RetailVehicle &v) {
+        const auto word = player->objectWords().word(v);
+        player->setVehicleWord(word);
+        player->scriptState().nearVehicle = word;
+        player->movementState().movementFlags |= 0x400u;
+        player->carState().vehicleVisibleInCinematic = true;
+        part.setDriverToPlayer(word);
+        lines.clear();
+        return word;
+    }
+    RetailPlayerObjectWord moveTo(RetailVehicle &v) {
+        const auto word = player->objectWords().word(v);
+        player->scriptState().moveToTarget = word;
+        player->movementState().movementFlags |= 0x1000u;
+        lines.clear();
+        return word;
+    }
+    bool dead(RetailPlayerObjectWord word) {
+        return throwsType<std::logic_error>([&] { player->objectWords().object(word, "OG-661"); });
+    }
+};
+const RetailLevelObject *CarHost::player() { return w->player; }
+RetailVehicle *CarHost::playerVehicle() { return w->k09.playerVehicle(); }
+const RetailVehicle *CarHost::playerMoveTarget() { return w->k09.playerMoveTarget(); }
+bool CarHost::playerVehicleIs(const RetailVehicle &v) { return w->k09.playerVehicleIs(v); }
+bool CarHost::playerMoveTargetIs(const RetailVehicle &v) { return w->k09.playerMoveTargetIs(v); }
+void CarHost::playerLeaveDestroyedVehicle() { w->k09.playerLeaveDestroyedVehicle(); }
+void CarHost::playerStopMovingTo() { w->k09.playerStopMovingTo(); }
+void CarHost::vehicleDestroyed(RetailVehicle &v) {
+    w->lines.push_back("EvVehicleDestroyed(" + std::to_string(v.metatype()) + ")");
+    if (w->inDestructor)
+        w->inDestructor(v);
+}
+// The world session's GameObjectManager::setDestroying, then the last owner's release.
+void destroy(std::shared_ptr<RetailVehicle> &car) {
+    car->beginDestruction();
+    car.reset();
+}
+
+// PlayerTest::stopDriving 0x304701 (7, true), setVehicle(0), setLastUsedVehicle(0), in the original order.
+const std::vector<std::string> leaves(int metatype) {
+    const auto car = std::to_string(metatype);
+    return {"SoundManager::playEx(101,1,1)", "ScriptManager::areBlockingCommandsSkipped",
+            "Character::positionInVehicle(1)", "rotateSceneToVehicle", "Vehicle::stopDriving", "CControlManager::lock",
+            "SetPhysicInfo from metatype " + car, "Vehicle::GetSpeed", "EventManager::raise(type=22,id=10)",
+            "ScriptManager::playerDrives(null)", "setLastUsedVehicle releases metatype " + car};
+}
+void requireLeft(World &w, const std::string &label) {
+    auto &p = *w.player;
+    require(!p.carState().vehicle && !p.scriptState().nearVehicle && !p.lastUsedVehicle,
+            label + ": setVehicle(0), +312 = 0, setLastUsedVehicle(0)");
+    require(p.carState().carState == 7 && !p.carState().vehicleVisibleInCinematic &&
+                !(p.movementState().movementFlags & 0x400u) && p.exitPendingFlag(),
+            label + ": stopDriving(7, true): +372 = 7, +376 = 0, flags240 bit 0x400 clear, +260 = 1");
+}
+void requireStopped(World &w, const std::string &label) {
+    auto &p = *w.player;
+    require(!p.scriptState().moveToTarget && !(p.movementState().movementFlags & 0x1000u) &&
+                (p.movementState().movementFlags & 0xffu) == 1u,
+            label + ": initMoveTo(0), stopMoving(false), flags240 bit 0x1000 clear");
+}
+// The calls without the two gate reads of each getVehicle.
+std::vector<std::string> calls(const World &w) {
+    std::vector<std::string> out;
+    for (const auto &line : w.lines)
+        if (line != "ScriptManager::isInCinematic")
+            out.push_back(line);
+    return out;
+}
+std::string joined(const std::vector<std::string> &lines) {
+    std::string out;
+    for (const auto &line : lines)
+        out += "\n  " + line;
+    return out;
+}
+void requireCalls(const World &w, std::vector<std::string> expected, int destroyed, const std::string &label) {
+    expected.push_back("EvVehicleDestroyed(" + std::to_string(destroyed) + ")");
+    require(calls(w) == expected, label + ": calls" + joined(calls(w)));
+}
+
+void checks() {
+    { // The Player's own car.
+        World w;
+        auto car = w.car(1);
+        const auto word = w.seat(*car);
+        const auto rotation = retailPlayerSceneRotationFromVehicle(car->sceneNode()->root().rotation());
+        destroy(car);
+        requireCalls(w, leaves(1), 1, "seated");
+        requireLeft(w, "seated");
+        require(w.player->sceneNode()->root().rotation() == rotation, "seated: the rotation came from the destroyed car");
+        require(w.dead(word) && !w.player->objectWords().holds(word, nullptr), "the word of the destroyed car throws again");
+    }
+    { // The +368 move target only.
+        World w;
+        auto car = w.car(1);
+        const auto word = w.moveTo(*car);
+        destroy(car);
+        requireCalls(w, {}, 1, "move target");
+        requireStopped(w, "move target");
+        require(w.player->carState().carState == 0 && w.dead(word), "move target: no stopDriving; the word is dead");
+    }
+    { // Both.
+        World w;
+        auto car = w.car(1);
+        w.seat(*car);
+        w.moveTo(*car);
+        destroy(car);
+        requireCalls(w, leaves(1), 1, "both");
+        requireLeft(w, "both");
+        requireStopped(w, "both");
+    }
+    { // Seated in one car, walking to another; an unrelated third one dies first.
+        World w;
+        auto car = w.car(1), other = w.car(2), third = w.car(3);
+        const auto seat = w.seat(*car), target = w.moveTo(*other);
+        destroy(third);
+        requireCalls(w, {}, 3, "unrelated car");
+        require(w.player->carState().vehicle == seat && w.player->scriptState().moveToTarget == target &&
+                    w.player->carState().carState == 0,
+                "an unrelated car leaves the Player's words");
+        w.lines.clear();
+        destroy(other);
+        requireCalls(w, {}, 2, "other car as target");
+        requireStopped(w, "other car as target");
+        require(w.player->carState().vehicle == seat && w.player->objectWords().holds(seat, car.get()) &&
+                    (w.player->movementState().movementFlags & 0x400u) && car->driverObject() == w.player,
+                "other car as target: the Player stays seated");
+        w.lines.clear();
+        destroy(car);
+        requireCalls(w, leaves(1), 1, "then the seat");
+        requireLeft(w, "then the seat");
+    }
+    { // A cinematic with +376 clear hides the car (getVehicle 0x301231 is NULL): the original leaves +188 dangling.
+      // Only compares follow, so the next car's destructor runs; every resolving reader still reports the dead word.
+        World w;
+        auto car = w.car(1), other = w.car(2);
+        const auto word = w.seat(*car);
+        w.player->scriptState().moveToTarget = word;
+        w.player->carState().vehicleVisibleInCinematic = false;
+        w.host.frameCinematic = 1;
+        require(!w.player->getVehicleWord() && !w.player->getVehicleIs(*car) && w.player->moveTargetIs(*car),
+                "getVehicle's cinematic NULL");
+        destroy(car);
+        require(w.player->carState().vehicle == word && (w.player->movementState().movementFlags & 0x400u),
+                "hidden seat: ~Vehicle leaves +188");
+        requireStopped(w, "hidden seat's move target");
+        w.host.frameCinematic = 0;
+        w.player->scriptState().moveToTarget = word;
+        w.lines.clear();
+        destroy(other);
+        requireCalls(w, {}, 2, "a car after the dangling one");
+        require(w.player->carState().vehicle == word && w.player->scriptState().moveToTarget == word && w.dead(word) &&
+                    throwsType<std::logic_error>([&] { w.part.vehicleSpeed(word); }),
+                "the dead words stay, and resolving one still throws");
+        w.player->carState().vehicle.reset();
+        w.player->lastUsedVehicle.reset();
+        w.player->scriptState().moveToTarget.reset();
+    }
+    { // Inside the destructor the words still identify the car; every resolving lookup reports it.
+        World w;
+        auto car = w.car(1);
+        const auto word = w.player->objectWords().word(*car);
+        const auto other = w.car(2);
+        car->beginDestruction();
+        require(throwsType<std::logic_error>([&] { car->beginDestruction(); }), "beginDestruction runs once");
+        w.player->scriptState().moveToTarget = word;
+        w.inDestructor = [&](RetailVehicle &v) {
+            const auto &words = w.player->objectWords();
+            w.lines.push_back(std::string("in ~Vehicle: ") + (words.names(word, v) ? "names " : "") +
+                              (words.names(word, *other) ? "other " : "") + (words.holds(word, &v) ? "holds " : "") +
+                              (w.player->moveTargetIs(v) ? "target " : "") + (w.dead(word) ? "dead" : ""));
+        };
+        w.lines.clear();
+        car.reset();
+        w.inDestructor = nullptr;
+        require(calls(w) == std::vector<std::string>{"EvVehicleDestroyed(1)", "in ~Vehicle: names target dead"},
+                "the words inside ~Vehicle" + joined(calls(w)));
+        w.player->scriptState().moveToTarget.reset();
+    }
+}
+} // namespace og661
 } // namespace
 
 int main() {
@@ -578,6 +882,7 @@ int main() {
         copyRows();
         syncFaceRows();
         vehicleRows();
+        og661::checks();
     } catch (const std::exception &e) {
         std::cerr << "world_host_player_vehicle_test: " << e.what() << '\n';
         return 1;

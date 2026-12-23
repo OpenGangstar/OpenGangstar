@@ -220,6 +220,9 @@ class RetailPlayerObjectWords {
     // The original's pointer compare of a held field with `object` (no dereference): false for the
     // empty word, a NULL object, a word this issuer never issued and a word whose object died.
     bool holds(RetailPlayerObjectWord, const RetailLevelObject *object) const;
+    // OG-661: the same compare by the object's shared ownership alone, which still identifies it inside its own
+    // destructor, where holds() is already false. For ~Vehicle's compares: a false there would skip the Player's block.
+    bool names(RetailPlayerObjectWord, const RetailLevelObject &object) const;
     std::size_t issuedCount() const { return entries.size(); }
 
   private:
@@ -345,6 +348,12 @@ class RetailPlayerObject : public RetailCharacter {
     // (0x301ede `str r5, [r4, #0x13c]`).
     void setLastUsedVehicle(RetailPlayerObjectWord);
     bool hasVehicleWord() const { return static_cast<bool>(car.vehicle); }
+    // OG-661: PlayerTest::getVehicle 0x301231 as the word it returns (the +188 word, or NULL in a cinematic while
+    // +376 is clear and no blocking commands are skipped).
+    RetailPlayerObjectWord getVehicleWord() const;
+    // OG-661: ~Vehicle's two pointer compares: getVehicle() == vehicle (0x3114e0) and +368 == vehicle (0x3114f0).
+    bool getVehicleIs(const RetailLevelObject &vehicle) const { return words.names(getVehicleWord(), vehicle); }
+    bool moveTargetIs(const RetailLevelObject &vehicle) const { return words.names(script.moveToTarget, vehicle); }
     // OG-255: the issuer of this Player's object words (one per GameObjectManager object identity).
     RetailPlayerObjectWords &objectWords() { return words; }
     // OG-276: the +188 field as Character code reads it directly (`ldr [this, #0xbc]`, e.g. Character::goToVehicle

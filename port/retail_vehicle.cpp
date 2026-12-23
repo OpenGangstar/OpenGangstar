@@ -161,7 +161,10 @@ RetailVehicle::RetailVehicle(RetailLevelObjectWorld &world, b2World &physics, Re
     // Vehicle(int)0x30a955: init748 = new vector3d<float>[4] (zero), init1008 = 1000.
 }
 
-RetailVehicle::~RetailVehicle() {
+void RetailVehicle::beginDestruction() {
+    if (destructionBegun)
+        throw std::logic_error("RetailVehicle::beginDestruction ran twice (one Vehicle D2 0x311499).");
+    destructionBegun = true;
     // ~Vehicle0x311499 order (deleting D0 0x311251: this D2 body, then operator delete). Then ~LevelObject (D2)
     // runs with the PhysicAttributes slot already empty, as the original nulls +24.
     // OG-252 review: setDoorAnim 0x30a52d leaves this Vehicle as the door timelines' callback
@@ -180,10 +183,22 @@ RetailVehicle::~RetailVehicle() {
         host.displayOnMinimap(*this, false, true);
     }
     if (host.player()) {
-        if (host.playerVehicle() == this)
+        if (host.playerVehicleIs(*this)) // 0x3114e0
             host.playerLeaveDestroyedVehicle();
-        if (host.playerMoveTarget() == this)
+        if (host.playerMoveTargetIs(*this)) // 0x3114f0; +368 is read after the block above, as at 0x3114e6
             host.playerStopMovingTo();
+    }
+}
+
+RetailVehicle::~RetailVehicle() {
+    if (!destructionBegun) {
+        // No owner began it. The Player's block needs a whole Vehicle: when the Player's words name this one, their
+        // lookup reports the expired reference, and that ends the process here with its reason.
+        try {
+            beginDestruction();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("Vehicle D2 0x311499 without RetailVehicle::beginDestruction", e.what());
+        }
     }
     if (collisionBody) {
         // DestroyWheels0x309e69, then delete Box2DUserInfo (body->data = 0) and

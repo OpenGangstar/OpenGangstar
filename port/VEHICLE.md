@@ -4873,3 +4873,35 @@ COMBAT.md "OG-637" has the ARM and the lock block's turn. The door feed's side:
   in the feed as before.
 - The move-to block and the dispatch read the same +336 as before, so the move alone moves no line. What moved comes
   from the lock block's turn (COMBAT.md "OG-637").
+
+# OG-661: ~Vehicle over the Player's own car
+
+Vehicle D2 0x311499 (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so), between the target's minimap
+removal and DestroyWheels, with the Vehicle whole (scene, bodies, PhysicAttributes):
+- 0x3114d6..0x3114e0: `GetPlayer()` non-NULL, then `getVehicle() == this` (vt+0x1c, 0x301231). If equal, 0x311690:
+  stopDriving(7, true) 0x304701, setVehicle(0) (vt+0x10), +312 = 0, setLastUsedVehicle(0) 0x301ebd.
+- 0x3114e6..0x3114f0: `+368 == this`, read after that block. If equal, 0x311674: initMoveTo(0), stopMoving(false),
+  flags240 &= 0xffffefff.
+
+Both are pointer compares: nothing is read through the Player's words before they match. stopDriving then reads the car
+through +188: the seat position, the rotation, the PhysicInfo and GetSpeed.
+
+GS3DStuff::tearDown 0x2df419 and GS3DStuff::unload 0x2de919 both reach it through GameObjectManager::Clear 0x314fa0,
+while the Player's +188 / +368 still name the car. In tearDown the PlayerTest is deleted later (0x2df4d8..0x2df4e8).
+
+Native: a word is an identity over a weak reference, which expires with the car's last owner, before its destructor runs.
+The destructor looked the words up, so quitting while the Player sat in a car, or walked to one, ended the process. The
+control handler (CControlManager::lock's releaseKeyboardKeys) and the EvPlayer(10) listeners look the car up as well.
+- RetailVehicle::beginDestruction is D2's start, up to and including the Player's block. The world session calls it from
+  GameObjectManager's setDestroying, right before the last owner lets go. Nothing runs between it and the destructor, so
+  the original's order is kept.
+- It compares through RetailVehicleHost::playerVehicleIs and playerMoveTargetIs. The K09 rows compare identities
+  (RetailPlayerObject::getVehicleIs, with getVehicle's cinematic NULL, and moveTargetIs). A word
+  left dangling by a car that died hidden in a cinematic, as the original leaves it, is only unequal to the next car.
+  RetailPlayerObjectWords::object and require still throw for every dead object.
+- The destructor runs it for a Vehicle nobody began. If the Player names that Vehicle, the process ends with the reason.
+- A host that holds plain pointers (CityRender, fixtures) keeps the default rows, which compare them as before.
+
+Tests: tests/world_host_player_vehicle.cpp `og661` (the seat; +368; both; the seat in one car and +368 on another; an
+unrelated car; the cinematic's dangling words; the words inside the destructor) over the production Player, words, K06
+and K09 rows. tests/world_session.cpp retailSeatedTeardown (a car destroyed while the world runs, unload, tearDown).

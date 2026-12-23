@@ -42,6 +42,7 @@
 #include "world_host_mission.h"
 #include "retail_radio.h"
 #include "world_host_player_parts.h"
+#include "world_host_player_vehicle.h"
 #include "retail_gs3d_orientation.h"
 #include "retail_height.h"
 #include "retail_jump.h"
@@ -4588,6 +4589,143 @@ struct RecordingMedia final : RetailMediaBackend {
     void pump() override {}
 };
 
+// OG-661: ~Vehicle 0x311499 over the Player's own words (+188 seat, +368 move target) on the loaded session: a car
+// destroyed while the world runs, GS3DStuff::unload (the quit to the main menu) and GS3DStuff::tearDown
+// (Application::Quit).
+struct Og661ExitListener final : RetailEventReceiver { // reads the Player as VehicleController::onEvent's EvPlayer(10) arm does
+    RetailAiWorld &world;
+    std::vector<RetailAiObject> seats; // getVehicle() at each EvPlayer(10)
+    Og661ExitListener(RetailEventManager &events, RetailAiWorld &w) : world(w) { events.attachNow(22, this); }
+    void onEvent(const RetailEvent &event, RetailEventManager &) override {
+        const auto *player = dynamic_cast<const RetailAiEvent *>(&event);
+        if (player && player->value() == 10)
+            seats.push_back(world.playerVehicle());
+    }
+};
+// Disabled level cars (list 2) enabled as a script's LevelObject::enable does: a scene, the bodies and PhysicAttributes.
+std::vector<RetailVehicle *> og661Cars(RetailWorldSession &session, std::size_t count) {
+    std::vector<RetailVehicle *> cars;
+    for (auto *e = session.loader().manager()->lists().first(2); e && cars.size() < count; e = e->next())
+        if (auto *v = dynamic_cast<RetailVehicle *>(e))
+            cars.push_back(v);
+    require(cars.size() == count, "OG-661: the loaded session has enough disabled level cars");
+    for (auto *car : cars) {
+        car->enable();
+        require(car->sceneNode() && car->body() && car->physicAttributesObject() && car->pooledScene().leftDoor,
+                "OG-661: an enabled level car has its scene, bodies, PhysicAttributes and door dummies");
+        // PhysicInfo[0] selected under the car, as a car that has driven has it (stopDriving copies it to the Player).
+        session.vehicleAttributes().heightController(*car->physicAttributesObject()).initializeFromScene(0, car->getPosition());
+    }
+    return cars;
+}
+// updateCarInteraction case 5's stores (0x304406..): +188 / +316, +312, flags240 bit 0x400, the Vehicle's driver; +376 as it is outside a cinematic.
+void og661Seat(RetailWorldSession &session, RetailVehicle &car) {
+    auto &player = *session.player();
+    const auto word = player.objectWords().word(car);
+    player.scriptState().nearVehicle = word;
+    player.setVehicleWord(word);
+    player.movementState().movementFlags |= 0x400u;
+    player.carState().vehicleVisibleInCinematic = true;
+    session.playerVehicle().setDriverToPlayer(word);
+}
+void og661MoveTo(RetailWorldSession &session, RetailVehicle &car) {
+    auto &player = *session.player();
+    player.scriptState().moveToTarget = player.objectWords().word(car);
+    player.movementState().movementFlags |= 0x1000u;
+}
+// Every word as stopDriving(7, true) 0x304701, setVehicle(0), +312 = 0, setLastUsedVehicle(0), initMoveTo(0),
+// stopMoving(false) and flags240 & 0xffffefff leave it; "" or what differs.
+std::string og661Left(RetailWorldSession &session) {
+    auto &p = *session.player();
+    std::string wrong;
+    const auto check = [&](bool ok, const char *what) { if (!ok) wrong += std::string(" ") + what; };
+    check(!p.carState().vehicle, "+188");
+    check(!p.scriptState().nearVehicle, "+312");
+    check(!p.lastUsedVehicle, "+316");
+    check(!p.scriptState().moveToTarget, "+368");
+    check(p.carState().carState == 7, "+372");
+    check(!p.carState().vehicleVisibleInCinematic, "+376");
+    check(!(p.movementState().movementFlags & 0x1400u), "flags240");
+    check(session.host().controlManager().isLocked(), "CControlManager::lock");
+    return wrong;
+}
+void retailSeatedTeardown(const std::filesystem::path &directory) {
+    std::vector<unsigned> played;
+    auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
+    app->audio.attachRadio(loadRetailRadio(app->files), app->randomizer);
+    for (const bool unload : {true, false}) {
+        const std::string label = unload ? "OG-661 GS3DStuff::unload: " : "OG-661 GS3DStuff::tearDown: ";
+        auto session = std::make_unique<RetailWorldSession>(app->owners());
+        app->session = session.get();
+        app->hosts.bind(*session);
+        app->drawAll = false;
+        session->enterLoading();
+        og486LoadSession(*app, *session);
+        // Stands in for the end of the opening cinematic: in one, getVehicle 0x301231 answers NULL once stopDriving has
+        // cleared +376, before it raises EvPlayer(10).
+        session->host().setCinematicState(0);
+        auto &manager = *session->loader().manager();
+        Og661ExitListener listener(session->host().events(), app->ai.world());
+        auto cars = og661Cars(*session, 4);
+        if (unload) {
+            // The running session: GameObjectManager::RemoveAndDestroy 0x315f05 of the car the Player sits in and walks to.
+            og661Seat(*session, *cars[0]);
+            og661MoveTo(*session, *cars[0]);
+            const auto word = session->player()->carState().vehicle;
+            const RetailAiObject dying = cars[0];
+            manager.lists().removeAndDestroy(cars[0]);
+            const auto wrong = og661Left(*session);
+            require(wrong.empty(), "OG-661: the running session's destroyed car leaves the original's words:" + wrong);
+            require(listener.seats == std::vector<RetailAiObject>{dying},
+                    "OG-661: EvPlayer(10) is raised once, while getVehicle() still answers the dying car");
+            require(!session->player()->getVehicle() && !app->ai.world().playerVehicle() &&
+                        !rejection([&] { session->player()->objectWords().object(word, "OG-661"); }).empty(),
+                    "OG-661: afterwards getVehicle() is NULL and the dead car's word throws");
+            // The +368 target alone: no stopDriving.
+            listener.seats.clear();
+            session->player()->carState().carState = 0;
+            og661Seat(*session, *cars[1]);
+            og661MoveTo(*session, *cars[2]);
+            manager.lists().removeAndDestroy(cars[2]);
+            auto &p = *session->player();
+            require(!p.scriptState().moveToTarget && (p.movementState().movementFlags & 0x1400u) == 0x400u &&
+                        p.carState().carState == 0 && listener.seats.empty() &&
+                        p.objectWords().holds(p.carState().vehicle, cars[1]) &&
+                        cars[1]->driverObject() == static_cast<RetailLevelObject *>(&p),
+                    "OG-661: a destroyed +368 car leaves the Player in the other car");
+            og661MoveTo(*session, *cars[3]);
+        } else {
+            og661Seat(*session, *cars[0]);
+            og661MoveTo(*session, *cars[0]);
+        }
+        // The Player outlives GameObjectManager::Clear; the ~Vehicle after the last of its cars sees its words cleared.
+        const auto *seat = unload ? cars[1] : cars[0];
+        const auto *target = unload ? cars[3] : cars[0];
+        struct Watch { std::set<const RetailLevelObject *> pending; bool read = false; std::string wrong; };
+        const auto watch = std::make_shared<Watch>();
+        watch->pending = {seat, target};
+        const auto previous = manager.destroyingObserver();
+        manager.setDestroying([watch, previous, raw = session.get()](RetailLevelObject &object) {
+            if (watch->pending.empty() && !watch->read) {
+                watch->read = true;
+                watch->wrong = og661Left(*raw);
+            }
+            watch->pending.erase(&object);
+            previous(object);
+        });
+        listener.seats.clear();
+        const RetailAiObject dying = const_cast<RetailVehicle *>(seat);
+        if (unload)
+            session->beginUnload();
+        session.reset();
+        app->session = nullptr;
+        require(watch->pending.empty() && watch->read && watch->wrong.empty(),
+                label + "Clear destroyed the Player's cars and left the original's words:" + watch->wrong);
+        require(listener.seats == std::vector<RetailAiObject>{dying}, label + "stopDriving ran once, over the dying car");
+        std::cout << label << "the Player's seat and move target died with the world\n";
+    }
+}
+
 // OG-649: a Player steals an occupied car, from the enter press to the seat and out again, over the running retail world
 // (GSLoading to the switch, then GS3DStuff::update frames): PlayerTest::initDriving 0x301911, the walk to the door,
 // updateCarInteraction 0x30406d, GS3DStuff::update's Vehicle::initializeDriver 0x30a8bd, the driver's thrown
@@ -4737,8 +4875,8 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         require(driverClips.count(164) && !driver->getVehicle() && !driver->isDead(),
                 label + "Character::hijacked played clip 164 and cleared the driver's +188");
         require(driver->currentAnimationId() != 164, label + "the driver got up");
-        // Out again: CDrivingControlHandler's exit press. (The Player must not be in a car when the session ends: see
-        // port/build/reviews/OG-649/notes.md, ~Vehicle over the Player's own car.)
+        // Out again: CDrivingControlHandler's exit press. (retailSeatedTeardown, OG-661, ends the session
+        // with the Player in a car.)
         player->stopDriving(RetailPlayerCarState::exitDoor, true);
         for (int i = 0; i < 600 && (player->carState().carState || (player->flags240() & 0x400u)); ++i)
             frame();
@@ -4760,6 +4898,7 @@ int main(int argc, char **argv) {
         if (argc >= 3 && std::string(argv[1]) == "--assets") {
             retail(argv[2]);
             retailStealOccupiedCar(argv[2]);
+            retailSeatedTeardown(argv[2]);
         }
         std::cout << "World session checks passed\n";
         return 0;
