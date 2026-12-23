@@ -6,7 +6,8 @@ build_inventory.py, classify.py, final.py, verify.py), in one reproducible file.
 only. Run from the repository root:
 
     python -I port/tools/host_inventory.py              # regenerate both files
-    python -I port/tools/host_inventory.py --check      # exit 1 when either file is stale
+    python -I port/tools/host_inventory.py --check      # exit 1 when either file or an evidence row is stale
+    python -I port/tools/host_inventory.py --hash NAME  # hashes for port/host_inventory_evidence.tsv
     python -I port/tools/host_inventory.py --port port \\
         --functions games/gangstar-wch/config/functions.tsv --queue port/WORK_QUEUE.json \\
         --json port/host_inventory.json --md port/HOST_INVENTORY.md
@@ -29,27 +30,30 @@ Rules (details in HOST_INVENTORY.md "How the inventory was computed" and the gen
 * Implementation: a class in port/ or port/tests/ whose transitive bases include the interface
   (nested `struct A::B final : I` included; test override macros `#define M(x) x override {...}`
   expanded). Each production body is classified (throw / mixed / real / empty / ...), and a
-  one-statement body that forwards to a same-file-family class method is followed one hop.
+  one-statement body that forwards to a same-file-family class method is followed one hop. This decides the role
+  and the open-method "backing" only; the status follows every hop (below).
 * Role: an interface is a *host* when OG-184 classified it so (the frozen 71-interface baseline
   below), or when the port's library classes (production code outside world_host_* / world_session*,
   the application files and the fallbacks) do not implement it natively (the OG-184 75% rule).
   Everything else is a *seam*.
-* Status (every method): routed / documented-noop / partial / strict / noop / unbound / adapter, from the
-  production overrides: the library bodies, else (OG-359) the bodies of the --retail-session application
-  classes (APP_SESSION: vulkan.cpp ApplicationWorld) by the same rules; unbound = no production body the
-  session or that application binds (none, only the CityRender path, a script hook or a fallback adapter);
-  adapter = a port-side CityRender interface the session must not bind (CITY_ADAPTERS, OG-641).
+* Status (every method, OG-656): one per production path, `session` (--retail-session) and `cityrender`, and the
+  worse of the two as the method's own. A status comes from every throw of the body and of the bodies it forwards
+  to (any number of hops), each put in one class: guard, unported, undecided, or the mark of a row in
+  port/host_inventory_evidence.tsv. Only a guard rule or an evidence row takes a method out of partial / strict.
+  CITY_ADAPTERS (OG-641) lists port-side CityRender interfaces the session must not bind (`adapter`).
 * Cluster (every host method): the OG-184 assignment for the baseline interfaces; for newer
   interfaces an explicit entry, else the first `Kxx` named in the interface's doc comment, else the
   cluster that reserves the declaring header.
 * Acceptance gate: host methods of the interfaces RetailWorldSession reaches (named in
   world_session.h/.cpp or in the world_host_*.h headers it includes, transitively, plus their
-  bases) whose status is strict, noop, unbound or adapter; owner = the WORK_QUEUE.json task that names the
+  bases) whose session status is strict, noop, unbound or adapter; owner = the WORK_QUEUE.json task that names the
   strict stop's address, else the interface / method, else the strict stop's file, else the
   cluster's own task.
 """
 import argparse
+import bisect
 import glob
+import hashlib
 import json
 import os
 import re
@@ -275,6 +279,116 @@ def scan_class_methods(s, raw, c, line_of):
     return methods
 
 
+# =================================================================== function index (OG-656)
+
+NOT_FUNCTION = {'if', 'for', 'while', 'switch', 'catch', 'return', 'sizeof', 'decltype', 'alignas', 'static_assert',
+                'noexcept', 'throw', 'new', 'delete', 'constexpr', 'defined', 'requires'}
+FUNC_NAME = re.compile(r'((?:\w+(?:<[^<>]*>)?::)*)(~?\w+|operator\s*[^\s(]+)\s*\(')
+SEG_RE = re.compile(r'[{};]')
+
+
+def brace_pairs(s):
+    pairs, stack = {}, []
+    for m in re.finditer(r'[{}]', s):
+        if m.group() == '{':
+            stack.append(m.start())
+        elif stack:
+            pairs[stack.pop()] = m.start()
+    return pairs
+
+
+def functions_in(rel, raw, s, comments, classes, line_of):
+    """Every function body of a production file, local-class members included:
+    dict(file, line, name, cls, qual, params, open, close, noreturn, virtual, s, code). `qual` is the
+    qualified name with every enclosing class (`CitySniperState::Host::attack`); `code` is the body's text
+    without comments, `s` the same span with the literals blanked too (equal offsets)."""
+    out = []
+    pairs = brace_pairs(s)
+    cls_at = {c['open']: c for c in classes}
+    code = list(raw)
+    for a, b, _ in comments:
+        for k in range(a, min(b, len(code))):
+            if code[k] != '\n':
+                code[k] = ' '
+    code = ''.join(code)
+
+    def class_scope(c):  # `struct A::B final : I {`: the written qualification
+        m = re.match(r'(?:class|struct)\s+((?:\w+::)*\w+)', s[c['start']:c['open']])
+        return m.group(1).split('::') if m else [c['name']]
+
+    def walk(a, b, scope):
+        i = seg = a
+        while i < b:
+            m = SEG_RE.search(s, i, b)
+            if not m:
+                return
+            p = m.start()
+            if m.group() != '{':
+                seg = i = p + 1
+                continue
+            e = pairs.get(p, b)
+            head = s[seg:p]
+            if head.count('(') > head.count(')'):  # `f(T x = {})`, a braced argument of an initializer
+                i = e + 1
+                continue
+            if p in cls_at:
+                walk(p + 1, e, scope + class_scope(cls_at[p]))
+            elif re.search(r'\b(namespace|extern)\b[^()]*$', head):
+                walk(p + 1, e, scope)
+            elif not re.search(r'\benum\b', head):
+                name = None
+                for q in FUNC_NAME.finditer(head):
+                    line_start = head.rfind('\n', 0, q.start()) + 1
+                    if q.group(2) in NOT_FUNCTION or head[line_start:q.start()].lstrip().startswith('#'):
+                        continue
+                    name = q
+                    break
+                if name:
+                    ob, e = body_after_initializers(s, p, e, b, head, pairs)
+                    close_par = match_paren(s, seg + name.end() - 1)
+                    quals = [re.sub(r'<.*', '', x) for x in name.group(1).split('::') if x]
+                    full = scope + quals
+                    out.append(dict(
+                        file=rel, line=line_of(seg + name.start(2)), name=name.group(2),
+                        cls=full[-1] if full else '', scope=full, qual='::'.join(full + [name.group(2)]),
+                        params=s[seg + name.end():close_par], open=ob, close=e, open_line=line_of(ob),
+                        noreturn='[[noreturn]]' in head[:name.start()],
+                        ret=head[max(0, name.start() - 160):name.start()],
+                        inline_member=None if not full else not quals,  # None: a free function
+                        virtual=bool(re.search(r'\bvirtual\b', head[:name.start()])
+                                     or re.search(r'\b(override|final)\b', s[close_par:ob])),
+                        s=s[ob:e + 1], code=code[ob:e + 1]))
+                    for co, c in cls_at.items():
+                        if ob < co < e and innermost([x for x in classes if ob < x['open'] < e and x is not c],
+                                                     c['start']) is None:
+                            walk(co + 1, c['close'], full + [name.group(2)] + class_scope(c))
+            seg = i = e + 1
+    walk(0, len(s), [])
+    return out
+
+
+def body_after_initializers(s, p, e, limit, head, pairs):
+    """A constructor's `: a{x}, b(y), c{z} { body }`: skip the member braces to the body."""
+    if not re.search(r'\)\s*(?:noexcept\s*)?:(?!:)', head):
+        return p, e
+    while re.search(r'[\w>]\s*$', s[max(0, p - 40):p]):
+        k = e + 1
+        m = re.compile(r'\s*([,{])').match(s, k, limit)
+        if not m:
+            break
+        if m.group(1) == '{':
+            p = m.end() - 1
+        else:
+            m = re.compile(r'[{;]').search(s, m.end(), limit)
+            if not m or m.group() == ';':
+                break
+            p = m.start()
+        e = pairs.get(p, limit)
+    return p, e
+
+
+
+
 # =================================================================== parse port/
 
 def parse_port(port):
@@ -316,14 +430,22 @@ def parse_port(port):
     test_files = sorted(glob.glob(os.path.join(port, 'tests', '*.cpp')) + glob.glob(os.path.join(port, 'tests', '*.h')))
     macros = find_macros(prod_files + test_files)
     impls, outdefs, classdefs, includes, texts = [], [], defaultdict(list), {}, {}
+    prod_set, functions, class_text = set(prod_files), [], defaultdict(list)
     for path in prod_files + test_files:
         rel = os.path.relpath(path, port).replace('\\', '/')
         raw = expand_macros(open(path, encoding='utf-8', errors='replace').read(), macros)
-        s, _ = strip(raw)
+        s, comments = strip(raw)
         texts[rel] = s
         includes[rel] = re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', raw)
         line_of = LineIndex(s)
         cls = classes_in(s)
+        if path in prod_set:
+            functions += functions_in(rel, raw, s, comments, cls, line_of)
+            for c in cls:
+                tm = re.search(r'\btemplate\s*<([^{};]*)>\s*$', s[max(0, c['start'] - 300):c['start']])
+                class_text[c['name']].append(dict(
+                    file=rel, bases=c['bases'], text=s[c['open'] + 1:c['close']],
+                    params=re.findall(r'\b(?:class|typename)\s+(\w+)', tm.group(1)) if tm else []))
         for c in cls:
             ms = scan_class_methods(s, raw, c, line_of)
             classdefs[c['name']].append(dict(file=rel, methods=ms))
@@ -347,7 +469,7 @@ def parse_port(port):
                 e = match_brace(s, k)
                 outdefs.append(dict(cls=cname, method=mname, file=rel, line=line_of(m.start()), body=raw[k:e + 1]))
     return dict(ifaces=ifaces, impls=impls, outdefs=outdefs, classdefs=classdefs, includes=includes,
-                texts=texts, macros=sorted(macros))
+                texts=texts, macros=sorted(macros), functions=functions, class_text=class_text)
 
 
 # =================================================================== body classification
@@ -370,18 +492,22 @@ VOID_ONLY = re.compile(r'^(?:\s*(?:\(void\)\s*' + _DISCARD + r'|static_cast<void
 
 
 def documented(port, at, body, cache={}):
-    """True when an empty body carries a comment: inside the braces, on its definition line, or in the
-    `//` lines directly above it."""
+    """The comment of an empty body: inside the braces, on its definition line, or the `//` lines directly above
+    it; '' when there is none."""
     if '//' in (body or '') or '/*' in (body or ''):
-        return True
+        return body
     rel, line = at.rsplit(':', 1)
     if rel not in cache:
         cache[rel] = open(os.path.join(port, rel), encoding='utf-8', errors='replace').read().split('\n')
     lines, i = cache[rel], int(line) - 1
     if '//' in lines[i] or '/*' in lines[i]:
-        return True
-    above = lines[i - 1].strip() if i > 0 else ''
-    return above.startswith(('//', '/*', '*')) and not re.match(r'//\s*-{2,}', above)  # not a section rule
+        return lines[i][min(k for k in (lines[i].find('//'), lines[i].find('/*')) if k >= 0):]
+    above = []
+    while i > 0 and lines[i - 1].strip().startswith(('//', '/*', '*')) \
+            and not re.match(r'//\s*-{2,}', lines[i - 1].strip()):  # not a section rule
+        i -= 1
+        above.insert(0, lines[i].strip())
+    return ' '.join(above)
 
 
 class Classifier:
@@ -453,6 +579,775 @@ def message_of(body):
     return m.group(1)[:200] if m else None
 
 
+# =================================================================== throw analysis (OG-656)
+#
+# Every throw of a production body is put in one class, by a rule that this file checks:
+#   unported   the text (the statement's literals plus the helper's name and literals) says that the behaviour is
+#              not ported (GAP_TEXT). Only an evidence row makes it a `gap` (play reaches it) or clears it
+#   guard      the original would fault there too (FAULT_TEXT), or the throw is controlled by a condition that tests
+#              for an absent / wrong object (guard_condition) and the text names such a fault (GUARD_TEXT), or a
+#              condition controls it and the text names a step that ran twice or out of order (ORDER_TEXT)
+#   undecided  everything else, an unevidenced "unreachable" claim (CLAIM_TEXT) included
+# GAP_TEXT wins over the claim, the claim over the guard rules. A throw that no condition controls is never a guard.
+
+GAP_TEXT = re.compile(
+    r"\bunported\b|\bunimplemented\b|\bnot (?:yet )?(?:ported|implemented|modell?ed|composed|routed|supported)\b|"
+    r"\bno native\b|\bnot (?:live scene nodes|held) natively\b|\bnot reproduced\b|\bno city Vulkan\b|\bomits\b|"
+    r"\b(?:does|do) not port\b|\bonly .{1,80}\b(?:is|are) ported\b|\bthe port (?:has no|no longer has)\b|"
+    r"\b(?:has|have) no CityRender\b|; no CityRender\b|\bno (?:other )?production (?!player pose)|\bTODO\b|\bstub\b|"
+    r"\bnot (?:handled|drawn)\b|\bdraws no\b", re.I)
+CLAIM_TEXT = re.compile(
+    r"\bun ?reach(?:able|ed)\b|\bnot reached\b|\b(?:never|not|is not) called\b|\bno caller\b|\bnot made\b|"
+    r"\bdoes not reach\b|\bnever (?:runs|reaches)\b", re.I)
+FAULT_TEXT = re.compile(
+    r"\boriginal (?:NULL|null|out-of-bounds|faults?|aborts?|dereferences?|reads? (?:past|NULL))|\bNULL dereference|"
+    r"\b(?:of|on|through|reads|writes|dereferences) (?:a |the |its )?NULL\b|\bis NULL\b|\bNULL call\b|"
+    r"\bnever written\b|\buninitiali[sz]ed\b|\bleaves (?:it )?unwritten\b|\bdangl|\bfreed memory\b|"
+    r"\boriginal (?:would )?(?:writes? (?:past|outside)|reads? \S*\[-1\]|integer division by zero|leaks)|"
+    r"\b(?:expired|destroyed)\b", re.I)
+ORDER_TEXT = re.compile(
+    r"\b(?:ran|runs|created|attached|allocated|bound|deleted) (?:twice|out of order)\b|\ba second\b|"
+    r"\bis already\b|\bwhile (?:this|a|the) \w+(?:'s)? .*\bis (?:on|live)\b", re.I)
+GUARD_TEXT = re.compile(
+    r"\bNULL\b|\bnull\b|\b(?:is|are|was|were|has|have|does|did|do) not\b|\bnot (?:a|an|the|bound|one|in|on|yet|from|run|"
+    r"written|loaded|created|registered|owned)\b|\bis no\b|\b(?:has|have|with|there is|takes) no\b|\bno \w+ (?:is )?bound|"
+    r"\bwithout\b|\bmissing\b|\babsent\b|\bbefore\b|\bafter\b|\boutside\b|\bunbound\b|\bunknown\b|\binvalid\b|"
+    r"\bnegative\b|\bout of range\b|\bout-of-bounds\b|\bneeds\b|\brequires?\b|\bno \w+", re.I)
+# retail_mission.cpp: `need(m().actorMove, "...")(...)` throws when the std::function is empty
+HOOK_HOST = 'RetailMissionScriptHost'
+HOOK_NEED = re.compile(r'\bneed\(\s*[mt]\(\)\.(\w+)\s*,')
+# CityRender's City*Host classes do not throw for a callee without a backend: they count it and go on
+COUNTED = re.compile(r'\+\+[\w.>-]*\bmissionUnboundCalls\s*\[')
+CONTROL_WORDS = ('if', 'while', 'for', 'switch', 'catch')
+
+
+def norm_hash(code):
+    """Hash of a body without comments and white space: a reformat keeps it, a changed token does not."""
+    return hashlib.sha1(re.sub(r'\s+', '', code).encode('utf-8')).hexdigest()[:12]
+
+
+def back_paren(s, i):
+    """Offset of the `(` that the `)` at i closes."""
+    d = 0
+    for j in range(i, -1, -1):
+        if s[j] == ')':
+            d += 1
+        elif s[j] == '(':
+            d -= 1
+            if d == 0:
+                return j
+    return 0
+
+
+def control_of(s, pos, braces=None):
+    """What controls the statement at `pos` of a body (`s`, literals blanked, s[0] == '{'):
+    ('if', condition), ('else', condition of its if), ('ternary', condition), ('switch', ''), ('lambda', ''),
+    ('after-return', '') = top level behind an earlier return, or ('always', '')."""
+    if braces is None:
+        braces = [m.start() for m in re.finditer(r'[{}]', s)]
+    i = pos
+    while True:
+        j = i - 1
+        while j >= 0 and s[j].isspace():
+            j -= 1
+        if j < 0:
+            return 'always', ''
+        ch = s[j]
+        if ch in '?:' and s[j - 1:j + 1] != '::':
+            begin = stmt_begin(s, j)
+            stmt = s[begin:j]
+            if '?' in stmt or ch == '?':
+                return 'ternary', re.sub(r'^\s*return\b', '', stmt.split('?')[0])
+            return 'switch', ''  # `case X:` / `default:`
+        if ch == ')':
+            o = back_paren(s, j)
+            w = re.search(r'(\w+)\s*$', s[max(0, o - 60):o])
+            if w and w.group(1) in CONTROL_WORDS:
+                return (w.group(1) if w.group(1) in ('if', 'switch') else 'if'), s[o + 1:j]
+            return 'always' if i == pos else 'lambda', ''
+        tail = s[max(0, j - 40):j + 1]
+        if re.search(r'\belse$', tail):
+            return 'else', else_condition(s, j - 3)
+        if ch in ';}':  # after other statements: the enclosing block decides
+            d = 0
+            k = -1
+            for b in range(bisect.bisect_right(braces, j) - 1, -1, -1):
+                if s[braces[b]] == '}':
+                    d += 1
+                elif d == 0:
+                    k = braces[b]
+                    break
+                else:
+                    d -= 1
+            if k <= 0:
+                early = re.search(r'\breturn\b', s[:pos])
+                return ('after-return' if early else 'always'), ''
+            i = k
+            continue
+        if ch == '{':
+            if j == 0:
+                return 'always', ''
+            i = j
+            continue
+        if ch == ']' or re.search(r'\bmutable$', tail):
+            return 'lambda', ''
+        w = re.search(r'(\w+)$', tail)
+        if w and w.group(1) in ('return', 'do', 'try'):
+            i = j + 1 - len(w.group(1))
+            continue
+        return 'expression', ''
+
+
+def stmt_begin(s, j):
+    while j > 0 and s[j - 1] not in ';{}':
+        j -= 1
+    return j
+
+
+def else_condition(s, at):
+    """The condition of the `if` whose `else` starts at `at`."""
+    j = at - 1
+    while j >= 0 and s[j].isspace():
+        j -= 1
+    if j >= 0 and s[j] == '}':
+        d = 0
+        while j >= 0:
+            d += {'}': 1, '{': -1}.get(s[j], 0)
+            if d == 0:
+                break
+            j -= 1
+        j -= 1
+        while j >= 0 and s[j].isspace():
+            j -= 1
+        if j >= 0 and s[j] == ')':
+            return s[back_paren(s, j) + 1:j]
+    k = [m for m in re.finditer(r'\bif\s*\(', s[:at])]
+    if k:
+        o = k[-1].end() - 1
+        return s[o + 1:match_paren(s, o)]
+    return ''
+
+
+def split_top(cond, op):
+    out, d, last, i = [], 0, 0, 0
+    while i < len(cond):
+        if cond[i] in '([{':
+            d += 1
+        elif cond[i] in ')]}':
+            d -= 1
+        elif d == 0 and cond.startswith(op, i):
+            out.append(cond[last:i])
+            i += len(op)
+            last = i
+            continue
+        i += 1
+    out.append(cond[last:])
+    return out
+
+
+ABSENT = re.compile(r'^!\s*[\w:*(][\w:.\->()\[\]<>*&,\s+]*$|(?:==\s*(?:nullptr|NULL)\b)|^\s*nullptr\s*==|\.empty\(\s*\)\s*$|'
+                    r'(?:==|<=|<)\s*0\s*$|==\s*-1\s*$|\bhas_value\s*\(\s*\)\s*==\s*false')
+RANGE = re.compile(r'[<>]=?|\bsize\s*\(|==\s*\w+\.end\s*\(|\bcontains\s*\(')
+WRONG_TYPE = re.compile(r'\b(?:kind|type|category|cls|metatype)\w*(?:\(\s*\))?\s*!=|!=\s*(?:\w+::)*(?:Kind|Type)::|dynamic_cast')
+
+
+def guard_condition(control, cond):
+    """'absent' / 'range' / 'type' when the condition under which the throw runs is a test for a missing
+    object, an index outside its table or an object of another kind, else None. For `a || b` every part must
+    be such a test, for `a && b` one part; an `else` / the false arm of `?:` runs when the condition is false."""
+    c = cond.strip()
+    if control in ('else', 'ternary'):
+        # `x ? *x : throw`, `if (auto *p = f()) ... else throw`: the condition is the object's presence
+        return 'absent' if re.fullmatch(r'(?:[\w:<>*&\s]+=\s*)?[*!]?[\w:.\->()\[\]<>*&,\s]+(?:!=\s*nullptr)?', c) and c else None
+    if control != 'if':
+        return None
+    kinds = []
+    for part in split_top(c, '||'):
+        found = None
+        for sub in split_top(part, '&&'):
+            sub = sub.strip()
+            while sub.startswith('(') and match_paren(sub, 0) == len(sub) - 1:
+                sub = sub[1:-1].strip()
+            if ABSENT.search(sub):
+                found = found or 'absent'
+            elif WRONG_TYPE.search(sub):
+                found = found or 'type'
+            elif RANGE.search(sub):
+                found = found or 'range'
+        if not found:
+            return None
+        kinds.append(found)
+    return kinds[0]
+
+
+# `T &x;`, `T *x()`, `std::unique_ptr<T> x`, `std::function<T &()> x`
+DECL_BEFORE = re.compile(r'([\w:]+)(?:\s|const\b|[&*])*(?:\([^()]*\))?\s*>*(?:\s|const\b|[&*])*$')
+DECL_AFTER = re.compile(r'\s*[;(=,{)]')
+# Members of standard containers, strings and smart pointers: a body that only calls one does its own work.
+STD_MEMBERS = {'size', 'empty', 'data', 'begin', 'end', 'front', 'back', 'push_back', 'emplace_back', 'pop_back', 'at',
+               'count', 'c_str', 'get', 'lock', 'clear', 'insert', 'emplace', 'erase', 'assign', 'resize', 'reserve', 'str',
+               'has_value', 'value', 'value_or', 'contains', 'fill', 'release', 'swap'}
+
+
+class ThrowIndex:
+    """The throws of every production function, its forward target and the evidence marks on it."""
+
+    def __init__(self, P):
+        self.P = P
+        self.fns = P['functions']
+        self.by_file_name = defaultdict(list)
+        self.by_cls_name = defaultdict(list)
+        self.free = defaultdict(list)
+        for f in self.fns:
+            f['sites'] = None
+            f['mark'] = {}
+            self.by_file_name[(f['file'], f['name'])].append(f)
+            self.by_cls_name[(f['cls'], f['name'])].append(f)
+            if not f['cls']:
+                self.free[f['name']].append(f)
+        self.helpers = defaultdict(list)  # name -> throwing helper functions
+        self.unresolved = set()
+        self._hooks = None
+        self._members, self._targs, self.aliases = {}, {}, {}
+        for rel, s in P['texts'].items():
+            if not rel.startswith('tests/'):
+                self.aliases.update(re.findall(r'\busing\s+(\w+)\s*=\s*(\w+)\s*[;<]', s))
+        for f in self.fns:
+            body = f['s'][1:-1].strip()
+            only_throw = re.match(r'throw\b(?!\s*;)', body) and body.count(';') == 1
+            # a plain function whose one statement throws needs no attribute; an out-of-line member may be a
+            # virtual one (the definition does not say), so it needs it
+            if f['noreturn'] and not f['virtual'] or (only_throw and not f['virtual'] and f['inline_member'] is not False):
+                self.helpers[f['name']].append(f)
+        # `[[noreturn]] void f(...);` declared in a class or header, defined out of line without the attribute
+        for rel, s in P['texts'].items():
+            if rel.startswith('tests/'):
+                continue
+            for m in re.finditer(r'\[\[noreturn\]\]([^;{(]*?)\b(\w+)\s*\([^;{]*;', s):
+                for f in self.fns:
+                    if f['name'] == m.group(2) and f not in self.helpers[f['name']] \
+                            and os.path.splitext(f['file'])[0] == os.path.splitext(rel)[0]:
+                        self.helpers[f['name']].append(f)
+        names = '|'.join(sorted(re.escape(n) for n in self.helpers if self.helpers[n]))
+        self.counting = {(f['file'], f['cls'], f['name']) for f in self.fns
+                         if f['cls'] and re.fullmatch(r'\{\s*\+\+[\w.]*missionUnboundCalls\[\w+\];\s*\}', f['s'])}
+        self.site_re = re.compile(r'\bthrow\b(?!\s*;)' + (r'|(?<![\w~])(?:' + names + r')\s*\(' if names else ''))
+        self.nested = defaultdict(list)
+        by_file = defaultdict(list)
+        for f in self.fns:
+            by_file[f['file']].append(f)
+        for fs in by_file.values():
+            fs.sort(key=lambda f: (f['open'], -f['close']))
+            stack = []
+            for f in fs:
+                while stack and stack[-1]['close'] < f['open']:
+                    stack.pop()
+                if stack:
+                    self.nested[id(stack[-1])].append(f)
+                stack.append(f)
+        for f in self.fns:
+            f['sites'] = self._sites(f) + self._counted_sites(f)
+
+    def helper_at(self, f, name, before):
+        """The throwing helper that a call `name(` in f means: one of the same class or file scope, or one
+        that a header declares. A member call `x.stop(` means a helper only when its class has that member."""
+        cands = self.helpers.get(name) or []
+        member = re.search(r'(?:\.|->)\s*$', before)
+        same = [h for h in cands if h['file'] == f['file'] or
+                (h['file'].endswith('.h') and h['file'] in self.P['includes'].get(f['file'], [])) or
+                os.path.splitext(h['file'])[0] == os.path.splitext(f['file'])[0]]
+        if member:
+            same = [h for h in same if h['cls']]
+            if [g for g in self.by_file_name[(f['file'], name)] if g not in cands]:
+                return None
+            return same[0] if same else None
+        scoped = [h for h in same if h['cls'] and h['cls'] in f['scope'] + f['qual'].split('::')]
+        if scoped:
+            return max(scoped, key=lambda h: len(h['scope']))
+        if [g for g in self.by_cls_name.get((f['cls'], name), []) if g not in cands]:
+            return None  # the class's own function of that name hides the helper
+        free = [h for h in same if not h['cls']]
+        return free[0] if free else None
+
+    def _sites(self, f):
+        s, out = f['s'], []
+        if f['cls'] != HOOK_HOST and not self.site_re.search(s):
+            return out
+        braces = [m.start() for m in re.finditer(r'[{}]', s)]
+        inner = [(g['open'] - f['open'], g['close'] - f['open']) for g in self.nested.get(id(f), [])]
+        for m in self.site_re.finditer(s):
+            p = m.start()
+            if any(a <= p <= b for a, b in inner):
+                continue
+            helper = None
+            if not m.group().startswith('throw'):
+                helper = self.helper_at(f, re.match(r'\w+', m.group()).group(), s[max(0, p - 80):p])
+                if helper is None or helper is f:
+                    continue
+                recv = re.search(r'[\w:]+\s*(?:\.|->|::)\s*$', s[:p])
+                p = recv.start() if recv else p
+            q, d = m.start(), 0
+            while q < len(s):
+                if s[q] in '([{':
+                    d += 1
+                elif s[q] in ')]}':
+                    d -= 1
+                    if d < 0:
+                        break
+                elif s[q] == ';' and d == 0:
+                    break
+                q += 1
+            text = literals(f['code'][m.start():q])
+            control, cond = control_of(s, p, braces)
+            cls, rule = self.classify(text, helper, control, cond)
+            out.append(dict(line=f['open_line'] + s.count('\n', 0, m.start()), text=text, control=control,
+                            condition=re.sub(r'\s+', ' ', cond).strip(), helper=helper['name'] if helper else None,
+                            cls=cls, rule=rule, pos=p, end=q))
+        if f['cls'] == HOOK_HOST:
+            for m in HOOK_NEED.finditer(s):
+                bound = m.group(1) in self.bound_hooks()
+                out.append(dict(line=f['open_line'] + s.count('\n', 0, m.start()), text=literals(
+                    f['code'][m.start():match_paren(s, m.start() + s[m.start():].index('(')) + 1]),
+                    control='hook', condition='!' + m.group(1), helper='need', pos=m.start(), end=m.end(),
+                    cls='undecided' if bound else 'unported',
+                    rule='script hook bound for some executions only' if bound else 'script hook that nothing binds'))
+        return out
+
+    def _counted_sites(self, f):
+        """The places where a body counts a call that has no backend and goes on (COUNTED, or a call of a counting
+        `unbound`): behaviour that is missing without a throw."""
+        s, out = f['s'], []
+        if (f['file'], f['cls'], f['name']) in self.counting:
+            return out
+        at = [(m.start(), 'missionUnboundCalls') for m in COUNTED.finditer(s)]
+        for name in {n for file, cls, n in self.counting if file == f['file'] and cls in f['scope'] + [f['cls']]}:
+            at += [(m.start(), name) for m in re.finditer(r'(?<![\w.>])' + name + r'\s*\(', s)]
+        inner = [(g['open'] - f['open'], g['close'] - f['open']) for g in self.nested.get(id(f), [])]
+        for p, name in sorted(at):
+            if any(a <= p <= b for a, b in inner):
+                continue
+            end = s.find(';', p)
+            control, cond = control_of(s, p)
+            out.append(dict(line=f['open_line'] + s.count('\n', 0, p), text=literals(f['code'][p:end]), control=control,
+                            condition=re.sub(r'\s+', ' ', cond).strip(), helper=name, cls='unported',
+                            rule='counts a call without a backend and goes on', pos=p, end=end))
+        return out
+
+    def called_gaps(self, f, path):
+        """The `unported` sites (or the `gap` mark) of the functions of the same class or file that a body calls
+        without forwarding to them, one call deep. The other classes of such a throw are only counted by file."""
+        out = []
+        for name in set(re.findall(r'(?<![\w.>:~])(\w+)\s*\(', f['s'])):
+            own = [g for g in self.by_cls_name.get((f['cls'], name), []) if f['cls']
+                   and os.path.splitext(g['file'])[0] == os.path.splitext(f['file'])[0]]
+            for g in own or [g for g in self.free.get(name, []) if g['file'] == f['file']]:
+                if g is f or g in self.helpers.get(name, []) or path not in g['paths']:
+                    continue
+                m = path_mark(g, path)
+                if m and m['mark'] == 'gap':
+                    out.append(dict(line=g['open_line'], text=m['reason'], cls='gap', fn=g))
+                elif not m:
+                    out += [dict(line=t['line'], text=t['text'], cls='unported', fn=g)
+                            for t in g['sites'] if t['cls'] == 'unported']
+        return [dict(t, control='callee', condition='', helper=None, pos=0, end=0, file=t['fn']['file'],
+                     rule='in ' + t['fn']['qual'] + ', which the body calls') for t in out]
+
+    def bound_hooks(self):
+        """The RetailMissionHooks / RetailTravelHooks members that production code assigns."""
+        if self._hooks is None:
+            self._hooks = set()
+            for rel, s in self.P['texts'].items():
+                if rel.startswith(CITY_FILES):
+                    self._hooks |= set(re.findall(r'[.>](\w+)\s*=(?!=)', s))
+        return self._hooks
+
+    @staticmethod
+    def classify(text, helper, control, cond):
+        full = text
+        if helper:
+            full += ' ' + helper['name'] + ' ' + literals(helper['code'])
+        words = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', full)  # `meleeUnported` -> `melee Unported`
+        if GAP_TEXT.search(full) or GAP_TEXT.search(words):
+            return 'unported', 'text says not ported'
+        if CLAIM_TEXT.search(full) or CLAIM_TEXT.search(words):
+            return 'undecided', 'says unreachable, no evidence row'
+        if control == 'always':
+            return 'undecided', 'no condition controls the throw'
+        if FAULT_TEXT.search(full):
+            return 'guard', 'original fault'
+        if ORDER_TEXT.search(full) and control in ('if', 'else'):
+            return 'guard', 'order test'
+        kind = guard_condition(control, cond)
+        if kind and GUARD_TEXT.search(words):
+            return 'guard', kind + ' test'
+        if not full.strip():
+            return 'undecided', 'no text'
+        return 'undecided', ('text names no fault' if kind else 'condition is not an absence, range or type test')
+
+    # ------------------------------------------------------------ forwarding
+
+    def core(self, f):
+        """The body without its leading `if (...) throw ...;` guards."""
+        s = f['s']
+        body = s[1:-1]
+        for t in sorted(f['sites'], key=lambda x: -x['pos']):
+            if t['control'] != 'if':
+                return None
+            head = s[:t['pos']]
+            k = head.rstrip()
+            if not k.endswith(')'):
+                return None
+            o = back_paren(k, len(k) - 1)
+            a = re.search(r'\bif\s*(?:constexpr\s*)?$', k[:o])
+            if not a:
+                return None
+            s = s[:a.start()] + ' ' * (t['end'] + 1 - a.start()) + s[t['end'] + 1:]
+            body = s[1:-1]
+        return body.strip()
+
+    def forward(self, f):
+        """The functions (or `('iface', name)`) that a body which only forwards hands its work to; [] when the
+        body does work of its own, None when it forwards to something that cannot be resolved."""
+        if 'fwd' in f:
+            return f['fwd']
+        f['fwd'] = self._forward(f)
+        return f['fwd']
+
+    def _forward(self, f):
+        inner = self.core(f)
+        if not inner or inner.count(';') != 1 or not inner.endswith(';') or '{' in inner:
+            return []
+        expr = re.sub(r'^return\b', '', inner[:-1]).strip()
+        while re.match(r'(?:static_cast|dynamic_cast|const_cast)<[^()]*>\(', expr) and expr.endswith(')'):
+            expr = expr[expr.index('(') + 1:-1].strip()
+        expr = expr.lstrip('*& ')
+        if '?' in expr or re.match(r'(?:if|for|while|switch|do|throw)\b', expr):
+            return []
+        calls = []
+        for m in re.finditer(r'(\.|->|::)?\s*(~?\w+)\s*\(', expr):
+            if expr[:m.start()].count('(') == expr[:m.start()].count(')'):
+                calls.append(m)
+        if not calls or not expr.endswith(')') or match_paren(expr, calls[-1].end() - 1) != len(expr) - 1:
+            return []
+        m = calls[-1]
+        name = m.group(2)
+        nargs = arg_count(expr[m.end():-1])
+        f['fwd_name'] = name
+        if m.group(1) in ('.', '->'):
+            t = self.type_of(f, expr[:m.start()])
+            if t is None and re.fullmatch(r'\w+(?:\(\s*\))?', expr[:m.start()].strip()):
+                t = declared_type(self.P, f['file'], re.match(r'\w+', expr).group())
+            if not t:
+                return [] if name in STD_MEMBERS else None
+            seen, todo = set(), [t]
+            while todo:  # the class itself, then its bases
+                c = todo.pop(0)
+                if c in seen:
+                    continue
+                seen.add(c)
+                if c in self.P['ifaces'] and any(x['method'] == name for x in self.P['ifaces'][c]['methods']):
+                    return [('iface', c, name)]
+                fns = [g for g in self.by_cls_name.get((c, name), []) if g is not f]
+                if fns:
+                    return self.overloads(fns, f, nargs)
+                todo += [b for rec in self.P['class_text'].get(c, []) for b in rec['bases']]
+            return [] if name in STD_MEMBERS else None
+        if re.fullmatch(r'[\w:<>\s]*', expr[:m.start()] + (m.group(1) or '')) is None:
+            return []
+        q = re.search(r'(\w+)\s*::\s*$', expr[:m.start(2)])
+        if q:
+            fns = self.by_cls_name.get((q.group(1), name), [])
+        else:
+            fns = [g for g in self.by_cls_name.get((f['cls'], name), []) if f['cls'] and g['file'] == f['file']]
+            local = [g for g in self.free.get(name, []) if g['file'] == f['file']]
+            fns = fns or local or self.free.get(name, [])
+        return self.overloads([g for g in fns if g is not f], f, nargs) or None
+
+    def type_of(self, f, expr):
+        """The class of `a.b().c`, `(*a).b`, `this` in f: a parameter or a member of the enclosing classes, then
+        member by member. None unless every step has one declared type."""
+        steps, d, cur = [], 0, ''
+        e = expr.strip()
+        i = 0
+        while i < len(e):
+            if e[i] in '([':
+                d += 1
+            elif e[i] in ')]':
+                d -= 1
+            if d == 0 and (e[i] == '.' or e.startswith('->', i)):
+                steps.append(cur)
+                cur = ''
+                i += 1 if e[i] == '.' else 2
+                continue
+            cur += e[i]
+            i += 1
+        steps.append(cur)
+        here = None
+        for n, step in enumerate(steps):
+            m = re.match(r'\s*(?:(\w+)\s*::\s*)?(\w+)\s*(\(.*\)|\[.*\])?\s*$', step, re.S)
+            if not m:
+                return None
+            word = m.group(2)
+            if n == 0 and m.group(1):
+                here = self.class_member(m.group(1), word, f['file'])
+            elif n == 0:
+                if word == 'this':
+                    here = f['cls']
+                    continue
+                here = self.member_type(word, f['params'] + ')', f['cls'], f['file'])
+                for c in ([] if here else reversed(f['scope'])):
+                    here = self.class_member(c, word, f['file'])
+                    if here:
+                        break
+                if not here and m.group(3):  # a free function of the file
+                    ret = {self.port_class(r.group(1)) for g in self.free.get(word, []) if g['file'] == f['file']
+                           for r in [DECL_BEFORE.search(g['ret'])] if r}
+                    here = ret.pop() if len(ret) == 1 else None
+            else:
+                here = self.class_member(here, word, f['file'])
+            if not here:
+                return None
+        return here
+
+    def class_member(self, cls, word, file, seen=()):
+        key = (cls, word, file)
+        if key not in self._members:
+            recs = self.P['class_text'].get(cls, [])
+            stem = os.path.splitext(file)[0]
+            recs = [r for r in recs if os.path.splitext(r['file'])[0] == stem] or recs
+            types = {self.member_type(word, r['text'], cls, r['file']) for r in recs} - {None}
+            if not types and cls not in seen:
+                types = {self.class_member(b, word, file, seen + (cls,)) for r in recs for b in r['bases']} - {None}
+            self._members[key] = types.pop() if len(types) == 1 else None
+        return self._members[key]
+
+    def member_type(self, word, text, cls, file):
+        found = set()
+        i = text.find(word)
+        while i >= 0:
+            j = i + len(word)
+            if (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in '_.')) and DECL_AFTER.match(text, j):
+                m = DECL_BEFORE.search(text[max(0, i - 160):i])
+                if m:
+                    t = self.port_class(m.group(1), cls)
+                    if t:
+                        found.add(t)
+            i = text.find(word, j)
+        return found.pop() if len(found) == 1 else None
+
+    def port_class(self, name, cls=''):
+        t = name.split('::')[-1]
+        t = self.template_argument(cls, t) or self.aliases.get(t, t)
+        return t if t in self.P['classdefs'] or t in self.P['ifaces'] or t in self.P['class_text'] else None
+
+    def template_argument(self, cls, name):
+        """The class that production code instantiates template class `cls` with for parameter `name`."""
+        for r in self.P['class_text'].get(cls, []):
+            if name in r['params']:
+                key = (cls, r['params'].index(name))
+                if key not in self._targs:
+                    got = set()
+                    for rel, s in self.P['texts'].items():
+                        if not rel.startswith('tests/') and cls in s:
+                            for m in re.finditer(r'\b' + cls + r'\s*<([^<>;{}]*)>', s):
+                                args = [a.strip() for a in m.group(1).split(',')]
+                                if key[1] < len(args):
+                                    got.add(args[key[1]])
+                    self._targs[key] = got.pop() if len(got) == 1 else None
+                return self._targs[key]
+        return None
+
+    def overloads(self, fns, f, nargs):
+        near = [g for g in fns if os.path.splitext(g['file'])[0] == os.path.splitext(f['file'])[0]]
+        fns = near or fns
+        fit = [g for g in fns if arg_count(g['params']) == nargs]
+        return fit or fns
+
+    def unresolved_site(self, g, path):
+        """An undecided site for a body that forwards to a function the tool cannot find by type, when some production
+        body of that name on the path may throw for more than a guard; None when none does, whichever it is."""
+        name = g['fwd_name']
+        bad = sorted({h['qual'] for h in self.fns if h['name'] == name and h is not g and path in h['paths']
+                      and not (path_mark(h, path) or {}).get('mark') in ('guard', 'noop', 'unreachable', 'not-applicable')
+                      and (path_mark(h, path) or any(s['cls'] in UNFINISHED for s in h['sites']))})
+        if not bad:
+            return None
+        return dict(line=g['open_line'], text='', control='callee', condition='', helper=None, cls='undecided', pos=0, end=0,
+                    rule=f"forwards to a `{name}` of unknown type, and {', '.join(bad[:3])}{' ...' if bad[3:] else ''} "
+                         'can throw')
+
+    def chain(self, f, path, impl_functions):
+        """[f, the functions it forwards to, ...] to the end, over host interfaces as well, for a
+        production path; the names of the hops; whether some hop could not be resolved."""
+        out, via, seen, todo, lost = [], [], set(), [f], False
+        while todo:
+            g = todo.pop(0)
+            if id(g) in seen:
+                continue
+            seen.add(id(g))
+            out.append(g)
+            m = path_mark(g, path)
+            if m and m['mark'] in ('unreachable', 'not-applicable'):
+                continue  # nothing runs this body, so it forwards nothing; another mark speaks for its own body only
+            nxt = self.forward(g)
+            if nxt is None:
+                lost = True
+                self.unresolved.add(id(g))
+                continue
+            for h in nxt:
+                if isinstance(h, tuple):
+                    via.append(h[1] + '::' + h[2])
+                    todo += [x for x in impl_functions(h[1], h[2]) if path in x['paths'] and x is not g]
+                else:
+                    via.append(h['qual'])
+                    todo.append(h)
+        return out, via, lost
+
+
+def literals(code):
+    """The text of the string literals of a statement, adjacent ones joined."""
+    return ''.join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', re.sub(r'"\s*\n?\s*"', '', code))
+                   if '"' in code else []) if code.count('"') == 2 else \
+        ' '.join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', re.sub(r'(?<!\\)"\s*"', '', code)))
+
+
+def arg_count(params):
+    p = params.strip()
+    if p in ('', 'void'):
+        return 0
+    d = n = 0
+    for ch in re.sub(r'->|>=|<=', '  ', p):
+        if ch in '([{<':
+            d += 1
+        elif ch in ')]}>':
+            d -= 1
+        elif ch == ',' and d <= 0:
+            n += 1
+    return n + 1
+
+
+def declared_type(P, rel, recv):
+    """receiver_type over the implementer's file, then its .h/.cpp pair and their direct includes."""
+    stem = os.path.splitext(rel)[0]
+    fam = {rel, stem + '.h', stem + '.cpp'}
+    for x in list(fam):
+        for inc in P['includes'].get(x, []):
+            fam.add(inc)
+            fam.add(os.path.splitext(inc)[0] + '.cpp')
+    return receiver_type(P, {rel}, recv) or receiver_type(P, fam, recv)
+
+
+# ------------------------------------------------------------------- production paths
+
+PATHS = ('session', 'cityrender')
+# Classes of vulkan.cpp / city_*.cpp that belong to the --retail-session application, by an enclosing scope.
+SESSION_SCOPES = ('ApplicationWorld',)
+CITY_FILES = ('vulkan.cpp', 'city_')
+SESSION_FILES = ('world_host_', 'world_session')
+# Library classes that only the CityRender start builds. assign_paths() exits when a session source names one.
+CITY_ONLY = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
+             ('retail_mission.cpp', 'RetailMissionScriptHost'), ('retail_mission_car_explosion.cpp', 'Host')}
+
+
+def assign_paths(P):
+    """f['paths'] = the production paths that can run a function's body: vulkan.cpp / city_* bodies are
+    CityRender's unless they are nested in ApplicationWorld; world_host_* / world_session* bodies the session's,
+    and CityRender's too when a city_* source or a City* class of vulkan.cpp names the class; a library body
+    counts for both."""
+    city = [s for f, s in P['texts'].items() if f.startswith('city_')]
+    city += [f['s'] for f in P['functions'] if f['file'] == 'vulkan.cpp' and f['scope'] and f['scope'][0].startswith('City')]
+    named = set(re.findall(r'\bRetail\w+', '\n'.join(city)))
+    session = [s for f, s in P['texts'].items() if f.startswith(SESSION_FILES)]
+    session += [f['s'] for f in P['functions'] if f['file'] == 'vulkan.cpp' and set(f['scope']) & set(SESSION_SCOPES)]
+    session_named = set(re.findall(r'\b\w+', '\n'.join(session)))
+    for file, cls in CITY_ONLY:
+        if len(cls) > 4 and cls in session_named:
+            sys.exit(f'CITY_ONLY: a session source names {file} {cls}')
+    for f in P['functions']:
+        if f['file'].startswith(CITY_FILES):
+            f['paths'] = ('session',) if set(f['scope']) & set(SESSION_SCOPES) else ('cityrender',)
+        elif f['file'].startswith(SESSION_FILES):
+            both = f['scope'] and f['scope'][0] in named and f['scope'][0] not in P['ifaces']
+            f['paths'] = PATHS if both else ('session',)
+        elif any(f['file'] == a and b in f['scope'] for a, b in CITY_ONLY):
+            f['paths'] = ('cityrender',)
+        else:
+            f['paths'] = PATHS
+
+
+def path_mark(f, path):
+    return f['mark'].get(path)
+
+
+# ------------------------------------------------------------------- evidence
+
+MARKS = ('guard', 'noop', 'unreachable', 'not-applicable', 'deviation', 'gap')
+EVIDENCE_COLUMNS = ['mark', 'path', 'file', 'function', 'hash', 'evidence', 'anchors', 'reason']
+
+
+def load_evidence_rows(path):
+    if not os.path.exists(path):
+        return []
+    rows = []
+    for n, line in enumerate(open(path, encoding='utf-8').read().split('\n'), 1):
+        if not line.strip() or line.startswith('#'):
+            continue
+        cells = line.split('\t')
+        if cells == EVIDENCE_COLUMNS:
+            continue
+        rows.append(dict(zip(EVIDENCE_COLUMNS, cells), row=n, cells=len(cells)))
+    return rows
+
+
+def apply_evidence(T, rows):
+    """Put the marks on the functions; returns the errors. A row is an error when its function is gone, when
+    no body of that name has the recorded hash, when an anchor changed, or when it cites no ticket."""
+    errors, used = [], {}
+
+    def find(file, qual, digest, what):
+        fns = [f for f in T.by_file_name.get((file, qual.split('::')[-1]), []) if f['qual'] == qual]
+        if not fns:
+            return None, f'{what} {file} {qual} does not exist any more'
+        hit = [f for f in fns if norm_hash(f['code']) == digest]
+        if not hit:
+            return None, (f'{what} {file} {qual} changed (recorded {digest}, now '
+                          + ' / '.join(norm_hash(f['code']) for f in fns) + ')')
+        if len(hit) > 1:
+            return None, f'{what} {file} {qual} names {len(hit)} equal bodies'
+        return hit[0], None
+
+    for r in rows:
+        where = f"evidence row {r['row']}: "
+        if r['cells'] != len(EVIDENCE_COLUMNS):
+            errors.append(where + f"{r['cells']} cells, expected {len(EVIDENCE_COLUMNS)}")
+            continue
+        paths = PATHS if r['path'] == 'both' else (r['path'],)
+        if r['mark'] not in MARKS or any(p not in PATHS for p in paths):
+            errors.append(where + f"unknown mark or path: {r['mark']} {r['path']}")
+            continue
+        if not re.search(r'\bOG-\d+\b', r['evidence']) or not r['reason'].strip():
+            errors.append(where + 'no ticket or audit reference (OG-nnn), or no reason')
+            continue
+        f, err = find(r['file'], r['function'], r['hash'], 'the marked body')
+        if err:
+            errors.append(where + err + '; read the body, decide whether the mark still holds, then write the '
+                          f"new hash into {r['file']}'s row of host_inventory_evidence.tsv or delete the row")
+            continue
+        for a in filter(None, r['anchors'].split(';')):
+            m = re.fullmatch(r'\s*(\S+) (\S+)=(\w+)\s*', a)
+            _, err = find(*m.groups(), 'the anchor') if m else (None, f'malformed anchor {a!r}')
+            if err:
+                errors.append(where + err + '; the row rests on that body, so check the mark again, then update the hash in its anchors cell')
+        for p in paths:
+            if p not in f['paths']:
+                errors.append(where + f"{r['function']} is not a body of the {p} path")
+            elif p in f['mark']:
+                errors.append(where + f"{r['function']} already has a mark ({p}, row {f['mark'][p]['row']})")
+            else:
+                f['mark'][p] = r
+    return errors
+
+
 # =================================================================== implementations
 
 APP_FILES = ('vulkan.cpp', 'city_view.cpp', 'city_assets.cpp')
@@ -460,11 +1355,6 @@ FALLBACK = {('retail_mission.h', 'NativeHost'), ('retail_events.cpp', 'IndexCrea
             ('retail_radio.cpp', 'NoVehicleHost')}
 HOST_FILES = ('world_host_', 'world_session')
 NATIVE_KINDS = ('real', 'empty', 'recorded')
-# OG-359: the application classes of the --retail-session production application (vulkan.cpp ApplicationWorld,
-# OG-284 / OG-288). Only these application bodies give an application-only (`app`) method a status; every other
-# application body (the CityRender City* hosts, city_view.cpp / city_assets.cpp) is the old CityRender path that
-# OG-289 / OG-290 retire, binds nothing in RetailWorldSession, and leaves the method `unbound`.
-APP_SESSION = {('vulkan.cpp', 'GSMenuRows'): 'ApplicationWorld::GSMenuRows'}
 # OG-183: library classes that serve only the CityRender start (Continue's ScriptManager::loadGame over the Windows
 # checkpoint, retailCheckpointLoadGame in retail_mission.cpp). They are counted with the CityRender application
 # bodies, never as the session's routing.
@@ -554,6 +1444,8 @@ def resolve_impls(P, clf):
                         where = c
                         if all(b is None for b in bodies):
                             ods = od_index.get((c['cls'], name), [])
+                            stem = os.path.splitext(c['file'])[0]  # two files may each have an `Impl`
+                            ods = [o for o in ods if os.path.splitext(o['file'])[0] == stem] or ods
                             if ods:
                                 bodies = [ods[0]['body']]
                                 line = ods[0]['line']
@@ -864,26 +1756,6 @@ def backing(x, library_only=False):
     if ak:
         return 'app'
     return 'none'
-
-
-def status_entries(x, b):
-    """The production bodies a method's status is read from: the library bodies; when backing is `app`
-    (no library body, OG-359), the bodies of the --retail-session application classes (APP_SESSION),
-    classified by the same rules, so an application override that throws stays `strict`. A CityRender-path
-    application body (any other vulkan.cpp / city_view.cpp / city_assets.cpp class) is never one."""
-    if b == 'app':
-        return [e for e in x['production'] if (_file(e), e['cls']) in APP_SESSION]
-    return [e for e in x['production'] if not _city(e) and (_file(e), e['cls']) not in FALLBACK]
-
-
-def app_backing(entries):
-    """`native` / `partial` / `throws` of application bodies, by backing()'s library rules."""
-    ak = {k for e in entries for k in base_kind(e['kind']).split('/')}
-    if ak & set(NATIVE_KINDS):
-        return 'native'
-    if 'mixed' in ak:
-        return 'partial'
-    return 'throws'
 
 
 def role_of(records):
@@ -1293,8 +2165,27 @@ def assign(x, iface):
 
 # =================================================================== records
 
-def build(port, functions, queue_path):
+def entry_functions(T, e, params):
+    """The indexed bodies of one implementation entry: the overload with the declaration's argument count, else
+    every overload of that class."""
+    name, stem = e['method'], os.path.splitext(e['file'])[0]
+    family = [f for f in T.by_cls_name.get((e['cls'], name), []) if os.path.splitext(f['file'])[0] == stem]
+    at = [f for f in family if f['file'] == e['file'] and f['line'] == e['line']]
+    if at:  # another class of that name in the file (two local `Host`s) is not this one
+        n = len(at[0]['scope'])
+        family = [f for f in family if f['scope'][-min(n, len(f['scope'])):] == at[0]['scope'][-min(n, len(f['scope'])):]]
+    if len(family) > 1:
+        fit = [f for f in family if arg_count(f['params']) == arg_count(params)]
+        family = fit or family
+    return family
+
+
+def build(port, functions, queue_path, evidence=()):
     P = parse_port(port)
+    T = P['throws'] = ThrowIndex(P)
+    assign_paths(P)
+    P['evidence_errors'] = apply_evidence(T, list(evidence))
+    P['evidence'] = list(evidence)
     P['od_by'] = defaultdict(list)
     for o in P['outdefs']:
         P['od_by'][(o['cls'], o['method'])].append(o)
@@ -1331,7 +2222,10 @@ def build(port, functions, queue_path):
                 if not e['prod'] or e['kind'] == 'declared' or (e['file'], e['line'], e['cls']) in seen_at:
                     continue
                 seen_at.add((e['file'], e['line'], e['cls']))
-                ent = dict(at=f"{e['file']}:{e['line']}", cls=e['cls'], kind=e['kind'], body=e['body'], via=None)
+                ent = dict(at=f"{e['file']}:{e['line']}", cls=e['cls'], kind=e['kind'], body=e['body'], via=None,
+                           fns=entry_functions(T, dict(e, method=m['method']), m['params']))
+                if not ent['fns']:
+                    sys.exit(f"no indexed body for {ent['at']} {e['cls']}::{m['method']}")
                 if 'empty' in e['kind']:
                     ent['documented'] = documented(port, ent['at'], e['body'])
                 follow = e['kind'] == 'real' or (e['kind'] == 'throw' and not re.search(r'\bthrow\b', e['body'] or ''))
@@ -1354,49 +2248,119 @@ def build(port, functions, queue_path):
     return P, recs
 
 
-def status_of(x, b):
-    """routed / documented-noop / partial / strict / noop / unbound (+ detail) from the production overrides."""
-    lib = status_entries(x, b)
-    if b != 'app':
-        return _status(lib, b)
-    # OG-359: an application-only implementation of the --retail-session application (APP_SESSION) is
-    # classified like a library one (`status_detail` names it).
-    if lib:
-        st, detail = _status(lib, app_backing(lib))
-        detail = detail or ('every production body throws' if st == 'strict' else 'implemented')
-        return st, detail + ' (application implementation: ' + ', '.join(
-            sorted({APP_SESSION[(_file(e), e['cls'])] + ' ' + e['at'] for e in lib})) + ')'
-    # Only CityRender-path bodies: still unbound (no RetailWorldSession binding); the detail says what that
-    # body would be, so the CityRender implementation is visible without counting as routed.
-    city = [e for e in x['production'] if _city(e)]
-    st, _ = _status(city, app_backing(city))
-    where = ', '.join(sorted({e['cls'] + ' ' + e['at'] for e in city})) + ': ' + st + ' there'
-    if x['interface'] in CITY_ADAPTERS:
-        _, cls, methods = CITY_ADAPTERS[x['interface']]
-        return 'adapter', (f'CityRender playback adapter ({where}), not to be bound by RetailWorldSession: the session '
-                           f"answers the same original call in {cls}::{methods.get(x['method'])} (OG-641)")
-    return 'unbound', 'only the CityRender path implements it (' + where + '); no RetailWorldSession override'
+SEVERITY = ('gap', 'unported', 'undecided', 'deviation', 'unreachable', 'not-applicable', 'guard', 'noop')
+# The reasons that keep a method `partial` or `strict`: an evidenced real gap, a throw whose text says that the
+# behaviour is not ported (nobody has recorded whether play reaches it), a throw that no rule decides.
+UNFINISHED = ('gap', 'unported', 'undecided')
+CLASS_STATUS = {'deviation': 'deviation', 'unreachable': 'unreachable', 'not-applicable': 'unreachable',
+                'guard': 'guarded', 'noop': 'documented-noop'}
 
 
-def _status(lib, b):
-    if b == 'native':
-        kinds = {k for e in lib for k in base_kind(e['kind']).split('/')}
-        if kinds & {'real', 'recorded'} or (kinds != {'empty'} and any(e['cls'] == 'RetailSessionHost' for e in lib)):
-            return 'routed', None
-        empties = [e for e in lib if 'empty' in e['kind']]
-        if empties and all(e.get('documented') for e in empties):
-            # Visible, not hidden under `routed`: the body does nothing and a comment says why.
-            return 'documented-noop', 'empty body; its comment states why the method does nothing'
-        return 'noop', 'empty production body without a comment'
-    if b == 'frontier':
-        return 'routed', 'RetailSessionHost forwards to its frontier (RetailWorldLoadHost)'
-    if b == 'partial':
-        return 'partial', 'production body has a throwing branch'
-    if b == 'throws':
-        return 'strict', None
-    return 'unbound', {'none': 'no production override',
-                       'hook': 'RetailMissionScriptHost std::function hook bound in vulkan.cpp',
-                       'fallback': 'only a fallback adapter'}[b]
+def body_verdict(P, port, f, path, impl_functions):
+    """What one production body does on one path, its forward chain included."""
+    T = P['throws']
+    chain, via, lost = T.chain(f, path, impl_functions)
+    sites, marks, always = [], [], False
+    for g in chain:
+        if T.forward(g) is None and (path_mark(g, path) or {}).get('mark') not in ('unreachable', 'not-applicable'):
+            s = T.unresolved_site(g, path)
+            if s:
+                sites.append(dict(s, file=g['file'], fn=g))
+        m = path_mark(g, path)
+        if m:
+            marks.append(m)
+        if m:  # the mark settles every throw of this body
+            always = always or (m['mark'] == 'gap' and any(s['control'] == 'always' for s in g['sites']))
+            continue
+        sites += T.called_gaps(g, path)
+        for s in g['sites']:
+            sites.append(dict(s, file=g['file'], fn=g))
+            always = always or s['control'] == 'always'
+    classes = {m['mark'] for m in marks} | {s['cls'] for s in sites}
+    cls = next((c for c in SEVERITY if c in classes), None)
+    P.setdefault('host_bodies', set()).update(id(g) for g in chain)
+    last = chain[-1]
+    inner = last['code'].strip()[1:-1].strip()
+    empty = cls is None and (inner == '' or bool(VOID_ONLY.match(inner)))
+    # the comment is read from the raw file: `code` has none
+    doc = empty and documented(port, f"{last['file']}:{last['line']}", raw_body(P, port, last))
+    if doc and GAP_TEXT.search(doc):  # a comment that admits the gap is no reason to do nothing
+        cls = 'unported'
+        sites.append(dict(line=last['line'], text=doc.strip(), cls=cls, control='comment', condition='', helper=None, pos=0,
+                          end=0, rule='empty body whose comment says not ported', file=last['file'], fn=last))
+    return dict(fn=f, cls=cls, always=always, sites=sites, marks=marks, via=via, lost=lost, empty=empty,
+                documented=bool(doc))
+
+
+def raw_body(P, port, f, cache={}):
+    key = os.path.join(port, f['file'])
+    if key not in cache:
+        cache[key] = open(key, encoding='utf-8', errors='replace').read().split('\n')
+    n = f['code'].count('\n')
+    return '\n'.join(cache[key][f['open_line'] - 1:f['open_line'] + n])
+
+
+def path_status(verdicts):
+    """(status, reason) of the bodies of one path. The worst body decides; a body that no production code runs
+    counts only when the path has no other."""
+    verdicts = [v for v in verdicts if v['cls'] not in ('unreachable', 'not-applicable')] or verdicts
+    classes = {v['cls'] for v in verdicts}
+    worst = next((c for c in SEVERITY if c in classes), None)
+    if worst in UNFINISHED:
+        bad = [v for v in verdicts if v['cls'] in UNFINISHED]
+        strict = len(bad) == len(verdicts) and all(v['always'] for v in verdicts)
+        return ('strict' if strict else 'partial'), worst
+    if any(v['empty'] and not v['documented'] for v in verdicts):  # another body that works does not hide it
+        return 'noop', None
+    if worst:
+        return CLASS_STATUS[worst], worst
+    return ('documented-noop' if any(v['empty'] for v in verdicts) else 'routed'), None
+
+
+def is_fallback(e):
+    return (_file(e), e['cls']) in FALLBACK
+
+
+def statuses_of(P, port, x, role, impl_functions):
+    """{path: dict(status, reason, detail, bodies)}. A path without a body is `none` for CityRender and for a seam,
+    `unbound` (or `adapter`) for a host method on the session path."""
+    out = OrderedDict()
+    for path in PATHS:
+        verdicts = []
+        for e in x['production']:
+            if not is_fallback(e):
+                verdicts += [body_verdict(P, port, f, path, impl_functions) for f in e['fns'] if path in f['paths']]
+        if verdicts:
+            st, reason = path_status(verdicts)
+            detail = None
+        elif path == 'cityrender' or role != 'host':
+            st, reason, detail = 'none', None, 'no body on this path'
+        else:
+            city = sorted({e['cls'] + ' ' + e['at'] for e in x['production'] if not is_fallback(e)})
+            st, reason = 'unbound', None
+            detail = ('only the CityRender path implements it (' + ', '.join(city) + ')' if city else
+                      'only a fallback adapter' if x['production'] else 'no production override')
+            if x['interface'] in CITY_ADAPTERS:
+                _, cls, methods = CITY_ADAPTERS[x['interface']]
+                st = 'adapter'
+                detail = (f"CityRender playback adapter ({', '.join(city)}), not to be bound by RetailWorldSession: the "
+                          f"session answers the same original call in {cls}::{methods.get(x['method'])} (OG-641)")
+        out[path] = dict(status=st, reason=reason, detail=detail, verdicts=verdicts)
+    return out
+
+
+COMBINE = ('unbound', 'noop', 'adapter', 'deviation', 'unreachable', 'guarded', 'documented-noop', 'routed', 'none')
+
+
+def combined(paths):
+    """(status, reason) of a method over both paths: the worse one. `strict` only when no path has a body that
+    does the work."""
+    ps = [p for p in paths.values() if p['status'] != 'none']
+    for reason in UNFINISHED:
+        if any(p['reason'] == reason for p in ps):
+            return ('strict' if all(p['status'] in ('strict', 'unbound') for p in ps) else 'partial'), reason
+    st = next(s for s in COMBINE if s in [p['status'] for p in ps] or s == 'none')
+    return st, next((p['reason'] for p in ps if p['status'] == st), None)
 
 
 def all_addresses(text):
@@ -1408,26 +2372,24 @@ def all_addresses(text):
     return out
 
 
-def strict_stop(x, b):
-    """(address, message, where, all addresses) of the first throwing production body (followed one hop).
-    OG-359: application bodies are followed one hop now; an application duplicate that throws only through
-    that forward never names the stop of a method whose status the library bodies decide."""
-    for e in x['production']:
-        if b != 'app' and _file(e) in APP_FILES and e.get('via'):
-            continue
-        if b != 'app' and (_file(e), e['cls']) in CITY_LIB:
-            continue
-        if 'throw' not in e['kind'] and 'mixed' not in e['kind']:
-            continue
-        body = (e.get('body2') or '') + ' ' + (e.get('body') or '')
-        msg = message_of(e.get('body2') or e.get('body'))
-        addrs = all_addresses(body)
-        if addrs:
-            return addrs[0], msg, e['at'], addrs
-        for c in x['callees']:
-            if c.get('addr'):
-                return c['addr'], msg, e['at'] + ' (address from the declaration comment)', [c['addr']]
-        return None, msg, e['at'], []
+def first_stop(x, paths):
+    """(address, message, where, all addresses) of the first throw of the worst class (UNFINISHED order)."""
+    for reason in UNFINISHED:
+        for p in paths.values():
+            for v in p['verdicts']:
+                hits = [(s['fn'], s['line'], s['text']) for s in v['sites'] if s['cls'] == reason]
+                for m in v['marks']:
+                    if m['mark'] == reason:
+                        hits.append((v['fn'], v['fn']['line'], m['reason']))
+                for f, line, text in hits:
+                    addrs = all_addresses(text) + [a for a in all_addresses(f['code']) if a not in all_addresses(text)]
+                    at = f"{f['file']}:{line}"
+                    if addrs:
+                        return addrs[0], text[:200], at, addrs
+                    for c in x['callees']:
+                        if c.get('addr'):
+                            return c['addr'], text[:200], at + ' (address from the declaration comment)', [c['addr']]
+                    return None, text[:200], at, []
     return None, None, None, []
 
 
@@ -1456,6 +2418,56 @@ def session_reach(P, port, host_ifaces):
                 reach.add(b)
                 stack.append(b)
     return sorted(seen), reach
+
+
+CITY_STATEMENT = re.compile(r'\b(?:render|cityRender|city|r)\s*(?:->|\.)')
+BIND_TARGET = r'(?<![\w.>])(?:this->)?{}\s*(?:=(?!=)\s*(?!nullptr\s*;|\{{\s*\}}|std::nullopt|NULL)|' \
+              r'\.\s*(?:reset\s*\(\s*[^)\s]|emplace\s*\())'
+
+
+def unbound_owners(T):
+    """[(Class::member, [setters], [places that test it])]: members that a throw of the session path tests for absence,
+    that only methods of the class other than its constructor set, and whose setters no session code calls. A free
+    function of vulkan.cpp serves both starts; its statement counts for CityRender when it names a CityRender object.
+    A library constructor that calls a setter counts when session code constructs that class."""
+    callers = defaultdict(list)
+    for f in T.fns:
+        for m in re.finditer(r'(\w+)\s*(?:<([\w:]+)>\s*)?\(', f['s']):
+            for w in {m.group(1), (m.group(2) or '').split('::')[-1]} - {''}:
+                callers[w].append((f, m.start()))
+
+    def session(k, at):
+        if k['cls'] or k['file'] != 'vulkan.cpp':
+            return 'session' in k['paths']
+        begin = max(k['s'].rfind(c, 0, at) for c in ';{}')
+        return not CITY_STATEMENT.search(k['s'][begin + 1:k['s'].find(';', at)])
+
+    def runs(k, at):
+        if not session(k, at):
+            return False
+        return k['name'] != k['cls'] or 'session' not in k['paths'] or k['file'].startswith(SESSION_FILES + CITY_FILES) \
+            or any(session(q, a) for q, a in callers[k['cls']] if q is not k)
+
+    found = OrderedDict()
+    for f in T.fns:
+        if not f['cls'] or 'session' not in f['paths']:
+            continue
+        for s in f['sites']:
+            for part in re.split(r'\|\||&&', s['condition']) if s['control'] == 'if' else ():
+                m = re.fullmatch(r'\s*(?:!\s*(\w+)|(\w+)\s*==\s*nullptr)\s*', part)
+                if not m:
+                    continue
+                member = m.group(1) or m.group(2)
+                key = (f['cls'], member)
+                if key not in found:
+                    pat = re.compile(BIND_TARGET.format(member))
+                    set_by = [g for g in T.fns if g['cls'] == f['cls'] and member in g['s'] and pat.search(g['s'])]
+                    dead = set_by and not any(g['name'] == g['cls'] or g is f for g in set_by) and not any(
+                        k is not g and runs(k, at) for g in set_by for k, at in callers[g['name']])
+                    found[key] = (sorted({g['name'] for g in set_by}), []) if dead else None
+                if found[key]:
+                    found[key][1].append(f"{f['file']}:{s['line']}")
+    return [(c + '::' + m, v[0], v[1]) for (c, m), v in found.items() if v]
 
 
 # =================================================================== WORK_QUEUE owners
@@ -1527,12 +2539,37 @@ APP_DUP = {
     'RetailWorldLoadHost': 'vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)',
 }
 FRONTEND = {'RetailMenuHost', 'RetailMenuMapHost', 'RetailRenderFXHost', 'RetailFxEventListener'}
-STATUSES = ['routed', 'documented-noop', 'partial', 'strict', 'noop', 'unbound', 'adapter']
+STATUSES = ['routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict', 'noop', 'unbound',
+            'adapter']
+OPEN = ('partial', 'strict', 'noop', 'unbound')
 GATE = ('strict', 'noop', 'unbound', 'adapter')
+
+
+def path_record(p):
+    rec = OrderedDict(status=p['status'], reason=p['reason'])
+    rec['bodies'] = [OrderedDict(
+        at=f"{v['fn']['file']}:{v['fn']['line']}", body=v['fn']['qual'], result=v['cls'] or ('empty' if v['empty'] else 'complete'),
+        **({'forwards_to': v['via']} if v['via'] else {}), **({'forward_unresolved': True} if v['lost'] else {}),
+        **({'evidence': [OrderedDict(mark=m['mark'], body=m['function'], evidence=m['evidence'], reason=m['reason'])
+                         for m in v['marks']]} if v['marks'] else {}),
+        **({'guards': n} if (n := sum(s['cls'] == 'guard' for s in v['sites'])) else {}),
+        **({'throws': [OrderedDict(at=f"{s['file']}:{s['line']}", cls=s['cls'], rule=s['rule'], text=s['text'][:160])
+                       for s in v['sites'] if s['cls'] != 'guard']} if v['cls'] in UNFINISHED else {}))
+        for v in p['verdicts']]
+    return rec
 
 
 def assemble(P, recs, port, queue_path):
     roles = role_of(recs)
+    bodies = defaultdict(list)
+    for x in recs:
+        for e in x['production']:
+            if is_fallback(e):  # no path binds it, so no forward reaches it either
+                continue
+            bodies[(x['interface'], x['method'])] += [f for f in e['fns'] if f not in bodies[(x['interface'], x['method'])]]
+
+    def impl_functions(iface, method):
+        return bodies.get((iface, method), [])
     Q = queue_index(queue_path)
     cluster_task = {}
     for t in Q:
@@ -1544,7 +2581,9 @@ def assemble(P, recs, port, queue_path):
         b = backing(x)
         ph = phase(x)
         role = roles[x['interface']]
-        st, detail = status_of(x, b)
+        paths = statuses_of(P, port, x, role, impl_functions)
+        st, reason = combined(paths)
+        detail = '; '.join(p['detail'] for p in paths.values() if p['detail'] and p['status'] != 'none') or None
         tests = defaultdict(set)
         for t in x['tests']:
             tests[t['kind']].add(t['at'].split(':')[0] + ':' + t['cls'])
@@ -1552,8 +2591,9 @@ def assemble(P, recs, port, queue_path):
         rec = OrderedDict(
             id=f"{x['interface']}::{x['method']}@{x['line']}",
             interface=x['interface'], method=x['method'], header=f"{x['header']}:{x['line']}",
-            signature=x['signature'], role=role, open=(role == 'host' and b != 'native'), backing=b,
-            status=st, status_detail=detail, phase=ph,
+            signature=x['signature'], role=role, open=(role == 'host' and st in OPEN), backing=b,
+            status=st, reason=reason, status_detail=detail,
+            paths=OrderedDict((k, path_record(p)) for k, p in paths.items()), phase=ph,
             reached_by_retail_load_rig=x['world_load_rig'], load_evidence=load_evidence(x),
             original_callees=[OrderedDict(name=c.get('name'), address=c.get('addr'), symbol=c.get('symbol'),
                                           verified_in_functions_tsv=c.get('verified'),
@@ -1568,47 +2608,18 @@ def assemble(P, recs, port, queue_path):
             cluster=cid, cluster_rule=rule,
         )
         if st in ('strict', 'partial'):
-            a, msg, at, addrs = strict_stop(x, b)
+            a, msg, at, addrs = first_stop(x, paths)
             rec['strict_address'] = a
             rec['strict_addresses'] = addrs
             rec['strict_message'] = msg
             rec['strict_at'] = at
-        if st == 'routed':
-            rec['routed_to'] = sorted({e['cls'] + (' -> ' + ', '.join(e['via']) if e.get('via') else '')
-                                       for e in (status_entries(x, b) if b == 'app' else
-                                                 [e for e in x['production'] if not _city(e)])})
+        if st in ('routed', 'guarded'):
+            rec['routed_to'] = sorted({v['fn']['cls'] + (' -> ' + ', '.join(v['via']) if v['via'] else '')
+                                       for v in (paths['session']['verdicts'] or paths['cityrender']['verdicts'])})
         rec['consolidation_target'] = APP_DUP.get(x['interface'])
         out.append(rec)
 
-    # A routed body that only forwards to another host interface's method takes that method's status.
     key = {(r['interface'], r['method']): r for r in out}
-    for _ in range(8):
-        changed = False
-        for r, x in zip(out, recs):
-            if r['status'] != 'routed':
-                continue
-            lib = status_entries(x, r['backing'])
-            if not lib or not all(e.get('via_iface') for e in lib):
-                continue
-            tgts = [key.get(tuple(e['via_iface'].split('::'))) for e in lib]
-            if any(t is None or t is r for t in tgts):
-                continue
-            sts = {t['status'] for t in tgts}
-            new = next((s for s in ('unbound', 'adapter', 'strict', 'noop', 'partial', 'documented-noop') if s in sts), None)
-            if not new:
-                continue
-            t = next(t for t in tgts if t['status'] == new)
-            r['status'] = new
-            r['status_detail'] = f"forwards to {t['interface']}::{t['method']} ({new})"
-            r.pop('routed_to', None)
-            for k in ('strict_address', 'strict_addresses', 'strict_message', 'strict_at'):
-                if k in t:
-                    r[k] = t[k]
-            changed = True
-        if not changed:
-            break
-    for r in out:
-        r['open'] = r['role'] == 'host' and r['status'] not in ('routed', 'adapter')
     # OG-641: an adapter's named session body must be the production body of a session host method that works.
     for iface, (host_iface, cls, methods) in CITY_ADAPTERS.items():
         if set(methods) != {r['method'] for r in out if r['interface'] == iface}:
@@ -1643,10 +2654,30 @@ def assemble(P, recs, port, queue_path):
     reach_files, reach = session_reach(P, port, host_ifaces)
     for r in out:
         r['session_reachable'] = r['interface'] in reach
-        if r['role'] == 'host' and r['session_reachable'] and r['status'] in GATE:
+        if r['role'] == 'host' and r['session_reachable'] and r['paths']['session']['status'] in GATE:
             ids, why = owners_for(Q, r, cluster_task)
             r['gate_owner_tasks'] = ids
             r['gate_owner_rule'] = why
+
+    # OG-656: the throws of production functions that no host method runs through.
+    T = P['throws']
+    outside, sites, by_file = [], Counter(), defaultdict(Counter)
+    for f in T.fns:
+        inside = id(f) in P['host_bodies']
+        marks = {m['mark']: m for m in f['mark'].values()}
+        settled = '/'.join(sorted(k for k in marks if k != 'gap'))
+        if 'gap' in marks and not inside:
+            outside.append(OrderedDict(at=f"{f['file']}:{f['line']}", function=f['qual'], cls='gap', control='-',
+                                       paths=[p for p in PATHS if p in f['mark']], text=marks['gap']['reason'][:200]))
+        for s in f['sites']:
+            cls = settled or s['cls']
+            sites[('host bodies: ' if inside else 'elsewhere: ') + cls] += 1
+            if inside:
+                continue
+            by_file[f['file']][cls] += 1
+            if cls == 'unported' and 'gap' not in marks:
+                outside.append(OrderedDict(at=f"{f['file']}:{s['line']}", function=f['qual'], paths=list(f['paths']),
+                                           cls=cls, control=s['control'], text=s['text'][:200]))
 
     clusters = []
     for cid, c in CL.items():
@@ -1680,6 +2711,13 @@ def assemble(P, recs, port, queue_path):
         host_methods=len(host),
         host_methods_native=sum(1 for r in host if r['backing'] == 'native'),
         host_by_status=OrderedDict((s, sum(1 for r in host if r['status'] == s)) for s in STATUSES),
+        host_by_path=OrderedDict((p, OrderedDict((k, n) for k, n in (
+            (k, sum(1 for r in host if path_key(r['paths'][p]) == k)) for k in PATH_KEYS) if n)) for p in PATHS),
+        host_open_by_reason=OrderedDict((k, sum(1 for r in host if r['reason'] == k)) for k in UNFINISHED),
+        throw_sites=OrderedDict(sorted(sites.items())),
+        evidence_marks=OrderedDict((k, sum(1 for r in P['evidence'] if r['mark'] == k)) for k in MARKS),
+        unresolved_forwards=sum(1 for r in host if any(b.get('forward_unresolved') for p in r['paths'].values()
+                                                       for b in p['bodies'])),
         all_by_status=OrderedDict((s, sum(1 for r in out if r['status'] == s)) for s in STATUSES),
         open_host_methods=len(opn),
         open_by_backing=dict(Counter(r['backing'] for r in opn).most_common()),
@@ -1693,12 +2731,37 @@ def assemble(P, recs, port, queue_path):
         session_reachable_host_interfaces=sorted({r['interface'] for r in host if r['session_reachable']}),
         session_reachable_host_methods=sum(1 for r in host if r['session_reachable']),
         gate_methods=len(gate),
-        gate_by_status=OrderedDict((s, sum(1 for r in gate if r['status'] == s)) for s in GATE),
+        session_unbound_owners=[OrderedDict(member=m, setters=w, tested_at=at) for m, w, at in unbound_owners(P['throws'])],
+        gate_by_status=OrderedDict((s, sum(1 for r in gate if r['paths']['session']['status'] == s)) for s in GATE),
         gate_by_cluster=dict(sorted(Counter(r['cluster'] for r in gate).items())),
         gate_without_owner_task=sum(1 for r in gate if not r['gate_owner_tasks']),
     )
     return OrderedDict(generated_from='port/tools/host_inventory.py (OG-287; successor of the OG-184 scripts)',
-                       totals=totals, methods=out, clusters=clusters)
+                       totals=totals, methods=out, clusters=clusters, throws_outside_host_methods=outside,
+                       throws_outside_by_file=OrderedDict(
+                           (f, OrderedDict(sorted(c.items()))) for f, c in sorted(by_file.items())),
+                       evidence=[OrderedDict((k, r[k]) for k in EVIDENCE_COLUMNS) for r in P['evidence']])
+
+
+def path_key(p):
+    return p['status'] + (f" ({p['reason']})" if p['reason'] in UNFINISHED else '')
+
+
+PATH_KEYS = [s + r for s in ('routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict',
+                             'noop', 'unbound', 'adapter', 'none')
+             for r in ([f' ({u})' for u in UNFINISHED] if s in ('partial', 'strict') else [''])]
+
+
+def verify_throws(P):
+    """Every `throw` of the production sources lies in one indexed function, so none escapes the analysis."""
+    for file, s in P['texts'].items():
+        if file.startswith('tests/'):
+            continue
+        spans = sorted((f['open'], f['close']) for f in P['functions'] if f['file'] == file)
+        for m in re.finditer(r'\bthrow\b', s):
+            i = bisect.bisect_right(spans, (m.start(), len(s)))
+            assert any(a < m.start() < b for a, b in spans[:i]), \
+                f'{file}: a throw outside every indexed function, line {s.count(chr(10), 0, m.start()) + 1}'
 
 
 def verify(d):
@@ -1714,14 +2777,14 @@ def verify(d):
     assert all(m['cluster'] is None for m in ms if m['role'] != 'host')
     assert sum(t['host_by_status'].values()) == len(host)
     assert all(m['status'] in STATUSES for m in ms), 'every status is listed in STATUSES'
+    for p in PATHS:
+        assert sum(t['host_by_path'][p].values()) == len(host), 'every host method has a status on each path'
+    assert all((m['reason'] in UNFINISHED) == (m['status'] in ('partial', 'strict')) for m in ms), 'reason of open rows'
     pos = {c: n for n, c in enumerate(c for _, cl_ in ORDER for c in cl_)}
     assert sorted(pos) == sorted(c['id'] for c in cs), 'ORDER lists every cluster once'
     for c in cs:
         for dep in c['dependencies']:
             assert pos[dep] < pos[c['id']], (c['id'], dep)
-    for m in ms:
-        if m['status'] == 'strict' and not m.get('strict_address'):
-            pass  # reported in "Strict stops without an address"
 
 
 # =================================================================== markdown
@@ -1742,12 +2805,15 @@ def callee_txt(r):
 
 def where_txt(r):
     s = r['status']
-    if s == 'routed':
+    if s in ('routed', 'guarded'):
         return esc(', '.join(r.get('routed_to') or [])) or '-'
     if s in ('strict', 'partial'):
         a = r.get('strict_address') or 'no address'
         at = (r.get('strict_at') or '').split(' ')[0]
-        return esc(f"{a} at {at}")
+        return esc(f"{r['reason']}: {a} at {at}")
+    if s in ('deviation', 'unreachable'):
+        return esc('; '.join(OrderedDict.fromkeys(e['evidence'] for p in r['paths'].values() for b in p['bodies']
+                                                  for e in b.get('evidence', []) if CLASS_STATUS.get(e['mark']) == s)))
     if s in ('noop', 'documented-noop'):
         return esc(', '.join(sorted({e['cls'] for e in r['production_implementations']})) + ': empty body'
                    + (' (commented)' if s == 'documented-noop' else ''))
@@ -1860,7 +2926,15 @@ def gen_sections(d, notes=None):
     w(f"| of which OG-184 baseline host interfaces / added since | {t['host_interfaces_og184_baseline']} / {len(t['host_interfaces_added'])} |")
     w(f"| Host methods by status: {' / '.join(STATUSES)} | {' / '.join(str(t['host_by_status'][s]) for s in STATUSES)} |")
     w(f"| All methods by status: {' / '.join(STATUSES)} | {' / '.join(str(t['all_by_status'][s]) for s in STATUSES)} |")
-    w(f"| Open host methods (status not routed or adapter) | {t['open_host_methods']} |")
+    for p in PATHS:
+        hp = t['host_by_path'][p]
+        w(f"| Host methods on the {p} path: {' / '.join(hp)} | {' / '.join(str(v) for v in hp.values())} |")
+    hr = t['host_open_by_reason']
+    w(f"| Partial and strict host methods by reason: {' / '.join(hr)} | {' / '.join(str(v) for v in hr.values())} |")
+    w(f"| Evidence rows: {' / '.join(t['evidence_marks'])} | {' / '.join(str(v) for v in t['evidence_marks'].values())} |")
+    w(f"| Throw statements: {' / '.join(t['throw_sites'])} | {' / '.join(str(v) for v in t['throw_sites'].values())} |")
+    w(f"| Host methods with a forward the tool could not follow | {t['unresolved_forwards']} |")
+    w(f"| Open host methods (partial, strict, noop or unbound on a path) | {t['open_host_methods']} |")
     w(f"| of which world / front-end ({', '.join(sorted(FRONTEND))}) | {t['open_world_methods']} / {t['open_frontend_methods']} |")
     ob = t['open_by_backing']
     w(f"| Open by backing: {' / '.join(ob)} | {' / '.join(str(v) for v in ob.values())} |")
@@ -1874,32 +2948,63 @@ def gen_sections(d, notes=None):
     w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound / adapter** | **{t['gate_methods']}** |")
     w(f"| Clusters | {t['clusters']} |")
     w('')
-    w('Status (per method, from the production overrides in port/, tests excluded):\n')
-    w('* `routed`: a production library class (world_host_*, world_session*, retail_*, menu_runtime*) implements it')
-    w('  with a non-throwing body (a session frontier forward counts). `routed_to` names the class (and the')
-    w('  one-hop forward target).')
-    w('* `partial`: routed, but the body has a throwing branch (`strict_address` / `strict_at` name the first one).')
-    w('* `strict`: every production body throws (directly, through a `[[noreturn]]` helper, or one hop into a part')
-    w('  method that throws). `strict_address` is the first original address in the throwing body (else in the')
-    w('  declaration comment); `strict_message` the thrown text.')
-    w('* `documented-noop`: the only production bodies do nothing (`{}`, or only `(void)x;` /')
-    w('  `static_cast<void>(x);` / `return;`), and each carries a comment (inside the body, on its line, or in the')
-    w('  `//` lines directly above) saying why. Not in the gate, but listed in "Documented no-op host methods" so no')
-    w('  no-op is hidden under `routed`.')
-    w('* `noop`: the same, without a comment (a silent no-op; in the gate).')
-    w('* `unbound`: no production override that RetailWorldSession or the --retail-session application binds')
-    w('  (`status_detail`: none / only the CityRender path implements it / script hook / fallback adapter).')
+    w('Status (OG-656). A method has one status on each production path: `session` is --retail-session')
+    w('(world_host_*, world_session*, and the classes nested in ApplicationWorld), `cityrender` is the older start')
+    w('(city_*, the rest of vulkan.cpp). Library bodies count for both, except the few classes in CITY_ONLY. The')
+    w('method\'s own status is the worse of the two, so a method that is complete in the session and strict in')
+    w('CityRender reads `partial`, and the JSON `paths` entry shows both.\n')
+    w('* `routed`: the bodies work, and neither they nor the bodies they forward to throw. This is no proof that the')
+    w('  original behaviour is complete (see "What the rules cannot decide").')
+    w('* `guarded`: every throw is a guard: null, wrong type, wrong order, missing owner, out of range, or a fault of')
+    w('  the original. Settled by a rule below or by a `guard` evidence row.')
+    w('* `documented-noop`: a body does nothing and a comment (or a `noop` evidence row) says why. `noop`: no comment.')
+    w('  A body that works on the same path does not hide an empty one. A comment that says "not ported" is no reason:')
+    w('  such a body is `unported`.')
+    w('* `deviation`: an evidence row records the difference from the original.')
+    w('* `unreachable`: an evidence row (`unreachable` or `not-applicable`) shows that no production code runs the body.')
+    w('  A path is `unreachable` only when that holds for all its bodies; else the other bodies decide, and the mark')
+    w('  stays visible in "Evidence marks" and in the JSON `paths` entry.')
+    w('* `partial` / `strict`: a throw that is not settled; `strict` when no body of the path does any work. The reason:')
+    w('  * `gap`: an evidence row says that play reaches missing behaviour. These are the real gaps.')
+    w('  * `unported`: the text of the throw says that behaviour is missing; nobody has recorded whether play reaches it.')
+    w('  * `undecided`: no rule decides the throw. It may be a check, or a gap whose text does not say so.')
+    w('* `unbound`: no body on the session path. `none` (per path): no body on that path, and none is required.')
     w('* `adapter`: a method of a port-side interface over the CityRender playback, not of an original one (the')
     w('  script\'s CITY_ADAPTERS table, OG-641). RetailWorldSession must not bind it: it answers the same original')
     w('  call on its own objects, in the body that `status_detail` names. The script exits when such a body is')
     w('  missing, throws or does nothing. Not open work, but in the gate if the session ever reaches the interface.')
-    w('* OG-359: a method with no library override but an override in a --retail-session application class')
-    w('  (backing `app`; the script\'s APP_SESSION table: vulkan.cpp ApplicationWorld::GSMenuRows) takes its status')
-    w('  from those bodies by the same rules (routed / partial / strict / documented-noop / noop; one-hop forwarding')
-    w('  included); `status_detail` ends with "(application implementation: <class> <file:line>)". An application')
-    w('  body that throws stays `strict`. A method only the CityRender path implements (its City* hosts in')
-    w('  vulkan.cpp, city_view.cpp, city_assets.cpp) stays `unbound`; its `status_detail` names that body and what it')
-    w('  would classify as there.')
+    w('')
+    w('How a throw is classified, first match wins (`ThrowIndex.classify`):\n')
+    w('1. An evidence row for the body settles all its throws.')
+    w('2. The text, or the name or text of the throwing helper, says "not ported", "unported", "no native owner" or')
+    w('   the like: `unported`. So is a call that CityRender only counts (`missionUnboundCalls`) before it goes on, and')
+    w('   an `unported` throw in a function of the same class or file that the body calls.')
+    w('3. It says that the call cannot happen ("unreachable", "never", ...): `undecided`, because a claim is no evidence.')
+    w('4. No condition controls the throw: `undecided`.')
+    w('5. The text names a fault of the original (a NULL dereference, a read past a table): guard.')
+    w('6. The condition tests for an absent object, a range or a type, and the text names that kind of fault: guard.')
+    w('7. Anything else: `undecided`.\n')
+    w('What the rules cannot decide, by design:\n')
+    w('* Whether an object that a guard finds missing should exist. A guard for an owner that the session never binds')
+    w('  counts as a guard, although play would stop there. The script looks for one kind of it: a member that only a')
+    w('  setter of its class fills, when no session code calls the setter. It does not see owners in plain structs, in')
+    w('  constructor arguments, in `std::function` hooks, or bound too late. Found on the session path: '
+      + ('; '.join(f"`{o['member']}` ({', '.join(o['setters'])}; tested at {', '.join(o['tested_at'])})"
+                   for o in t['session_unbound_owners']) or 'none') + '.')
+    w('* Behaviour that is missing without a throw or a count (an empty branch, a wrong constant, trails that are never drawn).')
+    w('  Only a `gap` or `deviation` evidence row shows it.')
+    w('* Whether play reaches an `unported` or `undecided` throw. That needs a trace of the callers and an evidence row.')
+    w('* A forward whose receiver type is not found in the sources (`forward_unresolved` in the JSON): the callee is')
+    w('  not looked at. When a body of that name on the path has a throw that is not a guard, the method is')
+    w('  `undecided`; when none has, the forward is harmless whichever body it reaches. The totals count these methods.')
+    w('* Other throws in functions that a body calls without forwarding to them: `undecided` ones, and all of them more')
+    w('  than one call deep or in another class. "Throws outside host methods" lists those whose text says "not ported",')
+    w('  and counts the rest by file.\n')
+    w('Evidence rows are in port/host_inventory_evidence.tsv. Each needs an OG ticket or audit reference and a reason,')
+    w('names one body and one path (or both), and carries a hash of that body (comments and white space do not count).')
+    w('`anchors` can pin other bodies that the reason rests on. When a marked body or an anchor changes or disappears,')
+    w('the script stops and writes nothing, and `--check` fails. A new caller of an `unreachable` body is not noticed')
+    w('unless it is in an anchor. `--hash NAME` prints the current hashes.')
     w('')
     w('Generator rules (OG-287; they supersede the counts and the role / backing rules quoted in "How the')
     w('inventory was computed", whose interface, implementation, phase and callee rules still apply):\n')
@@ -1908,16 +3013,12 @@ def gen_sections(d, notes=None):
     w('  form `#define M(x) x override { ... }`. A `[[noreturn]]` function of port/ is a throwing helper. A port')
     w('  mixin template base (`RetailWorldCharacterCombatForward<RetailNpcCombatHost>`) adds its `Retail*`')
     w('  template argument as a base.')
-    w('* One-hop forwarding: a one-statement body `recv.N(...)` / `o.recv().N(...)` whose receiver is declared (in')
-    w('  the implementer\'s file, else its .h/.cpp family and their direct includes) as a port class takes the')
-    w('  class body\'s kind when that body throws or does nothing (`forwards_to`); as a host interface, it takes')
-    w('  that interface method\'s status. An accessor declaration `X &recv()` wins over a same-named parameter.')
+    w('* Forwarding: a body that only calls one method on another object is followed to the class that does the work,')
+    w('  through members, accessors, template facades, base classes and host interfaces, for any number of hops.')
     w('* A body that does nothing (`{}`, or only `(void)x;` / `static_cast<void>(x);` / `return;`) is `empty`;')
-    w('  `documented-noop` when a comment says why, else `noop`. The `RetailSessionHost` exception (a throwing')
-    w('  branch there still counts as routed) does not apply to empty bodies.')
+    w('  `documented-noop` when a comment says why, else `noop`.')
     w('* Backing `app` now means only vulkan.cpp / city_view.cpp / city_assets.cpp (menu_runtime*.cpp is the K42 /')
-    w('  K43 production owner); a library body that throws wins over an application duplicate (`throws`), and')
-    w('  an application duplicate never changes the status of a method that has a library body.')
+    w('  K43 production owner). Backing decides the role only, not the status.')
     w('* Role: the 71 OG-184 host interfaces stay hosts; another interface is a host unless library classes')
     w('  outside world_host_* / world_session* implement it natively (>= 75%, or every method native or partial).')
     w('* Cluster: OG-184 rules for the 71; otherwise the explicit table in the script, else the first `Kxx` in the')
@@ -1932,6 +3033,86 @@ def gen_sections(d, notes=None):
     w(', '.join(f"`{i}`" for i in t['host_interfaces_added']) or '-')
     w('')
     S['totals'] = L
+
+    def rows_of(reason, path):
+        out = []
+        for r in ms:
+            for b in r['paths'][path]['bodies']:
+                if b['result'] == reason:
+                    out.append((r, b))
+        return out
+
+    def stop_of(b, reason):
+        for e in b.get('evidence', []):
+            if e['mark'] == reason:
+                return e['reason'], e['evidence']
+        s = next((s for s in b.get('throws', []) if s['cls'] == reason), None)
+        return (s['text'][:110] or '(no text)', s['at']) if s else ('', '')
+
+    L = []
+    w = L.append
+    w('## Real gaps\n')
+    w('Bodies with a `gap` evidence row: play reaches missing behaviour. Host methods first, then other functions.\n')
+    w('| Path | Interface::method or function | Role | Body | Gap | Evidence |')
+    w('| --- | --- | --- | --- | --- | --- |')
+    for p in PATHS:
+        for r, b in rows_of('gap', p):
+            why, ev = stop_of(b, 'gap')
+            w(f"| {p} | `{r['interface']}::{r['method']}` | {r['role']} | {b['at']} | {esc(why)} | {esc(ev)} |")
+    for r in d['evidence']:
+        if r['mark'] == 'gap' and any(o['cls'] == 'gap' and o['function'] == r['function'] and
+                                      o['at'].split(':')[0] == r['file'] for o in d['throws_outside_host_methods']):
+            w(f"| {r['path']} | `{r['function']}` | not a host method | {r['file']} | {esc(r['reason'])} | {esc(r['evidence'])} |")
+    w('')
+    S['gaps'] = L
+
+    L = []
+    w = L.append
+    w('## Unsettled bodies\n')
+    w('Bodies that keep a method `partial` or `strict` without an evidence row: `unported` (the text says so, nobody has')
+    w('recorded whether play reaches it) and `undecided` (no rule decides). The first such throw of each body.\n')
+    w('| Path | Reason | Interface::method | Role | Body | Throw | Text | Rule |')
+    w('| --- | --- | --- | --- | --- | --- | --- | --- |')
+    for p in PATHS:
+        for reason in UNFINISHED[1:]:
+            for r, b in rows_of(reason, p):
+                s = next(s for s in b['throws'] if s['cls'] == reason)
+                w(f"| {p} | {reason} | `{r['interface']}::{r['method']}` | {r['role']} | {b['at']} | {s['at']} | "
+                  f"{esc(s['text'][:90]) or '(no text)'} | {s['rule']} |")
+    w('')
+    S['unsettled'] = L
+
+    L = []
+    w = L.append
+    w('## Throws outside host methods\n')
+    w('Production functions that no host method forwards to, with a throw whose text says that behaviour is not ported.')
+    w('Nobody has recorded whether play reaches them, except for the rows of class `gap`.\n')
+    w('| Function | At | Paths | Class | Text |')
+    w('| --- | --- | --- | --- | --- |')
+    for o in d['throws_outside_host_methods']:
+        w(f"| `{o['function']}` | {o['at']} | {', '.join(o['paths'])} | {o['cls']} | {esc(o['text'][:120]) or '(no text)'} |")
+    w('')
+    w('All throws of those functions, by file:\n')
+    heads = sorted({k for c in d['throws_outside_by_file'].values() for k in c})
+    w('| File | ' + ' | '.join(heads) + ' |')
+    w('| --- | ' + ' | '.join(['---:'] * len(heads)) + ' |')
+    for f, c in d['throws_outside_by_file'].items():
+        w(f"| {f} | " + ' | '.join(str(c.get(k, 0)) for k in heads) + ' |')
+    w('')
+    S['outside'] = L
+
+    L = []
+    w = L.append
+    w('## Evidence marks\n')
+    w('The rows of port/host_inventory_evidence.tsv other than the gaps above. Each was checked against the current')
+    w('body: its hash matches.\n')
+    w('| Mark | Path | Body | Evidence | Reason |')
+    w('| --- | --- | --- | --- | --- |')
+    for r in d['evidence']:
+        if r['mark'] != 'gap':
+            w(f"| {r['mark']} | {r['path']} | `{r['function']}` ({r['file']}) | {esc(r['evidence'])} | {esc(r['reason'])} |")
+    w('')
+    S['evidence'] = L
 
     L = []
     w = L.append
@@ -1975,7 +3156,8 @@ def gen_sections(d, notes=None):
             own = ', '.join(r['gate_owner_tasks']) or '-'
             if r['gate_owner_rule']:
                 own += f" ({r['gate_owner_rule']})"
-            w(f"| `{r['interface']}::{r['method']}` | {r['status']} | {where_txt(r)} | {esc(own)} |")
+            p = r['paths']['session']
+            w(f"| `{r['interface']}::{r['method']}` | {path_key(p)} | {where_txt(r)} | {esc(own)} |")
         w('')
     S['gate'] = L
 
@@ -2053,12 +3235,12 @@ def gen_sections(d, notes=None):
     L = []
     w = L.append
     w('## Natively backed host methods (done)\n')
-    w('Host methods with status `routed` (the cluster tables list them too).\n')
-    w('| Interface::method | Cluster | Routed to | Phase |')
-    w('| --- | --- | --- | --- |')
+    w('Host methods with status `routed` or `guarded` (the cluster tables list them too).\n')
+    w('| Interface::method | Cluster | Status | Routed to | Phase |')
+    w('| --- | --- | --- | --- | --- |')
     for r in host:
-        if r['status'] == 'routed':
-            w(f"| `{r['interface']}::{r['method']}` | {r['cluster']} | {where_txt(r)} | {r['phase']} |")
+        if r['status'] in ('routed', 'guarded'):
+            w(f"| `{r['interface']}::{r['method']}` | {r['cluster']} | {r['status']} | {where_txt(r)} | {r['phase']} |")
     w('')
     S['native'] = L
 
@@ -2272,19 +3454,33 @@ def main():
     ap.add_argument('--port', default=port_default)
     ap.add_argument('--functions', default=None, help='games/gangstar-wch/config/functions.tsv')
     ap.add_argument('--queue', default=None, help='port/WORK_QUEUE.json')
+    ap.add_argument('--evidence', default=None, help='port/host_inventory_evidence.tsv')
     ap.add_argument('--json', default=None)
     ap.add_argument('--md', default=None)
+    ap.add_argument('--hash', metavar='NAME', help='print file, function and hash of the bodies whose name ends in NAME')
     ap.add_argument('--check', action='store_true', help='exit 1 when an output file would change')
     a = ap.parse_args()
     port = a.port
+    if a.hash:
+        for f in parse_port(port)['functions']:
+            if ('::' + f['qual']).endswith('::' + a.hash):
+                print(f['file'], f['line'], f['qual'], norm_hash(f['code']))
+        return
     functions = a.functions or os.path.join(port, '..', 'games', 'gangstar-wch', 'config', 'functions.tsv')
     queue = a.queue or os.path.join(port, 'WORK_QUEUE.json')
     jpath = a.json or os.path.join(port, 'host_inventory.json')
     mpath = a.md or os.path.join(port, 'HOST_INVENTORY.md')
     if not os.path.exists(functions):
         sys.exit(f'functions.tsv not found: {functions} (pass --functions)')
-    P, recs = build(port, functions, queue)
+    evidence = a.evidence or os.path.join(port, 'host_inventory_evidence.tsv')
+    P, recs = build(port, functions, queue, load_evidence_rows(evidence))
+    if P['evidence_errors']:
+        print(f'{evidence}: {len(P["evidence_errors"])} stale or invalid rows; nothing was written')
+        for err in P['evidence_errors']:
+            print('  ' + err)
+        sys.exit(1)
     d = assemble(P, recs, port, queue)
+    verify_throws(P)
     verify(d)
     old_md = open(mpath, encoding='utf-8').read() if os.path.exists(mpath) else '# Host inventory\n'
     S, tables, headings = gen_sections(d, harvest_notes(old_md))
@@ -2309,7 +3505,8 @@ def main():
         f.write(new_md)
     t = d['totals']
     print('interfaces', t['interfaces'], 'methods', t['pure_virtual_methods'], 'host', t['host_interfaces'], '/',
-          t['host_methods'], 'status', dict(t['host_by_status']), 'gate', t['gate_methods'])
+          t['host_methods'], 'status', dict(t['host_by_status']), 'gate', t['gate_methods'],
+          'open by reason', dict(t['host_open_by_reason']))
 
 
 if __name__ == '__main__':

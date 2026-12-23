@@ -435,7 +435,7 @@ built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESN
 a call that `updateVisibility` never makes (it passes ESNT_UNKNOWN: the call at 0x2ddbfc). The host rejects
 that call instead of inventing a visibility flag for the BulletTraceManager.
 
-**Duplicate for OG-151.** `city_view.cpp` `CityVisibilityHost` (line 3314) duplicates this host
+**Duplicate for OG-151.** `city_view.cpp` `CityVisibilityHost` duplicates this host
 for the city viewer, and `vulkan.cpp` drives it through `CityStaticBatches`. It differs from the
 production host:
 

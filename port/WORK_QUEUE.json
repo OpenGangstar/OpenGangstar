@@ -11629,9 +11629,9 @@
     },
     {
       "id": "OG-656",
-      "status": "TODO",
+      "status": "DONE",
       "description": "host_inventory.py: status per production path, guard throws apart from unported throws, follow forwarders, count noreturn helpers, list throws outside host virtuals, evidenced not-applicable mark; correct the stale deviation text listed in OG-645's audit.",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Mark OG-655's 43 unreachable rows (port/build/reviews/OG-655/rows.tsv)."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Mark OG-655's 43 unreachable rows (port/build/reviews/OG-655/rows.tsv). Landed after BATCH246."
     },
     {
       "id": "OG-657",
@@ -11734,6 +11734,12 @@
       "status": "TODO",
       "description": "CityRender script 26: wrecking aCooper_00 during the chase does not advance the mission until the player is 200 m away. bindCityEscapeObjects reads the record's constant health, not locoCooper->health; original Vehicle::isDead at 0x33be1c.",
       "notes": "From OG-669 (W1). Needs vulkan.cpp, VEHICLE.md, a cp26 smoke step."
+    },
+    {
+      "id": "OG-674",
+      "status": "TODO",
+      "description": "Apply the evidence rows from OG-669 (78) and OG-656's triage after an independent check of a sample, so that the inventory's undecided count reflects the audits.",
+      "notes": "port/build/reviews/OG-669/evidence.tsv; port/build/reviews/OG-656/review/triage.tsv."
     }
   ],
   "orchestrator_resources": [

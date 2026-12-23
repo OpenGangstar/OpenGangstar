@@ -55,9 +55,9 @@ Vehicle (`RetailVehicleHost`, retail_vehicle.* owner):
   `GS3DStuff::update`: `manager.update()` once per frame (after the vehicles step).
 * Status (OG-161): the vehicle side is native. `RetailVehicle` owns wheelTrails (`tireTrails()`) and
   runs the four items below itself over `RetailVehicleHost::trailManager()` (GS3DStuff::GetTrailMgr).
-  `retailLoadGs3dTrailManager` is the GS3DStuff::load init. There is still no production
-  `RetailVehicleHost` or GS3DStuff owner, so the manager is not created, updated or drawn in the
-  city. Its owner creates it, calls `update()` after the vehicles each frame, and draws a trail
+  `retailLoadGs3dTrailManager` is the GS3DStuff::load init. Both production paths create the
+  manager and update it. Neither draws the trails: the session stops at a visible Trail mesh
+  (OG-651), CityRender skips them (OG-654). The owner creates it, calls `update()` after the vehicles each frame, and draws a trail
   like a `CityVehicleEffect` (own vertex range sized for `RetailTrail` capacity, `CitySurface` with
   `cull = false`), except that it is indexed.
 * `updateTireTrail(vehicle, wheel, alpha, p)`: `auto*& t = trails[wheel]; if (!t) t = manager.allocTrail();
@@ -168,7 +168,7 @@ oracle); the behavioural change is the integer time argument.
   billboard material color is the decoded material's color84; whether the scene timeline also
   animates that material color is not established (it only matters for `p_fire_00`, whose
   AnimOffset/AnimLength are 0).
-* Trails are not drawn yet: the vehicle host must bind them (above).
+* Trails are not drawn yet (OG-651 for the session, OG-654 for CityRender).
 
 OG-161: the OG-108/OG-109/OG-142 vehicle fixture now runs the original `TrailMgr` (Init, AllocTrail,
 Trail::Update, the +0x4c stop, FreeTrail, SetSegmentWidth, Update) inside the original vehicle

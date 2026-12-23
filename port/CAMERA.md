@@ -954,7 +954,7 @@ Not executed on the original:
 
 ### CityCameraHost duplicate (OG-151)
 
-city_view.cpp's `CityCameraHost` (city_view.cpp:3714) still answers the
+city_view.cpp's `CityCameraHost` still answers the
 same rows over the approximate playback. It is a duplicate for OG-151 to
 retire. It differs from the production part in these ways:
 
