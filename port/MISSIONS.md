@@ -3675,8 +3675,12 @@ that no SpawnPoint has spawned a car.
   smoke and fire particles still in the air vanish at once. An exploded car emits no new ones, and the burst plays on.
 - Script 26's Cooper and script 33's rival are cars of their own owners and cannot be entered.
 - Without the Hummer the intro scenes of scripts 18 and 25 only draw it (OG-671).
-- A dead parked car that despawns while the player is still getting out of it stops the game (OG-617's
-  PlayerTest::setVehicle(NULL), older than this change).
+
+**A parked car that despawns while the player gets out of it (OG-690).** `Vehicle::OnDespawn` 0x310e75 asks
+PlayerTest::getVehicle (0x310ee6) and, when it still names the car, calls PlayerTest::setVehicle(NULL) (0x310f88): the word goes,
+with no stopDriving and no camera change. A living car the player drove last is kept (+0x138, +0x13c, +0x170), so this happens
+to a wreck whose fade ends. `cleanCitySpawnCarTargets` does the same; the exit's door clip ends with the car, so the control lock
+it holds is released then, and the door feed puts the player on foot.
 
 **Tests.** `+park` at 18, 19, 20, 25, 26, 27, 29, 30, 31, 33 and 36, and `--opening-retry-smoke-test --park-car-smoke-test` for
 script 17. With the script waiting for its car the player takes a parked one. Checked: the script's car is the same Vehicle

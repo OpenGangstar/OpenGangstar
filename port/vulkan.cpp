@@ -8175,9 +8175,13 @@ void cleanCitySpawnCarTargets(CityRender& city, RetailVehicle& car, bool playerC
     car.setAiTarget(nullptr); // 0x310ec4..0x310ec6: +0x8c = 0
     city.playback.cleanPlayerVehicleRows(car);
     if (!playerCar) return;
-    if (cityPlayerVehicleIsPlaybackCar(city))
-        throw std::logic_error("OG-617: Vehicle::OnDespawn 0x310f80's PlayerTest::setVehicle(NULL) of the despawned "
-                               "SpawnPoint car PlayerTest::getVehicle still names (not modelled on this path).");
+    if (cityPlayerVehicleIsPlaybackCar(city)) {
+        // OG-690: 0x310ee0..0x310f8a: PlayerTest::getVehicle still names the car while the player gets out of it: vt+0x10
+        // PlayerTest::setVehicle(NULL), which returns at 0x301f16 after Character::setVehicle. No stopDriving and no camera
+        // change, unlike Vehicle::disable.
+        city.scriptPlayerCarHost->setVehicle(RetailPlayerObjectWord{});
+        city.scriptPlayerCar.vehicle.reset();
+    }
     const auto& name = city.opening.actors.at(*city.opening.vehicleActor).name;
     const auto names = [&](RetailPlayerObjectWord word, const char* callee) {
         return word && cityPlayerObjectName(city, word, callee) == name;
@@ -8215,6 +8219,9 @@ void despawnCitySpawnSlot(CityRender& city, size_t slot, const char* caller)
         // is still the CityPlayback car's.
         if (!cityOg617LegacyTargets() && playback.vehicle->physics)
             cleanCitySpawnCarTargets(city, playback.vehicle->physics->vehicle(), true);
+        // OG-690: the exit's door clip ends with the car, so its finishedStopDriving's CControlManager::unlock (0x301e9a) runs
+        // now; the door feed puts the player on foot (RetailPlayerDoorFeed::frame's carRemoved).
+        if (playback.vehicle->doorAction) playback.endDoorAction();
         playback.vehicle.reset();
         playback.postLcVehicleActive = false;
     } else if (const auto& pose = city.spawnPoses[slot];
@@ -9192,7 +9199,7 @@ void citySmokeArriveSeated(CityRender& render, uint32_t script, const std::array
 }
 
 // OG-579 (--park-car-smoke-test, checkpoint 18): the player continues before script 18's entrance, where no mission runs,
-// takes a parked SpawnPoint car, drives it and arrives at the entrance seated in it.
+// takes a parked SpawnPoint car, drives it, loses it while he gets out (OG-690), and arrives at the entrance seated in another.
 void citySmokeParkedCarBeforeScript18(CityRender& render, const std::array<float, 3>& entrance,
                                       const std::function<void(double)>& update, const std::function<void(WPARAM, bool)>& key)
 {
@@ -9216,6 +9223,31 @@ void citySmokeParkedCarBeforeScript18(CityRender& render, const std::array<float
     if (selectCityCaptions(render).objective) fail("a mission objective shows while no mission runs.");
     std::cout << "OG-579: the player drove the parked " << render.opening.actors.at(*render.opening.vehicleActor).name << " "
               << "before script 18's entrance.\n" << std::flush;
+    // OG-690: the car despawns while the player gets out of it, as a wreck does at the end of its fade (the despawn is called
+    // here: a labelled harness shortcut). He is on foot, can walk, and the opening car does not come back.
+    playback.vehicle->speed = 0;
+    key('E', true);
+    update(16);
+    key('E', false);
+    for (int step = 0; step < 400 && playback.vehicle->occupied; ++step) update(16);
+    for (int step = 0; step < 10; ++step) update(16);
+    if (playback.vehicle->occupied || !playback.vehicle->doorAction || !render.scriptPlayerCar.vehicle)
+        fail("the player is not getting out of the parked car.");
+    despawnCitySpawnSlot(render, render.spawnPlaybackCar->slot, "OG-690 smoke");
+    for (int step = 0; step < 60; ++step) update(16);
+    if (playback.vehicle || render.scriptPlayerCar.vehicle || render.scriptPlayerCar.carState != RetailPlayerCarState::none ||
+        playback.controlsLocked() || playback.missionFailure)
+        fail("the player is not on foot after the car he was getting out of despawned.");
+    const auto stood = playback.player->position;
+    key('W', true);
+    for (int step = 0; step < 60; ++step) update(16);
+    key('W', false);
+    if (std::hypot(playback.player->position[0] - stood[0], playback.player->position[1] - stood[1]) < 50)
+        fail("the player cannot walk after the car despawned.");
+    std::cout << "OG-690: the parked car despawned while the player got out of it; he walks on.\n" << std::flush;
+    citySmokeEnterParkedCar(render, update, key);
+    for (int step = 0; step < 600 && !seated(); ++step) update(16);
+    if (!seated()) fail("the player is not seated in the second parked car.");
     citySmokeDriveSeatedTo(render, entrance, update);
 }
 
