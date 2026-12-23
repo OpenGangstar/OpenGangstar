@@ -69,6 +69,8 @@ inline constexpr int32_t windowsPostScript33CheckpointScript = 36;
 inline constexpr int32_t windowsPostScript33ParallelScript = 43;
 inline constexpr int32_t windowsPostScript36CheckpointScript = 37;
 inline constexpr int32_t windowsOpeningCheckpointVersion = 0x30500;
+// One owner's part of Gangstar2.preferences (blocks 4 / 5; block 2), read as Preferences::LoadAndApply reads the file
+// (OG-647, loadRetailPreferences below): the blocks before the damaged part of a file count, the rest keep the defaults.
 RetailAudioPreferences readRetailAudioPreferences(IFileStream& file);
 std::optional<RetailLanguage> readRetailLanguagePreference(IFileStream& file);
 // OG-398: the preferences' only writer is Preferences::SampleAndSave 0x3438e5 (sampleAndSaveRetailPreferences over
@@ -118,25 +120,29 @@ int32_t requireWindowsCheckpointHandoff(const RetailSavedState& state);
 // 0x344b78 / 0x344b8e / 0x344ba4, 18 / 19 at 0x344cb4 / 0x344ccc. The CityRender start owns four of them:
 // block 7 WantedLevelManager::s_bTutoWantedLevel 0x4baa6c (CityRender::wanted's RetailWantedLevelManager::
 // tutorialShown) and blocks 9..11 GSFailure::s_bCutsceneDie / Busted / MissionFailed 0x4b6dbc..0x4b6dbe
-// (CityRender::failureCutscenes). Blocks 6 (Checkpoint::s_bTutoCallContact 0x4b7e54, set by Checkpoint::enable
-// 0x2f7569) and 18 / 19 (CControlManager::s_cameraTutorial 0x4b9885 / s_sniperTutorial 0x4b9884, set by
-// CControlManager::enterSniping 0x32d299) have no CityRender setter and are not written (SAVES.md, OG-492).
+// (CityRender::failureCutscenes), and since OG-647 blocks 18 / 19 CControlManager::s_cameraTutorial 0x4b9885 /
+// s_sniperTutorial 0x4b9884 (RetailControlManager's statics, set by enterSniping 0x32d299, which CityRender runs since
+// OG-504). Block 6 (Checkpoint::s_bTutoCallContact 0x4b7e54, set by Checkpoint::enable 0x2f7569) has no CityRender
+// setter and is not written (SAVES.md, OG-492).
 struct WindowsCheckpointFlags {
     bool wantedTutorial = false;        // block 7
     bool deathCutscene = false;         // block 9
     bool bustedCutscene = false;        // block 10
     bool failedMissionCutscene = false; // block 11
+    bool cameraTutorial = false;        // block 18
+    bool sniperTutorial = false;        // block 19
     bool operator==(const WindowsCheckpointFlags& other) const
     {
         return wantedTutorial == other.wantedTutorial && deathCutscene == other.deathCutscene &&
-               bustedCutscene == other.bustedCutscene && failedMissionCutscene == other.failedMissionCutscene;
+               bustedCutscene == other.bustedCutscene && failedMissionCutscene == other.failedMissionCutscene &&
+               cameraTutorial == other.cameraTutorial && sniperTutorial == other.sniperTutorial;
     }
     bool operator!=(const WindowsCheckpointFlags& other) const { return !(*this == other); }
 };
-// Sets the four fields, so sampleRetailSave writes blocks 7 and 9..11 in SampleAndSave's places (7 after block 4,
-// 9..11 after the stats, before block 12).
+// Sets the six fields, so sampleRetailSave writes blocks 7, 9..11 and 18 / 19 in SampleAndSave's places (7 after block 4,
+// 9..11 after the stats, before block 12, 18 / 19 last).
 void storeWindowsCheckpointFlags(RetailSavedState& state, const WindowsCheckpointFlags& flags);
-// What LoadAndApply 0x34425d leaves in the four statics: resetGame(true, -1) 0x33ed95 clears them (0x33ee40..
+// What LoadAndApply 0x34425d leaves in the six statics: resetGame(true, -1) 0x33ed95 clears them (0x33ee40..
 // 0x33ee78), then each block present stores value > 0 (the shared tail 0x344520..0x344532). An absent block is
 // false.
 WindowsCheckpointFlags windowsCheckpointFlags(const RetailSavedState& state);
@@ -376,6 +382,15 @@ public:
 
 SaveBytes retailPreferencesSampleAndSave(RetailPreferencesSource& source);
 bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarget& target);
+// OG-647: LoadAndApply over the saved Gangstar2.preferences, damaged or not. `applied` is LoadAndApply's return value
+// (false without a file); `damage` says what is wrong with the file, empty for a missing or intact one. The blocks before
+// the damage are applied and the rest keep their defaults, as in the original, which says nothing about it. On a block ID
+// outside -1..6 the original never returns: this stops there and returns false. The file itself is not changed.
+struct RetailPreferencesLoad {
+    bool applied = false;
+    std::string damage;
+};
+RetailPreferencesLoad loadRetailPreferences(const ResourceFileSystem& files, RetailPreferencesTarget& target);
 // Preferences::GetOrientation over an opened file: -1 for an empty file or when none of its first
 // eight BlockInt reads has ID 6.
 int32_t retailPreferencesOrientation(const SaveBytes& file);

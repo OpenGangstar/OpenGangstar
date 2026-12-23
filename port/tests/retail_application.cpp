@@ -554,7 +554,61 @@ void unitChecks() {
                         std::abs(audio.effectsVolume() - 0.3f) < 0.001f &&
                         std::abs(audio.musicVolume() - 0.55f) < 0.001f,
                     "the round trip restores ScriptManager +0x4e and the SoundManager volumes");
+            // OG-647: a restart. RetailApplication::loadPreferences puts every block SampleAndSave wrote back into its
+            // owner; a damaged file keeps the blocks before the damage and leaves the rest at the defaults.
+            const auto defaultFlags = retailHud.drivingFlags();
+            const auto defaults = [&] {
+                retailHud.setDrivingFlags(defaultFlags);
+                preferences.setSteeringMode(retailHudInitialSteeringMode);
+                preferences.setThrottleMode(retailHudInitialThrottleMode);
+                retailHud.setDrivingFlags(defaultFlags);
+                app.scriptManagerTutorials().setTutorialsEnabled(true);
+                audio.setSfxVolume(1.0f);
+                audio.setMusicVolume(1.0f);
+            };
+            const auto inForce = [&](std::int32_t steer, std::int32_t gas, bool tutorial, float effects, float music) {
+                return retailHud.steeringMode() == steer && retailHud.throttleMode() == gas &&
+                       app.scriptManagerTutorials().tutorialsEnabled() == tutorial &&
+                       std::abs(audio.effectsVolume() - effects) < 0.001f && std::abs(audio.musicVolume() - music) < 0.001f;
+            };
+            SaveBytes written;
+            for (const auto &[steer, gas] : {std::pair{0x200000, 0x1c0000}, std::pair{2, 0x30004}, std::pair{0x200000, 0x30004},
+                                             std::pair{0x800000, 0x1c0000}, std::pair{2, 0x1c0000}}) {
+                defaults();
+                preferences.setSteeringMode(steer);
+                preferences.setThrottleMode(gas);
+                const auto flags = retailHud.drivingFlags();
+                app.scriptManagerTutorials().setTutorialsEnabled(false);
+                audio.setSfxVolume(0.3f);
+                audio.setMusicVolume(0.4f);
+                sampleAndSaveRetailPreferences(files, preferences);
+                written = retailPreferencesSampleAndSave(preferences);
+                defaults();
+                require(app.loadPreferences(files) && inForce(steer, gas, false, 0.3f, 0.4f),
+                        "a restart restores the steering, throttle, tutorials and volumes that were saved");
+                require(retailHud.drivingFlags() == flags, "a restart shows the driving layout that was saved");
+            }
+            const auto damaged = [&](const SaveBytes &file) {
+                files.replaceSaveFile("Gangstar2.preferences", file);
+                defaults();
+                return app.loadPreferences(files);
+            };
+            const auto cutAt = [&](std::ptrdiff_t size) { return SaveBytes(written.begin(), written.begin() + size); };
+            require(!damaged({}) && inForce(retailHudInitialSteeringMode, retailHudInitialThrottleMode, true, 1, 1),
+                    "an empty Gangstar2.preferences leaves the defaults");
+            require(!damaged(cutAt(5 * 12 + 9)) && inForce(2, 0x1c0000, false, 1, 1),
+                    "a file cut inside block 4 keeps blocks 0, 1 and 3");
+            require(damaged(cutAt(4 * 12 + 4)) && inForce(2, 0x1c0000, true, 1, 1),
+                    "a file cut inside block 3's header keeps blocks 0 and 1");
+            auto unknownBlock = written;
+            unknownBlock[2 * 12] = 99;
+            require(!damaged(unknownBlock) && inForce(2, retailHudInitialThrottleMode, true, 1, 1),
+                    "an unknown block ID ends the load after block 0");
             std::filesystem::remove(saves / "Gangstar2.preferences");
+            defaults();
+            require(!app.loadPreferences(files) &&
+                        inForce(retailHudInitialSteeringMode, retailHudInitialThrottleMode, true, 1, 1),
+                    "no Gangstar2.preferences leaves the defaults");
             audio.setSfxVolume(1.0f);
             audio.setMusicVolume(1.0f);
             app.bindMenu(nullptr, nullptr);

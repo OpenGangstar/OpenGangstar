@@ -731,7 +731,16 @@ int cityScreenSkipLeft() { return cityScreen().width - skipWidth; }
 // OG-508: 0, the original never shifts a HUD component. OPENGANGSTAR_OG508_LEGACY_480=1 alone (diagnostic) restores
 // OG-503's port-only anchor shift of the 568 canvas onto the old 480-wide screen for the CityRender components that
 // read it: right-anchored -88, HitWarning (centred) -44, the left-anchored SpyGauge and radio button 0.
-int32_t cityHudLegacyShift(uint16_t slot) { return retailHudLegacy480Shift(slot, cityScreen().legacy480); }
+int32_t cityHudLegacyShift(uint16_t slot)
+{
+    switch (slot) {
+    // OG-647: the driving IHud's other steering / throttle layouts, drawn on the device screen only (as OG-525's).
+    case hudAnalogStick: case hudWheel: case hudButton44: case hudButton48: case hudButton52: case hudButton56:
+    case hudSlide80: case hudSlide84: case hudButton88: case hudButton92:
+        return 0;
+    default: return retailHudLegacy480Shift(slot, cityScreen().legacy480);
+    }
+}
 // OG-508: CityRender lays out huds.bsprite and cinematics_hud.bsprite, the sWindowWidth > 800 sprites (CHudManager
 // 0x324d0a, ScriptManager::setup 0x33eafc). The port's surface is the .data default 854 (or the legacy diagnostic's 480,
 // which kept them), so the narrow huds_2 / cinematics_hud_2 layouts are never selected for it.
@@ -1188,6 +1197,7 @@ struct CityRender : CityMaterialPipelines {
     struct WeaponHudFrame {
         int32_t frame = -1, flags = 0, origin = 0;
         CityTexture texture;
+        int32_t lift = 0; // OG-647: the layer holds the frame this many rows higher (the wheel's part below the screen)
     };
     std::vector<WeaponHudFrame> weaponHudFrames;
     // OG-147: the MISSION_END steps of huds.bsprite (Reward animation 13, one texture per AFrame)
@@ -1449,6 +1459,10 @@ struct CityRender : CityMaterialPipelines {
     std::shared_ptr<CityDrivingControls> drivingControls; // shared_ptr: CityRender is complete before it
     TouchScreenBase* hudTouchScreen = nullptr;
     std::optional<float> drivingThrottle;
+    // OG-647: the frame's last Vehicle::turn of the stick, wheel or horizontal slide (right positive), which the frame's
+    // CityPlayback::drive takes as its steering.
+    std::optional<float> drivingSteer;
+    uint64_t drivingTurns = 0; // OG-647 smoke evidence: the handler's Vehicle::turn calls
     int exitButtonReleases = 0; // OPENGANGSTAR_OG527_LEGACY_EXIT=1 only
     // OG-604: the car button on the CDrivingControlHandler: `carButtonKeyTap` the E / gamepad A tap posted on the exit
     // button (lifted in the next frame, as copBribeKeyTap); the stopDriving(6) exits, the no-door exits, and the key taps
@@ -3091,7 +3105,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         // OG-497: the weapon button's AnimObject frames (every AFrame of animations 0 and 15..24, with its flags as
         // ASprite::PaintAFrame passes them: (AFrame[8] & 15) << 4) and Ammo's frames 38..58.
         {
-            const auto addWeaponFrame = [&](int32_t frame, int32_t flags, int32_t origin) {
+            const auto addWeaponFrame = [&](int32_t frame, int32_t flags, int32_t origin, bool turns = false) {
                 for (const auto& known : city.weaponHudFrames)
                     if (known.frame == frame && known.flags == flags) {
                         if (known.origin != origin)
@@ -3104,12 +3118,19 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 if (flags & ~0x30)
                     throw std::runtime_error("Weapon HUD frame " + std::to_string(frame) + " has PaintFrame flags " +
                                              std::to_string(flags) + " beyond the two flips.");
-                city.weaponHudFrames.push_back({frame, flags, origin, {}});
+                // OG-647: a frame that turns keeps the rows below the screen, which the turn brings into view: the layer
+                // holds it lifted by them.
+                int32_t lift = 0;
+                if (turns)
+                    for (const auto& draw : composeRetailSpriteFrame(sprite, size_t(frame), origin, 0, uint8_t(flags >> 4)))
+                        lift = std::max(lift, draw.y + int32_t(sprite.modules.at(draw.module).height) -
+                                                  int32_t(cityScreen().height));
+                city.weaponHudFrames.push_back({frame, flags, origin, {}, lift});
                 Image layer{uint32_t(cityScreen().width), uint32_t(cityScreen().height),
                         std::vector<uint32_t>(size_t(cityScreen().width) * size_t(cityScreen().height))};
                 if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
                 paintRetailSpriteDraws(sprite, *hudAtlas,
-                                       composeRetailSpriteFrame(sprite, size_t(frame), origin, 0, uint8_t(flags >> 4)),
+                                       composeRetailSpriteFrame(sprite, size_t(frame), origin, -lift, uint8_t(flags >> 4)),
                                        layer);
                 weaponHudImages.push_back(std::move(layer));
             };
@@ -3142,6 +3163,15 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             // +0x50 animation (Radio::show / processTouch's SetAnim, AnimObject::Draw).
             for (const uint16_t slot : {hudButton60, hudButton64, hudButton96, hudButton100, hudRadioToggle, hudRadio})
                 addWeaponFrame(city.hud->component(slot)->frame, 0, cityHudLegacyShift(slot));
+            // OG-647: the other steering / throttle layouts: the VirtualButtons' frames, the Wheel's and the stick's and
+            // slides' base and knob frames.
+            for (const uint16_t slot : {hudButton44, hudButton48, hudButton52, hudButton56, hudButton88, hudButton92, hudWheel,
+                                        hudAnalogStick, hudSlide80, hudSlide84}) {
+                const auto& component = retailHudComponent(slot);
+                addWeaponFrame(component.args[0], 0, cityHudLegacyShift(slot), slot == hudWheel);
+                if (slot == hudAnalogStick || slot == hudSlide80 || slot == hudSlide84)
+                    addWeaponFrame(component.args[1], 0, cityHudLegacyShift(slot));
+            }
             addWeaponFrame(city.hud->radioToggle.inactiveFrame, 0, cityHudLegacyShift(hudRadioToggle));
             addWeaponFrame(city.hud->radio.offFrame, 0, cityHudLegacyShift(hudRadio));
             for (int32_t animation = city.hud->radio.stationAnimation; animation <= city.hud->radio.animation50;
@@ -4425,13 +4455,15 @@ CityScriptProgram payphoneLockProgram(const CityPayphoneRoute& route)
              {87, route.killedCommandPayload}, {23, route.disableCommandPayload}}};
 }
 
-// OG-492: the four SampleAndSave statics CityRender owns (WindowsCheckpointFlags, retail_save.h): block 7
+// OG-492: the SampleAndSave statics CityRender owns (WindowsCheckpointFlags, retail_save.h): block 7
 // WantedLevelManager::s_bTutoWantedLevel (the retained RetailWantedLevelManager::tutorialShown) and blocks 9..11
 // GSFailure::s_bCutsceneDie / Busted / MissionFailed (CityRender::failureCutscenes, OG-471).
 WindowsCheckpointFlags cityCheckpointFlags(CityRender& city)
 {
+    // OG-647: blocks 18 / 19, CControlManager's statics (one per process, RetailControlManager's).
     return {city.wanted.manager().tutorialShown, city.failureCutscenes.die, city.failureCutscenes.busted,
-            city.failureCutscenes.missionFailed};
+            city.failureCutscenes.missionFailed, RetailControlManager::cameraTutorialShown,
+            RetailControlManager::sniperTutorialShown};
 }
 
 // What SaveGame::LoadAndApply 0x34425d leaves in those statics (resetGame's clear, then blocks 7 / 9..11).
@@ -4442,6 +4474,8 @@ void restoreCityCheckpointFlags(CityRender& city, const RetailSavedState& checkp
     city.failureCutscenes.die = flags.deathCutscene;
     city.failureCutscenes.busted = flags.bustedCutscene;
     city.failureCutscenes.missionFailed = flags.failedMissionCutscene;
+    RetailControlManager::cameraTutorialShown = flags.cameraTutorial; // OG-647
+    RetailControlManager::sniperTutorialShown = flags.sniperTutorial;
 }
 
 // The state saveOpeningCheckpoint writes (nullopt without a player). OG-492: the four statics above are written
@@ -5998,9 +6032,10 @@ std::optional<std::array<float, 4>> cityWeaponButtonRegion(const CityRender& cit
 // controlsLocked). The handler is activated and deactivated with the driving IHud, which CControlManager::enterCar /
 // exitCar switch together with it (HUD.md "OG-506": the driving IHud stands for the active handler): the routing pass
 // syncs it before it raises (cityDrivingHudRouting). The callees outside CControlManager are the rows below; the rows
-// of the events CityRender does not raise here throw naming the original (the keyboard, the stick, slide and wheel
-// events, the accelerometer, the car (2) and weapon (6) buttons, which keep their CityRender paths, the pause (7) and
-// next-station (9) buttons, which the driving IHud does not show).
+// of the events CityRender does not raise here throw naming the original (the keyboard, the accelerometer, the weapon (6)
+// button, which keeps its CityRender path, the pause (7) and next-station (9) buttons, which the driving IHud does not
+// show). OG-647: the AnalogStick, Wheel and SlideControls, which the saved steering / throttle modes show instead of the
+// pedals, are built here (bindCityDrivingControls) and raise on the same EventManager.
 // OG-604: the car button's PlayerTest calls on the CityRender player (defined with CityPlayerCarHost).
 void cityCarButtonStopDriving(CityRender& city, int32_t state, bool left);
 void cityCarButtonExitToSidewalk(CityRender& city, CityVehiclePose& car);
@@ -6139,9 +6174,16 @@ struct CityDrivingControls final : RetailDrivingControls {
             city().drivingThrottle = -amount;
             ++city().drivingBrakes;
         }
-        void vehicleTurn(RetailControlObject, bool, float) override
+        // OG-647: Vehicle::turn of the stick / horizontal slide (0x32db4a) and wheel events: positive is screen right, the
+        // sign CityPlayback::drive's steering has (CityVehiclePhysics::advance).
+        void vehicleTurn(RetailControlObject token, bool positive, float amount) override
         {
-            unbound("Vehicle::turn (the stick / wheel / slide events; CityRender steers through CityPlayback::drive)");
+            if (!c.car(token)) {
+                ++city().drivingNullVehicle;
+                return;
+            }
+            city().drivingSteer = positive ? amount : -amount;
+            ++city().drivingTurns;
         }
         // Button 0 Pressed / Held: handleAttackPressed 0x32d935 / handleAttackHeld 0x32d925, Vehicle::shoot 0x310909.
         // Its driver +0x2b8 is the Player while seated; Character vt+0xd8 getWeapon (PlayerTest::getWeapon 0x301745) is
@@ -6246,6 +6288,11 @@ struct CityDrivingControls final : RetailDrivingControls {
     Host host{*this};
     RetailDrivingControlHandler handler;
     bool active = false; // CControlManager +0 == +8 (the driving handler is the active one)
+    // OG-647: CHudManager +0x24 / +0x28 / +0x50 / +0x54 (bindCityDrivingControls).
+    std::optional<RetailAnalogStick> stick;
+    std::optional<RetailWheel> wheel;
+    std::optional<RetailSlideControl> slide80, slide84;
+    std::optional<RetailControlHudDrawables> drawables;
 };
 
 CityDrivingControls& cityDrivingControls(CityRender& city)
@@ -6254,14 +6301,45 @@ CityDrivingControls& cityDrivingControls(CityRender& city)
     return *city.drivingControls;
 }
 
+// OG-647: CHudManager::CHudManager's control components on CityRender's CHudManager, over the touch screen the routing
+// pass reads, then the application CHudManager's steering and throttle modes (Preferences::LoadAndApply blocks 0 / 1, or
+// the Controls page) in LoadAndApply's order: CityRender keeps its own CHudManager, the original has one. Before any
+// CHudManager::show. The default words (0x800000, 0x30004) leave the flag word as it is.
+void bindCityDrivingControls(CityRender& city, TouchScreenBase& screen, const RetailHud& application)
+{
+    auto& c = cityDrivingControls(city);
+    const auto& sprite = *city.hudSprite;
+    const auto frame = [](uint16_t slot, size_t index) { return retailHudComponent(slot).args[index]; };
+    c.stick.emplace(sprite, frame(hudAnalogStick, 0), frame(hudAnalogStick, 1), screen, c.events);
+    c.stick->switchMode(RetailAnalogStick::horizontalMode); // CHudManager::driving's; CityRender routes no stick on foot
+    c.wheel.emplace(sprite, frame(hudWheel, 0), screen, c.events);
+    c.slide80.emplace(sprite, frame(hudSlide80, 0), frame(hudSlide80, 1), RetailSlideControl::vertical, screen, c.events);
+    c.slide84.emplace(sprite, frame(hudSlide84, 0), frame(hudSlide84, 1), RetailSlideControl::horizontal, screen, c.events);
+    c.drawables.emplace(*c.stick, *c.wheel, *c.slide80, *c.slide84);
+    city.hud->bindControls(&*c.drawables);
+    if (const auto throttle = city.hud->storeSteeringMode(application.steeringMode())) city.hud->storeThrottleMode(*throttle);
+    city.hud->storeThrottleMode(application.throttleMode());
+}
+
 // OG-525: the driving IHud's elements CityRender routes (resetElements order, retailHudResetElements): the accelerate /
 // brake VirtualButtons +60 / +64 (frames 175 / 176, types 4 / 5: flag bit 3), the exit / attack VirtualButtons +96 / +100
 // (174 / 173, types 2 / 0: bit 22), ToggleButton +0x68 (145 / 147, type 8) and Radio +0x6c (SwipeButton 144: bit 24).
 // The weapon button +0xbc keeps its own path (cityWeaponButtonReleased) and the radio button +128 (type 11, the
 // SideMissionManager's) is not routed (open item). Under OPENGANGSTAR_OG508_LEGACY_480 (the pre-OG-508 pins) none is
 // routed or drawn: retailHudLegacy480Shift has no shift for them.
-constexpr std::array<uint16_t, 6> cityDrivingHudSlots{hudButton60, hudButton64, hudButton96, hudButton100, hudRadioToggle,
-                                                      hudRadio};
+// OG-647: and the other layouts of CHudManager::setSteeringMode / setThrottleMode, of which CDrivingHud::show shows one
+// at a time: the AnalogStick +0x24 (bit 0), Wheel +0x28 (bit 1), the exit / attack buttons +0x2c / +0x30 (bits 16 / 17) and
+// +0x58 / +0x5c (18 / 19), the pedals +0x34 / +0x38 (bit 2) and the SlideControls +0x50 / +0x54 (bits 20 / 21).
+constexpr std::array<uint16_t, 14> cityDrivingControlSlots{
+    hudAnalogStick, hudWheel, hudButton44, hudButton48, hudButton52, hudButton56, hudButton60,
+    hudButton64, hudSlide80, hudSlide84, hudButton88, hudButton92, hudButton96, hudButton100};
+constexpr std::array<uint16_t, 16> cityDrivingHudSlots{
+    hudAnalogStick, hudWheel, hudButton44, hudButton48, hudButton52, hudButton56, hudButton60, hudButton64,
+    hudSlide80, hudSlide84, hudButton88, hudButton92, hudButton96, hudButton100, hudRadioToggle, hudRadio};
+constexpr bool cityDrivingAxisSlot(uint16_t slot)
+{
+    return slot == hudAnalogStick || slot == hudWheel || slot == hudSlide80 || slot == hudSlide84;
+}
 
 // One EvVirtualButton raise of a routed driving element (CityHudInput::raiseVirtualButton, EventManager::raise
 // 0x35494d). Every routed button reaches the CDrivingControlHandler (OG-604: button 2, the exit button +96, too; E and
@@ -6329,6 +6407,7 @@ void cityRadioStationSwipe(CityRender& city, int direction)
 void cityDrivingHudRouting(CityRender& city, Win32TouchInput& touch, double deltaMs)
 {
     city.drivingThrottle.reset();
+    city.drivingSteer.reset();
     if (!city.hud || !city.hudSprite || cityScreen().legacy480) {
         touch.setDrivingButtons({});
         return;
@@ -6345,7 +6424,12 @@ void cityDrivingHudRouting(CityRender& city, Win32TouchInput& touch, double delt
     city.hud->updateRadioFlags();
     if (!city.hud->isLocked() && !cityGs3dUpdateBlocked(city)) {
         std::vector<RetailHudElement*> elements;
-        for (const auto slot : cityDrivingHudSlots) elements.push_back(city.hud->component(slot));
+        for (const auto slot : cityDrivingHudSlots) {
+            // OG-647: the stick is the walking IHud's too, whose touches are CityRender's own. An axis event with a NULL
+            // CDrivingControlHandler +8 vehicle is the original's NULL dereference (as cityDrivingButtonRaise).
+            if (cityDrivingAxisSlot(slot) && (!driving || !controls.handler.vehicle)) continue;
+            elements.push_back(city.hud->component(slot));
+        }
         struct Binding {
             CityRender& city;
             Binding(CityRender& c, TouchScreenBase& screen) : city(c) { city.hudTouchScreen = &screen; }
@@ -6358,8 +6442,8 @@ void cityDrivingHudRouting(CityRender& city, Win32TouchInput& touch, double delt
     std::vector<HudButtonRegion> regions;
     for (const auto slot : cityDrivingHudSlots) {
         const auto* element = city.hud->component(slot);
-        if (!element->isVisible()) continue;
-        const auto* button = slot == hudRadio ? nullptr : static_cast<const RetailHudVirtualButton*>(element);
+        if (!element->isVisible() || (slot == hudAnalogStick && !driving)) continue;
+        const auto* button = slot == hudRadio || cityDrivingAxisSlot(slot) ? nullptr : static_cast<const RetailHudVirtualButton*>(element);
         regions.push_back({button ? button->buttonType : -1, element->touchRegion});
     }
     touch.setDrivingButtons(std::move(regions));
@@ -6372,6 +6456,14 @@ std::optional<std::array<float, 4>> cityDrivingElementRegion(const CityRender& c
     const auto* element = city.hud->component(slot);
     if (!element || !element->isVisible()) return std::nullopt;
     return element->touchRegion;
+}
+
+// OG-647: the first of `slots` that is shown: the layouts have their own exit (+96, +0x2c, +0x58) and attack buttons.
+std::optional<std::array<float, 4>> cityDrivingElementRegion(const CityRender& city, std::initializer_list<uint16_t> slots)
+{
+    for (const auto slot : slots)
+        if (const auto region = cityDrivingElementRegion(city, slot)) return region;
+    return std::nullopt;
 }
 
 // OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
@@ -9230,10 +9322,24 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
                   << (*r)[1] << ".." << (*r)[2] << ',' << (*r)[3] << ".\n";
         return std::array<float, 2>{std::floor(((*r)[0] + (*r)[2]) / 2), std::floor(((*r)[1] + (*r)[3]) / 2)};
     };
-    const auto accelerate = region(hudButton60, "accelerate pedal");
-    const auto brake = region(hudButton64, "brake pedal");
-    const auto exitButton = region(hudButton96, "exit button");
-    const auto attack = region(hudButton100, "attack button");
+    // OG-647: a Gangstar2.preferences in the save folder can give another layout: the first of `slots` that is shown.
+    const auto shownSlot = [&](std::initializer_list<uint16_t> slots) {
+        for (const auto slot : slots)
+            if (cityDrivingElementRegion(render, slot)) return slot;
+        return *slots.begin();
+    };
+    std::array<float, 2> accelerate{}, brake{};
+    if (cityDrivingElementRegion(render, hudSlide80)) { // the vertical slide's two ends
+        const auto at = region(hudSlide80, "throttle slide");
+        const auto ends = *cityDrivingElementRegion(render, hudSlide80);
+        accelerate = {at[0], std::ceil(ends[1]) + 4};
+        brake = {at[0], std::floor(ends[3]) - 4};
+    } else {
+        accelerate = region(shownSlot({hudButton60, hudButton52}), "accelerate pedal");
+        brake = region(shownSlot({hudButton64, hudButton56}), "brake pedal");
+    }
+    const auto exitButton = region(shownSlot({hudButton96, hudButton44, hudButton88}), "exit button");
+    const auto attack = region(shownSlot({hudButton100, hudButton48, hudButton92}), "attack button");
     const auto toggle = region(hudRadioToggle, "radio toggle");
     const auto radio = region(hudRadio, "Radio");
     const auto hold = [&](const std::array<float, 2>& at, int frames) {
@@ -9255,6 +9361,26 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
               << "moved " << driven << " cm, speed " << speedAfterAccelerate << ".\n";
     if (render.drivingAccelerates - accelerates < 60 || driven < 50)
         throw std::runtime_error("Driving-controls smoke: the accelerate pedal did not drive the car.");
+    for (const uint16_t slot : {hudAnalogStick, hudWheel, hudSlide84}) {
+        if (!cityDrivingElementRegion(render, slot)) continue;
+        // OG-647: a finger down on the steering control, moved 40 to the right, held while the car rolls, and lifted.
+        const auto at = region(slot, "steering control");
+        const auto turns = render.drivingTurns;
+        const float yaw = car.yaw;
+        touchAt(at[0], at[1], WM_LBUTTONDOWN);
+        update(16);
+        touchAt(at[0] + 40, at[1], WM_MOUSEMOVE);
+        for (int frame = 0; frame < 30; ++frame) update(16);
+        const float steering = car.steering;
+        touchAt(at[0] + 40, at[1], WM_LBUTTONUP);
+        update(16);
+        std::cout << "OG-647: the steering control held right 30 frames: " << render.drivingTurns - turns
+                  << " Vehicle::turn; steering " << steering << ", yaw " << yaw << " -> " << car.yaw << ".\n";
+        // Right is clockwise seen from above: the yaw goes down (CityPlayback::drive).
+        if (render.drivingTurns - turns < 29 || steering == 0 || std::remainder(car.yaw - yaw, 360.f) >= 0 ||
+            render.drivingSteer)
+            throw std::runtime_error("Driving-controls smoke: the steering control did not steer the car.");
+    }
     const auto brakes = render.drivingBrakes;
     hold(brake, 60);
     std::cout << "OG-525: the brake pedal held 60 frames: " << render.drivingBrakes - brakes
@@ -9324,7 +9450,8 @@ void cityDrivingControlsSmoke(CityRender& render, const std::function<void(doubl
     int lockedFrames = 0;
     for (; lockedFrames < 400 && !unlocked(); ++lockedFrames) update(16);
     for (int frame = 0; frame < 30; ++frame) update(16);
-    if (render.hud->drivingActive() || cityDrivingElementRegion(render, hudButton60))
+    if (render.hud->drivingActive() ||
+        cityDrivingElementRegion(render, {hudButton60, hudButton52, hudSlide80, hudSlide84, hudWheel}))
         throw std::runtime_error("Driving-controls smoke: the driving IHud stayed after the exit.");
     // Back in (the leave-car smoke's E press), seated again for the script's drive.
     cityPressEnterAtSmokeCar(render, car, update, key, true, 16);
@@ -16845,12 +16972,25 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     return f.frame == command.frame && f.flags == command.flags;
                 });
                 if (found == city.weaponHudFrames.end() || command.op != RetailHudCommand::Op::paintFrame ||
-                    command.transformed || command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
+                    (command.transformed && slot != hudWheel) || command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
                     throw std::logic_error(std::string(widget) + " issued an unexpected HUD command.");
                 auto at = screen;
                 // The layer holds the frame painted at x = origin (0 but under the legacy diagnostic's shift).
                 at[0][3] = static_cast<float>(command.x + shift - found->origin) / cityScreen().halfWidth();
-                at[1][3] = static_cast<float>(command.y) / cityScreen().halfHeight();
+                at[1][3] = static_cast<float>(command.y + found->lift) / cityScreen().halfHeight();
+                if (command.transformed) {
+                    // OG-647: Wheel::draw2d's s_global_transform (column-major, in screen pixels) on the layer, which spans
+                    // the screen and holds the frame `lift` rows higher: pixel = (1 + ndc) * half size + (0, lift).
+                    const float w = cityScreen().halfWidth(), h = cityScreen().halfHeight();
+                    const float middle = h + float(found->lift); // the layer's centre row on the screen
+                    const auto& m = command.transform;
+                    at[0][0] = m[0];
+                    at[0][1] = m[4] * h / w;
+                    at[0][3] = (m[0] * w + m[4] * middle + m[12]) / w - 1;
+                    at[1][0] = m[1] * w / h;
+                    at[1][1] = m[5];
+                    at[1][3] = (m[1] * w + m[5] * middle + m[13]) / h - 1;
+                }
                 if (!command.tinted) {
                     overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
                     continue;
@@ -16881,9 +17021,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         const bool drivingHud = !cityScreen().legacy480;
         if (drivingHud) {
             bool drawn = false;
-            for (const uint16_t slot : {hudButton60, hudButton64, hudButton96, hudButton100}) {
+            for (const uint16_t slot : cityDrivingControlSlots) { // OG-647: every layout's, of which one is shown
+                if (slot == hudAnalogStick && !city.hud->drivingActive()) continue;
                 RetailHudDrawList button;
-                city.hud->component(slot)->draw2d(button);
+                if (cityDrivingAxisSlot(slot)) cityDrivingControls(city).drawables->draw2d(slot, *city.hudSprite, button);
+                else city.hud->component(slot)->draw2d(button);
                 drawWeaponHud(button, slot, "A driving button");
                 drawn |= !button.empty();
             }
@@ -19056,7 +19198,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool missionStartTest = false, bool pedestrianHitTest = false, bool explosionVictimsTest = false,
                    bool leaveCarTest = false, bool drivingControlsTest = false, bool arrestTest = false,
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
-                   bool playerSniperTest = false, bool driveRadioTest = false)
+                   bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -19138,10 +19280,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      std::int32_t(touch->getBottomBound()) + 1}});
     // OG-398: Application::Init 0x2d56a8's CHudManager, application lifetime (Preferences::SampleAndSave reads its
     // +0x18 / +0x1c on the main menu too). The default CityRender path keeps its own HUD (CityRender::hud, OG-290).
-    // While a CityRender plays, both RetailHuds live; they cannot disagree on what Preferences reads: their +0x18 /
-    // +0x1c words keep the RetailHud ctor values (no production caller applies Preferences::LoadAndApply blocks 0 / 1
-    // or reaches OptionControls), and no CityRender state pushes the MenuFX "Map" (GSInGameMenu is the
-    // ApplicationWorld's), so Preferences::SampleAndSave runs only from the main menu there.
+    // While a CityRender plays, both RetailHuds live; they cannot disagree on what Preferences reads: OG-647 a CityRender
+    // copies this one's +0x18 / +0x1c words (Preferences::LoadAndApply blocks 0 / 1, OptionControls) when it is built
+    // (bindCityDrivingControls), and no CityRender state pushes the MenuFX "Map" (GSInGameMenu is the ApplicationWorld's),
+    // so OptionControls and Preferences::SampleAndSave run only from the main menu there.
     std::optional<ApplicationHud> applicationHud;
     if (application) {
         applicationHud.emplace(*assets);
@@ -19540,7 +19682,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->message(window, WM_LBUTTONUP, 0, *lifted);
             bool vehiclePress = touch->takeVehiclePress();
             if (vehiclePress && !cityOg527LegacyExit() && !hudTakesNoTouch && cityRender->hudSprite) {
-                if (const auto region = cityDrivingElementRegion(*cityRender, hudButton96)) {
+                if (const auto region = cityDrivingElementRegion(*cityRender, {hudButton44, hudButton88, hudButton96})) {
                     vehiclePress = false;
                     RECT client{};
                     // A window without a client area takes no left-button touch (Win32TouchInput::message drops it).
@@ -19556,6 +19698,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (hudTakesNoTouch) {
                 touch->setDrivingButtons({});
                 cityRender->drivingThrottle.reset();
+                cityRender->drivingSteer.reset();
                 cityRender->exitButtonReleases = 0;
             } else {
                 cityDrivingHudRouting(*cityRender, *touch, delta);
@@ -19912,6 +20055,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 auto frameInput = driveInput;
                 const bool pedalThrottle = cityRender->drivingThrottle.has_value() && seatedBeforeDrive;
                 if (pedalThrottle) frameInput[1] = *cityRender->drivingThrottle;
+                // OG-647: and Vehicle::turn from the stick, wheel or slide the keyboard / gamepad steering.
+                if (cityRender->drivingSteer && seatedBeforeDrive) frameInput[0] = *cityRender->drivingSteer;
                 const bool driveRuns = runDrive && playback.playerHealth > 0 && !cityGs3dUpdateBlocked(*cityRender);
                 // OG-604: the car button is the CDrivingControlHandler's (cityDrivingButtonRaise), not drive()'s interact.
                 playback.carButtonOnHandler = !cityOg527LegacyExit();
@@ -23451,6 +23596,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     prepareCityTargets(*render, info.imageFormat, size);
                     prepareCityTextures(*render, *assets, geometry, minimap ? &*minimap : nullptr,
                                         statusHud ? &*statusHud : nullptr, language);
+                    bindCityDrivingControls(*render, *touch, applicationHud->hud); // OG-647
                     // OG-493: GS3DStuff::load step 9's WeaponManager::init 0x3312cd and setPlayer 0x331141 over the
                     // metatypes.gmap weapon records (city_items.h CityPlayerWeapons), once the CHudManager exists.
                     if (render->opening.payphone) {
@@ -23513,6 +23659,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-611: a New Game's ScriptManager::resetGame 0x33ed95 (loadScript's loadGame: LoadAndApply refused
                     // or no file) locks the weapon shop (Shop::lock 0x33edc8); a Continue's runs in restoreOpeningCheckpoint.
                     if (!checkpoint) render->weaponShopLock.resetGame();
+                    // OG-647: and clears every tutorial / cutscene static (0x33ee40..0x33ee78). The others start clear
+                    // with this CityRender; the camera and sniper tutorials' outlive it.
+                    if (!checkpoint) restoreCityCheckpointFlags(*render, {});
                     if (checkpoint) {
                         restoreOpeningCheckpoint(*render, *checkpoint);
                         // SaveGame::LoadAndApply's PlayerTest::Respawn (0x3447ee): Factions::init (0x304ba0).
@@ -23612,11 +23761,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 });
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
-            // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
-            if (const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename)); file) {
-                const auto saved = readRetailAudioPreferences(*file);
-                menu->soundManager().setBusVolumes(saved.effects, saved.music);
-            }
+            // OG-647: Application::Init 0x2d5732 Preferences::LoadAndApply: the steering and throttle modes on the
+            // application's CHudManager, the tutorials flag, the bus volumes on the menu's SoundManager. A damaged file was
+            // reported by MenuRuntime's constructor; the blocks before the damage are applied here.
+            (void)application->loadPreferences(*assets);
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             touch->startMenuPointer();
@@ -23667,11 +23815,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
-            // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes, on the menu's SoundManager.
-            if (const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename)); file) {
-                const auto saved = readRetailAudioPreferences(*file);
-                menu->soundManager().setBusVolumes(saved.effects, saved.music);
-            }
+            // OG-647: Application::Init 0x2d5732 Preferences::LoadAndApply: the steering and throttle modes on the
+            // application's CHudManager, the tutorials flag, the bus volumes on the menu's SoundManager. A damaged file was
+            // reported by MenuRuntime's constructor; the blocks before the damage are applied here.
+            (void)application->loadPreferences(*assets);
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             menu->advance(1000.0 / 30);
@@ -24150,7 +24297,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     // The drive: the accelerator held, then the brake until the car stands.
                     const auto start = car->getPosition();
-                    const auto pedal = centre({hudButton52, hudButton60, hudSlide80});
+                    auto pedal = centre({hudButton52, hudButton60});
+                    auto brake = centre({hudButton56, hudButton64});
+                    if (savedOptionsTest) { // OG-647: the saved throttle mode's vertical slide, up and down
+                        if (pedal || brake || !centre({hudSlide80}) || !centre({hudSlide84}))
+                            fail("the driving HUD does not show the saved options' slides.");
+                        const auto& ends = hud.component(hudSlide80)->touchRegion;
+                        pedal = {(ends[0] + ends[2]) / 2, std::ceil(ends[1]) + 4};
+                        brake = {(ends[0] + ends[2]) / 2, std::floor(ends[3]) - 4};
+                    }
                     if (!pedal) fail("the HUD shows no accelerator.");
                     float top = 0;
                     post((*pedal)[0], (*pedal)[1], WM_LBUTTONDOWN);
@@ -24161,7 +24316,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     post((*pedal)[0], (*pedal)[1], WM_LBUTTONUP);
                     step();
-                    const auto brake = centre({hudButton56, hudButton64});
                     if (!brake) fail("the HUD shows no brake.");
                     post((*brake)[0], (*brake)[1], WM_LBUTTONDOWN);
                     const auto stoppedAt = frames("the car standing after the brake", 300, [&] {
@@ -24717,6 +24871,45 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 std::cout << "Quit-to-menu smoke: Continue, the in-game menu's quit to the main menu and Continue again "
                              "ran in one process.\n" << std::flush;
             };
+            if (savedOptionsTest) {
+                // OG-647: a start over the Gangstar2.preferences main.cpp wrote (steering 0x200000, throttle 0x1c0000,
+                // tutorials off, volumes 30 / 40): the options are in force on the main menu, and in the world Continue
+                // opens, whose driving IHud then shows the two slides and their exit / attack buttons, not the pedals.
+                const auto inForce = [&](const RetailHud& hud, const RetailAudio* sound, const char* where) {
+                    const auto shown = retailDrivingHudShow(hud.drivingFlags(), std::nullopt);
+                    const auto shows = [&](uint16_t slot) {
+                        return std::count(shown.components.begin(), shown.components.end(), slot) != 0;
+                    };
+                    const bool tutorials = application->scriptManagerTutorials().tutorialsEnabled();
+                    std::cout << "Saved-options smoke: " << where << ": steering 0x" << std::hex << hud.steeringMode()
+                              << ", throttle 0x" << hud.throttleMode() << ", driving flags 0x" << hud.drivingFlags()
+                              << std::dec << ", tutorials " << tutorials;
+                    if (sound) std::cout << ", volumes " << sound->effectsVolume() << " / " << sound->musicVolume();
+                    std::cout << ".\n" << std::flush;
+                    if (hud.steeringMode() != 0x200000 || hud.throttleMode() != 0x1c0000 || tutorials ||
+                        !shows(hudSlide80) || !shows(hudSlide84) || !shows(hudButton88) || !shows(hudButton92) ||
+                        shows(hudButton60) || shows(hudButton64) || shows(hudButton96) || shows(hudButton100) ||
+                        shown.accelerometer ||
+                        (sound && (std::abs(sound->effectsVolume() - 0.3f) > 1e-6f || std::abs(sound->musicVolume() - 0.4f) > 1e-6f)))
+                        throw std::runtime_error(std::string("Saved-options smoke: the saved options are not in force in ") +
+                                                 where + '.');
+                };
+                inForce(applicationHud->hud, &menu->soundManager(), "the main menu");
+                if (driveRadioTest) {
+                    sessionStateSmoke();
+                } else if (retailSession) {
+                    sessionContinue(readSessionSave());
+                    runSession("GS3DStuff", [&] { return applicationWorld->session().gameState() != nullptr; });
+                    inForce(applicationHud->hud, &applicationWorld->soundManager(), "the retail session");
+                    quitApplication();
+                } else {
+                    touchMenu("btnMain0");
+                    update(0);
+                    if (!cityRender || !cityRender->hud) throw std::runtime_error("Saved-options smoke: Continue opened no city.");
+                    inForce(*cityRender->hud, nullptr, "CityRender"); // the opening smokes silence its SoundManager
+                }
+                return;
+            }
             if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest)) {
                 sessionStateSmoke();
                 return;
@@ -30768,13 +30961,14 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool continueFallbackTest, bool sessionContinueTest, bool quitToMenuTest,
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
-                    bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest)
+                    bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
+                    bool savedOptionsTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest, driveRadioTest);
+                  playerSniperTest, driveRadioTest, savedOptionsTest);
 }
 
 bool retailSessionRequested()

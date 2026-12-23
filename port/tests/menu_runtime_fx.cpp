@@ -2732,10 +2732,19 @@ void og479Rows()
         sendEvent(o.rig, left, 6);
         require(controls.word(0x18) == 1 && o.calls == std::vector<std::string>{"sound 0xdc", "setThrottleMode 0x30004", "save"},
                 "throttle btnLeft: 0 - 1 below 0 is 1 (0x30004)");
-        // A HUD steering mode outside the table stops at UpdateLocalization.
+        // OG-647: HUD modes outside the tables leave -1, and the original shows the text id before the table. The throttle
+        // word 0x400008 (setSteeringMode's own, saved and loaded back) is one.
         controls.setWord(0x14, -1);
+        controls.setWord(0x18, -1);
         o.rig.menuHost.steering = 5;
-        rejects([&] { controls.updateLocalization(); }, "outside s_choiceSteerings");
+        o.rig.menuHost.throttle = 0x400008;
+        controls.updateLocalization();
+        require(controls.word(0x14) == -1 && controls.word(0x18) == -1 &&
+                    o.texts["widgetControls.steering.txtValue"] == "S0x74" &&
+                    o.texts["widgetControls.throttle.txtValue"] == "S0x1018",
+                "modes outside the tables show string 0x74 / 0x1018");
+        controls.setWord(0x18, 7);
+        rejects([&] { controls.updateLocalization(); }, "which no code of the original stores");
     }
 
     // Menus::OptionGameSettings (Options button 3): page 0 "Show Tutorials" only (no cheats).

@@ -102,7 +102,7 @@ ID and value, so a trailing `06 00` returns 0. It returns -1 for an empty
 file or when none of the eight reads has ID 6.
 
 The Windows readers `readRetailAudioPreferences` (blocks 4 / 5, for the bus
-volumes the menu's and the worlds' SoundManagers start with) and
+volumes the worlds' SoundManagers start with) and
 `readRetailLanguagePreference` (block 2, read by main.cpp before
 Application::Init) remain. OG-398 retired the writers `saveRetailAudioPreferences`
 and `saveRetailLanguagePreference` (they rounded with `lround(clamp)` where the
@@ -118,6 +118,75 @@ without sampling or writing: the menu carries on and the previous file stays.
 cannot take the file. The difference is kept: the throw names the failure, and
 a silent skip would hide a lost preferences write; the previous file stays in
 place either way.
+
+### Saved options at startup (OG-647)
+
+Before OG-647 blocks 0, 1 and 3 were written but never read back, so the next
+start used the defaults and the next save wrote those over the player's choice.
+
+**Order.** `Application::Init` builds CHudManager (0x2d56c8), ScriptManager and
+MenuManager, then calls `Preferences::LoadAndApply` 0x343a39 at 0x2d5732. The port
+applies the same blocks in three places, because it needs the language before
+those objects exist:
+
+1. main.cpp reads block 2 and creates the StringManager with that pack
+   (`--language` replaces it);
+2. `MenuRuntime`'s constructor runs block 2's font and glyph calls and reports a
+   damaged file (MENUS.md "OG-640");
+3. `RetailApplication::loadPreferences` applies blocks 0, 1, 3, 4, 5 and 6 to the
+   application's own objects, right after the menu is bound.
+
+**Defaults**, kept when a block is not applied: steering 0x800000 (the
+accelerometer), throttle 0x30004 (the pedals), tutorials on, volumes 1.0, the
+device's language.
+
+**Both city modes.** The retail session uses the application's CHudManager, so it
+needs nothing more. CityRender has a CHudManager of its own:
+`bindCityDrivingControls` copies the two modes into it and gives it the
+AnalogStick, Wheel and SlideControls. The routing pass and the drawing cover every
+layout of `CDrivingHud::show` 0x3230ad, because a saved mode other than the default
+hides the pedals (+0x3c / +0x40) and the exit and attack buttons (+0x60 / +0x64) and shows other ones.
+E, F and the gamepad press the exit and attack buttons of the layout that is shown. A
+steering control's `Vehicle::turn` replaces the keyboard steering for the frame, as the
+pedals replace the throttle. The lower part of the wheel lies below the screen until
+the wheel turns, so its texture keeps those rows (`WeaponHudFrame::lift`).
+
+**Damaged files.** `loadRetailPreferences` reports each kind; the blocks before the
+damage are applied and the others keep their defaults.
+
+| File | Original | Port |
+|------|----------|------|
+| missing | returns 0 | the same, no report |
+| empty (`Size()` <= 0, 0x343aa0) | returns 0 | the same, reported |
+| cut inside a block | returns 0, earlier blocks kept | the same, reported |
+| cut inside a block header | returns 1, earlier blocks kept | the same, reported |
+| block ID outside -1..6 | loops forever at 0x343b50 | stops there, reported, as a false return |
+
+Because case 1 falls into case 2, the block after the throttle is read as the
+language whatever its ID is. A file that ends with block 1 is therefore "cut".
+
+Loading never changes the file. The damaged file stays until the next
+`Preferences::SampleAndSave` 0x3438e5 replaces it with the values in force: a change
+of a volume, the language, a control or a game setting, or leaving the game
+settings page. Options that were lost to the damage are then saved as defaults.
+
+**A mode outside the Controls page's tables.** Going back to the accelerometer makes
+`CHudManager::setSteeringMode` store throttle 0x400008, which is saved but is not
+in `s_choiceThrottles`. After a restart `Widgets::Controls::UpdateLocalization`
+0x2ee6ec finds no entry and reads the text ID before the table: 0x1018 for the
+throttle, 0x74 for the steering. The port shows the same strings.
+
+**Tutorials seen once** are not options. They are statics saved in `Gangstar2.sav`
+(blocks 6, 7, 18 and 19). The retail session writes all of them. CityRender now
+writes 18 and 19 too, since OG-504 gave it `CControlManager::enterSniping`; a New
+Game clears them, as `resetGame` does. A tutorial seen after the last save comes
+back after a restart, as in the original.
+
+Tests: `verifyPreferencesLoad` (tests/retail_save.cpp) for every block and kind of
+damage, tests/retail_application.cpp for a save and restart over the application's
+objects, tests/menu_runtime_fx.cpp for the Controls page, and
+`--saved-options-smoke-test` (ctest `saved_options_city`, `saved_options_session` and
+`saved_options_drive`) for a start of the game with saved options.
 
 ## API
 
@@ -563,8 +632,8 @@ statics resolved through the GOT, base 0x4b0048):
 | 13 | 0x344be8 (`movs #0xd` 0x344bd4) | getWeaponLimitedTo(-1) 0x3311d1 | not written (no WeaponManager) | 0x344448 limitToWeapon |
 | 14 | 0x344c08 (`movs #0xe` 0x344bf2) | PlayerTest +0x17f byte | not written (no owner) | 0x344418, +0x17f = 1 (`strb` 0x344444) whatever the value |
 | 16 | 0x344c8c (`movs #0x10` 0x344c0c), each completed achievement | id | written (`capture`) | 0x3443be completeAchievement |
-| 18 | 0x344cb4 (`movs #0x12` 0x344c9c) | CControlManager::s_cameraTutorial 0x4b9885 | **not written** (open) | 0x344376 (0x344396) |
-| 19 | 0x344ccc (`movs #0x13` 0x344cb8) | CControlManager::s_sniperTutorial 0x4b9884 | **not written** (open) | 0x344316, body 0x3447a8 |
+| 18 | 0x344cb4 (`movs #0x12` 0x344c9c) | CControlManager::s_cameraTutorial 0x4b9885 | **written (OG-647)** | 0x344376 (0x344396) |
+| 19 | 0x344ccc (`movs #0x13` 0x344cb8) | CControlManager::s_sniperTutorial 0x4b9884 | **written (OG-647)** | 0x344316, body 0x3447a8 |
 
 The seven flag cases of LoadAndApply share one tail, 0x344520..0x344532: `strb 0` to the static (0x344524), then
 `strb 1` (0x344530) when the value is > 0. They apply only when `GSLoading::isGameLoaded`; before them
@@ -588,11 +657,6 @@ block, else the block's value > 0. The OG-476 fallback (LoadAndApply false) keep
   CityRender enables no checkpoint through `Checkpoint::enable` (`CityCheckpointHost` throws for its callees), so it
   has no value for the static; after a mission failure the original's would be true at the next metatype-26 enable.
   Writing 0 would invent it. Nothing on CityRender reads it.
-- Blocks 18 / 19, `CControlManager::s_cameraTutorial` / `s_sniperTutorial`. Their only setter is
-  `CControlManager::enterSniping` 0x32d299 with weapon type 9 / 8 current. CityRender has no WeaponManager and no
-  sniper handler (blocks 2, 3 and 13 are left out for the same reason); the port's statics
-  (`RetailControlManager::cameraTutorialShown` / `sniperTutorialShown`) belong to the world session's
-  CControlManager. Nothing on CityRender reads them.
 - Block 15. The original writes (id, Script +0x38) for every root script whose state is not 0; the checkpoint writes
   block 0 (context -1) for the handoff script(s) alone. LoadAndApply applies both through setState(2, context). A
   faithful block 15 needs a ScriptManager table of every root script with its context (OG-149).
@@ -651,8 +715,8 @@ The rest have no production owner. An answer for them would be invented:
   are 7 ammo counters per context. Production has no weapon objects to hold that state.
 - `scriptCount` and `savedScript` (block 15). Production has per-site `RetailScriptExecution`s.
   It has no ScriptManager table of root scripts with their states and contexts.
-- `flag` blocks 6, 18 and 19. Production never runs the systems that set these flags:
-  `Checkpoint::enable` 0x2f7569 and `CControlManager::enterSniping` 0x32d299. Since OG-471 / OG-492
+- `flag` block 6. Production never runs the system that sets it, `Checkpoint::enable` 0x2f7569. Since OG-647 the
+  Windows checkpoint writes blocks 18 and 19 ("Saved options at startup (OG-647)"). Since OG-471 / OG-492
   blocks 7 (the ported WantedLevelManager's `tutorialShown`) and 9..11 (`CityRender::failureCutscenes`)
   have production owners, and the Windows checkpoint writes them ("Checkpoint blocks (OG-492)").
 - `contextArmor(1)` and `playerFlag383` (PlayerTest +0x17f).

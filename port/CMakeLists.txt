@@ -2732,4 +2732,20 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_close_in_car PROPERTIES ENVIRONMENT "OPENGANGSTAR_OG664_CLOSE_IN_CAR=1"
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-647: a start over saved options that are not the defaults, in both city modes (SAVES.md "OG-647").
+    foreach(mode city session drive)
+        set(saved_options_mode "--saved-options-smoke-test")
+        if(NOT mode STREQUAL "city")
+            string(APPEND saved_options_mode " --retail-session")
+        endif()
+        if(mode STREQUAL "drive") # the drive above, on the options' slides
+            string(APPEND saved_options_mode " --drive-radio-smoke-test")
+        endif()
+        add_test(NAME saved_options_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/saved-options-${mode}"
+            "-DMODE=${saved_options_mode}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(saved_options_${mode} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
 endif()

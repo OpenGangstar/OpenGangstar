@@ -32,11 +32,9 @@
 //             0x2d5708  MenuManager::getInstance()->setup(+0x54 == 5) 0x2e574d: menu_runtime's
 //                                                       MenuRuntime (constructed by vulkan.cpp after the splash
 //                                                       fade; bound here with bindMenu)
-//             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp (the language) / vulkan.cpp (the bus
-//                       volumes); OG-640: enableAsianFont / preloadGlyphs of LoadAndApply's block 2, or of Init's
-//                       own 0x2d57a8..0x2d57c2 when it returns false: MenuRuntime's constructor (menu_runtime.cpp)
-//                                                       Not ported: blocks 0 / 1 / 3 (steering, throttle, tutorials)
-//                                                       are saved but not restored (MENUS.md)
+//             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp (block 2's language); OG-640:
+//                       enableAsianFont / preloadGlyphs of block 2, or of Init's own 0x2d57a8..0x2d57c2 when it returns
+//                       false: MenuRuntime's constructor (menu_runtime.cpp); OG-647: every other block, loadPreferences()
 //             0x2d573a  switchState<GSMoviePlayer> 0x2d456d: vulkan.cpp's startup frames on stateMachine()
 //             0x2d5750  s_materialRenderer = new CCustomMaterialRenderer_VERTEX_COLOR_ALPHA: not built here
 //   InitWin32 0x2d588c  orientation().initWin32(): SetOrientation(GetOrientation())
@@ -66,6 +64,7 @@
 #include <memory>
 
 class FileSystemBase;
+class ResourceFileSystem;
 class RetailApplicationStates; // retail_state_machine.h
 class RetailAudio;         // retail_audio.h
 class RetailCameraManager; // retail_camera.h
@@ -343,6 +342,12 @@ class RetailApplication {
     // (+0x4e) and orientation(). An unbound owner throws naming the read. MenuRuntime::bindPreferences hands it to
     // Widgets::Volumes::OnEvent's and Widgets::Language::OnEvent's save tails.
     RetailWorldPreferences &preferences() { return *preferencesObject; }
+    // OG-647: Application::Init 0x2d5732's Preferences::LoadAndApply on preferences(): blocks 0 / 1 the steering and
+    // throttle modes, 3 the Show Tutorials option, 4 / 5 the bus volumes, 6 the orientation, each in the file's order.
+    // Call it once the HUD, the menu and its SoundManager are bound. Block 2 is applied before, by main.cpp (the pack)
+    // and MenuRuntime's constructor (the font and glyphs), which also reports a damaged file. Returns LoadAndApply's
+    // value: false without a file or for a file cut short, whose earlier blocks stay applied.
+    bool loadPreferences(const ResourceFileSystem &saves);
     // OG-479: Application::appKeyPressed / appKeyReleased (the Android Back / Menu keys) over this application's
     // StateMachine, MenuManager and iAdditionMenuDepth, and the owners bindKeyOwners gives.
     RetailApplicationKeys &keys() { return keysObject; }

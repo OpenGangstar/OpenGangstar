@@ -239,7 +239,8 @@ void verifyScriptManagerRestore()
 // retail_save: each block in SampleAndSave 0x344821's place (7 after block 4 at 0x344b08, 9 / 10 / 11 after the stats
 // at 0x344b78 / 0x344b8e / 0x344ba4, before block 12 at 0x344bc6), one BlockInt of the static's byte; read back by
 // the codec (the menu's read), by Continue's ScriptManager::loadGame (retailCheckpointLoadGame) and by
-// LoadAndApply's value > 0 test (0x344526..0x344530). Blocks 6, 18 and 19 have no CityRender setter and stay unwritten.
+// LoadAndApply's value > 0 test (0x344526..0x344530). OG-647: blocks 18 / 19 too, so the sniper and camera tutorials seen
+// once stay away after a restart. Block 6 has no CityRender setter and stays unwritten.
 void verifyCheckpointFlags()
 {
     const auto require = [](bool condition, const std::string& message) {
@@ -248,7 +249,8 @@ void verifyCheckpointFlags()
     auto scripts = scriptTable(106);
     const auto cases = std::make_unique<std::vector<WindowsCheckpointFlags>>(std::vector<WindowsCheckpointFlags>{
         {false, false, false, false}, {true, false, false, false}, {false, true, false, false},
-        {false, false, true, false}, {false, false, false, true}, {true, true, true, true}});
+        {false, false, true, false}, {false, false, false, true}, {false, false, false, false, true, false},
+        {false, false, false, false, false, true}, {true, true, true, true, true, true}});
     for (const auto& flags : *cases) {
         auto state = std::make_unique<RetailSavedState>();
         state->cash = 250;
@@ -262,12 +264,12 @@ void verifyCheckpointFlags()
         const auto blocks = std::make_unique<std::vector<SaveBlock>>(decodeRetailSave(*bytes));
         std::vector<int32_t> ids;
         for (const auto& block : *blocks) ids.push_back(block.id);
-        require(ids == std::vector<int32_t>{-1, 0, 1, 17, 4, 7, 8, 8, 9, 10, 11, 12},
-                "the checkpoint blocks are not in SampleAndSave's order (7 after 4, 9..11 after the stats).");
-        const bool values[4] = {flags.wantedTutorial, flags.deathCutscene, flags.bustedCutscene,
-                                flags.failedMissionCutscene};
-        const int32_t flagIds[4] = {7, 9, 10, 11};
-        for (int i = 0; i < 4; ++i) {
+        require(ids == std::vector<int32_t>{-1, 0, 1, 17, 4, 7, 8, 8, 9, 10, 11, 12, 18, 19},
+                "the checkpoint blocks are not in SampleAndSave's order (7 after 4, 9..11 after the stats, 18 / 19 last).");
+        const bool values[6] = {flags.wantedTutorial, flags.deathCutscene, flags.bustedCutscene,
+                                flags.failedMissionCutscene, flags.cameraTutorial, flags.sniperTutorial};
+        const int32_t flagIds[6] = {7, 9, 10, 11, 18, 19};
+        for (int i = 0; i < 6; ++i) {
             const auto block = std::find_if(blocks->begin(), blocks->end(),
                                             [&](const SaveBlock& entry) { return entry.id == flagIds[i]; });
             require(std::get<int32_t>(block->value) == int32_t{values[i]},
@@ -283,8 +285,7 @@ void verifyCheckpointFlags()
         const auto game = std::make_unique<RetailCheckpointGame>(retailCheckpointLoadGame(*bytes, *scripts));
         require(game->loaded && windowsCheckpointFlags(game->state) == flags,
                 "Continue's ScriptManager::loadGame did not restore the four statics.");
-        require(!game->state.callContactTutorial && !game->state.cameraTutorial && !game->state.sniperTutorial,
-                "blocks 6, 18 or 19 were written without a CityRender setter.");
+        require(!game->state.callContactTutorial, "block 6 was written without a CityRender setter.");
         requireWindowsCheckpointState(game->state);
     }
     // Absent blocks leave resetGame(true, -1)'s cleared statics; a present block stores value > 0.
@@ -818,6 +819,88 @@ void verifyCheckpointResetState()
     require(stops(*reordered, *city, "New Game"), "A New Game fallback was checked as a restored checkpoint.");
 }
 
+// OG-647: Preferences::LoadAndApply over every block and every kind of damaged Gangstar2.preferences: what is applied, what
+// loadRetailPreferences returns and reports, and that the file stays as it was.
+void verifyPreferencesLoad(ResourceFileSystem& files, const std::filesystem::path& saves)
+{
+    struct Record final : RetailPreferencesTarget {
+        std::string calls;
+        void add(const char* name, int32_t value) { calls += name + std::to_string(value) + ' '; }
+        void setSteeringMode(int32_t mode) override { add("steering", mode); }
+        void setThrottleMode(int32_t mode) override { add("throttle", mode); }
+        void loadPack(uint32_t) override {}
+        void switchPack(uint32_t pack) override { add("pack", int32_t(pack)); }
+        void enableAsianFont(bool) override {}
+        void preloadGlyphs(bool) override {}
+        void setScriptFlag4e(bool value) override { add("tutorials", value); }
+        void setSfxVolume(float volume) override { add("sfx", int32_t(std::lround(volume * 100))); }
+        void setMusicVolume(float volume) override { add("music", int32_t(std::lround(volume * 100))); }
+        void setOrientation(int32_t value) override { add("orientation", value); }
+    };
+    const auto blocks = [](std::initializer_list<std::pair<int32_t, int32_t>> values) {
+        SaveBytes bytes;
+        for (const auto& [id, value] : values) writeRetailBlock(bytes, id, value);
+        return bytes;
+    };
+    const auto all = blocks({{-1, 1}, {0, 2}, {1, 0x1c0000}, {2, 5}, {3, 0}, {4, 30}, {5, 40}, {6, 1}});
+    const auto cut = [&](size_t size) { return SaveBytes(all.begin(), all.begin() + std::ptrdiff_t(size)); };
+    auto unknown = cut(5 * 12); // -1..3, then an ID LoadAndApply never gets past
+    const auto stray = blocks({{99, 0}, {4, 30}});
+    unknown.insert(unknown.end(), stray.begin(), stray.end());
+    struct Case {
+        const char* name;
+        std::optional<SaveBytes> file;
+        bool applied;
+        const char* damage; // the start of the report, "" when there is none
+        const char* calls;
+    };
+    const std::vector<Case> cases{
+        {"missing", std::nullopt, false, "", ""},
+        {"intact", all, true, "", "steering2 throttle1835008 pack5 tutorials0 sfx30 music40 orientation1 "},
+        {"block 0", blocks({{0, 0x200000}}), true, "", "steering2097152 "},
+        {"block 3 set", blocks({{3, 1}}), true, "", "tutorials1 "},
+        {"block 3 clear", blocks({{3, 0}}), true, "", "tutorials0 "},
+        {"empty", SaveBytes{}, false, "The file is empty.", ""},
+        {"payload cut", cut(6 * 12 - 2), false, "The file ends inside a block.", "steering2 throttle1835008 pack5 tutorials0 "},
+        {"header cut", cut(5 * 12 + 3), true, "The file ends inside a block header.", "steering2 throttle1835008 pack5 tutorials0 "},
+        {"unknown block", unknown, false, "Preferences::LoadAndApply does not terminate on block ID 99", "steering2 throttle1835008 pack5 tutorials0 "},
+        // Case 1 falls into case 2, so the block after the throttle is read as the language, whatever its ID.
+        {"block 1 last", blocks({{1, 0x30004}}), false, "The file ends inside a block.", "throttle196612 "},
+    };
+    for (const auto& test : cases) {
+        const auto fail = [&](const std::string& what) {
+            throw std::runtime_error(std::string("Preferences, ") + test.name + ": " + what);
+        };
+        std::error_code ignored;
+        std::filesystem::remove(saves / retailPreferencesFilename, ignored);
+        if (test.file) files.replaceSaveFile(retailPreferencesFilename, *test.file);
+        Record record;
+        const auto loaded = loadRetailPreferences(files, record);
+        if (loaded.applied != test.applied) fail("LoadAndApply's return value is wrong.");
+        if (test.damage[0] ? loaded.damage.rfind(test.damage, 0) != 0 : !loaded.damage.empty())
+            fail("reported '" + loaded.damage + "'.");
+        if (record.calls != test.calls) fail("applied " + record.calls);
+        const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename));
+        if (bool(file) != test.file.has_value()) fail("the file appeared or went away.");
+        if (!file) continue;
+        // The single-owner readers stop at the same place and never throw for damage.
+        const std::string calls = test.calls;
+        const auto volumes = readRetailAudioPreferences(*file);
+        const bool hasVolumes = calls.find("sfx30") != std::string::npos;
+        if (volumes.effects != (hasVolumes ? 0.3f : RetailAudioPreferences{}.effects) ||
+            volumes.music != (hasVolumes ? 0.4f : RetailAudioPreferences{}.music))
+            fail("the volumes reader disagrees.");
+        const std::unique_ptr<IFileStream> again(files.openSavedFile(retailPreferencesFilename));
+        const bool hasPack = calls.find("pack5") != std::string::npos;
+        if (readRetailLanguagePreference(*again) != (hasPack ? std::optional{RetailLanguage::japanese} : std::nullopt))
+            fail("the language reader disagrees.");
+        const std::unique_ptr<IFileStream> last(files.openSavedFile(retailPreferencesFilename));
+        SaveBytes left(size_t(last->size()));
+        if (!left.empty()) last->read(left.data(), left.size());
+        if (left != *test.file) fail("loading changed the file.");
+    }
+}
+
 void verifySaveDirectory()
 {
     namespace fs = std::filesystem;
@@ -837,7 +920,6 @@ void verifySaveDirectory()
     ResourceFileSystem files(data, saves);
     const SaveBytes preferences{
         4, 0, 0, 0, 4, 0, 0, 0, 35, 0, 0, 0,
-        99, 0, 0, 0, 2, 0, 0, 0, 1, 2,
         5, 0, 0, 0, 4, 0, 0, 0, 120, 0, 0, 0
     };
     files.replaceSaveFile("Gangstar2.preferences", preferences);
@@ -861,6 +943,7 @@ void verifySaveDirectory()
         if (volumes.effects != 0.35f || volumes.music != 1)
             throw std::runtime_error("The language block changed the read volume levels.");
     }
+    verifyPreferencesLoad(files, saves);
     const auto first = encodeRetailSave({{1, int32_t{10}}});
     const auto replacement = encodeRetailSave({{1, int32_t{20}}, {99, SaveBytes{2}}});
     files.replaceSaveFile("Gangstar2.sav", first);

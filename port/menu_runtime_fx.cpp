@@ -1598,6 +1598,9 @@ namespace {
 struct ControlChoice { int32_t value, textId; };
 constexpr ControlChoice controlSteerings[3] = {{0x200000, 0x101b}, {0x800000, 0x101a}, {2, 0x1018}};
 constexpr ControlChoice controlThrottles[2] = {{0x1c0000, 0x101b}, {0x30004, 0x101c}};
+// The entry before each table (index -1): the last word of .rodata's "btnArrowRight" string (0x41b684) and
+// s_choiceSteerings[2] (0x41b698, s_choiceThrottles 0x41b6a0 follows it).
+constexpr int32_t controlSteeringTextBefore = 0x74, controlThrottleTextBefore = 0x1018;
 } // namespace
 
 // Widgets::Controls::UpdateLocalization 0x2ee6ed (+0x14 the steering choice, +0x18 the throttle choice, constructed -1):
@@ -1605,7 +1608,9 @@ constexpr ControlChoice controlThrottles[2] = {{0x1c0000, 0x101b}, {0x30004, 0x1
 // +0x18; +0x18 == -1: the s_choiceThrottles index of CHudManager +0x1c; then RenderFX::SetText (html) of
 // "widgetControls.steering.txtTitle" = getString(0x1018), ".steering.txtValue" = getString(s_choiceSteerings[+0x14]
 // .textId), ".throttle.txtTitle" = getString(0x1019), ".throttle.txtValue" = getString(s_choiceThrottles[+0x18]
-// .textId). A HUD mode outside the table leaves -1, and the original reads the entry before the table: that stops here.
+// .textId). A HUD mode outside the table leaves -1, and the original shows the text id it finds before the table. OG-647: a
+// restart reaches that. Going back to the accelerometer makes CHudManager::setSteeringMode store throttle 0x400008, which
+// is saved but not in s_choiceThrottles, so the throttle line then shows string 0x1018 until the player changes it.
 void RetailMenuWidget::controlsUpdateLocalization()
 {
     const char* site = "Widgets::Controls::UpdateLocalization 0x2ee6ed";
@@ -1627,15 +1632,14 @@ void RetailMenuWidget::controlsUpdateLocalization()
             }
     }
     const int32_t steering = word(0x14), throttle = word(0x18);
-    if (steering < 0 || steering > 2 || throttle < 0 || throttle > 1)
+    if (steering < -1 || steering > 2 || throttle < -1 || throttle > 1)
         throw RetailMenuError(std::string(site) + ": the steering / throttle choices are " + std::to_string(steering) +
-                              " / " + std::to_string(throttle) + " (CHudManager +0x18 / +0x1c outside "
-                              "s_choiceSteerings / s_choiceThrottles) and the original reads outside the tables.");
+                              " / " + std::to_string(throttle) + ", which no code of the original stores.");
     const auto text = [&](const char* path, int32_t id) { setPathText(path, localizedString(id, site), true, id, site); };
     text("widgetControls.steering.txtTitle", 0x1018);
-    text("widgetControls.steering.txtValue", controlSteerings[steering].textId);
+    text("widgetControls.steering.txtValue", steering < 0 ? controlSteeringTextBefore : controlSteerings[steering].textId);
     text("widgetControls.throttle.txtTitle", 0x1019);
-    text("widgetControls.throttle.txtValue", controlThrottles[throttle].textId);
+    text("widgetControls.throttle.txtValue", throttle < 0 ? controlThrottleTextBefore : controlThrottles[throttle].textId);
 }
 
 // Widgets::Controls::OnEvent 0x2efda5 (no MenuWidget::OnEvent call): a release (type 6): direction 1 for "btnRight",

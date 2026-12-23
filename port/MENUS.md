@@ -525,16 +525,11 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
 - Deviation: main.cpp reads the pack before the menu exists and `--language` replaces it, so the flag follows the
   StringManager's current pack, not the block's value or `Application` +0x54. Without `--language` they are the same for
   the files the game writes.
-- **Not ported (open): blocks 0 / 1 (steering and throttle modes) and 3 (tutorials) are saved but never restored.** The
-  options screens write them, the next start ignores them and uses the defaults, and the next save overwrites them with
-  those defaults. main.cpp restores the language and vulkan.cpp the volumes. Block 6 loses nothing:
-  `OptionGameSettings::SetOrientation` 0x2e7611 does not read its argument, and `RetailApplication`'s constructor makes
-  the same stores (`Application::InitWin32`).
+- The other blocks (steering, throttle, tutorials, volumes, orientation) are applied right after this constructor by
+  `RetailApplication::loadPreferences` (OG-647; SAVES.md "Saved options at startup (OG-647)").
 - Damaged file. On a block ID outside -1..6 the original peeks at the same block forever. The port prints that
-  `Gangstar2.preferences` is damaged and how to reset it, then continues as for a false return.
-- Open: a file that is empty or cut inside a block still stops the start. The original returns false there and goes on;
-  here vulkan.cpp's volume read (`readRetailAudioPreferences`, not caught at the two menu starts) ends the program with
-  `Invalid retail save size.` or `Invalid retail save block at byte N.` right after this step.
+  `Gangstar2.preferences` is damaged and how to reset it, then continues as for a false return. Since OG-647 it prints the
+  same for an empty file and for one cut short, and none of them stops the start.
 - `Application::Resume` 0x2d4e89 is not ported. Except on its first call, and only while `needInterruptReload` is set, it
   unloads every texture, reinitializes the driver and starts the global resume screen; it then calls
   `preloadGlyphs(true)` 0x2d4fae when the top state is a GSSplash (`isKindOf(0x15)`). `needInterruptReload` is set by the

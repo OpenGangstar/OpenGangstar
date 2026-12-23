@@ -295,45 +295,71 @@ std::vector<SaveBlock> readRetailSave(IFileStream& file)
     return decodeRetailSave(readSaveBytes(file));
 }
 
+namespace {
+// Preferences::LoadAndApply's callees for a reader that wants some of the blocks.
+struct IgnoredPreferences : RetailPreferencesTarget {
+    void setSteeringMode(int32_t) override {}
+    void setThrottleMode(int32_t) override {}
+    void loadPack(uint32_t) override {}
+    void switchPack(uint32_t) override {}
+    void enableAsianFont(bool) override {}
+    void preloadGlyphs(bool) override {}
+    void setScriptFlag4e(bool) override {}
+    void setSfxVolume(float) override {}
+    void setMusicVolume(float) override {}
+    void setOrientation(int32_t) override {}
+};
+
+RetailPreferencesLoad applyPreferences(IFileStream& file, RetailPreferencesTarget& target)
+{
+    if (!file.size()) return {false, "The file is empty."};
+    SaveBytes bytes;
+    try {
+        bytes = readSaveBytes(file);
+    } catch (const std::runtime_error&) {
+        return {false, "The file is too large or cannot be read."};
+    }
+    try {
+        if (!retailPreferencesLoadAndApply(bytes, target)) return {false, "The file ends inside a block."};
+    } catch (const RetailSaveError& error) {
+        return {false, error.what()};
+    }
+    // LoadAndApply ends well when fewer than a block header's 8 bytes are left. Every block it read is a 12-byte BlockInt,
+    // so what is left over is a block cut short in its header.
+    if (bytes.size() % 12) return {true, "The file ends inside a block header."};
+    return {true, {}};
+}
+}
+
+RetailPreferencesLoad loadRetailPreferences(const ResourceFileSystem& files, RetailPreferencesTarget& target)
+{
+    const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename));
+    return file ? applyPreferences(*file, target) : RetailPreferencesLoad{};
+}
+
 RetailAudioPreferences readRetailAudioPreferences(IFileStream& file)
 {
-    const auto bytes = readSaveBytes(file);
-    SaveReader reader(bytes);
-    RetailAudioPreferences preferences;
-    while (reader.remaining()) {
-        const auto id = reader.integer();
-        const auto end = reader.startBlock();
-        // Preferences::SampleAndSave writes effects as block 4 and music as block 5.
-        if (id == 4 || id == 5) {
-            const auto percent = reader.integer();
-            const auto volume = static_cast<float>(std::clamp(percent, 0, 100)) / 100;
-            (id == 4 ? preferences.effects : preferences.music) = volume;
-        } else {
-            reader.skipBlock();
-        }
-        reader.finishBlock(end);
-    }
-    return preferences;
+    struct Volumes final : IgnoredPreferences {
+        RetailAudioPreferences read;
+        // SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29 clamp to 0..1.
+        void setSfxVolume(float volume) override { read.effects = std::clamp(volume, 0.f, 1.f); }
+        void setMusicVolume(float volume) override { read.music = std::clamp(volume, 0.f, 1.f); }
+    } volumes;
+    (void)applyPreferences(file, volumes);
+    return volumes.read;
 }
 
 std::optional<RetailLanguage> readRetailLanguagePreference(IFileStream& file)
 {
-    const auto bytes = readSaveBytes(file);
-    SaveReader reader(bytes);
-    std::optional<RetailLanguage> language;
-    while (reader.remaining()) {
-        const auto id = reader.integer();
-        const auto end = reader.startBlock();
-        if (id == 2) {
-            const auto pack = reader.word();
-            language = pack < retailLanguagePacks.size() ?
-                std::optional{retailLanguagePacks[pack]} : std::nullopt;
-        } else {
-            reader.skipBlock();
+    struct Language final : IgnoredPreferences {
+        std::optional<RetailLanguage> read;
+        void switchPack(uint32_t pack) override
+        {
+            read = pack < retailLanguagePacks.size() ? std::optional{retailLanguagePacks[pack]} : std::nullopt;
         }
-        reader.finishBlock(end);
-    }
-    return language;
+    } language;
+    (void)applyPreferences(file, language);
+    return language.read;
 }
 
 SaveBytes encodeRetailSave(const std::vector<SaveBlock>& blocks)
@@ -454,13 +480,16 @@ void storeWindowsCheckpointFlags(RetailSavedState& state, const WindowsCheckpoin
     state.deathCutscene = flags.deathCutscene;                 // 0x344b5c..0x344b78
     state.bustedCutscene = flags.bustedCutscene;               // 0x344b7c..0x344b8e
     state.failedMissionCutscene = flags.failedMissionCutscene; // 0x344b92..0x344ba4
+    state.cameraTutorial = flags.cameraTutorial;               // 0x344c9c..0x344cb4
+    state.sniperTutorial = flags.sniperTutorial;               // 0x344cb8..0x344ccc
 }
 
 WindowsCheckpointFlags windowsCheckpointFlags(const RetailSavedState& state)
 {
     // resetGame(true, -1)'s cleared static when the block is absent; RetailSavedStateTarget::setFlag stored value > 0.
     return {state.wantedTutorial.value_or(false), state.deathCutscene.value_or(false),
-            state.bustedCutscene.value_or(false), state.failedMissionCutscene.value_or(false)};
+            state.bustedCutscene.value_or(false), state.failedMissionCutscene.value_or(false),
+            state.cameraTutorial.value_or(false), state.sniperTutorial.value_or(false)};
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -122,6 +122,25 @@ RetailApplication::RetailApplication(const RetailApplicationOwners &owners)
 
 RetailScriptManagerTutorials &RetailApplication::scriptManagerTutorials() { return *tutorialsWord; }
 
+bool RetailApplication::loadPreferences(const ResourceFileSystem &saves) {
+    struct Target final : RetailPreferencesTarget {
+        RetailPreferencesTarget &to;
+        explicit Target(RetailPreferencesTarget &target) : to(target) {}
+        void setSteeringMode(std::int32_t mode) override { to.setSteeringMode(mode); }
+        void setThrottleMode(std::int32_t mode) override { to.setThrottleMode(mode); }
+        // Block 2 ran before (retail_application.h): --language may have replaced the saved pack.
+        void loadPack(std::uint32_t) override {}
+        void switchPack(std::uint32_t) override {}
+        void enableAsianFont(bool) override {}
+        void preloadGlyphs(bool) override {}
+        void setScriptFlag4e(bool value) override { to.setScriptFlag4e(value); }
+        void setSfxVolume(float volume) override { to.setSfxVolume(volume); }
+        void setMusicVolume(float volume) override { to.setMusicVolume(volume); }
+        void setOrientation(std::int32_t value) override { to.setOrientation(value); }
+    } target(*preferencesObject);
+    return loadRetailPreferences(saves, target).applied;
+}
+
 RetailHud &RetailApplication::hud(const char *callee) {
     if (!hudObject)
         throw std::logic_error(std::string("RetailApplication: ") + callee +
