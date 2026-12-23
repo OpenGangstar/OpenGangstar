@@ -11550,15 +11550,15 @@
     },
     {
       "id": "OG-643",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "RetailPlayerObject::move (retail_player_object.cpp:564) is a second body of PlayerTest::move 0x3026b9; delegate it to OG-622's retailPlayerMove.",
-      "notes": "From OG-622; start after OG-622 lands."
+      "notes": "From OG-622; start after OG-622 lands. Landed in BATCH245."
     },
     {
       "id": "OG-644",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "SetCurrentJumpShape 0x31ccf1 for Characters and Rockets: entering a Jump surface throws in the session (world_host_contacts.cpp:274) and in CityRender (city_vehicle_physics.cpp:759).",
-      "notes": "From OG-641's review; also OG-645 H1."
+      "notes": "From OG-641's review; also OG-645 H1. Landed in BATCH245."
     },
     {
       "id": "OG-645",
@@ -11568,9 +11568,9 @@
     },
     {
       "id": "OG-646",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender script positions: StayWithin measures from the car when the player is seated (0x338232..0x338294); MoveTo (24) of a seated Player, or on foot within 10 cm, throws unbound host.",
-      "notes": "From OG-635's review."
+      "notes": "From OG-635's review. Landed in BATCH245."
     },
     {
       "id": "OG-647",
@@ -11592,9 +11592,9 @@
     },
     {
       "id": "OG-650",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: ScriptManager::setState 0x33f1ed moves the last used car for a cinematic (0x33f2c0..0x33f48e; throws at world_host_script_manager.cpp:373), and ScriptManager::update's weapon tutorial (0x33f708..0x33f784; throws at :460).",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Stops the game. Landed in BATCH245."
     },
     {
       "id": "OG-651",
@@ -11622,15 +11622,15 @@
     },
     {
       "id": "OG-655",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Trace the callers of the 44 CityRender bodies that always throw and that OG-645 left unsettled.",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Done: 43 of 44 unreachable, 1 reachable (OG-662). port/build/reviews/OG-655/audit.md."
     },
     {
       "id": "OG-656",
       "status": "TODO",
       "description": "host_inventory.py: status per production path, guard throws apart from unported throws, follow forwarders, count noreturn helpers, list throws outside host virtuals, evidenced not-applicable mark; correct the stale deviation text listed in OG-645's audit.",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Mark OG-655's 43 unreachable rows (port/build/reviews/OG-655/rows.tsv)."
     },
     {
       "id": "OG-657",
@@ -11643,6 +11643,36 @@
       "status": "TODO",
       "description": "CityRender never shows ScriptManager::update's weapon tutorial (0x33f708..0x33f784); the session does since OG-650. Do with OG-601.",
       "notes": "From OG-650."
+    },
+    {
+      "id": "OG-659",
+      "status": "TODO",
+      "description": "CityRender mirrors every authored yaw that is not a multiple of 180 degrees (faces +sin t instead of -sin t). Convert authored yaw to pose yaw at the boundary in city_view.cpp, vulkan.cpp and CitySpawnGroup::canSpawn; give fields that hold both meanings one meaning.",
+      "notes": "From OG-646 and its review: port/build/reviews/OG-646/review/yaw.md (evidence and file:line list). Moves most smoke and matrix outputs."
+    },
+    {
+      "id": "OG-660",
+      "status": "TODO",
+      "description": "RetailDirectPlayerController::stop, startTurn, checkDestination, updateScriptedDestination and applyAnimationStep are reached only by their own test: remove or route them. Character::Stop is still written out in MeleeNpc::npcStop and the City door machine; use the one body. Make unknown357 pure.",
+      "notes": "From OG-643 review (port/build/reviews/OG-643/review/review.md). Needs city_view.* and vulkan.cpp."
+    },
+    {
+      "id": "OG-661",
+      "status": "TODO",
+      "description": "Retail session: ending the session (quit to menu, close) while the Player is in a car terminates the process. ~RetailVehicle (retail_vehicle.cpp:182) looks up the Player's vehicle through an expired weak reference and throws in a destructor; same for the +368 move target. The original only compares pointers.",
+      "notes": "From OG-649 (port/build/reviews/OG-649/notes.md, logs/teardown-while-seated.log). Likely RetailWorldVehiclePhysics::playerVehicle / RetailPlayerObjectWords. High priority."
+    },
+    {
+      "id": "OG-662",
+      "status": "TODO",
+      "description": "CityRender: a cop leaving a car that stopped more than 300 cm above ordinary ground throws (copyVehiclePhysicInfo, city_view.cpp:8842). Copy the car's selected triangle as SetPhysicInfo 0x31eb15 does, and make sure the cop comes down to the ground.",
+      "notes": "From OG-655. Rare; derived from code, not reproduced. Recheck the sniper rows if scripts 42/46/51/61/65/66 or the full weapon shop come to CityRender."
+    },
+    {
+      "id": "OG-663",
+      "status": "TODO",
+      "description": "Retail session: killing a driver after pulling them out of a car stops the game (\"NPC cleanTimer (+420) read before clean wrote it.\", retail_npc.cpp:909). spawnNPCInVehicle never runs NPC::clean, so the original reads an uninitialised word. Also check whether production can draw an exploding car (CParticleSystemSceneNode::render 0x2ab179 is strict in the test rig).",
+      "notes": "From OG-649 review (port/build/reviews/OG-649/review/review.md). High priority."
     }
   ],
   "orchestrator_resources": [

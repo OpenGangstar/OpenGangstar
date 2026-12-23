@@ -1724,8 +1724,9 @@ Native details found while binding:
   OG-201: the session composes the production K22 host (`RetailWorldSpawnHost`, SPAWN_POINT.md
   "OG-201"); CreateAllSpawnInstances releases the names and now stops at the first non-Character
   pool object's vt+0x80 clean, the K09 dependency `Vehicle::clean` 0x310dcd.
-* The ContactFilter's jump-surface branch calls the borrowed SetCurrentJumpShape 0x31ccf1 handler;
-  no production actor owns a `RetailJumpController` yet (not reached during the load).
+* The ContactFilter's jump-surface branch calls the SetCurrentJumpShape 0x31ccf1 handler (not reached during the
+  load). Every PhysicAttributes that can enter a ramp owns a `RetailJumpController`: Vehicles since OG-274, Characters
+  and Rockets since OG-644 (see "Characters and Rockets on Jump surfaces").
 
 ### Evidence (`retail_world_session`, `retail_world_session_assets`)
 
@@ -2591,6 +2592,66 @@ session's s_world. It checks:
 The ContactFilter compares the Vehicle's skin node box. That box follows the car only after a scene pass has updated
 the node transforms, so the test does that pass after each step.
 
-Still strict: a Character or Rocket that enters a Jump surface throws in
-`RetailWorldContactHost::setCurrentJumpShape` (SetCurrentJumpShape 0x31ccf1). This is ContactFilter code and none of
-the 17 methods.
+A Character or Rocket that enters a Jump surface goes through `RetailWorldContactHost::setCurrentJumpShape`
+(SetCurrentJumpShape 0x31ccf1). This is ContactFilter code and none of the 17 methods; OG-644 ported it (next section).
+
+## Characters and Rockets on Jump surfaces (OG-644)
+
+ContactFilter::ShouldCollide 0x31dc7d hands a Jump surface to SetCurrentJumpShape 0x31ccf1 of the entering owner's
+PhysicAttributes and refuses the contact. It does so when the entering body's velocity along the surface body's second
+axis is positive. A Character or a Rocket that did this used to throw. Now each PhysicAttributes has its jump state
+(+0x34..+0x74), one `RetailJumpController` per owner. Its functions are the ones Vehicles already used: no body is copied.
+
+| PhysicAttributes | Owner of the `RetailJumpController` | Height query |
+| --- | --- | --- |
+| Player, NPC (Character::initPhysic, PlayerTest(b2World*)) | `RetailActorPhysics` | PlayerTest::Update 0x3053bc, NPC::Update 0x2ffe0d |
+| Rocket (Rocket::Load) | `RetailWorldRocketPhysics` | Rocket::Update 0x32fde9 |
+| Vehicle | `RetailWorldVehicleAttributes` (OG-274) | unchanged |
+
+`RetailWorldContactHost::setCurrentJumpShape` picks the controller. A NULL Character PhysicAttributes still throws, as
+does a Vehicle that the K45 host did not build.
+
+What the ARM does with the stored shape:
+
+- GetHeight 0x31ff49 runs its ordinary query first. If that succeeds and +0x70 is set, slot 0 zeroes the counter +0x74
+  (0x31ffe6), GetJumpHeight 0x31a6fd runs, and its height is used when it is above the ordinary one and is not 999999.
+- GetJumpHeight is the only function that clears +0x70 and +0x74 (0x31a926). It does so when the queried point is 1500 cm
+  or more from the ramp's centre. Off the ramp but nearer than that, it answers 999999 and keeps the shape.
+  The distance is 3D and exactly 1500 cm clears (`__aeabi_fcmplt` of the squared distance and 2250000 must be true to
+  keep the shape). A point on an edge of the quad is on the ramp: only a negative cross product is outside.
+- Entering a second ramp while a shape is held replaces the corners, the centre and +0x71. Nothing is merged or queued.
+- Init 0x3200f9, ResetPhysicInfo 0x319d65 and SetPhysicInfo leave the shape alone, so a teleport keeps it until the next
+  height query and a pooled Rocket can be launched again with a held shape. A despawned Character loses it:
+  Character::OnDespawn's clean (vt+0x80) runs cleanPhysic 0x2f2fe1, which deletes the PhysicAttributes (0x2f301c), and
+  the next initPhysic makes new ones. A launched Rocket copies its owner's PhysicInfo only, not the jump state.
+- For a Character or a Rocket, GetHeight is the only reader. IsPositionOnJump 0x31a67d has one caller,
+  Vehicle::UpdatePhysic (0x30e290), and ShouldCollide reads +0x74 only for category 3 (0x31dea4, 0x31deba).
+- Rocket::Update explodes the Rocket when its Z is not above GetHeight, so a ramp stops a low Rocket.
+
+A body that is placed at rest inside a ramp's broad-phase box makes its pair with no velocity along the ramp. The filter
+then keeps the contact and the ramp's edge blocks the body. The original's filter has the same rule.
+
+Test: `retailCharactersOnRamps` (tests/world_session.cpp, asset run). On each of the 11 retail Jump markers, in the
+session's s_world, the Player and an NPC walk up and off the ramp and a Rocket is fired at it. The test calls no filter
+method. It checks:
+
+- the copied corners and marker ID;
+- the height at each step against the ramp's plane and the ordinary ground;
+- that leaving the ramp keeps the shape, and that a query 1600 cm away clears it;
+- that entering against the ramp's direction stores nothing;
+- that the Rocket explodes on the ramp's surface, above the ground.
+
+CityRender: `CityCharacterBody::bindJump` names the jump state of a Character's PhysicAttributes and `composeHeight`
+composes it with CityRender's own ground height. Until a body is bound, entering a Jump surface still throws there,
+because a stored ramp that no height query reads would leave the Character under it.
+
+CityRender binds every Character body: the player's to the jump state of his PhysicAttributes, an NPC's or a
+pedestrian's to the one initPhysic made, which ends with the body as in the original. `Entry::readBack` and
+`updatePlayerFloor` compose the ramp, and `CityPlayerPose::ramp` keeps the ordinary ground's height under it for the
+ground search, which looks 80 cm down. Test: `retailDoorJumpRamps` (tests/city_collision_assets.cpp, asset run).
+
+CityRender limits:
+
+- The ordinary height of an NPC is `CityTerrain::groundContact`, not its own PhysicInfo.
+- The jump-out clips 7 / 8 without a body (`cityPlayerJumpOutRootMotion`: `OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1` or a
+  Player model without a node) place the pose on the ordinary ground, also over a ramp.

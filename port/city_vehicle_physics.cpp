@@ -11,6 +11,7 @@
 #include "retail_events.h"
 #include "retail_game_object_list.h"
 #include "retail_height.h"
+#include "retail_jump.h"
 #include "retail_jump_surface.h"
 #include "retail_level_object.h"
 #include "retail_libgcc.h"
@@ -580,7 +581,10 @@ struct CityCharacterBody::Impl {
     RetailPhysicsOwnerState ownerState{5, 0, 0, 0};
     RetailPhysicsOwnerState *owner = &ownerState;
     // initPhysic's `new PhysicAttributes(1, body)` of an NPC without one (0x2f45ea): its pool index + 1 is the group.
+    // OG-644: with its jump state (declared first: ownAttributes borrows it).
+    std::unique_ptr<RetailJumpController> ownJump;
     std::unique_ptr<RetailHeightController> ownAttributes;
+    RetailJumpController *jump = nullptr; // CityCharacterBody::bindJump
     // The live Box2DUserInfo reads ContactFilter::ShouldCollide makes (GetPosition().Z, the stored root height, the
     // FindAMesh node's transformed box), as the owner last set them (setVertical).
     struct Reads final : RetailPhysicsOwnerReads, RetailPhysicsNodeReads {
@@ -753,11 +757,15 @@ struct CityVehicleWorld::Impl final : RetailContactHost {
         for (auto *c : cars)
             if (c->attributes.setCurrentJumpShape(owner, shape))
                 return;
-        // OG-485: a Character's owner +24 is its PhysicAttributes (initPhysic's); CityRender's Characters have no jump
-        // state (RetailJumpController) on theirs.
-        if (characterOf(owner))
-            unreachable("ContactFilter SetCurrentJumpShape 0x31ccf1 of a Character's PhysicAttributes (a CityRender "
-                        "Character entering a Jump surface)");
+        // OG-485, OG-644: a Character's owner +24 is its PhysicAttributes (initPhysic's or PlayerTest's), whose jump state
+        // CityCharacterBody::bindJump named.
+        if (auto *c = characterOf(owner)) {
+            if (!c->jump)
+                unreachable("ContactFilter SetCurrentJumpShape 0x31ccf1 of a CityRender Character whose height query "
+                            "composes no jump state (CityCharacterBody::bindJump)");
+            c->jump->setCurrentShape(shape);
+            return;
+        }
         unreachable("ContactFilter SetCurrentJumpShape of an owner that is no CityRender Vehicle");
     }
     CityVehiclePhysics::Impl *find(const RetailPhysicsOwnerState &owner) const {
@@ -1641,6 +1649,7 @@ RetailVehicle *CityVehicleWorld::vehicleOfOwner(const RetailPhysicsOwnerState &o
 }
 std::uint64_t CityVehicleWorld::frames() const { return state->frames; }
 std::size_t CityVehicleWorld::characterBodies() const { return state->characters.size(); }
+RetailPhysicsOwnerState &CityVehicleWorld::playerPhysicsOwner() { return state->playerIdentity; }
 
 void CityVehicleWorld::stepCharacters(double deltaMs, const CityVehicleCallees &callees,
                                       CityVehicleStatistics &statistics, const std::array<float, 3> &center) {
@@ -1671,7 +1680,8 @@ CityCharacterBody::CityCharacterBody(CityVehicleWorld &world, b2World &b2, Retai
         group = static_cast<std::int16_t>(attributes->groupIndex());
     } else if (!player) {
         // initPhysic 0x2f45ea: new PhysicAttributes(1, NULL) when +0x18 is NULL; group = its index + 1 (0x2f4580..).
-        s.ownAttributes = std::make_unique<RetailHeightController>(terrain, b2, 1);
+        s.ownJump = std::make_unique<RetailJumpController>(s.ownerState);
+        s.ownAttributes = std::make_unique<RetailHeightController>(terrain, b2, 1, nullptr, s.ownJump.get());
         group = static_cast<std::int16_t>(s.ownAttributes->groupIndex());
     }
     // (the player without a PhysicAttributes: group 0 until setGroupIndex. CityRender passes its playerPhysicAttributes
@@ -1847,6 +1857,23 @@ std::int16_t CityCharacterBody::groupIndex() const { return state->filter.groupI
 std::uint16_t CityCharacterBody::categoryBits() const { return state->filter.categoryBits; }
 const RetailPhysicsOwnerState &CityCharacterBody::owner() const { return *state->owner; }
 b2Body *CityCharacterBody::collisionBody() const { return state->body; }
+
+void CityCharacterBody::bindJump(RetailJumpController *jump) {
+    auto &s = *state;
+    if (!jump)
+        jump = s.ownJump.get();
+    if (!jump)
+        throw std::logic_error("OG-644: the Character's PhysicAttributes are another owner's; bindJump needs their "
+                               "jump state.");
+    if (&jump->ownerState() != s.owner)
+        throw std::logic_error("OG-644: a jump state of another Box2DUserInfo owner bound to a Character's body.");
+    s.jump = jump;
+}
+
+float CityCharacterBody::composeHeight(const std::array<float, 3> &pointCm, float ordinaryCm) {
+    auto *jump = state->jump;
+    return jump ? jump->selectSuccessfulTerrainHeight(pointCm, ordinaryCm, 0) : ordinaryCm;
+}
 
 bool CityCharacterBody::checkDestination(const std::array<float, 3> &positionCm, const std::array<float, 3> &destinationCm,
                                          std::array<float, 3> &adjustedCm) {

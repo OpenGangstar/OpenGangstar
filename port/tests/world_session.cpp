@@ -42,6 +42,9 @@
 #include "world_host_mission.h"
 #include "world_host_player_parts.h"
 #include "retail_gs3d_orientation.h"
+#include "retail_height.h"
+#include "retail_jump.h"
+#include "retail_jump_surface.h"
 #include "world_host_save.h"
 #include "retail_text.h"
 #include "world_host_wanted.h"
@@ -1168,6 +1171,280 @@ void retailCarHitsCharacters(RetailWorldSession &session, RetailGameObjectManage
     std::cout << "OG-641 car contacts in the session's world: NPC hurt (step " << slow << ", clip " << clip
               << "), NPC killed by the player's car (step " << fast << "), Player hit (step " << onPlayer
               << "), NPC retargeted at a Plane (step " << turned << ")\n";
+}
+
+// OG-644: a Character or a Rocket on the retail city's Jump ramps, in the session's own PhysicAttributes::s_world. Nothing
+// here calls the filter: RetailWorldUpdate steps the bodies the objects made for themselves, and b2World's session
+// ContactFilter (ShouldCollide 0x31dc7d) calls SetCurrentJumpShape 0x31ccf1 on the PhysicAttributes of the one that
+// enters. Heights are read as each owner reads them: PlayerTest::Update's floor (0x3053bc), NPC::Update (0x2fff8c) and
+// Rocket::Update 0x32fde9.
+void retailCharactersOnRamps(RetailWorldSession &session, RetailGameObjectManager &manager) {
+    auto &world = session.physics().world();
+    auto &statics = *session.collisionBodies();
+    auto &terrain = *session.terrain();
+    const auto &node = terrain.heightmapNode();
+    auto *player = session.player().get();
+    using Point = std::array<float, 3>;
+    struct Ramp {
+        std::int32_t collision;
+        const RetailJumpSurfaceDefinition *definition;
+        std::array<Point, 4> quad;     // cm, the shape's vertices through the body transform, the authored heights
+        Point centre{};
+        std::array<float, 2> along{};  // the body's col2: the direction ShouldCollide accepts
+        float half = 0;                // half the extent along it, cm
+    };
+    std::vector<Ramp> ramps;
+    for (std::size_t c = 0; c < statics.size(); ++c) {
+        const auto collision = static_cast<std::int32_t>(c);
+        for (std::size_t i = 0; i < statics.definitions(collision); ++i) {
+            if (!statics.fresh(collision, i) || !statics.definition(collision, i).metadata.jumpSurface)
+                continue;
+            Ramp ramp{collision, &statics.definition(collision, i), {}, {}, {}, 0};
+            const auto &d = *ramp.definition;
+            const b2XForm pose(d.body.position, b2Mat22(d.body.angle));
+            for (std::size_t k = 0; k < 4; ++k) {
+                const auto p = b2Mul(pose, d.polygon.vertices[k]);
+                ramp.quad[k] = {p.x * 100.0f, p.y * 100.0f, d.metadata.heightsCm[k]};
+                for (std::size_t a = 0; a < 3; ++a)
+                    ramp.centre[a] += ramp.quad[k][a] * 0.25f;
+            }
+            ramp.along = {pose.R.col2.x, pose.R.col2.y};
+            for (const auto &p : ramp.quad)
+                ramp.half = std::max(ramp.half, (p[0] - ramp.centre[0]) * ramp.along[0] + (p[1] - ramp.centre[1]) * ramp.along[1]);
+            ramps.push_back(ramp);
+        }
+    }
+    require(ramps.size() == 11, "OG-644: the retail city's Jump markers: " + std::to_string(ramps.size()));
+    // The ramp's own height under a point: the plane of corners 0..2; empty outside the quad.
+    const auto plane = [](const Ramp &ramp, float x, float y) -> std::optional<float> {
+        const auto &q = ramp.quad;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const auto &a = q[k], &b = q[(k + 1) & 3];
+            if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0.0f)
+                return std::nullopt;
+        }
+        const double ux = q[1][0] - q[0][0], uy = q[1][1] - q[0][1], uz = q[1][2] - q[0][2];
+        const double vx = q[2][0] - q[0][0], vy = q[2][1] - q[0][1], vz = q[2][2] - q[0][2];
+        const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        return static_cast<float>(q[0][2] - (nx * (x - q[0][0]) + ny * (y - q[0][1])) / nz);
+    };
+    struct Ground {
+        std::uint16_t buffer, triangle;
+        Point point;
+    };
+    // The heightmap triangle under a point, the nearest to `z`.
+    const auto ground = [&](float x, float y, float z) {
+        std::optional<Ground> best;
+        for (std::size_t b = 0; b < node.mesh->buffers.size(); ++b) {
+            const auto &indices = node.mesh->buffers[b].indices;
+            for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
+                std::array<Point, 3> v;
+                for (std::size_t k = 0; k < 3; ++k)
+                    for (std::size_t a = 0; a < 3; ++a)
+                        v[k][a] = node.mesh->positions.at(indices[t + k])[a] + node.absoluteTranslationCm[a];
+                const float area = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
+                const float w1 = ((x - v[0][0]) * (v[2][1] - v[0][1]) - (y - v[0][1]) * (v[2][0] - v[0][0])) / area;
+                const float w2 = ((v[1][0] - v[0][0]) * (y - v[0][1]) - (v[1][1] - v[0][1]) * (x - v[0][0])) / area;
+                if (!(w1 >= 0 && w2 >= 0 && w1 + w2 <= 1))
+                    continue;
+                const float h = v[0][2] + w1 * (v[1][2] - v[0][2]) + w2 * (v[2][2] - v[0][2]);
+                if (!best || std::abs(h - z) < std::abs(best->point[2] - z))
+                    best = Ground{static_cast<std::uint16_t>(b), static_cast<std::uint16_t>(t), {x, y, h}};
+            }
+        }
+        require(best.has_value(), "OG-644: no retail heightmap triangle beside a ramp");
+        return *best;
+    };
+    const auto before = [](const Ramp &ramp, float cm) { // `cm` short of the ramp's low edge along its direction
+        return std::array<float, 2>{ramp.centre[0] - ramp.along[0] * (ramp.half + cm),
+                                    ramp.centre[1] - ramp.along[1] * (ramp.half + cm)};
+    };
+    // How far before the low edge a body of radius 50 cm is clear of the ramp's broad-phase box: a pair made while the body
+    // rests (a placement inside the box of a diagonal ramp) has no velocity along the ramp, and the ramp's edge blocks it.
+    const auto approach = [&](const Ramp &ramp) {
+        for (float cm = 120.0f;; cm += 10.0f) {
+            const auto p = before(ramp, cm);
+            for (std::size_t a = 0; a < 2; ++a) {
+                float low = ramp.quad[0][a], high = low;
+                for (const auto &q : ramp.quad)
+                    low = std::min(low, q[a]), high = std::max(high, q[a]);
+                if (p[a] < low - 70.0f || p[a] > high + 70.0f)
+                    return cm;
+            }
+        }
+    };
+    const auto start = [&](const Ramp &ramp, float cm) {
+        const auto p = before(ramp, cm);
+        float low = ramp.quad[0][2];
+        for (const auto &q : ramp.quad)
+            low = std::min(low, q[2]);
+        return ground(p[0], p[1], low);
+    };
+    auto &eligible = session.eligibleVehicles();
+    eligible.clear();
+    const auto step = [&] { RetailWorldUpdate(world, session.worldStep()).advance(17, eligible); };
+
+    struct Walk {
+        std::size_t over = 0, raised = 0;
+        float top = 0;
+    };
+    // One Character over one ramp: `update` is its height query's owner after a world step; it returns the height.
+    const auto cross = [&](const Ramp &ramp, const std::string &who, RetailCharacter &character,
+                           RetailPhysicsOwnerState &identity, const std::function<float()> &update) {
+        auto &actor = character.characterPhysics()->actor();
+        auto &height = actor.heightController();
+        const auto &jump = actor.jumpController()->state();
+        const float run = approach(ramp);
+        const auto from = start(ramp, run);
+        height.init(from.buffer, from.triangle, from.point);
+        character.setPosition(from.point);
+        // The same PhysicAttributes without a jump state: the ordinary ground.
+        RetailHeightController flat(terrain, world, 1);
+        flat.init(from.buffer, from.triangle, from.point);
+        require(!jump.enabled, "OG-644: " + who + " before a ramp has no jump shape");
+        Walk walk;
+        bool entered = false;
+        const auto steps = static_cast<std::size_t>((ramp.half * 2.0f + run + 280.0f) / 5.0f);
+        for (std::size_t s = 0; s < steps; ++s) {
+            actor.body()->WakeUp();
+            actor.body()->SetLinearVelocity(b2Vec2(3.0f * ramp.along[0], 3.0f * ramp.along[1]));
+            step();
+            const float h = update();
+            const auto p = character.getPosition();
+            const float ordinary = flat.height({p[0], p[1], p[2]}, 0, false);
+            const auto on = plane(ramp, p[0], p[1]);
+            if (jump.enabled && !entered) {
+                entered = true;
+                require(jump.opaqueJumpFlag == ramp.definition->metadata.opaqueJumpFlag, "OG-644: +0x71 = the marker's ID");
+                for (std::size_t k = 0; k < 4; ++k)
+                    for (std::size_t a = 0; a < 3; ++a)
+                        require(std::abs(jump.quadCm[k][a] - ramp.quad[k][a]) < 0.1f,
+                                "OG-644: SetCurrentJumpShape copies the ramp's corners to " + who + "'s PhysicAttributes");
+            }
+            if (on && entered) {
+                ++walk.over;
+                walk.raised += *on > ordinary + 5.0f;
+                walk.top = std::max(walk.top, h - ordinary);
+                require(std::abs(h - std::max(*on, ordinary)) < 0.5f && identity.currentJumpState == 1,
+                        "OG-644: " + who + " stands on the higher of the ramp and the ground: " + std::to_string(h) +
+                            ", ramp " + std::to_string(*on) + ", ground " + std::to_string(ordinary));
+            } else if (!on) {
+                require(std::abs(h - ordinary) < 0.5f && identity.currentJumpState == 0,
+                        "OG-644: " + who + " beside the ramp stands on the ground");
+            }
+        }
+        require(entered && jump.enabled,
+                "OG-644: " + who + " entered the ramp, and 1500 cm keep the shape: entered " + std::to_string(entered) +
+                    ", at (" + std::to_string(character.getPosition()[0]) + ", " + std::to_string(character.getPosition()[1]) +
+                    "), ramp centre (" + std::to_string(ramp.centre[0]) + ", " + std::to_string(ramp.centre[1]) + "), half " +
+                    std::to_string(ramp.half) + ", collision " + std::to_string(ramp.collision) + ", steps over " +
+                    std::to_string(walk.over));
+        require(walk.over > 0 && walk.raised > 0 && !plane(ramp, character.getPosition()[0], character.getPosition()[1]),
+                "OG-644: " + who + " walked over the ramp and off it");
+        // GetJumpHeight 0x31a926: a height query from 1500 cm or more clears +0x70 and +0x74.
+        const auto away = start(ramp, 1600.0f);
+        height.init(away.buffer, away.triangle, away.point);
+        character.setPosition(away.point);
+        const auto &kept = jump;
+        require(kept.enabled, "OG-644: Init 0x3200f9 and SetPosition keep the shape");
+        actor.body()->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+        require(std::abs(update() - away.point[2]) < 0.5f && !jump.enabled && identity.currentJumpState == 0,
+                "OG-644: " + who + " 1500 cm away: the ramp is dropped");
+        return walk;
+    };
+
+    const auto home = player->getPosition();
+    const auto playerHealth = player->getHealth();
+    RetailActorFloorState floor;
+    const auto playerUpdate = [&] {
+        player->updateSceneNode(); // GS3DStuff::update 0x2e0ad2, then PlayerTest::Update 0x3053a8..0x3053ee
+        updateRetailActorFloor(floor, player->sceneNode()->root(), player->characterPhysics()->actor().heightController(),
+                               player->movementState().animation);
+        return floor.heightCm;
+    };
+    auto &npc = dynamic_cast<RetailNpc &>(manager.spawnGameObject(54));
+    npc.onSpawn(); // Character::OnSpawn -> NPC::init -> Character::initPhysic
+    if (!npc.linked())
+        manager.lists().add(npc, 0);
+    const auto npcUpdate = [&] {
+        npc.updateSceneNode();
+        npc.update(17);
+        return npc.characterPhysics()->actor().heightController().state(0).cached[2]; // GetHeight's result
+    };
+    std::size_t crossed = 0, exploded = 0;
+    float top = 0;
+    std::vector<RetailRocketObject *> rockets;
+    for (const auto &ramp : ramps) {
+        const bool made = statics.bodies(ramp.collision).empty();
+        if (made)
+            statics.create(ramp.collision); // GS3DStuff::updateVisibility's CreateBody / CreateShape
+        const auto distant = start(ramp, 1600.0f).point;
+        npc.setPosition(distant);
+        const auto a = cross(ramp, "the Player", *player, session.playerOwner(), playerUpdate);
+        player->setPosition({distant[0] + 300.0f, distant[1], distant[2]});
+        const auto b = cross(ramp, "an NPC", npc, npc.physicsIdentity(), npcUpdate);
+        npc.setPosition(distant);
+        require(a.top > 5.0f && std::abs(a.top - b.top) < 5.0f, "OG-644: the Player and the NPC climb alike");
+        top = std::max(top, a.top);
+        crossed += 2;
+
+        // Against the ramp's direction ShouldCollide takes no shape (0x31ddcc / 0x31de1e: the velocity along col2 is not above 0).
+        auto &body = *player->characterPhysics()->actor().body();
+        const Point beyond{ramp.centre[0] + ramp.along[0] * (ramp.half + 120.0f),
+                           ramp.centre[1] + ramp.along[1] * (ramp.half + 120.0f), ramp.centre[2]};
+        player->setPosition(ground(beyond[0], beyond[1], beyond[2]).point);
+        for (std::size_t s = 0; s < 40; ++s) {
+            body.WakeUp();
+            body.SetLinearVelocity(b2Vec2(-3.0f * ramp.along[0], -3.0f * ramp.along[1]));
+            step();
+        }
+        require(!player->characterPhysics()->actor().jumpController()->state().enabled,
+                "OG-644: the ramp's distant end gives no jump shape");
+        body.SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+
+        // A Rocket launched level at the ramp: Rocket::Update explodes it where the ramp reaches its height.
+        const auto pad = start(ramp, approach(ramp) + 30.0f);
+        player->setPosition({distant[0], distant[1] + 300.0f, distant[2]});
+        player->characterPhysics()->actor().heightController().init(pad.buffer, pad.triangle, pad.point); // SetPhysicInfo's source
+        auto &rocket = dynamic_cast<RetailRocketObject &>(manager.createGameObjectFromMetatype(126));
+        rockets.push_back(&rocket);
+        const float level = pad.point[2] + a.top * 0.5f;
+        rocket.setPosition({pad.point[0], pad.point[1], level});
+        rocket.launch({ramp.along[0], ramp.along[1], 0.0f});
+        auto &attributes = session.rocketHost().physics(rocket, "OG-644");
+        const auto &jump = attributes.jumpController().state();
+        require(!jump.enabled, "OG-644: a launched Rocket before the ramp has no jump shape");
+        RetailHeightController flat(terrain, world, 1);
+        flat.init(pad.buffer, pad.triangle, pad.point);
+        bool entered = false, hit = false;
+        for (std::size_t s = 0; s < 240 && !hit; ++s) {
+            step();
+            rocket.update(17);
+            hit = (rocket.flags() & 16u) != 0;
+            entered = entered || jump.enabled;
+            const auto p = rocket.getPosition();
+            const auto on = plane(ramp, p[0], p[1]);
+            if (hit)
+                require(entered && on && *on >= p[2] - 0.5f && flat.height(p, 0, false) < p[2] - 5.0f &&
+                            attributes.ownerIdentity().currentJumpState == 1,
+                        "OG-644: the Rocket explodes on the ramp, above the ground");
+            else
+                require(!on || !entered || *on < p[2] + 0.5f, "OG-644: the Rocket flies through the ramp");
+        }
+        require(hit, "OG-644: the ramp stops the Rocket");
+        ++exploded;
+        rocket.rocket().body()->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+        rocket.setPosition(distant);
+        rocket.rocket().body()->SetXForm(b2Vec2(distant[0] / 100.0f, distant[1] / 100.0f), 0.0f);
+        if (made)
+            statics.destroy(ramp.collision);
+    }
+    require(crossed == 22 && exploded == 11, "OG-644: every retail ramp");
+    player->setHealth(playerHealth);
+    player->setPosition(home);
+    npc.setPosition(home);
+    std::cout << "OG-644 ramps in the session's world: " << ramps.size() << " retail Jump markers, " << crossed
+              << " Character crossings (up to " << top << " cm above the ground), " << exploded << " Rockets\n";
 }
 
 // OG-200 (K23): the session's ContactListener host and GS3DStuff::updateVisibility host over the retail
@@ -4260,6 +4537,7 @@ void retail(const std::filesystem::path &directory) {
     retailVisibilityDynamicScene(*session, manager); // OG-200 (K23); OG-390 review: after row 16's drawAll
     retailStaticCityFeed(*session, *app);         // OG-286: the renderer's static city, fog and sky from the session
     retailCarHitsCharacters(*session, manager);   // OG-641: car / Character contacts in the session's s_world
+    retailCharactersOnRamps(*session, manager);   // OG-644: Characters and Rockets on the retail Jump ramps
     // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),

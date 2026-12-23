@@ -1,6 +1,7 @@
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_animation.h"
+#include "retail_jump.h"
 #include "retail_mesh_collision.h"
 
 #include "Common/b2BlockAllocator.h"
@@ -55,9 +56,10 @@ RetailActorPhysics::RetailActorPhysics(RetailHeightTerrain& terrain, b2World& wo
                                        RetailPhysicsOwnerState& owner, RetailHeightController* existingHeight)
     : world(world), owner(owner), height(existingHeight) {
     if (!height) {
-        ownedHeight = std::make_unique<RetailHeightController>(terrain, world, 1, nullptr);
+        // PhysicAttributes(1, NULL) 0x31b29d: +0x34..+0x74 zero, the live counter included.
+        ownedJump = std::make_unique<RetailJumpController>(owner);
+        ownedHeight = std::make_unique<RetailHeightController>(terrain, world, 1, nullptr, ownedJump.get());
         height = ownedHeight.get();
-        owner.currentJumpState = 0;
     }
 }
 
@@ -69,6 +71,13 @@ RetailActorPhysics::~RetailActorPhysics() {
     actorBody = nullptr; // Owned-cliff destruction callbacks must not observe freed actor storage.
     bodyData.reset();
     ownedHeight.reset();
+}
+
+void RetailActorPhysics::setCurrentJumpShape(b2Shape& surface) {
+    if (!ownedJump)
+        throw std::logic_error("PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on borrowed PhysicAttributes: their "
+                               "jump state belongs to the height controller's owner.");
+    ownedJump->setCurrentShape(surface);
 }
 
 void RetailActorPhysics::destroyBody() {

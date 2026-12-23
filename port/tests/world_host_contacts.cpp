@@ -36,6 +36,7 @@
 #include "retail_controls.h"
 #include "retail_events.h"
 #include "retail_height.h"
+#include "retail_jump.h"
 #include "retail_npc.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
@@ -1010,10 +1011,25 @@ void contactCharacters() {
     b2PolygonDef box;
     box.SetAsBox(1.0f, 1.0f);
     b2Shape *surface = body->CreateShape(&box);
-    for (auto *owner : {&a.physicsIdentity(), &rig.playerOwner})
-        require(contains(rejection([&] { host.setCurrentJumpShape(*owner, *surface); }), "0x31ccf1") &&
-                    contains(rejection([&] { host.setCurrentJumpShape(*owner, *surface); }), "Character"),
-                "a Character's PhysicAttributes has no native jump state");
+    RetailPhysicsBodyData ramp{nullptr, std::nullopt, {10, 50, 130, 90}, true, 7};
+    body->SetUserData(&ramp);
+    // OG-644: a Character's surface lands in its own PhysicAttributes' RetailJumpController only.
+    for (RetailCharacter *character : {static_cast<RetailCharacter *>(&a), static_cast<RetailCharacter *>(&player)}) {
+        auto &owner = character == &a ? a.physicsIdentity() : rig.playerOwner;
+        auto *physics = character->characterPhysics();
+        if (!physics) {
+            require(contains(rejection([&] { host.setCurrentJumpShape(owner, *surface); }), "NULL PhysicAttributes"),
+                    "a Character without PhysicAttributes: the original NULL dereference");
+            continue;
+        }
+        const auto &jump = physics->actor().jumpController()->state();
+        require(!jump.enabled, "a Character's PhysicAttributes start without a jump shape");
+        host.setCurrentJumpShape(owner, *surface);
+        require(jump.enabled && jump.opaqueJumpFlag == 7 && jump.quadCm[2] == std::array<float, 3>{100, 100, 130},
+                "SetCurrentJumpShape on a Character's PhysicAttributes");
+    }
+    require(!b.characterPhysics() || !b.characterPhysics()->actor().jumpController()->state().enabled,
+            "another NPC keeps its own jump state");
     require(contains(rejection([&] { host.setCurrentJumpShape(v1.ownerIdentity(), *surface); }), "K45"),
             "a Vehicle the K45 host did not build");
 }

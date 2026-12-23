@@ -2361,6 +2361,131 @@ void retailDoorParkedSpawnDepenetration(RetailDoorContext& context)
               << " parked points (" << grounded[*farDistrict] << " with ground) starts inside the collision: point "
               << "2746, inside a Plane only; its spawn pair is accepted and Box2D pushes the car out.\n";
 }
+
+// OG-644: CityRender's Characters on the retail Jump ramps of the opening's terrain: the player's run (CityPlayback::walk,
+// the world frame, PlayerTest::Update's floor) and a SpawnPoint pedestrian's body, over the ContactFilter of the world their
+// bodies live in. Heights are checked against the ramp marker's own triangles (CityTerrain::jumpRamps).
+void retailDoorJumpRamps(RetailDoorContext& context)
+{
+    const auto& opening = *context.opening;
+    const auto& terrain = context.markerDraw->terrain;
+    const CityActor* actor = nullptr;
+    for (const auto& mesh : context.ambientMeshes)
+        if (!actor && mesh.actor && mesh.actor->npcRecord) actor = mesh.actor.get();
+    require(actor, "OG-644: no SpawnPoint pedestrian actor.");
+    const auto heightOn = [](const std::array<CityTriangle, 2>& ramp, float x, float y) -> std::optional<float> {
+        for (const auto& [a, b, c] : ramp) {
+            const float area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            const float u = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / area;
+            const float v = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / area;
+            if (u >= 0 && v >= 0 && u + v <= 1) return a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+        }
+        return std::nullopt;
+    };
+    std::size_t climbed = 0, walked = 0, blocked = 0;
+    float top = 0;
+    for (const auto& ramp : terrain.jumpRamps) {
+        // The direction up the ramp in XY and its extent along it.
+        std::array<float, 3> centre{};
+        for (const auto& triangle : ramp)
+            for (const auto& p : triangle)
+                for (size_t k = 0; k < 3; ++k) centre[k] += p[k] / 6.f;
+        const auto& [a, b, c] = ramp[0];
+        const float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const float slope = std::hypot(nx, ny);
+        const std::array<float, 2> up{-nx * (nz > 0 ? 1.f : -1.f) / slope, -ny * (nz > 0 ? 1.f : -1.f) / slope};
+        float half = 0, low = centre[2];
+        std::array<float, 2> least{centre[0], centre[1]}, most = least;
+        for (const auto& triangle : ramp)
+            for (const auto& p : triangle) {
+                half = std::max(half, (p[0] - centre[0]) * up[0] + (p[1] - centre[1]) * up[1]);
+                low = std::min(low, p[2]);
+                for (size_t k = 0; k < 2; ++k) least[k] = std::min(least[k], p[k]), most[k] = std::max(most[k], p[k]);
+            }
+        // Clear of the marker's broad-phase box (a pair made at rest has no velocity along the ramp).
+        float run = 120;
+        std::array<float, 3> from{};
+        for (;; run += 10) {
+            from = {centre[0] - up[0] * (half + run), centre[1] - up[1] * (half + run), low};
+            if (from[0] < least[0] - 70 || from[0] > most[0] + 70 || from[1] < least[1] - 70 || from[1] > most[1] + 70) break;
+        }
+        const auto ground = terrain.groundContact(from, std::nullopt, 100, 100);
+        require(ground.has_value(), "OG-644: no CityRender ground before a ramp.");
+        from[2] = ground->height;
+        std::cout << "OG-644: CityRender ramp at (" << centre[0] << ", " << centre[1] << ", " << centre[2] << ") cm";
+        for (const bool isPlayer : {true, false}) {
+            auto playback = std::make_unique<CityPlayback>();
+            auto random48 = std::make_unique<RetailRandom48>();
+            playback->random48 = random48.get();
+            playback->playerAnimationBeforeWorldStep = playback->playerMoveOnClock = isPlayer;
+            const std::array<float, 3> away{from[0] - up[0] * 400, from[1] - up[1] * 400, from[2]};
+            playback->player = CityPlayerPose{isPlayer ? from : away, 0};
+            playback->player->groundTriangle = ground->triangle;
+            CityPlayerPose pose{from, 0};
+            pose.groundTriangle = ground->triangle;
+            auto npc = std::make_unique<CityPedestrianNpc>(CityPedestrianNpc::spawned(*actor, 107));
+            playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+                return slot ? CityPlayback::PedestrianSlot{} : CityPlayback::PedestrianSlot{&pose, npc.get()};
+            };
+            if (isPlayer) {
+                const auto& reference = terrain.groundNavigation.at(ground->triangle);
+                playback->initTeleportedPlayerPhysics(terrain, reference.buffer, reference.indexOffset, from);
+                playback->prepareCharacterBodies(opening, terrain);
+            } else {
+                playback->spawnPedestrianBody(opening, terrain, 0);
+            }
+            auto& moving = isPlayer ? *playback->player : pose;
+            bool entered = false, left = false;
+            std::size_t over = 0;
+            float raised = 0, stuck = 0;
+            for (int frame = 0; frame < 600 && !left && stuck < 60; ++frame) {
+                const auto before = moving.position;
+                const auto frames = playback->characterWorldFrames(terrain);
+                if (isPlayer) {
+                    CityPlayerMove move;
+                    move.unknown336 = 0.016f;
+                    playback->walk(opening, terrain, {0, 1}, 16, {up[0], up[1], 0}, move);
+                    playback->updatePlayerAnimation(opening, terrain, 16);
+                } else {
+                    playback->pedestrianBodyUpdate(0)->setRootVelocity(3 * up[0], 3 * up[1]);
+                }
+                require(playback->stepCharacterWorld(opening, terrain, 16, frames), "OG-644: no Character world frame.");
+                if (isPlayer) playback->updatePlayerFloor(terrain);
+                else playback->pedestrianBodyUpdate(0);
+                const auto& at = moving.position;
+                stuck = std::hypot(at[0] - before[0], at[1] - before[1]) < 0.1f ? stuck + 1 : 0;
+                const auto on = heightOn(ramp, at[0], at[1]);
+                const auto under = terrain.groundContact({at[0], at[1], moving.groundZ()}, moving.groundTriangle);
+                require(under.has_value(), "OG-644: a Character on a ramp lost the ordinary ground.");
+                if (on) {
+                    entered = true;
+                    ++over;
+                    require(std::abs(at[2] - std::max(*on, under->height)) < 1.f,
+                            ("OG-644: a CityRender Character on the ramp is at " + std::to_string(at[2]) + ", the ramp at " +
+                             std::to_string(*on) + ", the ground at " + std::to_string(under->height)).c_str());
+                    raised = std::max(raised, at[2] - under->height);
+                } else {
+                    require(std::abs(at[2] - under->height) < 1.f && !moving.ramp,
+                            "OG-644: a CityRender Character beside the ramp is not on the ground.");
+                    left = entered;
+                }
+            }
+            std::cout << (isPlayer ? "; player " : "; pedestrian ") << over << " frames over it, up to " << raised
+                      << " cm above the ground" << (left ? "" : ", stopped by CityRender's collision");
+            top = std::max(top, raised);
+            blocked += !left;
+            if (left) ++(isPlayer ? climbed : walked);
+            if (!isPlayer) playback->releasePedestrianBody(0);
+        }
+        std::cout << "\n";
+    }
+    require(!terrain.jumpRamps.empty() && climbed && walked && top > 80,
+            "OG-644: no CityRender Character crossed a retail ramp.");
+    std::cout << "OG-644: " << terrain.jumpRamps.size() << " retail Jump ramps of the opening's terrain: " << climbed
+              << " crossed by the player, " << walked << " by a pedestrian, " << blocked << " runs stopped; up to " << top
+              << " cm above the ground\n";
+}
 } // namespace
 
 void poseRetailDoor(const std::filesystem::path& root)
@@ -2387,6 +2512,21 @@ void poseRetailDoor(const std::filesystem::path& root)
     retailDoorPayphone(context);
     retailDoorVehicle(context);
     retailDoorParkedSpawnDepenetration(context); // OG-419
+    // OG-622's stick clips, which the application loads (vulkan.cpp cityLoadPlayerJumpOutClips).
+    for (auto& actor : openingOwner->actors)
+        if (actor.name == "Player") {
+            const auto& library = *libraries.require(retailActorAnimationResource);
+            for (const auto& [id, name] : std::initializer_list<std::pair<int32_t, const char*>>{{179, "move_idle_to_run"}, {198, "move_run_to_idle"}}) {
+                auto clip = cutRetailAnimationClip(library, &actor.model, static_cast<uint32_t>(id), name, false);
+                std::vector<CityAnimationChannel> kept;
+                for (auto& c : clip.channels)
+                    if (c.transform == CityAnimationTransform::translation || c.transform == CityAnimationTransform::translationZ ||
+                        c.transform == CityAnimationTransform::rotation || c.transform == CityAnimationTransform::scale) kept.push_back(c);
+                clip.channels = kept;
+                actor.combatClips.insert_or_assign(id, std::move(clip));
+            }
+        }
+    retailDoorJumpRamps(context);
 }
 
 } // namespace city_collision

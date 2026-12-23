@@ -160,8 +160,9 @@ class RetailWorldContactHost final : public RetailContactHost {
     void raisePlayerEvent4() override; // EventManager::raise 0x35494d (EvPlayer 22, 4)
 
     // ContactFilter::ShouldCollide's jump-surface branch, owner->+24->SetCurrentJumpShape 0x31ccf1, for
-    // an owner the K45 RetailWorldVehicleAttributes does not answer (the session asks K45 first). Only a
-    // Vehicle's PhysicAttributes has a native RetailJumpController; every other owner throws naming it.
+    // an owner the K45 RetailWorldVehicleAttributes does not answer (the session asks K45 first): the
+    // Player's or an NPC's PhysicAttributes (RetailActorPhysics) or a Rocket's (RetailWorldRocketPhysics),
+    // each with its own RetailJumpController (OG-644). A Vehicle K45 did not build throws.
     void setCurrentJumpShape(RetailPhysicsOwnerState &owner, b2Shape &surface);
 
     // The object answering `owner` (also during its own destruction, see resolve()).

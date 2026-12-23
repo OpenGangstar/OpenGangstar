@@ -420,6 +420,16 @@ struct CityPlayerPose {
     // Init) leaves it false, and CityPlayback::updatePlayerFloor does not query a PhysicInfo that
     // describes another pose.
     bool physicInfoInit = false;
+    // OG-644: the last height query (PhysicAttributes::GetHeight 0x31ff49) put the pose on a Jump ramp, at `z`, above the
+    // ordinary ground `ground`. It describes the pose only while its Z is still `z`: any other placement ends it.
+    struct Ramp {
+        float z, ground;
+    };
+    std::optional<Ramp> ramp;
+    // The ordinary ground's Z under the pose: CityTerrain::groundContact looks 80 cm down, a ramp is higher.
+    float groundZ() const { return ramp && ramp->z == position[2] ? ramp->ground : position[2]; }
+    // The Z of a step's end over the ordinary ground `height`: on a ramp, not below the pose.
+    float stepZ(float height) const { return ramp && ramp->z == position[2] && position[2] > height ? position[2] : height; }
 };
 
 // OG-622: what PlayerTest::move 0x3026b9 reads outside CityPlayback, for CityPlayback::walk.

@@ -53,7 +53,7 @@ std::uint32_t retailCharacterOnRocketLaunched(std::uint32_t flags) {
 // ---------------------------------------------------------------- PhysicAttributes(1, NULL)
 RetailWorldRocketPhysics::RetailWorldRocketPhysics(RetailWorldRocketHost &h, RetailRocketObject &r,
                                                    RetailHeightTerrain &terrain, b2World &world)
-    : host(h), rocket(r), controller(std::make_unique<RetailHeightController>(terrain, world, 1, nullptr, nullptr)) {
+    : host(h), rocket(r), controller(std::make_unique<RetailHeightController>(terrain, world, 1, nullptr, &jump)) {
     host.owners[&identity] = &rocket;
 }
 

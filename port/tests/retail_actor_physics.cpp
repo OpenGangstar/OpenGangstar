@@ -1,6 +1,7 @@
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_animation.h"
+#include "retail_jump.h"
 #include "filesystem.h"
 #include <iomanip>
 
@@ -316,6 +317,44 @@ void suppliedBodyAndBorrowedHeight() {
                 "Borrowed controller and local bodies outlive actor backend without double ownership");
     }
     world.DestroyBody(supplied);
+}
+// OG-644: an owned PhysicAttributes has its jump state and its height query composes it.
+void jumpShape() {
+    Fixture f;
+    RetailHeightTerrain terrain(f.mesh, f.nav);
+    b2World world(bounds(), b2Vec2(0, 0), true);
+    RetailPhysicsOwnerState owner{5, 0, 0, 0};
+    RetailHeightController existing(terrain, world, 1, nullptr);
+    RetailPhysicsBodyData ramp{nullptr, std::nullopt, {500, 500, 700, 700}, true, 3};
+    b2BodyDef surface;
+    surface.position.Set(0.5f, 0.1f);
+    surface.userData = &ramp;
+    b2PolygonDef box;
+    box.SetAsBox(0.2f, 0.2f);
+    auto* body = world.CreateBody(&surface);
+    auto* shape = body->CreateShape(&box);
+    RetailActorPhysics actor(terrain, world, owner);
+    const auto& jump = actor.jumpController()->state();
+    actor.heightController().initializeSelected(0, {0, 0}, {50, 10, 0});
+    const float ground = actor.heightController().height({50, 10, 0}, 0, false);
+    require(!jump.enabled && ground < 500, "A new PhysicAttributes has no jump shape");
+    actor.setCurrentJumpShape(*shape);
+    require(jump.enabled && jump.opaqueJumpFlag == 3 &&
+                std::abs(actor.heightController().height({50, 10, 0}, 0, false) - 600) < .01f &&
+                owner.currentJumpState == 1,
+            "The actor's height query composes its jump shape");
+    require(actor.heightController().height({50, 10, 5000}, 0, false) == ground && !jump.enabled &&
+                owner.currentJumpState == 0,
+            "A height query 1500 cm away drops the jump shape");
+    RetailActorPhysics borrowed(terrain, world, owner, &existing);
+    bool refused = false;
+    try {
+        borrowed.setCurrentJumpShape(*shape);
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused && !borrowed.jumpController(), "Borrowed attributes have their owner's jump state");
+    world.DestroyBody(body);
 }
 void rangeFailureAndFrozenPlacement() {
     Fixture f;
@@ -670,6 +709,7 @@ int main(int argc, char** argv) {
         contactsAndMetadataLifetime(true);
         refiltersEveryShape();
         suppliedBodyAndBorrowedHeight();
+        jumpShape();
         rangeFailureAndFrozenPlacement();
         cleanupPointerOrdering();
         poolReuse();

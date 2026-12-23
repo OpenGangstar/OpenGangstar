@@ -268,6 +268,27 @@ void physicsRows(World &w) {
         const auto expected = twin.ownerHeight(owner.state(0), p);
         require(native == expected, "GetHeight(p, 0, false) after SetPhysicInfo differs from PhysicAttributes(1, NULL)");
     }
+    // OG-644: the Rocket's PhysicAttributes jump state: SetCurrentJumpShape's ramp raises GetHeight(p, 0, false).
+    {
+        RetailPhysicsBodyData ramp{nullptr, std::nullopt, {400, 400, 600, 600}, true, 9};
+        b2BodyDef definition;
+        definition.position.Set(0.3f, 0.3f);
+        definition.userData = &ramp;
+        b2PolygonDef box;
+        box.SetAsBox(0.5f, 0.5f);
+        auto *body = w.physics.CreateBody(&definition);
+        h.copyPhysicInfo(*rocket, owner);
+        const RetailEffectPoint p{10, 10, 77};
+        const auto ordinary = h.groundHeight(*rocket, p);
+        physics.jumpController().setCurrentShape(*body->CreateShape(&box));
+        w.physics.DestroyBody(body);
+        require(ordinary < 400 && std::abs(h.groundHeight(*rocket, p) - 460) < 0.01f && identity->currentJumpState == 1,
+                "GetHeight composes the Rocket's ramp");
+        require(h.groundHeight(*rocket, {10, 10, 5000}) < 400 && !physics.jumpController().state().enabled &&
+                    h.groundHeight(*rocket, p) == ordinary,
+                "a query 1500 cm from the ramp drops it");
+    }
+
     // SetIsOnGround(0, v): PhysicInfo[0] +0x88.
     h.setIsOnGround(*rocket, 0, false);
     twin.setIsOnGround(false);

@@ -16,6 +16,7 @@
 #include "retail_factions.h"
 #include "retail_fog.h"
 #include "retail_height.h"
+#include "retail_jump.h"
 #include "retail_material.h"
 #include "retail_physics.h"
 #include "retail_random48.h"
@@ -2787,8 +2788,9 @@ void CityPedestrianWalk::advance(const CityTerrain& terrain, CityPlayerPose& pos
         } else {
             const auto step = std::min(distance, speed * elapsedMs * 0.001f);
             auto next = add(pose.position, {step * dx / distance, step * dy / distance, 0});
+            next[2] = pose.groundZ();
             const auto ground = terrain.groundContact(next, pose.groundTriangle);
-            if (ground) next[2] = ground->height;
+            if (ground) next[2] = pose.stepZ(ground->height);
             if (ground && !crossesWall(terrain, pose.position, next, 28)) {
                 if (body) {
                     // OG-442: the walk's root motion is the body's velocity (Character::updateAnimation 0x2f3489: the
@@ -2913,9 +2915,10 @@ static bool cityPlayerRunStep(const CityTerrain& terrain, CityPlayerPose& pose, 
 {
     if ((!dx && !dy) || distance <= 0) return false;
     auto next = add(pose.position, {dx*distance, dy*distance, 0});
+    next[2] = pose.groundZ();
     const auto hit = terrain.groundContact(next, pose.groundTriangle);
     if (!hit) return false;
-    next[2] = hit->height;
+    next[2] = pose.stepZ(hit->height);
     if (crossesWall(terrain, pose.position, next, 28)) return false;
     if (body) {
         // OG-485: PlayerTest::move's run sets the body's velocity (Character::updateAnimation 0x2f3489: the
@@ -3695,6 +3698,8 @@ struct CityCharacterBodies {
         std::optional<std::array<float, 2>> synced;
         RetailPhysicsZBounds box{0, 0};
         bool updated = false; // this NPC::Update read its body (cityNpcBodyUpdate)
+        // OG-644: the player's PhysicAttributes, whose jump state `body` borrows (NULL: an NPC's body has its own).
+        std::shared_ptr<CityPlayerPhysicAttributes> attributes;
         std::unique_ptr<CityCharacterBody> body;
         CityPlayerPose* pose() const;
         // Character::SetPosition of a moved pose (no-op without a body or while its collisions are removed).
@@ -4015,14 +4020,17 @@ bool CityVehicleBody::spawn(const CityActor& actor, const CityTerrain& terrain, 
     return true;
 }
 
-// The player's PhysicAttributes: one PhysicInfo, no supplied body and no jump composition (the
-// RetailActorPhysics owned controller's construction). It keeps its heightmap context alive.
+// The player's PhysicAttributes: one PhysicInfo, no supplied body (the RetailActorPhysics owned controller's
+// construction) and its jump state +0x34..+0x74 (OG-644), whose live owner is PlayerTest's Box2DUserInfo. It keeps its
+// heightmap context alive.
 struct CityPlayerPhysicAttributes {
     std::shared_ptr<CityHeightmapContext> context;
+    RetailJumpController jump;
     RetailHeightController info;
 
     explicit CityPlayerPhysicAttributes(std::shared_ptr<CityHeightmapContext> heightmap)
-        : context(std::move(heightmap)), info(context->heightTerrain(), context->physicAttributesWorld(), 1, nullptr)
+        : context(std::move(heightmap)), jump(context->vehicleWorld().playerPhysicsOwner()),
+          info(context->heightTerrain(), context->physicAttributesWorld(), 1, nullptr, &jump)
     {
     }
 };
@@ -4106,6 +4114,12 @@ void CityPlayback::updatePlayerFloor(const CityTerrain& terrain)
     // GetHeight may select a neighbour triangle (PhysicInfo +0x4/+0x0/+0x8); the pose's ground index
     // follows the selection as Init's does.
     player->groundTriangle = cityGroundIndexOf(terrain, info.state(0).triangle, "PhysicAttributes::GetHeight 0x31ff49");
+    // OG-644: GetHeight's jump part may have answered the ramp's height; the ground stays the selected triangle's.
+    player->ramp.reset();
+    if (const auto& jump = playerPhysicAttributes->jump; jump.state().enabled && jump.ownerState().currentJumpState == 1)
+        if (const auto& [a, b, c] = terrain.ground.at(*player->groundTriangle);
+            const auto ground = cityTriangleHeight(a, b, c, player->position))
+            if (floor > *ground) player->ramp = CityPlayerPose::Ramp{floor, *ground};
 }
 
 float CityPlayback::playerPhysicHeight(const CityTerrain& terrain, const std::array<float, 3>& position)
@@ -6117,8 +6131,9 @@ void cityNpcRootMotion(MeleeNpc& npc, const MeleeBody& self, const CityTerrain& 
         const auto front = npc.combatFront();
         const float travel = speed * float(elapsed) * 0.001f;
         auto next = add(pose.position, {front[0] * travel, front[1] * travel, 0});
+        next[2] = pose.groundZ();
         if (const auto ground = terrain.groundContact(next, pose.groundTriangle)) {
-            next[2] = ground->height;
+            next[2] = pose.stepZ(ground->height);
             if (!crossesWall(terrain, pose.position, next, 28)) {
                 if (characterBody) {
                     characterBody->setRootVelocity(front[0] * speed / 100.f, front[1] * speed / 100.f);
@@ -6325,7 +6340,7 @@ void cityPlayerJumpOutRootMotion(CityPlayback& playback, const CityOpening& open
     const auto removed = animatedSkeleton(actor.model, clip, duration, true).at(rootIndex)[3];
     const auto travel = direction(actorTransform(actor, &pose), add(kept, scale(removed, -1)));
     std::array<float, 3> next{pose.position[0] + float(travel[0] * progress), pose.position[1] + float(travel[1] * progress),
-                              pose.position[2]};
+                              pose.groundZ()};
     const auto hit = terrain.groundContact(next, pose.groundTriangle);
     if (!hit) return;
     next[2] = hit->height;
@@ -6664,9 +6679,10 @@ void cityPlayerGuardStickRun(CityPlayback& playback, const CityTerrain& terrain,
         if (x == 0 && y == 0) return false;
         const auto& pose = *playback.player;
         auto next = add(pose.position, {x * 100.f * seconds, y * 100.f * seconds, 0});
+        next[2] = pose.groundZ();
         const auto hit = terrain.groundContact(next, pose.groundTriangle);
         if (!hit) return false;
-        next[2] = hit->height;
+        next[2] = pose.stepZ(hit->height);
         return !crossesWall(terrain, pose.position, next, 28);
     };
     if ((velocity[0] == 0 && velocity[1] == 0) || clear(velocity[0], velocity[1])) return;
@@ -7048,10 +7064,17 @@ void CityCharacterBodies::Entry::readBack()
     if (!p || !body || !body->alive()) return;
     const auto xy = body->positionCm();
     if (p->position[0] != xy[0] || p->position[1] != xy[1]) {
-        std::array<float, 3> next{xy[0], xy[1], p->position[2]};
+        std::array<float, 3> next{xy[0], xy[1], p->groundZ()};
+        const float z = p->position[2];
         if (const auto hit = owner->terrain->groundContact(next, p->groundTriangle)) {
-            next[2] = hit->height;
             p->groundTriangle = hit->triangle;
+            // OG-644: PhysicAttributes::GetHeight 0x31ff49 at GetPosition(): the higher of the ground and the Jump ramp
+            // the ContactFilter stored for this body (from 1500 cm the ramp is dropped).
+            next[2] = body->composeHeight({xy[0], xy[1], z}, hit->height);
+            p->ramp.reset();
+            if (next[2] > hit->height) p->ramp = CityPlayerPose::Ramp{next[2], hit->height};
+        } else {
+            next[2] = z;
         }
         p->position = next;
     }
@@ -7435,6 +7458,7 @@ void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const City
                                                       isPlayer ? playerPhysicAttributesController() : nullptr);
         e->synced = std::array<float, 2>{pose.position[0], pose.position[1]};
         e->body->bind(e.get());
+        if (!isPlayer) e->body->bindJump(nullptr); // OG-644: initPhysic's own PhysicAttributes; readBack composes it
         return e;
     };
     // PlayerTest's body: PlayerTest(b2World*) 0x303701 (the player's whole session). OG-615: the constructor allocates
@@ -7450,6 +7474,12 @@ void CityPlayback::prepareCharacterBodies(const CityOpening& opening, const City
     auto& self = *bodies.player->body;
     if (const auto* attributes = playerPhysicAttributesController())
         self.setGroupIndex(static_cast<std::int16_t>(attributes->groupIndex()));
+    // OG-644: SetCurrentJumpShape 0x31ccf1 writes the PhysicAttributes at PlayerTest +0x1c.
+    if (playerPhysicAttributes && playerPhysicAttributes->context == terrain.heightmap &&
+        bodies.player->attributes != playerPhysicAttributes) {
+        self.bindJump(&playerPhysicAttributes->jump);
+        bodies.player->attributes = playerPhysicAttributes;
+    }
     const bool removed = cityCharacterCollisionsRemoved(*this);
     if (removed && !self.collisionsRemoved()) {
         self.removeCollisions();
@@ -7583,6 +7613,7 @@ void CityPlayback::spawnPedestrianBody(const CityOpening& opening, const CityTer
                                                   resolved.pose->position, nullptr);
     e->synced = std::array<float, 2>{resolved.pose->position[0], resolved.pose->position[1]};
     e->body->bind(e.get());
+    e->body->bindJump(nullptr); // OG-644: initPhysic's own PhysicAttributes; readBack composes it
     bodies.pedestrians.emplace(slot, std::move(e));
     resolved.npc->physic = true;
     ++pedestrianBodySpawns;
@@ -8575,7 +8606,7 @@ namespace {
 void cityCrewPlace(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const std::array<float, 3>& point)
 {
     if (!e.body || !e.body->alive()) throw std::logic_error("OG-537: a crew pedestrian placed without its body.");
-    std::array<float, 3> next{point[0], point[1], pose.position[2]};
+    std::array<float, 3> next{point[0], point[1], pose.groundZ()};
     if (const auto hit = e.owner->terrain->groundContact(next, pose.groundTriangle)) {
         next[2] = hit->height;
         pose.groundTriangle = hit->triangle;

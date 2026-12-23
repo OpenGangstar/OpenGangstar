@@ -10,7 +10,8 @@
 //                            (player + 4), NULL before load step 9
 //   createPhysicAttributes   `new PhysicAttributes(1, NULL)` 0x31b29d: RetailWorldRocketPhysics, a
 //                            one-slot RetailHeightController with no supplied body (the FollowCamera's
-//                            PhysicAttributes(1, NULL), OG-173) in the world's terrain context
+//                            PhysicAttributes(1, NULL), OG-173) in the world's terrain context, with its
+//                            jump state (OG-644: RetailJumpController)
 //   weaponNodeFromUID        ISceneNode::getSceneNodeFromUID 0x273021 of the weapon's scene (Weapon +0x10):
 //                            the K14 host's sceneNodeFromUid. The RetailWeapon is the Player's current
 //                            WeaponManager weapon (Rocket::Load's owner->getWeapon, PlayerTest::getWeapon
@@ -25,7 +26,7 @@
 //                            the rocket scene's ISceneNode vt+0xac / vt+0xd0 / vt+0x50
 //   physicsIndex             PhysicAttributes::getIndex (+0, the s_PoolID entry): groupIndex() - 1
 //   setIsOnGround            PhysicAttributes::SetIsOnGround 0x319889 (setGroundState)
-//   groundHeight             PhysicAttributes::GetHeight 0x31ff49(p, 0, false)
+//   groundHeight             PhysicAttributes::GetHeight 0x31ff49(p, 0, false), over a ramp its height
 //   rocketBodyData           `new PhysicsBodyData(this, GS3DStuff::FindAMesh(sceneNode))` (launch
 //                            0x330210..0x330236: {+0 the Rocket, +4 the mesh node, +8..+0x14 0.0f, +0x18 /
 //                            +0x19 0}): RetailPhysicsBodyData whose owner is the rocket's identity and
@@ -37,6 +38,7 @@
 //                            getRootSceneNode()->addChild (the K14 host's addToRoot), then
 //                            ISceneNode::setRelativeTransformation 0x274185 (RetailActorSceneNode)
 
+#include "retail_jump.h"
 #include "retail_level_object.h"
 #include "retail_rocket_object.h"
 
@@ -72,6 +74,9 @@ class RetailWorldRocketPhysics final : public RetailLevelObjectPhysics {
     RetailWorldRocketPhysics &operator=(const RetailWorldRocketPhysics &) = delete;
 
     RetailHeightController &attributes() { return *controller; }
+    // OG-644: the PhysicAttributes' jump state (+0x34..+0x74), which ContactFilter::ShouldCollide's
+    // SetCurrentJumpShape 0x31ccf1 writes and attributes().height composes.
+    RetailJumpController &jumpController() { return jump; }
     RetailPhysicsOwnerState &ownerIdentity() { return identity; }
     const RetailPhysicsBodyData *bodyData() const { return record.get(); }
     bool holdsSceneGrab() const { return static_cast<bool>(grab); }
@@ -83,6 +88,7 @@ class RetailWorldRocketPhysics final : public RetailLevelObjectPhysics {
     RetailPhysicsOwnerState identity{0, 0.f, 0.f, 0}; // destroyed after the record and the controller
     std::unique_ptr<RetailPhysicsBodyData> record;
     std::unique_ptr<RetailActorGraphReference> grab;
+    RetailJumpController jump{identity}; // borrowed by the controller, over the Rocket's live counter
     std::unique_ptr<RetailHeightController> controller;
 };
 

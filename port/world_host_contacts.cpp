@@ -12,6 +12,7 @@
 #include "retail_vehicle.h"
 #include "world_host_ai.h"
 #include "world_host_npc.h"
+#include "world_host_rocket.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 
@@ -270,23 +271,30 @@ void RetailWorldContactHost::raisePlayerEvent4() {
     o.events().raise(RetailAiEvent(22, 4, nullptr));
 }
 
-// ---- ContactFilter::ShouldCollide's jump-surface branch (OG-274)
-void RetailWorldContactHost::setCurrentJumpShape(RetailPhysicsOwnerState &owner, b2Shape &) {
+// ---- ContactFilter::ShouldCollide's jump-surface branch (OG-274, OG-644)
+void RetailWorldContactHost::setCurrentJumpShape(RetailPhysicsOwnerState &owner, b2Shape &surface) {
     // ContactFilter::ShouldCollide 0x31dc7d: owner->+24 (the PhysicAttributes) ->SetCurrentJumpShape(shape)
     // 0x31ccf1, whose body (the PhysicAttributes jump state) RetailJumpController::setCurrentShape ports.
-    switch (resolve(owner).kind) {
+    const auto entry = resolve(owner);
+    switch (entry.kind) {
     case Kind::player:
-    case Kind::npc:
-        throw std::logic_error(
-            "PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Character's PhysicAttributes (+24): "
-            "RetailCharacterPhysics builds its RetailActorPhysics height controller without the PhysicAttributes "
-            "jump state (no RetailJumpController; Character::initPhysic's PhysicAttributes carries one), so the "
-            "jump surface has no native store.");
-    case Kind::rocket:
-        throw std::logic_error(
-            "PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Rocket's PhysicAttributes (+24, Rocket(int)'s "
-            "new PhysicAttributes(1, 0)): RetailRocketObject has no PhysicAttributes jump state "
-            "(RetailJumpController).");
+    case Kind::npc: {
+        auto *physics = characterOf(owner, "PhysicAttributes::SetCurrentJumpShape 0x31ccf1").characterPhysics();
+        if (!physics)
+            throw std::logic_error("PhysicAttributes::SetCurrentJumpShape 0x31ccf1 of a Character's NULL "
+                                   "PhysicAttributes (+24) (original NULL dereference).");
+        physics->actor().setCurrentJumpShape(surface);
+        return;
+    }
+    case Kind::rocket: {
+        auto *physics =
+            dynamic_cast<RetailWorldRocketPhysics *>(static_cast<RetailRocketObject *>(entry.typed)->physics());
+        if (!physics)
+            throw std::logic_error("PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Rocket whose PhysicAttributes "
+                                   "(+24) RetailWorldRocketHost::createPhysicAttributes did not build.");
+        physics->jumpController().setCurrentShape(surface);
+        return;
+    }
     case Kind::vehicle:
         break;
     }

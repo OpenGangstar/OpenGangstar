@@ -37,12 +37,15 @@ class RetailJumpController {
     // enabled state is read or written. The state overload is the same body over a snapshot.
     bool isPositionOnJump(const std::array<float, 3>& pointCm) const;
     static bool isPositionOnJump(const RetailJumpState&, const std::array<float, 3>& pointCm);
+    // PhysicAttributes::GetHeight 0x31ff49's jump part after a successful ordinary query (0x31ffd8..0x32000c):
+    // disabled: `ordinary`. Otherwise slot 0 zeroes the live counter, GetJumpHeight runs, and its height
+    // wins when it is above `ordinary` and not noHeight. RetailHeightController::height calls it; OG-644:
+    // so does an owner whose ordinary height comes from another query (CityCharacterBody).
+    float selectSuccessfulTerrainHeight(const std::array<float, 3>& pointCm, float ordinary, std::size_t slot);
     const RetailJumpState& state() const { return snapshot; }
     const RetailPhysicsOwnerState& ownerState() const { return owner; }
 
   private:
-    friend class RetailHeightController;
     RetailPhysicsOwnerState& owner;
     RetailJumpState snapshot;
-    float selectSuccessfulTerrainHeight(const std::array<float, 3>&, float ordinary, std::size_t slot);
 };

@@ -7,6 +7,7 @@
 
 class RetailActorScene;
 class RetailActorSceneNode;
+class RetailJumpController;
 struct RetailAnimationClock;
 
 // Concrete original actor reads: explicit Character.sceneNode and getSkinMesh
@@ -39,8 +40,10 @@ private:
 // This caller invariant is not inferred from raw addresses. Otherwise a one-slot
 // height controller is
 // constructed before the actor body with the original supplied-body NULL value.
-// Fresh owned attributes zero the live current-jump counter; borrowing existing
-// attributes does not reset it or construct an unintegrated jump snapshot. The
+// Owned attributes include the constructor's jump state (OG-644: +0x34..+0x74, one
+// RetailJumpController over the live owner, which zeroes its current-jump counter);
+// the owned height controller composes it as GetHeight 0x31ff49 does. Borrowed
+// attributes keep their own jump state, which this object neither resets nor sees. The
 // later actor body is never substituted into that constructor-only pointer.
 // Body creation/destruction/placement/refiltering occur outside world.Step; native
 // callbacks must not throw. The component does not install fake terrain/jump or
@@ -96,12 +99,19 @@ class RetailActorPhysics {
     RetailPhysicsOwnerState& ownerState() const { return owner; }
     const RetailPhysicsBodyData* metadata() const { return bodyData.get(); }
     RetailHeightController& heightController() const { return *height; }
+    // OG-644: the PhysicAttributes' jump state (NULL: borrowed attributes), and ContactFilter::
+    // ShouldCollide's owner->+24->SetCurrentJumpShape 0x31ccf1 on it. Only GetJumpHeight 0x31a6fd from
+    // 1500 cm or more clears it; destroyBody, rebinding, Init, SetPhysicInfo and ResetPhysicInfo do not.
+    // Borrowed attributes throw.
+    const RetailJumpController* jumpController() const { return ownedJump.get(); }
+    void setCurrentJumpShape(b2Shape& surface);
     // Original saved category/mask/group; meaningful after successful initialize.
     const b2FilterData& savedFilter() const { return originalFilter; }
 
   private:
     b2World& world;
     RetailPhysicsOwnerState& owner;
+    std::unique_ptr<RetailJumpController> ownedJump; // Outlives ownedHeight, which borrows it.
     std::unique_ptr<RetailHeightController> ownedHeight;
     RetailHeightController* height = nullptr;
     std::unique_ptr<RetailPhysicsBodyData> bodyData;

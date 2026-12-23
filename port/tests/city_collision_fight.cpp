@@ -3,6 +3,7 @@
 #include "retail_ai.h"
 #include "retail_character.h"
 #include "retail_height.h"
+#include "retail_jump.h"
 #include "retail_physics.h"
 
 namespace city_collision {
@@ -1383,6 +1384,59 @@ void verifyCharacterBodies()
         player->bind(idle.get());
         npc->bind(idle.get());
         const auto npcAt = npc->positionCm();
+        RetailJumpController jump(vehicles->playerPhysicsOwner());
+        {
+            // OG-644: a Jump surface across both Characters' way, 1 m deep, rising 0..100 cm along +Y (its col2).
+            RetailPhysicsBodyData ramp{nullptr, std::nullopt, {0, 0, 100, 100}, true, 5};
+            b2BodyDef definition;
+            definition.position.Set(0, 10);
+            definition.userData = &ramp;
+            b2PolygonDef box;
+            box.SetAsBox(8, 0.5f);
+            auto* surface = world->CreateBody(&definition);
+            auto* shape = surface->CreateShape(&box);
+            const auto rejects = [](auto call) {
+                try {
+                    call();
+                } catch (const std::logic_error&) {
+                    return true;
+                }
+                return false;
+            };
+            // Before bindJump no height query reads the ramp: the dispatch stops instead of storing it unseen.
+            for (auto* who : {player.get(), npc.get()})
+                require(rejects([&] { vehicles->filter().ShouldCollide(shape, who->collisionBody()->GetShapeList()); }) ==
+                            (who->linearVelocity()[1] > 0),
+                        "A resting Character entered a Jump surface.");
+            npc->setLinearVelocity(0, 3);
+            require(rejects([&] { vehicles->filter().ShouldCollide(shape, npc->collisionBody()->GetShapeList()); }),
+                    "A Character without a bound jump state took a Jump surface.");
+            require(rejects([&] { player->bindJump(nullptr); }) && rejects([&] { npc->bindJump(&jump); }),
+                    "A body took another owner's jump state.");
+            player->bindJump(&jump);
+            npc->bindJump(nullptr);
+            for (auto* who : {player.get(), npc.get()}) {
+                const float x = who == npc.get() ? -300.f : 300.f;
+                who->place({x, 850, 0});
+                require(who->composeHeight({x, 1000, 0}, 0) == 0, "A Character short of the ramp stands on it.");
+                for (int frame = 0; frame < 60; ++frame) {
+                    who->setRootVelocity(0, 3);
+                    vehicles->stepCharacters(1000. / 60, callees, statistics, {0, 0, 0});
+                }
+                require(std::abs(who->positionCm()[0] - x) < 0.01f && who->positionCm()[1] > 1100,
+                        "The ramp stopped a Character walking up it.");
+                require(std::abs(who->composeHeight({x, 975, 0}, 0) - 25) < 0.01f && who->owner().currentJumpState == 1 &&
+                            who->composeHeight({x, 975, 0}, 40) == 40 && who->composeHeight({x, 1100, 0}, 3) == 3,
+                        "GetHeight over the ramp: the higher of the ramp and the ground.");
+                require(who->composeHeight({x, 2600, 0}, 3) == 3 && who->owner().currentJumpState == 0 &&
+                            who->composeHeight({x, 975, 0}, 0) == 0,
+                        "1500 cm away the ramp is not dropped.");
+                who->setLinearVelocity(0, 0);
+            }
+            world->DestroyBody(surface);
+            player->place({100, 200, 0});
+            npc->place({npcAt[0], npcAt[1], 0});
+        }
         player->removeCollisions();
         require(player->collisionsRemoved() && player->categoryBits() == 2, "removeCollisions lost the saved filter.");
         player->place({npcAt[0] + 60, npcAt[1], 0});

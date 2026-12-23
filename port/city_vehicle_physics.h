@@ -247,6 +247,9 @@ class CityVehicleWorld {
     std::uint64_t frames() const;
     // OG-485: the Characters' bodies registered in this world (CityCharacterBody), the player's included.
     std::size_t characterBodies() const;
+    // OG-644: PlayerTest::GetPlayer()'s Box2DUserInfo owner of this world (category 8), the live owner of the jump
+    // state (RetailJumpController) of the player's PhysicAttributes, which are made before his body.
+    RetailPhysicsOwnerState &playerPhysicsOwner();
     // OG-485: GS3DStuff::update 0x2e078d's physics part in a frame no car stepped the world: every Vehicle of the world
     // (Update, the fixed UpdatePhysic / b2World::Step / stepPhysic loop, step), then the player's velocity zeroed and
     // PlayerTest::UpdateSceneNode (CityCharacterBody::CharacterBodyHost::afterPhysics). `center` replaces the advancing
@@ -373,6 +376,15 @@ class CityCharacterBody {
     // always allocates PhysicAttributes, and a NULL +0x18 would fault at 0x31821c on the first category-0 shape).
     bool checkDestination(const std::array<float, 3> &positionCm, const std::array<float, 3> &destinationCm,
                           std::array<float, 3> &adjustedCm);
+    // OG-644: the jump state of the Character's PhysicAttributes, which ContactFilter::ShouldCollide's
+    // SetCurrentJumpShape 0x31ccf1 writes when the body enters a Jump surface. `jump`: the one its height query
+    // composes (the player's PhysicAttributes; its owner must be this body's); NULL: the one of the PhysicAttributes
+    // initPhysic made for an NPC (0x2f45ea), whose heights then go through composeHeight. Until it is bound, entering a
+    // Jump surface throws: a stored ramp that no height query reads would leave the Character under it.
+    void bindJump(class RetailJumpController *jump);
+    // PhysicAttributes::GetHeight 0x31ff49's jump part at `pointCm`, slot 0, over CityRender's ordinary ground height:
+    // the ramp's height when it is above, else `ordinaryCm`; from 1500 cm it clears the ramp. No bound state: ordinaryCm.
+    float composeHeight(const std::array<float, 3> &pointCm, float ordinaryCm);
     // ContactListener::Add's Character +196 (lastHitVehicle): set by characterVehicle, cleared by
     // Character::switchCombatAnimation's 164 end (the player's hit-by-car clear) here.
     bool hitByVehicle() const;
