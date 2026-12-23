@@ -86,6 +86,11 @@ public:
     short getTopBound() const override { return 0; }
     short getRightBound() const override { return width - 1; }
     short getBottomBound() const override { return height - 1; }
+    // OG-682: the original indexes points[id] unchecked. An id that is no touch slot (0..7) throws here instead.
+    void touchBegan(const Point2D<short>& point, long id) override;
+    void touchMoved(const Point2D<short>& point, long id) override;
+    void touchEnded(const Point2D<short>& point, long id) override;
+    void touchCancelled(const Point2D<short>& point, long id) override;
     bool message(HWND window, UINT type, WPARAM key, LPARAM coordinates);
     bool takePress();
     bool takeCutsceneSkip();
@@ -185,6 +190,11 @@ public:
     POINT clientPoint(float x, float y, const RECT& client) const;
 
 private:
+    // OG-682: the left-button touch ends without a release (touchCancelled): no camera release or tap and no Released of
+    // the buttons this class tracks. A HUD element routed over the touch screen sees the touch gone, as after touchEnded
+    // (the original's 0x34c3c8 only calls touchCancelled 0x34c400): VirtualButton::processTouchRelease 0x32c68d raises
+    // Released when the touch was in its region in the last routing pass, else Canceled.
+    void cancelMouseTouch();
     void recordPointer(MenuPointerEvent event);
     void androidKey(int key, bool down);
     bool androidKeys = false;

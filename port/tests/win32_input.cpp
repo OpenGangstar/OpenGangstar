@@ -1,7 +1,10 @@
 #include "win32_touch.h"
 #include "../core/Rect.h"
 
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -321,9 +324,177 @@ void verifyWeaponButton()
     require(input.takeWeaponButtonRelease() == 0, "A Released survived focus loss.");
     DestroyWindow(window);
 }
+
+// OG-682: Win32TouchInput behind a real (hidden, never activated) window, as main.cpp's window procedure drives it: the
+// capture messages that SetCapture / ReleaseCapture send reach message() inside the call.
+LRESULT CALLBACK capturedMessage(HWND window, UINT type, WPARAM key, LPARAM at)
+{
+    auto* input = reinterpret_cast<Win32TouchInput*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (input && input->message(window, type, key, at)) return 0;
+    return DefWindowProcW(window, type, key, at);
+}
+
+void verifyCapturedTouch()
+{
+    WNDCLASSW kind{};
+    kind.lpfnWndProc = capturedMessage;
+    kind.hInstance = GetModuleHandleW(nullptr);
+    kind.lpszClassName = L"OpenGangstarCapturedTouch";
+    require(RegisterClassW(&kind) != 0, "No test window class.");
+    const auto window = CreateWindowExW(WS_EX_NOACTIVATE, kind.lpszClassName, L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr,
+                                        kind.hInstance, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto owned = std::make_unique<Win32TouchInput>(short(480), short(320));
+    auto& input = *owned;
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&input));
+    // The object's words before points[0], the vtable pointer and TouchScreenBase::unknown4 (which nothing writes):
+    // getID's points[-1].externalId is unknown4.
+    std::array<unsigned char, sizeof(void*) + 4> head{};
+    std::memcpy(head.data(), &input, head.size());
+    const auto intact = [&](const char* when) {
+        if (std::memcmp(head.data(), &input, head.size()) == 0) return;
+        std::memcpy(&input, head.data(), head.size()); // so that the failure can be reported
+        throw std::runtime_error(when);
+    };
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    const auto send = [&](UINT type, WPARAM key, int x, int y) { SendMessageW(window, type, key, at(x, y)); };
+    const auto idle = [&](const char* what) {
+        require(input.getTouchIDList().count == 0 && !input.takeCameraTouchHold() && !input.weaponButtonTouched() &&
+                    !input.drivingButtonTouched() && !input.punchHeld() && GetCapture() != window, what);
+    };
+    // A second press while one is held: SetCapture sends WM_CAPTURECHANGED inside the call.
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+    require(GetCapture() == window && input.getTouchIDList().count == 1, "A press did not begin one captured touch.");
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 400, 300);
+    intact("A second press while one was held wrote before the touch slots.");
+    {
+        const auto ids = input.getTouchIDList();
+        require(GetCapture() == window && ids.count == 1, "A second press while one was held did not leave one captured touch.");
+        const auto* first = input.getFirstTouchPoint(ids.ids[0]);
+        const auto* point = input.getTouchPoint(ids.ids[0]);
+        require(first && point && first->x == 200 && first->y == 150 && point->x == 200 && point->y == 150 &&
+                    input.getNumPoints(ids.ids[0]) == 1,
+                "The second press continued the first touch instead of beginning its own.");
+    }
+    require(input.takeCameraTouchHold() && input.cameraTouchSequence() == 2, "The second press was no camera touch of its own.");
+    send(WM_MOUSEMOVE, MK_LBUTTON, 420, 300);
+    send(WM_LBUTTONUP, 0, 420, 300);
+    require(input.takeCameraTouchReleases().size() == 1, "The second press's release was not the only release.");
+    idle("The second press's release left a touch or the capture.");
+    send(WM_LBUTTONUP, 0, 420, 300); // the first press's late button-up
+    require(input.takeCameraTouchReleases().empty(), "A button-up without a touch raised a release.");
+    // The first touch was a HUD button's: the new one is judged by its own point.
+    input.setWeaponButtonRegion(std::array<float, 4>{0, 0, 100, 100});
+    input.setDrivingButtons({{-1, {300, 200, 400, 300}}});
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 100, 100);
+    require(input.weaponButtonTouched(), "A press on the weapon button was not the button's.");
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 700, 500);
+    require(!input.weaponButtonTouched() && input.drivingButtonTouched() && input.takeWeaponButtonRelease() == 0,
+            "A press on a pedal during the weapon button's touch kept that touch or raised its Released.");
+    send(WM_LBUTTONUP, 0, 700, 500);
+    idle("The pedal's release left a touch or the capture.");
+    // A lost button-up: the next move comes without MK_LBUTTON. The touch is cancelled, not released.
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 700, 500);
+    send(WM_MOUSEMOVE, 0, 710, 500);
+    idle("A lost button-up left the pedal pressed.");
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 100, 100);
+    send(WM_MOUSEMOVE, 0, 100, 100);
+    require(input.takeWeaponButtonRelease() == 0, "A lost button-up raised the weapon button's Released.");
+    idle("A lost button-up left the weapon button touched.");
+    input.setWeaponButtonRegion(std::nullopt);
+    input.setDrivingButtons({});
+    // The capture taken during a press (another window, WM_CANCELMODE), then the late moves and button-up.
+    for (const bool cancelMode : {false, true}) {
+        send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+        if (cancelMode) SendMessageW(window, WM_CANCELMODE, 0, 0);
+        else ReleaseCapture();
+        idle("A press survived the loss of the capture.");
+        send(WM_MOUSEMOVE, MK_LBUTTON, 220, 100);
+        send(WM_LBUTTONUP, 0, 220, 100);
+        require(input.takeCameraTouchReleases().empty(), "A press whose capture was lost raised a release.");
+        idle("A move after the loss of the capture began a touch.");
+    }
+    // A focus change during a press; a new press works.
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+    SendMessageW(window, WM_KILLFOCUS, 0, 0);
+    idle("A press survived a focus change.");
+    send(WM_LBUTTONUP, 0, 200, 100);
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+    require(input.getTouchIDList().count == 1 && GetCapture() == window, "No press after a focus change.");
+    // A touch screen's contact during the mouse's press: Windows sends it as a second left press and button-up; the
+    // mouse's own button-up comes last. A key finger keeps its own slot through all of it.
+    input.setDrivingButtons({{0, {0, 0, 60, 60}}});
+    send(WM_KEYDOWN, 'F', 0, 0);
+    require(input.getTouchIDList().count == 2, "F was no finger beside the mouse's touch.");
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 600, 400);
+    require(input.getTouchIDList().count == 2, "A contact during the mouse's press left other than one mouse touch and F.");
+    send(WM_LBUTTONUP, 0, 600, 400);
+    send(WM_LBUTTONUP, 0, 200, 100);
+    require(input.getTouchIDList().count == 1 && input.takeCameraTouchReleases().size() == 1,
+            "The contact's release did not leave F's finger alone or was not the one release.");
+    send(WM_KEYUP, 'F', 0, 0);
+    input.setDrivingButtons({});
+    idle("The key's finger stayed.");
+    // The menus see the cancelled press lift outside before the new one.
+    input.startMenuPointer();
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 400, 300);
+    {
+        const auto& events = input.menuPointerEvents();
+        require(events.size() == 3 && events[0].down && !events[1].down && events[1].x == -1 && events[2].down &&
+                    events[2].x == 200 && events[2].y == 150,
+                "The menu pointer did not see press, cancel, press.");
+    }
+    // A lost button-up in a menu: the press lifts outside every control, and the move that shows it is a hover.
+    input.clearMenuPointerEvents();
+    send(WM_MOUSEMOVE, 0, 300, 200);
+    {
+        const auto& events = input.menuPointerEvents();
+        require(events.size() == 2 && !events[0].down && !events[0].motion && events[0].x == -1 && !events[1].down &&
+                    events[1].motion && events[1].x == 150 && events[1].y == 100,
+                "A lost button-up in a menu was no cancel and hover.");
+    }
+    idle("A lost button-up in a menu left a touch or the capture.");
+    input.stopMenuPointer();
+    // The camera drag: a second right press after a lost button-up still drags; a move without the button ends it.
+    send(WM_RBUTTONDOWN, MK_RBUTTON, 200, 100);
+    send(WM_RBUTTONDOWN, MK_RBUTTON, 300, 100);
+    send(WM_MOUSEMOVE, MK_RBUTTON, 320, 100);
+    require(input.takeCameraDrag()[0] == 10, "A second right press while one was held did not drag from its own point.");
+    send(WM_MOUSEMOVE, 0, 400, 100);
+    require(input.takeCameraDrag()[0] == 0 && GetCapture() != window, "A lost right button-up kept the drag.");
+    send(WM_RBUTTONUP, 0, 400, 100);
+    require(input.takeCameraTaps().empty(), "A lost right button-up's drag became a tap.");
+    // No slot is ever indexed out of range.
+    for (const long slot : {-1L, 8L})
+        for (int operation = 0; operation < 4; ++operation) {
+            bool rejected = false;
+            try {
+                if (operation == 0) input.touchBegan({}, slot);
+                if (operation == 1) input.touchMoved({}, slot);
+                if (operation == 2) input.touchEnded({}, slot);
+                if (operation == 3) input.touchCancelled({}, slot);
+            } catch (const std::out_of_range&) {
+                rejected = true;
+            }
+            require(rejected, "A touch id outside the eight slots was indexed.");
+        }
+    intact("A rejected touch id wrote before the touch slots.");
+    // All eight slots taken: a press begins nothing and keeps no capture.
+    for (long slot = 0; slot < 8; ++slot) input.touchBegan({1, 1}, slot);
+    send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
+    require(GetCapture() != window && !input.takeCameraTouchHold() && input.getTouchIDList().count == 8,
+            "A press without a free slot began a touch or kept the capture.");
+    intact("A press without a free slot wrote before the slots.");
+    require(!IsWindowVisible(window) && GetForegroundWindow() != window, "The test window was shown.");
+    SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+    DestroyWindow(window);
+    UnregisterClassW(kind.lpszClassName, kind.hInstance);
+}
 }
 
 int main() try {
+    verifyCapturedTouch();
     Win32TouchInput input(480, 320);
     XINPUT_GAMEPAD state{};
     state.sThumbLX = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;

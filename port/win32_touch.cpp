@@ -58,6 +58,48 @@ TouchIDList TouchScreenBase::getTouchIDList() const
     return list;
 }
 
+namespace {
+// OG-682: TouchScreenBase has eight touch slots.
+long touchSlot(long id)
+{
+    if (id < 0 || id >= static_cast<long>(TouchIDList{}.ids.size()))
+        throw std::out_of_range("Win32TouchInput: touch id " + std::to_string(id) + " is no touch slot.");
+    return id;
+}
+}
+
+void Win32TouchInput::touchBegan(const Point2D<short>& point, long id)
+{
+    TouchScreenBase::touchBegan(point, touchSlot(id));
+}
+
+void Win32TouchInput::touchMoved(const Point2D<short>& point, long id)
+{
+    TouchScreenBase::touchMoved(point, touchSlot(id));
+}
+
+void Win32TouchInput::touchEnded(const Point2D<short>& point, long id)
+{
+    TouchScreenBase::touchEnded(point, touchSlot(id));
+}
+
+void Win32TouchInput::touchCancelled(const Point2D<short>& point, long id)
+{
+    TouchScreenBase::touchCancelled(point, touchSlot(id));
+}
+
+void Win32TouchInput::cancelMouseTouch()
+{
+    if (mouseSlot < 0) return;
+    touchCancelled({}, std::exchange(mouseSlot, -1));
+    weaponTouch = false; // OG-497: a cancelled touch raises no Released
+    skipTouch = false;   // OG-541: nor does the skip button's
+    sniperAttackTouch = false; // OG-504: VirtualButton's Canceled (no handler takes it)
+    sniperExitTouch = false;
+    drivingTouch = false; // OG-525: the routing pass sees the touch gone
+    recordPointer({-1, -1, false, false});
+}
+
 Win32TouchInput::Win32TouchInput(short width, short height) : width(width), height(height)
 {
 }
@@ -471,14 +513,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
                 ReleaseCapture();
         }
         if (mouseSlot >= 0) {
-            touchCancelled({}, mouseSlot);
-            mouseSlot = -1;
-            weaponTouch = false; // OG-497: a cancelled touch raises no Released
-            skipTouch = false;   // OG-541: nor does the skip button's
-            sniperAttackTouch = false; // OG-504: VirtualButton's Canceled (no handler takes it)
-            sniperExitTouch = false;
-            drivingTouch = false; // OG-525: the routing pass sees the touch gone
-            recordPointer({-1, -1, false, false});
+            cancelMouseTouch();
             if (type != WM_CAPTURECHANGED && GetCapture() == window)
                 ReleaseCapture();
         } else if (type == WM_KILLFOCUS) {
@@ -486,13 +521,22 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         }
         return false;
     }
+    // OG-682: a move without the button of the held touch or drag: its button-up never came (another program took it).
+    if (type == WM_MOUSEMOVE && ((mouseSlot >= 0 && !(key & MK_LBUTTON)) || (cameraDragging && !(key & MK_RBUTTON)))) {
+        cancelMouseTouch();
+        if (std::exchange(cameraDragging, false)) cameraDrag = {};
+        if (GetCapture() == window) ReleaseCapture();
+        if (!menuPointer) return false;
+    }
     if (type == WM_RBUTTONDOWN && !menuPointer && mouseSlot < 0 && isEnabled()) {
+        // OG-682: before the drag's state: a window that still has the capture (a lost WM_RBUTTONUP) gets
+        // WM_CAPTURECHANGED inside SetCapture, which ends the old drag.
+        SetCapture(window);
         cameraDragPosition = {GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates)};
         cameraDragging = true;
         cameraDownMs = GetTickCount64();
         cameraTravel = {};
         rightTouchSequence = ++cameraTouchCount;
-        SetCapture(window);
         return true;
     }
     if (cameraDragging) {
@@ -540,10 +584,17 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     }
     update(double(GetTickCount64()) / 1000);
     if (type == WM_LBUTTONDOWN) {
+        // OG-682: a press while one is held (a lost WM_LBUTTONUP, or a touch screen's press during the mouse's) ends
+        // the old touch first. SetCapture then comes before the new touch: a window that already has the capture gets
+        // WM_CAPTURECHANGED inside the call, whose handler above cancels the touch mouseSlot names.
+        cancelMouseTouch();
+        SetCapture(window);
         constexpr long mouseId = 1;
         mouseSlot = getID(mouseId);
-        if (mouseSlot < 0) return false;
-        SetCapture(window);
+        if (mouseSlot < 0) {
+            if (GetCapture() == window) ReleaseCapture();
+            return false;
+        }
         touchBegan(point, mouseSlot);
         // OG-541: a touch begun on the shown skip button is the button's: no screen press (ScriptManager::update
         // 0x33f8d6..0x33f8fa skips checkScreenPress) and no camera touch.
