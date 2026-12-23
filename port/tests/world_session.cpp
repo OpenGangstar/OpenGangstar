@@ -4730,6 +4730,107 @@ void retailSeatedTeardown(const std::filesystem::path &directory) {
 // (GSLoading to the switch, then GS3DStuff::update frames): PlayerTest::initDriving 0x301911, the walk to the door,
 // updateCarInteraction 0x30406d, GS3DStuff::update's Vehicle::initializeDriver 0x30a8bd, the driver's thrown
 // clip, Character::hijacked 0x2f64b9 and the driver getting up. Once from each door.
+// OG-670: what the last GS3DStuff::updateVisibility listed of the shown list-0 objects, by kind. A Vehicle is category 3
+// and a Character 5 whatever their spawn type (vt+0x24) is, so every skinned mesh (the body) and the shadow of each is
+// among the renderables.
+struct Og670Seen {
+    std::size_t traffic = 0, parked = 0, characters = 0, others = 0;
+};
+void og670WholeObjects(RetailWorldSession &session, Og670Seen &seen) {
+    auto &host = session.visibilityHost();
+    std::set<const RetailActorSceneNode *> listed;
+    for (const auto &id : session.visibilityPass()->frame().renderables)
+        if (id)
+            if (const auto *node = host.actorNode(*id))
+                listed.insert(node);
+    const std::function<void(const RetailActorSceneNode &, std::uint32_t, std::size_t &, std::size_t &)> count =
+        [&](const RetailActorSceneNode &node, std::uint32_t type, std::size_t &all, std::size_t &drawn) {
+            if (node.type() == type)
+                ++all, drawn += listed.count(&node);
+            for (const auto *child : node.children())
+                count(*child, type, all, drawn);
+        };
+    for (auto *e = session.loader().manager()->lists().first(0); e; e = e->next()) {
+        auto *object = dynamic_cast<RetailLevelObject *>(e);
+        if (!object || !object->sceneNode() || !object->sceneNode()->root().locallyVisible())
+            continue;
+        const auto category = host.objectNodes(*object).category;
+        const RetailActorSceneNode *shadow = nullptr;
+        std::string kind;
+        if (auto *vehicle = dynamic_cast<RetailVehicle *>(object)) {
+            kind = "a Vehicle of spawn type " + std::to_string(vehicle->getSpawnType());
+            require(category == 3, "OG-670: updateVisibility reads category 3, not " + std::to_string(category) + ", for " + kind);
+            shadow = vehicle->pooledScene().shadow;
+            ++(vehicle->getSpawnType() == 11 ? seen.parked : seen.traffic);
+        } else if (auto *character = dynamic_cast<RetailCharacter *>(object)) {
+            kind = "a Character of spawn type " + std::to_string(character->getSpawnType());
+            require(category == 5, "OG-670: updateVisibility reads category 5, not " + std::to_string(category) + ", for " + kind);
+            shadow = character->shadowNode();
+            ++seen.characters;
+        } else {
+            require(category != 3 && category != 5, "OG-670: an object that is no Vehicle or Character has another category");
+            ++seen.others;
+            continue;
+        }
+        std::size_t bodies = 0, drawnBodies = 0, shadows = 0, drawnShadows = 0;
+        count(object->sceneNode()->root(), retailVisibilitySkinType, bodies, drawnBodies);
+        require(bodies && drawnBodies == bodies, "OG-670: the body of " + kind + " is among the renderables (" +
+                                                     std::to_string(drawnBodies) + " of " + std::to_string(bodies) + ")");
+        require(shadow != nullptr, "OG-670: " + kind + " has a shadow node");
+        count(*shadow, retailVisibilityMeshType, shadows, drawnShadows);
+        require(shadows && drawnShadows == shadows, "OG-670: the shadow of " + kind + " is among the renderables (" +
+                                                        std::to_string(drawnShadows) + " of " + std::to_string(shadows) + ")");
+    }
+}
+
+// OG-670: the three reads of s_type that a car of spawn type 11 (parked, or driven by the Player) reaches through
+// levelCategory(), on the loaded session's own objects.
+void og670UsedCarCategory(RetailWorldSession &session, RetailGameObjectManager &manager) {
+    auto &lists = manager.lists();
+    auto *player = session.player().get();
+    RetailVehicle *car = nullptr;
+    RetailNpc *npc = nullptr;
+    for (auto *e = lists.first(0); e; e = e->next()) {
+        if (auto *v = dynamic_cast<RetailVehicle *>(e); v && !car && !v->name() && v->sceneNode() && v->body() &&
+                                                        !v->isDead() && !v->driverObject())
+            car = v;
+        if (auto *n = dynamic_cast<RetailNpc *>(e); n && !npc && !n->isDead() && !n->isDown() && n->sceneNode() &&
+                                                    n->characterPhysics() && !n->getVehicle())
+            npc = n;
+    }
+    require(car && npc, "OG-670: a car without a driver and an NPC on foot are in list 0");
+    if (car->getSpawnType() != 11)
+        session.playerFrame()->retypeUsedVehicle(player->objectWords().word(*car)); // PlayerTest::setVehicle 0x301f22
+    require(car->getSpawnType() == 11 && car->levelCategory() == 3, "OG-670: a used car is spawn type 11, category 3");
+    // NPC::Update 0x2ffe6e..0x2ffe7e, 0x3004cc: +356 & 0x2000 with a category 3 target whose +696 is NULL is cleared.
+    // With its +188 set, as here, the re-walk of 0x3001c0 keeps the bit unless that read is category 3.
+    npc->goToVehicle(session.npcVehicles().npcVehicle(*car), true, true, false, true);
+    npc->setTarget(std::static_pointer_cast<RetailTargetEntity>(car->shared_from_this()));
+    require(npc->flags356Value() & 0x2000u, "OG-670: NPC::goToVehicle set +356 & 0x2000");
+    npc->update(33);
+    require(!(npc->flags356Value() & 0x2000u), "OG-670: NPC::Update clears +356 & 0x2000 for a used car without a driver");
+    npc->setTarget(nullptr);
+    npc->setVehicle(nullptr);
+    // GameObjectList::GetGameObjectByName 0x314de8 and GameObjectManager::RemoveAndDestroy 0x315f14. No script asks for
+    // the respawn: all 68 calls of ScriptManager::findObject 0x33ed19, its one source, pass false.
+    const std::string name = "og670_used_car";
+    const auto metatype = car->metatype();
+    const std::weak_ptr<RetailLevelObject> held = car->weak_from_this();
+    car->setName(name);
+    require(lists.getGameObjectByName(name, true) == car, "OG-670: a used car that is not destroyed is returned as it is");
+    car->applyDamage(100000);
+    require(car->isDead() && lists.getGameObjectByName(name, false) == car, "OG-670: without the respawn it stays destroyed");
+    const auto threes = lists.typeCount(3), elevens = lists.typeCount(11);
+    auto *again = dynamic_cast<RetailVehicle *>(lists.getGameObjectByName(name, true));
+    require(held.expired() && again && again->name() && name == again->name() && again->metatype() == metatype &&
+                !again->isDead() && again->objectList() == &lists.getObjectList(0),
+            "OG-670: a destroyed used car is destroyed and created again under its name");
+    require(lists.typeCount(3) == threes - 1 && lists.typeCount(11) == elevens,
+            "OG-670: its removal decrements category 3, not its spawn type 11");
+    std::cout << "OG-670: a used car of metatype " << metatype << " was created again, counts of 3 and 11: " << threes << " and "
+              << elevens << ", then " << lists.typeCount(3) << " and " << lists.typeCount(11) << '\n';
+}
+
 void retailStealOccupiedCar(const std::filesystem::path &directory) {
     std::vector<unsigned> played;
     auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
@@ -4789,9 +4890,16 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     };
     // The opening scripts run inside their cinematic, which moves the Player to the street and spawns the traffic; then
     // ScriptManager::setState 0x33f1ed (6, then 0) ends it, so the Player can act.
-    for (int i = 0; i < 1500; ++i)
+    Og670Seen seen;
+    for (int i = 0; i < 1500; ++i) {
         frame();
+        og670WholeObjects(*session, seen);
+    }
     require(session->host().inCinematic(), "OG-649: the opening cinematic runs");
+    require(seen.traffic && seen.parked && seen.characters,
+            "OG-670: the opening showed traffic cars, parked cars and Characters");
+    std::cout << "OG-670: object-frames with body and shadow listed: " << seen.traffic << " traffic cars, " << seen.parked
+              << " parked cars, " << seen.characters << " Characters (" << seen.others << " other objects)\n";
     session->scriptManagerHost().setManagerState(6);
     session->scriptManagerHost().setManagerState(0);
     const auto occupied = [&](RetailVehicle &v) {
@@ -4878,6 +4986,11 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         require((player->flags240() & 0x400u) && car->driverObject() == static_cast<RetailLevelObject *>(player) &&
                     car->hasBeenStolen(),
                 label + "the Player is seated, is +696, and the car is stolen");
+        // PlayerTest::setVehicle 0x301f4c gave the car spawn type 11; it is drawn whole all the same.
+        require(car->getSpawnType() == 11, label + "OG-670: the car the Player drives has spawn type 11");
+        const auto parkedBefore = seen.parked;
+        og670WholeObjects(*session, seen);
+        require(seen.parked > parkedBefore, label + "OG-670: the car the Player drives is drawn with its body and shadow");
         // The driver's complaint (PlayerTest::playDriverSound: 89, 81 or 70).
         require(std::count_if(played.begin(), played.end(), [](unsigned id) { return id == 89 || id == 81 || id == 70; }) == 1,
                 label + "one of the three driver sounds played");
@@ -4936,6 +5049,7 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         frame();
     require(particleDraws > 0, "OG-663: the exploding car's particle nodes were drawn");
     std::cout << "OG-663: " << particleDraws << " particle draws in the 200 frames of a car's 5 s fire and its explosion\n";
+    og670UsedCarCategory(*session, manager);
     session.reset();
     app->session = nullptr;
 }

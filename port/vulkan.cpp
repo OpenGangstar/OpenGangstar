@@ -18990,7 +18990,7 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
         hudMinimapScene.object = [](std::uint64_t id) {
             auto& tracked = *reinterpret_cast<RetailLevelObject*>(static_cast<std::uintptr_t>(id));
             RetailMinimapObject value;
-            value.category = tracked.getSpawnType(); // LevelObject::s_type[metatype]
+            value.category = tracked.levelCategory(); // LevelObject::s_type[metatype]
             if (value.category == 15) {
                 const auto* item = dynamic_cast<const RetailItem*>(&tracked);
                 if (!item) throw std::logic_error("MiniMap::draw2d 0x32a0f9: a category-15 object is not an Item.");
@@ -19081,7 +19081,7 @@ void ApplicationWorld::drawOverlays(Image& frame)
                                   // The tracked id is the LevelObject itself (retailMinimapObjectId), as hudFrame's.
                                   auto& tracked = *reinterpret_cast<RetailLevelObject*>(static_cast<std::uintptr_t>(id));
                                   RetailMinimapObject value;
-                                  value.category = tracked.getSpawnType(); // LevelObject::s_type[metatype]
+                                  value.category = tracked.levelCategory(); // LevelObject::s_type[metatype]
                                   if (value.category == 13) {
                                       value.itemUnlocked = tracked.enabled(); // Shop::unlocked 0x305cc5: +4 & 1
                                   } else if (value.category == 15) {

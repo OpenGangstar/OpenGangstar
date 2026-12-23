@@ -37,6 +37,7 @@ class RetailActorScene;
 class RetailGs3dCollisionBodies;
 class RetailActorSceneNode;
 class RetailGameObjectManagerLists;
+class RetailLevelObject;
 class RetailLockInstance;
 class RetailPlayerObject;
 class RetailSpawnPointSystem;
@@ -109,6 +110,9 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
     void destroyCollisionBodies(std::int32_t collision) override;
     void createCollisionBodies(std::int32_t collision) override;
     RetailVisibilityDynamic dynamicScene() override;
+    // OG-670: one list-0 object's record of dynamicScene: its s_type category and its scene nodes, numbered as the
+    // current pass's next identities.
+    RetailVisibilityObject objectNodes(RetailLevelObject &object) const;
 
     std::uint32_t cityNodes() const; // N (throws before step 4)
     std::uint32_t bulletManagerNode() const { return cityNodes(); }

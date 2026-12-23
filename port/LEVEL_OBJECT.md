@@ -197,8 +197,9 @@ its one `RetailCharacterTarget` bound to `*this`.
 | WarmUp, setupSceneNode, setSpawnType, clearPhotographed | virtual, with the original empty bodies |
 | D2 / D0 | `~RetailLevelObject`, run synchronously when the manager releases its one owner |
 
-`levelCategory()` is `getSpawnType()`, which is `s_type[metatype]` unless a
-derived class overrides it. The metatype cache is the original byte, and 255
+`levelCategory()` is `s_type[metatype]`, the table read that the original's
+callers make. It is not the virtual `getSpawnType`, which a Vehicle and a
+Character answer with their stored spawn type (OG-670). The metatype cache is the original byte, and 255
 means unresolved. A lookup miss (-1) stores 255, as the original does.
 
 ### Bound owners and required interfaces

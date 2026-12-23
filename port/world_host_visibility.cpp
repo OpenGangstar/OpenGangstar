@@ -256,6 +256,29 @@ void RetailWorldVisibilityHost::createCollisionBodies(std::int32_t collision) {
     collisionBodies("b2World::CreateBody + CreateShape").create(collision);
 }
 
+// One list-0 object as the 0x2ddb56..0x2ddbae loop reads it.
+RetailVisibilityObject RetailWorldVisibilityHost::objectNodes(RetailLevelObject &object) const {
+    RetailVisibilityObject view;
+    // LevelObject::s_type[byte +0x24] (0x2ddb68..0x2ddb72): the table, not the vt+0x24 override. A Vehicle answers
+    // that one with its spawn type, 11 for a SpawnPoint's parked car and every car the Player has driven (OG-670).
+    view.category = object.levelCategory();
+    view.sceneNode = scene(object.sceneNode());    // +16
+    view.shadowNode = scene(object.highlightNode()); // +20
+    if (auto *item = dynamic_cast<RetailItem *>(&object))
+        view.itemBillboard = scene(item->billboard()); // +84
+    if (auto *character = dynamic_cast<RetailCharacter *>(&object))
+        view.vehicleNode = actor(character->shadowNode()); // +176
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object)) {
+        const auto &pooled = vehicle->pooledScene();
+        view.characterNode = actor(pooled.shadow);            // +672
+        view.characterNode816 = scene(pooled.repairGlass);    // +816
+        view.characterNode896 = scene(pooled.repairLight);    // +896
+        for (std::size_t k = 0; k < 4; ++k)
+            view.weaponNodes[k] = trail(vehicle->tireTrails()[k]); // +796 + 4k -> Trail +68
+    }
+    return view;
+}
+
 // Read after the spawn updates and the body destruction (0x2ddb2e..), in the original's order.
 RetailVisibilityDynamic RetailWorldVisibilityHost::dynamicScene() {
     bindCity();
@@ -271,23 +294,7 @@ RetailVisibilityDynamic RetailWorldVisibilityHost::dynamicScene() {
             auto *object = dynamic_cast<RetailLevelObject *>(entity);
             if (!object)
                 throw std::logic_error("GameObjectManager list 0 holds an entity that is not a LevelObject.");
-            RetailVisibilityObject view;
-            view.category = object->levelCategory(); // s_type[getObjectType()]
-            view.sceneNode = scene(object->sceneNode());    // +16
-            view.shadowNode = scene(object->highlightNode()); // +20
-            if (auto *item = dynamic_cast<RetailItem *>(object))
-                view.itemBillboard = scene(item->billboard()); // +84
-            if (auto *character = dynamic_cast<RetailCharacter *>(object))
-                view.vehicleNode = actor(character->shadowNode()); // +176
-            if (auto *vehicle = dynamic_cast<RetailVehicle *>(object)) {
-                const auto &pooled = vehicle->pooledScene();
-                view.characterNode = actor(pooled.shadow);            // +672
-                view.characterNode816 = scene(pooled.repairGlass);    // +816
-                view.characterNode896 = scene(pooled.repairLight);    // +896
-                for (std::size_t k = 0; k < 4; ++k)
-                    view.weaponNodes[k] = trail(vehicle->tireTrails()[k]); // +796 + 4k -> Trail +68
-            }
-            out.objects.push_back(std::move(view));
+            out.objects.push_back(objectNodes(*object));
         }
     auto *boundary = o.boundary();
     if (!boundary)

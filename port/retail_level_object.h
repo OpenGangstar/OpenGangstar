@@ -133,7 +133,9 @@ class RetailLevelObject : public RetailTargetEntity,
     virtual void onSpawn();                           // 0x18
     virtual void onDespawn();                         // 0x1c
     virtual void setSpawnType(std::int32_t);          // 0x20, original empty.
-    virtual std::int32_t getSpawnType();              // 0x24, s_type[metatype]
+    // 0x24: s_type[metatype] here only. A Vehicle (+788) and a Character (+268) answer the spawn type they store
+    // (a used or parked car: 11, not 3), so an object's kind is levelCategory() below, never this (OG-670).
+    virtual std::int32_t getSpawnType();
     // 0x38 GetRight0x317855 / 0x3c GetFront0x31782d: negated first/second
     // columns of the scene's CACHED absolute matrix (sign-bit flips).
     virtual RetailActorHeadingPoint getRight();
@@ -167,7 +169,8 @@ class RetailLevelObject : public RetailTargetEntity,
 
     // RetailTargetEntity / RetailGameObjectListEntity.
     RetailActorHeadingPoint getPosition() override; // GetPosition0x31684d (cached absolute)
-    std::int32_t levelCategory() override { return getSpawnType(); }
+    // LevelObject::s_type[byte +0x24], the raw table read of every original caller; not the vt+0x24 getSpawnType (OG-670).
+    std::int32_t levelCategory() override { return owners.tables.category[metatypeByte]; }
     void update(std::int32_t elapsed) override;     // Update0x316cc1
     const char *name() const override { return ownedName ? ownedName->c_str() : nullptr; }
     void setName(std::string_view) override;        // SetName0x316941

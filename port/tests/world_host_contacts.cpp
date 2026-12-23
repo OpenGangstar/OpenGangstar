@@ -1034,6 +1034,64 @@ void contactCharacters() {
             "a Vehicle the K45 host did not build");
 }
 
+// =============================================================== 6. updateVisibility's category (OG-670)
+// The list-0 loop of GS3DStuff::updateVisibility reads s_type[byte +0x24] (0x2ddb68..0x2ddb72). The vt+0x24
+// getSpawnType of a Vehicle or Character is another word, which SpawnPoint::spawn, PlayerTest::setVehicle and
+// LevelObject::Load write: 11 for a parked or used car, 16 for a prisoner.
+void visibilityCategories() {
+    Rig rig;
+    rig.metatypes.records.resize(61);
+    const std::pair<int, const char *> records[] = {{3, "car_40"}, {5, "npc_50"}, {7, "obj_60"}};
+    for (std::size_t r = 0; r < 3; ++r) {
+        auto &record = rig.metatypes.records[40 + 10 * r];
+        record.type = records[r].first;
+        record.name = records[r].second;
+        record.sourceNameLength = 7;
+        rig.tables.category[40 + 10 * r] = records[r].first;
+    }
+    RetailVisibilityWorld world;
+    RetailBatchCityStream stream;
+    RetailExplosionGlobals explosion;
+    RetailCharacterCombatGlobals combat;
+    Parts3 parts;
+    RetailWorldVisibilityHost host(RetailWorldVisibilityOwners{
+        [&]() -> const RetailVisibilityWorld * { return &world; },
+        [&]() -> const RetailBatchCityStream * { return &stream; },
+        []() -> RetailSpawnPointSystem * { return nullptr; }, [&]() -> RetailGameObjectManagerLists * { return &rig.gom; },
+        []() -> RetailPlayerObject * { return nullptr; }, []() -> RetailWorldSessionBoundary * { return nullptr; },
+        []() -> RetailLockInstance & { throw std::logic_error("no Lock in the category rows"); }, explosion, combat, parts});
+    auto &car = rig.vehicle();
+    car.setName("car_40");
+    car.metatype(); // the +36 objectType byte
+    for (const std::int32_t spawnType : {3, 11}) {
+        car.setSpawnType(spawnType);
+        require(car.getSpawnType() == spawnType && host.objectNodes(car).category == 3,
+                "OG-670: updateVisibility reads 3 for a Vehicle of spawn type " + std::to_string(spawnType));
+        require(car.levelCategory() == 3, "OG-670: levelCategory is s_type for a Vehicle of spawn type " +
+                                              std::to_string(spawnType));
+    }
+    // GameObjectManager::RemoveAndDestroy 0x315f05 takes a used car off the s_type count (0x315f14..0x315f1c).
+    rig.gom.addGameObjectOfType(3);
+    rig.gom.addGameObjectOfType(11);
+    rig.gom.add(car, 0);
+    rig.gom.removeAndDestroy(&car);
+    require(rig.gom.typeCount(3) == 0 && rig.gom.typeCount(11) == 1,
+            "OG-670: RemoveAndDestroy of a Vehicle of spawn type 11 decrements category 3");
+    auto &npc = rig.npc();
+    npc.setName("npc_50");
+    npc.metatype();
+    require(host.objectNodes(npc).category == 5, "OG-670: updateVisibility reads 5 for an NPC with no spawn type yet");
+    for (const std::int32_t spawnType : {5, 16}) {
+        npc.setSpawnType(spawnType);
+        require(npc.getSpawnType() == spawnType && host.objectNodes(npc).category == 5,
+                "OG-670: updateVisibility reads 5 for an NPC of spawn type " + std::to_string(spawnType));
+    }
+    auto &other = *rig.plain();
+    other.setName("obj_60");
+    other.metatype();
+    require(host.objectNodes(other).category == 7, "OG-670: updateVisibility reads any other object's s_type");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1048,6 +1106,7 @@ int main(int argc, char **argv) {
             replayHorn(section);
         replayRenderables();
         productionBindings();
+        visibilityCategories();
         contactCharacters();
         const auto despawnRows = replayNotifyHitNpcOfDespawn();
         require(compared + unreached == sizeof oracle / sizeof oracle[0], "every oracle row compared");

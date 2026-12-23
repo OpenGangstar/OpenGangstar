@@ -446,3 +446,42 @@ production host:
 
 OG-200 does not edit `city_view.cpp` or `vulkan.cpp`. OG-151 should replace `CityVisibilityHost`
 with `RetailWorldVisibilityHost` over the world session.
+
+## The object category (OG-670)
+
+The list-0 loop of `updateVisibility` picks what it lists of an object by `LevelObject::s_type[byte +0x24]`
+(0x2ddb68..0x2ddb72: `ldrb` of the object's metatype byte, then the table word). That is not the virtual getSpawnType
+(vt+0x24). A Vehicle (0x307b51, +788) and a Character (0x2f1449, +268) answer getSpawnType with a stored word:
+
+| Object | getSpawnType | s_type | Port before OG-670 |
+|---|---|---|---|
+| Vehicle of a moving-traffic SpawnPoint, police cars included | 3 | 3 | whole |
+| Vehicle of a parked-car SpawnPoint (`retailSpawnParkedCarConstants`) | 11 | 3 | wheels only |
+| Mission or level car (named, metatypes 177 to 195) the Player has not driven | 3 | 3 | whole |
+| Any car the Player has driven (`PlayerTest::setVehicle` 0x301f4c) | 11 | 3 | wheels only |
+| Character (pedestrian, cop, mission character) | 5 | 5 | whole |
+| Item, Shop, Checkpoint, Path, SceneCamera, Transformation | the table | the table | right |
+
+The spawn type decides, not the metatype: the parked groups (137 to 140 of the retail data) hold metatypes 5, 7, 10, 36,
+37, 38 (police), 39, 70, 71, 80, 109, 110, 112, 113, 115, 116, 153, 157, 159 and 160, and the traffic groups (132 to 136)
+hold the same ones and 79. The prisoner constants (spawn type 16) are used by no retail group. Only Vehicle and Character
+override getSpawnType in the original.
+
+`RetailWorldVisibilityHost` used `levelCategory()`, which was then getSpawnType for a Vehicle. A parked or used car was
+category 11, so the pass took its last branch and listed the car's plain meshes only: four wheels. Category 3 also lists
+the skinned meshes (the body), the shadow (+672), the smoke scene (+816), the fire scene (+896) and the tyre trails.
+Characters were not affected because `RetailCharacter::levelCategory` reads the table.
+
+`levelCategory()` is now the table read for every object, and `RetailWorldVisibilityHost::objectNodes` calls it. The stored
+spawn type has its own name, `getSpawnType()`; no code that asks for an object's kind may use it.
+
+The rest of the pass and the draw path (`AddRenderables`, `CCustomSceneManager::drawAll`, the nodes' own render and
+OnRegisterSceneNode) never read a type of the object. `updateVisibility` has no distance test: a listed car is dropped
+only by the scene manager's culling.
+
+Once its smoke or fire scene is listed, a damaged car reaches `CParticleSystemSceneNode::render`, as moving traffic
+already did. The session needs OG-663's particle draw record for that.
+
+Tests: `world_host_contacts` (the category of each kind and spawn type); `world_session` (the body and shadow of every shown car
+and Character in a loaded session, and the category reads of `NPC::Update`, `GetGameObjectByName` and `RemoveAndDestroy` for a
+car of spawn type 11).
