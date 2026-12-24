@@ -3749,3 +3749,26 @@ on; checkpoints 28:5, 32 and 37 have no such car, and the test fails there. The 
 `OPENGANGSTAR_OG686_SOAK=<seed>:<frames>` runs random thefts instead. `verifyThrownOutDriver` (tests/city_collision_vehicles.cpp)
 covers the seat, the throw, hijacked, both controllers, the punch, and a car 20 m above the ground, whose driver and player both
 come to the ground.
+## OG-694: the attacked target of a SpyTarget mission (retail session)
+
+`MissionConditionStayBetween` (opcode 100 SpyTarget) is the only mission condition that is an IEventReceiver. Its
+constructor 0x337eb4 attaches `this + 4` to event 16 (EvNPC) of the Application's EventManager (0x337f06), its
+destructors 0x338094 / 0x338110 detach it, and `onEvent` 0x337d5c stores +0x14 = 1 when the event's state is 9 and its NPC
+is the target (+8). `evaluate` 0x337db8 answers false on that byte (0x337dce) before it reads a position. State 9 comes
+from one place, `NPC::notifyAttacked` 0x2fed44, whoever attacks.
+
+- The retail session binds `RetailStayBetweenEvents` to its condition list: a StayBetween is attached to the session's
+  EventManager while it is registered. Before, nothing was attached, and only the target's death or the distance failed the
+  mission.
+- The failure has no reason line. The condition does not override `IMissionCondition::cause` 0x336a6c (-1), so
+  GSFailure::draw2d shows the caption 0x304d (MISSION FAILED) alone.
+- Scripts 1 (YakuzaB_00) and 25 (Loco_00) spy on NPCs. Script 37 spies on aPickup_00, a Vehicle. No EvNPC 9 ever names a
+  Vehicle, so attacking that pickup does not fail the mission through this event, in the original or here.
+- Script 1's ring is 2005 to 2230 cm and most guns reach 2000 cm: in it, only the weapons 7 (4000 cm) and 8 (13000 cm) can hit
+  the target.
+- CityRender differs: `RetailMissionConditions::targetRemoved` is its only route to the byte and only an exploding car
+  calls it (`RetailMissionCarExplosion`). A shot, a punch or a car that hits the target there does not fail the mission.
+- Not modelled: the constructor's LevelObject::showHighlight(0) and the destructors' showHighlight(-1).
+
+`world_host_script_manager_assets` checks the attach, the target and state compares, the failure and the detach on the
+loaded session.

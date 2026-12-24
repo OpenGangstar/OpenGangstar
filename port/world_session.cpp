@@ -720,6 +720,59 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
 // K32 (OG-219): the boundary's RetailWantedHost. The boundary is built before the loader whose
 // s_bGameLoaded word the K13 state reads, so the session's RetailWorldWantedHost (over that K13
 // part) is built last and every row resolves it at the call.
+// OG-694: MissionConditionStayBetween's IEventReceiver on the session's EventManager.
+struct RetailWorldSession::StayBetweenEvents final : RetailStayBetweenEvents {
+    struct Receiver final : RetailEventReceiver {
+        const RetailLevelObject *target; // +8, compared and never read
+        std::shared_ptr<bool> attacked;  // +0x14
+        Receiver(const RetailLevelObject *object, std::shared_ptr<bool> byte)
+            : target(object), attacked(std::move(byte)) {}
+        // MissionConditionStayBetween::onEvent 0x337d5c
+        void onEvent(const RetailEvent &event, RetailEventManager &) override {
+            if (event.eventId() != 16)
+                return;
+            const auto *npc = dynamic_cast<const RetailAiEvent *>(&event);
+            if (!npc)
+                throw std::logic_error("MissionConditionStayBetween::onEvent 0x337d5d: an EvNPC (16) without its "
+                                       "state (+8) and NPC (+12).");
+            if (npc->value() == 9 && npc->subject() == target)
+                *attacked = true;
+        }
+    };
+    RetailWorldSession &s;
+    // A receiver detached during a dispatch stays in the running group until the next refresh, so it lives until then
+    // (the original calls the freed condition there).
+    std::vector<std::shared_ptr<void>> detached;
+    explicit StayBetweenEvents(RetailWorldSession &session) : s(session) {
+        attach = [this](std::string_view target, std::shared_ptr<bool> attacked) {
+            return attachReceiver(target, std::move(attacked));
+        };
+        detach = [this](std::shared_ptr<void> receiver) { detachReceiver(std::move(receiver)); };
+    }
+    std::shared_ptr<void> attachReceiver(std::string_view target, std::shared_ptr<bool> attacked) {
+        auto *manager = s.loader().manager();
+        auto *object = manager ? dynamic_cast<RetailLevelObject *>(manager->lists().getGameObjectByName(target, false))
+                               : nullptr;
+        if (!object)
+            throw std::logic_error("MissionConditionStayBetween 0x337eb5: no LevelObject is named \"" +
+                                   std::string(target) + "\" (the ctor's LevelObject*).");
+        auto &events = s.sessionHost->events();
+        if (events.dispatchDepth() == 0)
+            detached.clear();
+        auto receiver = std::make_shared<Receiver>(object, std::move(attacked));
+        events.attach(16, receiver.get());
+        return receiver;
+    }
+    void detachReceiver(std::shared_ptr<void> receiver) {
+        auto &events = s.sessionHost->events();
+        if (events.dispatchDepth() == 0)
+            detached.clear();
+        events.detach(16, static_cast<Receiver *>(receiver.get()));
+        if (events.dispatchDepth() != 0)
+            detached.push_back(std::move(receiver));
+    }
+};
+
 // OG-693: PlayerTest::Respawn 0x3049e5 of this session. Respawn empties the Player's +192 (0x304a7c vt+0x10
 // setVehicle(NULL)) without Vehicle::stopDriving, so the car he died or was arrested in would keep him as its driver.
 struct RetailWorldSession::PlayerRespawn final : RetailPlayerRespawn {
@@ -1621,6 +1674,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-264: the Mission's condition objects reach Application::GetHudManager()'s +152 SpyGauge, the
     // application RetailHud (StayBetween / ProtectCar ctors and dtors, opcode 72, the DriveBad HUD calls).
     missionHostObject->conditions().bindSpyGauge(&o.hud);
+    // OG-694: Application +0x38, the EventManager a StayBetween attaches to (0x337f06).
+    stayBetweenEventsPart = std::make_unique<StayBetweenEvents>(*this);
+    missionHostObject->conditions().bindStayBetweenEvents(stayBetweenEventsPart.get());
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
         *scriptGamePart, *missionHostObject, *wantedWorld,

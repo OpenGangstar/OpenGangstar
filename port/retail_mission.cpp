@@ -2099,11 +2099,18 @@ void RetailMissionConditions::destroy(size_t slot)
     if (destroyed.deleted) return;
     destroyed.deleted = true;
     if (auto* drive = std::get_if<RetailDriveWellSlot>(&destroyed.condition)) drive->destroy();
-    // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) 0x323841 (its
-    // EventManager::detach 0x35488c and LevelObject::showHighlight(-1) 0x316d08 are outside the list).
-    if (std::holds_alternative<RetailStayBetween>(destroyed.condition))
+    // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) 0x323841, then (OG-694)
+    // EventManager::detach 0x35488c (0x33813e; its LevelObject::showHighlight(-1) 0x316d08 is outside the list).
+    if (std::holds_alternative<RetailStayBetween>(destroyed.condition)) {
         boundSpyGauge("CHudManager::showSpyGauge 0x00323841 (~MissionConditionStayBetween 0x00338111)")
             .showSpyGauge(false);
+        if (destroyed.receiver) {
+            if (!stayBetweenEvents)
+                throw std::logic_error("~MissionConditionStayBetween 0x00338111: its EventManager is no longer bound "
+                                       "(RetailMissionConditions::bindStayBetweenEvents).");
+            stayBetweenEvents->detach(std::move(destroyed.receiver));
+        }
+    }
     // OG-264: ~MissionConditionProtectCar 0x3378dc: CHudManager::useSpyBGInSpyGauge 0x323811.
     if (const auto* kind = std::get_if<RetailProtectionTarget>(&destroyed.condition);
         kind && *kind == RetailProtectionTarget::vehicle)
@@ -2143,7 +2150,15 @@ bool RetailMissionConditions::add(RetailMissionCondition condition, std::string 
         boundSpyGauge("CHudManager::useDriveBadBGInSpyGauge 0x00323821 (MissionConditionProtectCar ctor 0x00337719)")
             .useDriveBadBGInSpyGauge();
     if (conditions.size() == capacity) return false;
-    conditions.push_back({std::move(condition), std::move(target), failureCause});
+    // OG-694: the ctor's EventManager::attach 0x354860 (0x337f06), after its spy gauge calls.
+    std::shared_ptr<bool> attacked;
+    std::shared_ptr<void> receiver;
+    if (stayBetweenEvents && std::holds_alternative<RetailStayBetween>(condition)) {
+        attacked = std::make_shared<bool>(false);
+        receiver = stayBetweenEvents->attach(target, attacked);
+    }
+    conditions.push_back({std::move(condition), std::move(target), failureCause, false, std::move(attacked),
+                          std::move(receiver)});
     return true;
 }
 
@@ -2223,7 +2238,8 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
         const auto target = findTarget(entry.target);
         if (!target || target->dead) return false;
-        if (distance->targetRemoved) return false; // 0x337dce: before either GetPosition
+        // 0x337dce, the +0x14 byte: before either GetPosition
+        if (distance->targetRemoved || (entry.attacked && *entry.attacked)) return false;
         // OG-646: evaluate 0x337dda..0x337e04 reads the Player (or his Vehicle) position itself.
         const auto value = distance->gauge(
             missionPlayer ? retailStayBetweenPlayerPosition(*missionPlayer) : playerPosition,

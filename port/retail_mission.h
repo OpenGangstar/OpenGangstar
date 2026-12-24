@@ -915,6 +915,17 @@ struct RetailMissionConditionUpdate {
     // +152 SpyGauge (RetailMissionConditions::bindSpyGauge) and the HUD draws it.
 };
 
+// OG-694: the EventManager (Application +0x38) as MissionConditionStayBetween reaches it. The condition is the only
+// mission condition that is an IEventReceiver (this + 4): its ctor 0x337eb4 attaches it to event 16 (EvNPC, 0x337f06),
+// its dtors 0x338094 / 0x338110 detach it, and onEvent 0x337d5c stores +0x14 = 1 for the state 9 (NPC::notifyAttacked
+// 0x2fed44) of its target. The world session binds its EventManager (RetailMissionConditions::bindStayBetweenEvents).
+struct RetailStayBetweenEvents {
+    // attach 0x354860 of a new receiver for the object `target` names now (the ctor's LevelObject*, +8). The receiver
+    // stores true in `attacked`, the condition's +0x14. The returned handle is the receiver.
+    std::function<std::shared_ptr<void>(std::string_view target, std::shared_ptr<bool> attacked)> attach;
+    std::function<void(std::shared_ptr<void> receiver)> detach; // detach 0x35488c
+};
+
 using RetailMissionTargetLookup = std::function<std::optional<RetailMissionTargetState>(std::string_view)>;
 
 class RetailMissionConditions {
@@ -972,13 +983,17 @@ public:
     // VM spy-gauge calls throw "unbound host: CHudManager ..." (nothing is registered). Copies share the
     // binding: speculative evaluates use wouldFail, never a copy's update().
     // Not modelled by the list (strict stops recorded in OG-264 notes): StayBetween's ctor
-    // EventManager::attach 0x354860 (Application +0x38, event 16, receiver this+4) and
     // LevelObject::showHighlight 0x316d08 (target +8, 0: the icon >= 0 branch is not ported,
-    // RetailLevelObject::showHighlight), and its dtor's EventManager::detach 0x35488c and
-    // showHighlight(-1). The type-16 event the receiver handles (onEvent 0x337d5c) reaches the list
-    // through targetRemoved, called by the event's owner.
+    // RetailLevelObject::showHighlight) and its dtor's showHighlight(-1). The type-16 event the receiver
+    // handles (onEvent 0x337d5c) reaches the list through bindStayBetweenEvents (OG-694) or, where no
+    // EventManager is bound (CityRender), through targetRemoved, called by the event's owner.
     void bindSpyGauge(RetailSpyGaugeHud* hud) { spyGauge = hud; }
     RetailSpyGaugeHud* spyGaugeHud() const { return spyGauge; }
+
+    // OG-694: a StayBetween added while bound is attached to event 16 for its lifetime (add .. destroy). A
+    // ninth condition, which the original constructs, attaches and never registers, is not attached: only
+    // its own +0x14 could change. Copies of the list share the receiver, as they share a DriveWell.
+    void bindStayBetweenEvents(RetailStayBetweenEvents* events) { stayBetweenEvents = events; }
 
     // OG-321: PlayerTest::GetPlayer as MissionConditionStayWithin::evaluate 0x33820d reads it. Bound, a
     // StayWithin evaluates retailStayWithinPlayerPosition(player) (the driven Vehicle's position when
@@ -997,6 +1012,8 @@ private:
         std::string target;
         int32_t failureCause;
         bool deleted = false; // its destructor ran (destroy)
+        std::shared_ptr<bool> attacked{};  // OG-694: StayBetween +0x14, written by its receiver
+        std::shared_ptr<void> receiver{};  // OG-694: StayBetween this + 4, attached to event 16
     };
     // `speculative` (wouldFail): a StayBetween makes no Gauge::setPercentage and a DriveWell throws.
     bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
@@ -1007,6 +1024,7 @@ private:
     std::vector<Entry> conditions;
     RetailSpyGaugeHud* spyGauge = nullptr;
     RetailMissionPlayer* missionPlayer = nullptr;
+    RetailStayBetweenEvents* stayBetweenEvents = nullptr;
 };
 
 // OG-147: the adapter from RetailMissionConditions to the per-slot IMissionCondition calls of

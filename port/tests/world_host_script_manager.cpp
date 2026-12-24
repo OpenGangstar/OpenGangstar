@@ -1502,6 +1502,63 @@ void missionTargetWithoutScene(Application &app, RetailWorldSession &session) {
     spying.targetRemoved(name);
     RetailMissionConditionUpdate spied;
     require(!spying.evaluate(0, 33, false, {0, 0, 0}, lookup, spied), "StayBetween fails for a removed target");
+    // OG-694: the session's Mission condition list on the session's EventManager: MissionConditionStayBetween is attached to
+    // event 16 for its lifetime, and onEvent 0x337d5c marks only the EvNPC 9 (NPC::notifyAttacked) of its own target.
+    {
+        auto &conditions = session.missionHost().conditions();
+        auto &events = session.host().events();
+        require(conditions.size() == 0, "OG-694: no mission condition before the check");
+        RetailNpc *other = nullptr;
+        for (std::int32_t list = 0; list < 3 && !other; ++list)
+            for (auto *e = session.loader().manager()->lists().first(list); e && !other; e = e->next())
+                if (auto *candidate = dynamic_cast<RetailNpc *>(e); candidate && candidate != npc)
+                    other = candidate;
+        require(other != nullptr, "OG-694: a second NPC");
+        const auto attached = [&] {
+            events.refresh();
+            for (std::int32_t group = 0; group < events.groupCount(); ++group)
+                if (events.groupEventId(group) == 16)
+                    return events.receivers(group).size();
+            return std::size_t(0);
+        };
+        const auto before = attached();
+        const auto from = session.player()->getPosition();
+        const RetailMissionTargetLookup inRange = [&](std::string_view) {
+            return RetailMissionTargetState{{from[0] + 1000.f, from[1], from[2]}};
+        };
+        const auto passes = [&] {
+            RetailMissionConditionUpdate shown;
+            return conditions.evaluate(0, 33, false, from, inRange, shown);
+        };
+        require(conditions.add(spy), "OG-694: the StayBetween is registered");
+        require(attached() == before + 1, "OG-694: the StayBetween is attached to event 16");
+        require(passes(), "OG-694: an untouched target in range passes");
+        events.raise(RetailAiEvent(16, 9, other));
+        require(passes(), "OG-694: the attack on another NPC is not the target's");
+        for (const std::int32_t state : {5, 8, 14, 21, 22})
+            events.raise(RetailAiEvent(16, state, npc));
+        events.raise(RetailAiEvent(22, 9, npc));
+        require(passes(), "OG-694: only EvNPC 9 marks the condition");
+        session.npcHost().raiseNpcEvent(9, *npc); // NPC::notifyAttacked 0x2fed74
+        require(!passes(), "OG-694: the attacked target fails the condition");
+        conditions.clear();
+        require(attached() == before, "OG-694: the destroyed StayBetween is detached");
+        require(conditions.add(spy) && passes(), "OG-694: a new condition on the attacked target starts unmarked");
+        // The Mission is failed while the event is dispatched: the receiver outlives the dispatch it is detached in.
+        struct Clearing final : RetailEventReceiver {
+            RetailMissionConditions &list;
+            explicit Clearing(RetailMissionConditions &value) : list(value) {}
+            void onEvent(const RetailEvent &, RetailEventManager &) override { list.clear(); }
+        } clearing(conditions);
+        conditions.clear();
+        events.refresh();
+        events.attach(16, &clearing);
+        require(conditions.add(spy), "OG-694: a StayBetween behind the clearing receiver");
+        events.raise(RetailAiEvent(16, 9, npc));
+        require(conditions.size() == 0, "OG-694: cleared inside the dispatch");
+        events.detach(16, &clearing);
+        require(attached() == before, "OG-694: nothing stays attached");
+    }
     require(!(npc->flags() & 2) && !(npc->flags240() & 0x400), "the NPC without a scene is on foot");
     auto &words = session.player()->objectWords();
     npc->setVehicle(session.playerFrame()->vehicleObject(words.word(*car)));

@@ -835,6 +835,7 @@ class RetailWorldSession {
     struct Loading;
     struct WantedWorld;
     struct PlayerRespawn;
+    struct StayBetweenEvents;
     struct LoadingCallees;
     struct GameStateHost;
     struct ShopMenus;
@@ -1026,6 +1027,8 @@ class RetailWorldSession {
     // OG-217 (K30): the boundary's missionHost, over the K11 HUD above; its session rows (ScriptManager,
     // WantedLevelManager, Player, K13 state) resolve the session per call. Outlives the boundary.
     std::unique_ptr<RetailWorldMissionSessionBinding> missionSessionPart;
+    // OG-694: the session's EventManager as the Mission's StayBetween conditions attach to it.
+    std::unique_ptr<RetailStayBetweenEvents> stayBetweenEventsPart;
     std::unique_ptr<RetailWorldMissionHost> missionHostObject;
     std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
