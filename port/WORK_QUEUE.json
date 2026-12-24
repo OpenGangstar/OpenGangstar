@@ -11895,13 +11895,13 @@
       "id": "OG-700",
       "status": "IN_PROGRESS",
       "description": "Retail session: a player who dies on the walk to a car door ends seated and dead with no failure screen, and control never returns: the entry animation replaces the death animation and flag 0x4000 is never set (retail_player.cpp, RetailPlayer::updateMoveTo).",
-      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seeds 501, 505, 601. The original's 0x3052c8..0x305354 and 0x3017b0 test no death either (read, not executed). CityRender has a window of one or two frames before sitting down (OG-686 review, 0x304f92)."
+      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seeds 501, 505, 601. The original's 0x3052c8..0x305354 and 0x3017b0 test no death either (read, not executed). CityRender has a window of one or two frames before sitting down (OG-686 review, 0x304f92). Implemented: port/build/reviews/OG-700/ (OG-701.patch also fixes four stops around a mission failure, an explosion or a cutscene while entering or leaving a car), in review."
     },
     {
       "id": "OG-701",
       "status": "IN_PROGRESS",
       "description": "Retail session: controls stay locked on foot, player alive, car state 0. Cause not traced; start at updateCarInteraction case 1, which takes the lock.",
-      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seed 604, script 19, from about frame 2556. Recurs without OG-693/694."
+      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seed 604, script 19, from about frame 2556. Recurs without OG-693/694. Implemented: port/build/reviews/OG-700/ (OG-701.patch also fixes four stops around a mission failure, an explosion or a cutscene while entering or leaving a car), in review."
     },
     {
       "id": "OG-702",
