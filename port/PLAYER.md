@@ -247,6 +247,61 @@ the production binding of the application ScriptManager is pending). PlayerTest:
 0x301759 with a Vehicle still throws: RetailVehicle has no +0x1f8 stolen byte, getUniqueId or
 public resetPreviousPos.
 
+## OG-700: a Player who dies on the way into a car (deviation)
+
+The failure screen follows +0xf0 bit 0x4000 (dead), which ScriptManager::updateScripts tests. `Character::die` 0x2f2d95
+sets it at once for a seated Player; on foot it sets 0x2000 (dying) and starts the death clip 86 / 175, and only the end of
+that clip (`Character::switchCombatAnimation` 0x2f517d) turns 0x2000 into 0x4000. No statement on the way into a car asks
+for either bit: not the move-to block 0x3052c8..0x305354, not onTargetReached 0x3017b0, not updateCarInteraction 0x30406c.
+
+So in the original a Player killed on the walk to a door still arrives. updateCarInteraction case 1 plays the door clip 22 or
+23, which `Character::setAnimation` 0x2f1d91 puts behind the uninterruptible death clip as the next animation (+0xf8).
+`PlayerTest::switchAnim` 0x303bce takes a next animation before it asks switchCombatAnimation, so the end of the death clip is
+lost. He opens the door, sits down and stays there with health 0 and no failure. The original instructions, executed under
+unicorn, do the same (port/build/reviews/OG-700/arm/og700_oracle.txt).
+
+The port does not reproduce this. Two rules end in the normal death and failure:
+
+* `RetailPlayer::switchAnim`: while 0x2000 is set and the current clip is 86 or 175, the next animation is dropped.
+* `RetailPlayerObject::update`: a Player with 0x2000 and health 0 whose death clip cannot end any more gets 0x4000. The clip is
+  gone (replaced by setAnimation(-1) or in a cinematic, or overwritten while it waited), or the mesh is hidden (0x800), and
+  updateAnim does not run.
+
+One case of the original comparison (tests/retail_player_update.cpp, case 6) is such a Player on the idle clip; the test takes
+the deviation back before it compares the digest.
+
+## OG-701: the control lock of a hit by a car (deviation)
+
+`ContactListener::Add` 0x320c64 locks the controls when a car hits the Player, and `Character::hitByCar` 0x2f6299 plays one of
+the clips 17..21. Its end leads to -1, PlayerTest::Update plays the get-up 164, and the end of 164 (switchCombatAnimation
+0x2f5542..0x2f555e) is the only unlock.
+
+The hit clip waits as the next animation when it meets an uninterruptible clip, for example the get-up after a jump out of a
+moving car. `PlayerTest::switchAnim` 0x303bd2 starts every next animation as a loop, and `Character::setAnimation` lets any
+clip replace a loop. When the Player was already walking to a car, `PlayerTest::moveTo` plays 188 in the following frame. No
+get-up follows, and the controls stay locked. In the original (og700_oracle.txt, part B) only the car can release them: when
+the walk ends in the seat, updateCarInteraction case 5 unlocks at 0x304288. When the walk is cancelled (onTargetCancelled
+0x301568 has no unlock) or never arrives, they stay locked for good, because a second hit needs +0xc8 to be free.
+
+The port releases the lock: `RetailPlayerObject::hitLockHeld`, not an original word, is set with +384 and cleared with it.
+`releaseLostHitLock` runs the four statements of the get-up's end as soon as neither the current nor the next clip is 17..21 or
+164, so already during such a walk, as on any other walk to a car. It waits while a car interaction (+372) or a cinematic holds the same lock, and leaves a dead Player to the failure.
+
+A car interaction holds the same lock, and some can never end: the car was disabled (`Vehicle::disable` 0x311082 clears +312, for
+example when `Script::rewind` takes the script's car after a failure), its driver left before case 12, or a cutscene replaced
+the clip whose end is the next step. The original then dereferences NULL or stays in +372. `endLostCarInteraction` runs before the
++372 dispatch and ends such an interaction with finishedStopDriving 0x301df9 and its unlock. For a dying Player it only clears
++372, and in a cinematic the unlock stays with `ScriptManager::setState(0)`. After a cutscene, the car he stood at is mobilized
+(case 1 immobilized it), so its driver goes on.
+
+A car disabled in a cinematic while the Player is getting out of it stays in +192 and in the MiniMap's +0x44: `Vehicle::disable`
+0x310fd6 asks `PlayerTest::getVehicle` 0x301231, which answers NULL there. The next reader of its position goes through a NULL
+scene node. `RetailWorldSession::releaseGoneVehicle` lets both words go.
+
+`OPENGANGSTAR_CONTROL_WATCH=<frames>` is a diagnostic for automated runs, off without the variable. The retail session prints one
+line to stderr when, for that many frames in a row and with no cinematic, menu, tutorial or failure up, the controls are locked,
+a car interaction does not end, or the Player has health 0 (`RetailWorldSession::ControlWatch`).
+
 ## One animation body for both players (OG-643)
 
 `RetailPlayerObject::move` was a second body of PlayerTest::move 0x3026b9. It now builds a `RetailPlayerMoveHost`

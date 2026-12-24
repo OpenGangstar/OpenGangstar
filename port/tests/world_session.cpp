@@ -4695,6 +4695,25 @@ void retailSeatedTeardown(const std::filesystem::path &directory) {
                     "OG-661: a destroyed +368 car leaves the Player in the other car");
             og661MoveTo(*session, *cars[3]);
         } else {
+            { // OG-701: a car disabled in a cinematic while the Player is getting out of it
+                auto &p = *session->player();
+                og661Seat(*session, *cars[2]);
+                p.movementState().movementFlags &= ~0xc00u;
+                p.carState().carState = RetailPlayerCarState::exiting;
+                p.carState().vehicleVisibleInCinematic = false;
+                session->setMinimapFollowed(cars[2]);
+                session->releaseGoneVehicle();
+                require(p.objectWords().holds(p.carState().vehicle, cars[2]) && session->minimapFollowed() == cars[2],
+                        "OG-701: a car with its scene stays");
+                session->host().setCinematicState(2);
+                cars[2]->disable();
+                session->host().setCinematicState(0);
+                require(p.carState().vehicle && !cars[2]->sceneNode(), "OG-701: Vehicle::disable leaves +192 in a cinematic");
+                session->releaseGoneVehicle();
+                require(!p.carState().vehicle && session->minimapFollowed() == &p, "OG-701: the gone car is let go");
+                p.carState().carState = RetailPlayerCarState::none;
+                p.carState().vehicleVisibleInCinematic = true;
+            }
             og661Seat(*session, *cars[0]);
             og661MoveTo(*session, *cars[0]);
         }
@@ -5195,11 +5214,43 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
 }
 } // namespace
 
+// OG-701: the OPENGANGSTAR_CONTROL_WATCH counters.
+static void controlWatchChecks() {
+    using Watch = RetailWorldSession::ControlWatch;
+    const auto run = [](Watch &watch, const Watch::Frame &now, int frames) {
+        std::vector<std::string> said;
+        for (int i = 0; i < frames; ++i)
+            if (auto line = watch.frame(now); !line.empty())
+                said.push_back(line);
+        return said;
+    };
+    const auto check = [](bool value, const char *what) {
+        if (!value)
+            throw std::runtime_error(std::string("OG-701 control watch: ") + what);
+    };
+    Watch::Frame locked, dead, car, busy, free;
+    locked.locked = true;
+    dead.dead = dead.locked = true;
+    car.carState = 2;
+    busy.busy = busy.locked = true;
+    Watch watch{100};
+    check(run(watch, locked, 99).empty() && run(watch, locked, 500).size() == 1, "one line per lock, at the limit");
+    Watch quiet{100};
+    check(run(quiet, busy, 500).empty(), "no line while a cinematic, menu or failure is up");
+    check(run(watch, busy, 500).empty() && run(watch, locked, 99).empty(), "a cinematic, menu or failure starts the count again");
+    check(run(watch, free, 1).empty() && run(watch, locked, 99).empty(), "a free frame starts the count again");
+    auto said = run(watch, dead, 200);
+    check(said.size() == 1 && said[0].find("health 0") != std::string::npos, "health 0 without a failure");
+    said = run(watch, car, 200);
+    check(said.size() == 1 && said[0].find("car interaction") != std::string::npos, "a car interaction that does not end");
+}
+
 int main(int argc, char **argv) {
     // OG-341: the uncaught-exception report and the save-directory removal on every exit path.
     session_test::installTestCleanup();
     try {
         synthetic();
+        controlWatchChecks();
         if (argc >= 3 && std::string(argv[1]) == "--assets") {
             retail(argv[2]);
             retailStealOccupiedCar(argv[2]);

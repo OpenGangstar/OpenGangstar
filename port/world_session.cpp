@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1785,6 +1786,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         [this](const char *callee) -> RetailWorldScriptManagerInstance & { return scriptManager(callee); }});
     // OG-407: the side missions' StringManager::getString 0x34bb5d is Application +0x44's too.
     sideMissionsPart->bindStrings(o.strings);
+    if (const char *frames = std::getenv("OPENGANGSTAR_CONTROL_WATCH"))
+        controlWatch.limit = std::atoi(frames);
 }
 
 RetailWorldSession::~RetailWorldSession() {
@@ -2142,5 +2145,55 @@ bool RetailWorldSession::update(double elapsedMs) {
     switchedToGame = false;
     o.stateMachine.update(elapsedMs);
     bindManagerOwners();
+    releaseGoneVehicle();
+    if (controlWatch.limit > 0)
+        watchControls();
     return switchedToGame;
+}
+
+// OG-701, a deliberate deviation: a car that a script disables in a cinematic while the Player is getting out of it stays in
+// +192 and in the MiniMap's +0x44, because Vehicle::disable 0x310fd6 asks PlayerTest::getVehicle 0x301231, which answers NULL
+// there. It has no scene any more, and the next readers of its position (SpawnPoint's centers, the MiniMap) go through the NULL
+// scene node. Here both words let go of it; the interaction then ends with finishedStopDriving 0x301df9 as it does for a car
+// disabled outside a cinematic.
+void RetailWorldSession::releaseGoneVehicle() {
+    if (!playerTest)
+        return;
+    auto &car = playerTest->carState();
+    if (car.carState != RetailPlayerCarState::none && car.vehicle &&
+        !playerTest->objectWords().require(car.vehicle, "OG-701: the car the Player leaves").sceneNode())
+        playerTest->setVehicleWord({});
+    if (followed && followed != playerTest.get() && !followed->sceneNode())
+        followed = playerTest.get();
+}
+
+// ---------------------------------------------------------------- OG-701: the diagnostic for automated runs
+std::string RetailWorldSession::ControlWatch::frame(const Frame &now) {
+    const auto count = [&](int &frames, bool held) {
+        frames = held && !now.busy ? frames + 1 : 0;
+        return frames == limit; // once per episode
+    };
+    const bool lost = count(locked, now.locked && !now.dead), stuck = count(inCar, now.carState != 0 && !now.dead),
+               unfailed = count(dead, now.dead);
+    if (!lost && !stuck && !unfailed)
+        return {};
+    return "OPENGANGSTAR_CONTROL_WATCH: " +
+           std::string(unfailed ? "health 0 without a failure" : lost ? "the controls are locked" : "a car interaction does not end") +
+           " for " + std::to_string(limit) + " frames";
+}
+
+void RetailWorldSession::watchControls() {
+    if (!gs3dStuff || !playerTest || !sessionHost->scripts())
+        return;
+    ControlWatch::Frame now;
+    now.busy = sessionHost->cinematicState() != 0 || o.menu.getDepth() > 0 || missionFlowStatesPart->failureState() ||
+               missionFlowStatesPart->bustedMenuState() || tutorialPart->blockingTutorialState() || sideMissionsPart->menuLive();
+    now.locked = sessionHost->controlManager().isLocked();
+    now.dead = playerTest->getHealth() <= 0;
+    now.carState = playerTest->carState().carState;
+    const auto line = controlWatch.frame(now);
+    if (!line.empty())
+        std::cerr << line << ": car state " << now.carState << ", animation " << playerTest->currentAnimationId() << ", next "
+                  << playerTest->carState().nextAnimation << ", flags 0x" << std::hex << playerTest->flags240() << std::dec
+                  << ", health " << playerTest->getHealth() << std::endl;
 }

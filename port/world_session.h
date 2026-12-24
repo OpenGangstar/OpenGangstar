@@ -561,6 +561,19 @@ class RetailWorldSession {
     // (step 2) are bound once (RetailSpawnPointSystem, RetailWeaponGameObjects). Returns true on the
     // update whose GSLoading switched to GS3DStuff.
     bool update(double elapsedMs);
+    void releaseGoneVehicle(); // OG-701, called by update(): a car without a scene leaves +192 and the MiniMap's +0x44
+    // OG-701: a diagnostic for automated runs, off unless OPENGANGSTAR_CONTROL_WATCH=<frames> is set. The session prints
+    // one line to stderr when the player has had no way on for that many frames in a row while no cinematic, menu,
+    // tutorial or failure is up: the controls locked, a car interaction (+372) unfinished, or health 0 without a failure.
+    struct ControlWatch {
+        struct Frame {
+            bool busy = false, locked = false, dead = false;
+            std::int32_t carState = 0;
+        };
+        int limit = 0; // 0: off
+        int locked = 0, dead = 0, inCar = 0;
+        std::string frame(const Frame &now); // the line to print, or empty
+    };
 
     // ---- state views
     RetailWorldLoader &loader() { return *worldLoader; }
@@ -1082,6 +1095,8 @@ class RetailWorldSession {
     RetailGSLoading *gsLoading = nullptr;
     RetailGS3DStuff *gs3dStuff = nullptr;
     bool switchedToGame = false;
+    ControlWatch controlWatch; // OG-701
+    void watchControls();
     RetailWorldScriptManagerInstance *scriptManagerInstance = nullptr; // the application's (bindScriptManager)
     // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it
     std::unique_ptr<RetailWorldSpawnHost> spawnHostObject;

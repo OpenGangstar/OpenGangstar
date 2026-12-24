@@ -195,6 +195,162 @@ void wrapChecks() {
     lines = replay(wrapCase(1000, 1000, 1, 65537, 0));
     require(contains(lines, "CHudManager::nearShop"), "getRadius()^2 wraps to a small positive square: near");
 }
+
+// OG-700: native cases of the port's deviations from PlayerTest::Update / switchAnim, one frame each. The original's own
+// results are in the comments (executed under unicorn: port/build/reviews/OG-700/arm/og700_oracle.py).
+struct DeviationWorld {
+    std::unique_ptr<World> world = std::make_unique<World>(); // on the heap: several in one function overflow a Debug stack
+    World &w = *world;
+    std::shared_ptr<TestPlayer> player;
+    Observer observer{w.lines};
+    DeviationWorld(std::uint32_t flags, std::int32_t animation, std::int32_t next, std::int32_t health) {
+        w.weapons.init();
+        player = createPlayer(w);
+        auto c = wrapCase(1000, 1033, 0, 0, 0);
+        c.params[pFlags240] = std::int32_t(flags);
+        c.params[pAnim] = animation;
+        c.params[pHealth] = health;
+        configureCaseWords(w, *player, observer, c.params, c.rand);
+        player->setLevelFlags(3);
+        configureCaseScene(w, *player, c.params);
+        player->nextAnimationWord() = next;
+    }
+    const Lines &frame(bool ended, bool cinematic = false) {
+        if (ended)
+            player->movementState().animation.cursor = 101.f;
+        w.host.frameTime = 1033;
+        w.host.frameEnded = ended;
+        w.host.frameCinematic = cinematic;
+        w.lines.clear();
+        player->update();
+        return w.lines;
+    }
+    std::uint32_t flags() { return player->movementState().movementFlags; }
+};
+void deathClipChecks() {
+    const std::string ends = "Character::switchCombatAnimation";
+    for (const std::int32_t clip : {175, 86}) {
+        // The clip of the car's door waits behind the death clip: the original plays it (0x303bd2) and never gets to
+        // switchCombatAnimation, whose 86 / 175 case makes 0x2000 (dying) 0x4000 (dead).
+        DeviationWorld d(0x2001u, clip, 22, 0);
+        d.w.host.combatSwitch = 1;
+        require(contains(d.frame(true), ends) && d.player->nextAnimationWord() == -1 && d.player->currentAnimationId() == clip,
+                "OG-700: the end of the death clip comes before the clip that waits");
+    }
+    {
+        DeviationWorld alive(0x1u, 175, 22, 300); // not dying: the original's order
+        alive.w.host.combatSwitch = 1;
+        require(!contains(alive.frame(true), ends) && alive.player->currentAnimationId() == 22,
+                "OG-700: without 0x2000 the waiting clip plays first");
+        DeviationWorld before(0x2001u, 188, 175, 0); // the death clip itself waits: it plays
+        before.w.host.combatSwitch = 1;
+        require(!contains(before.frame(true), ends) && before.player->currentAnimationId() == 175 && (before.flags() & 0x6000u) == 0x2000u,
+                "OG-700: a waiting death clip plays");
+    }
+    // A death clip that neither plays nor waits: dead at once (the original keeps 0x2000 and never fails).
+    for (const std::int32_t clip : {165, -1, 22}) {
+        DeviationWorld lost(0x2001u, clip, -1, 0);
+        lost.frame(false);
+        require((lost.flags() & 0x6000u) == 0x4000u, "OG-700: a dying Player without a death clip is dead");
+    }
+    DeviationWorld hidden(0x2801u, 175, -1, 0); // in a car updateAnim does not run: the clip would never end
+    hidden.frame(false);
+    require((hidden.flags() & 0x6000u) == 0x4000u, "OG-700: a dying Player with a hidden mesh is dead");
+    DeviationWorld playing(0x2001u, 86, -1, 0), waiting(0x2001u, 164, 175, 0);
+    playing.frame(false);
+    waiting.frame(false);
+    require((playing.flags() & 0x6000u) == 0x2000u && (waiting.flags() & 0x6000u) == 0x2000u,
+            "OG-700: a death clip that plays or waits keeps 0x2000");
+}
+
+// OG-701: the lock ContactListener::Add 0x320c64 took for a hit (setPlayerHitByCar) and whose get-up 164 will not come.
+void lostHitLockChecks() {
+    const std::string unlock = "CControlManager::unlock()";
+    const auto held = [](DeviationWorld &d) { return d.player->hitLockHeld && d.player->hitByCar384; };
+    {
+        DeviationWorld walk(0x80000001u, 188, -1, 200); // the walk to a car replaced the hit clip
+        walk.player->setPlayerHitByCar();
+        require(contains(walk.frame(false), unlock) && !walk.player->hitLockHeld && !walk.player->hitByCar384 &&
+                    !(walk.flags() & 0x80000000u) && !walk.player->lastHitVehicleWord(),
+                "OG-701: a hit without a get-up releases the controls");
+        require(!contains(walk.frame(false), unlock), "OG-701: the release runs once");
+        DeviationWorld unhit(0x1u, 188, -1, 200);
+        require(!contains(unhit.frame(false), unlock), "OG-701: no hit, no unlock");
+    }
+    for (const std::int32_t clip : {17, 21, 164}) { // the get-up is still to come, or running
+        DeviationWorld current(0x1u, clip, -1, 200), next(0x1u, 188, clip, 200);
+        current.player->setPlayerHitByCar();
+        next.player->setPlayerHitByCar();
+        require(!contains(current.frame(false), unlock) && held(current) && !contains(next.frame(false), unlock) && held(next),
+                "OG-701: a hit clip or get-up that plays or waits keeps the lock");
+    }
+    {
+        DeviationWorld dead(0x4001u, 188, -1, 0), scene(0x1u, 188, -1, 200), car(0x1u, 22, -1, 200);
+        dead.player->setPlayerHitByCar();
+        require(!contains(dead.frame(false), unlock) && held(dead), "OG-701: a dead Player's lock goes with the failure");
+        scene.player->setPlayerHitByCar();
+        require(!contains(scene.frame(false, true), unlock) && held(scene), "OG-701: a cinematic keeps its lock");
+        require(contains(scene.frame(false, false), unlock), "OG-701: the release follows the cinematic");
+        car.player->setPlayerHitByCar();
+        car.player->carState().carState = RetailPlayerCarState::openingDoor;
+        car.player->scriptState().nearVehicle = testWord("car");
+        require(!contains(car.frame(false), unlock) && held(car), "OG-701: a car interaction keeps its lock");
+    }
+    using namespace RetailPlayerCarState;
+    // A car interaction that can never end: the car (+312 / +192), the driver or the clip is gone.
+    const auto step = [&](std::int32_t state, std::int32_t clip, bool near, std::int32_t health, bool cinematic) {
+        DeviationWorld d(health > 0 ? 0x1u : 0x2001u, clip, -1, health);
+        d.player->carState().carState = state;
+        d.player->carState().vehicleVisibleInCinematic = true;
+        if (near)
+            d.player->scriptState().nearVehicle = testWord("car");
+        const bool unlocked = contains(d.frame(false, cinematic), unlock);
+        return std::make_pair(d.player->carState().carState, unlocked);
+    };
+    const auto over = std::make_pair(std::int32_t(none), true), silent = std::make_pair(std::int32_t(none), false);
+    for (const std::int32_t state : {atDoor, openingDoor, enter, entering, entered, pullDriver, throwingDriver, exitDoor, jumpOut, thrownOut}) {
+        require(step(state, 22, false, 200, false) == over, "OG-701: no car, the interaction is over and the controls free");
+        require(step(state, 22, false, 200, true) == silent, "OG-701: in a cinematic the lock is the cinematic's");
+        require(step(state, 175, false, 0, false) == silent, "OG-701: a dying Player gets no controls");
+    }
+    {
+        DeviationWorld d(0x1u, 3, -1, 200); // the clip at the door stops with the interaction: its end would read the car
+        d.player->carState().carState = entering;
+        d.frame(false);
+        require(d.player->currentAnimationId() == 165 && d.player->nextAnimationWord() == -1, "OG-701: the door clip stops");
+    }
+    require(step(pullDriver, 22, true, 200, false) == over, "OG-701: no driver to pull out");
+    for (const std::int32_t state : {openingDoor, entering, throwingDriver}) {
+        require(step(state, 165, true, 200, false) == over, "OG-701: the clip of the step is gone");
+        require(step(state, 165, true, 200, true) == std::make_pair(state, false), "OG-701: a cinematic plays its own clips");
+    }
+    {
+        // Case 1 immobilized the car at the door; finishedStopDriving mobilizes only +192.
+        const std::string mobilize = "Vehicle::mobilize(car)";
+        DeviationWorld held(0x1u, 165, -1, 200), loose(0x1u, 165, -1, 200);
+        held.w.host.immobilized = true;
+        for (auto *d : {&held, &loose}) {
+            d->player->carState().carState = throwingDriver;
+            d->player->scriptState().nearVehicle = testWord("car");
+        }
+        require(contains(held.frame(false), mobilize) && !contains(loose.frame(false), mobilize),
+                "OG-701: the car whose driver stays in it goes on");
+    }
+    {
+        DeviationWorld waits(0x1u, 164, 22, 200); // the door clip waits behind an uninterruptible clip
+        waits.player->carState().carState = openingDoor;
+        waits.player->scriptState().nearVehicle = testWord("car");
+        waits.frame(false);
+        require(waits.player->carState().carState == openingDoor, "OG-701: a step whose clip waits goes on");
+    }
+    require(step(openingDoor, 22, true, 200, false).first == openingDoor && step(entering, 11, true, 200, false).first == entering &&
+                step(entering, 3, true, 200, false).first == entering && step(throwingDriver, 26, true, 200, false).first == throwingDriver,
+            "OG-701: a step whose clip plays goes on");
+    DeviationWorld normal(0x1u, 188, -1, 200);
+    normal.player->setPlayerHitByCar();
+    normal.player->clearPlayerHitByCar(); // the end of the get-up
+    require(!contains(normal.frame(false), unlock), "OG-701: the end of the get-up leaves nothing to release");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -205,8 +361,10 @@ int main(int argc, char **argv) {
     int failures = 0;
     try {
         wrapChecks();
+        deathClipChecks();
+        lostHitLockChecks();
     } catch (const std::exception &e) {
-        std::cerr << "OG-262 wrap check: " << e.what() << '\n';
+        std::cerr << "native check: " << e.what() << '\n';
         ++failures;
     }
     std::size_t index = 0, lineTotal = 0;
@@ -215,7 +373,16 @@ int main(int argc, char **argv) {
         file.open(dump);
     for (const auto &oc : originalUpdateCases()) {
         try {
-            const auto lines = replay(oc);
+            auto lines = replay(oc);
+            // OG-700: the case of a dying Player (0x2000, health 0) on the idle clip is the deviation itself: here he
+            // becomes dead (0x4000) and the wanted level is cleared. Taken back, the frame is the original's.
+            if (index == 6) {
+                const auto wanted = std::find(lines.begin(), lines.end(), "WantedLevelManager::_processWantedLevel(unknown8=0)");
+                const auto flags = lines.back().find("flags240=00004001");
+                require(wanted != lines.end() && flags != std::string::npos, "OG-700: a dying Player on the idle clip is dead");
+                lines.back().replace(flags, 17, "flags240=00002001");
+                lines.erase(wanted);
+            }
             if (file)
                 for (const auto &l : lines)
                     file << index << ": " << l << '\n';

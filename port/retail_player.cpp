@@ -273,6 +273,10 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     // PlayerTest::switchAnim 0x303bb9 (PlayerTest.cpp:697). The combat/idle cases (54..212) run
     // through `combatCases` when it is bound (the canonical Player, OG-158); otherwise they stay
     // with the native Character.
+    // OG-700, a deliberate deviation: the end of a dying Player's death clip beats a clip that waits behind it. The
+    // original (0x303bce) plays the waiting clip and never reaches the death clip's end (switchCombatAnimation 0x2f517d,
+    // 0x2000 to 0x4000), so the Player who died at a car's door gets in and stays there dead, with no failure.
+    if ((flags240 & dyingFlag) && isDeathClip(currentAnimation)) nextAnimation = -1;
     if (nextAnimation != -1) {
         host.setAnimation(RetailPlayerObjectWord{}, nextAnimation, 1.f, true, true, false);
         nextAnimation = -1;

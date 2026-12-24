@@ -3738,9 +3738,9 @@ on every player car's own Vehicle; `OPENGANGSTAR_OG686_LEGACY_CAR_HOST=1` (diagn
 - A driver, a police crew or the player who leaves a car high above the ground is on the ground at once, as PhysicAttributes::
   GetHeight 0x31ff49 puts him there (OG-662). The player's exit first tries the two sides with ground in reach and no wall between;
   with neither it takes the nearest ground, because PlayerTest would otherwise wait in +372 8 with the controls locked.
-- As in the original, a player whose health reaches 0 in the two frames before he sits (+372 13 at the right door, or 5) plays the
-  death clip in the seat, where PlayerTest::Update returns before updateAnim (+0xf0 0x800, 0x304f92): the clip never ends and no
-  failure follows.
+- A player whose health reaches 0 in the two frames before he sits (+372 13 at the right door, or 5) takes the death clip into the
+  seat, where PlayerTest::Update returns before updateAnim (+0xf0 0x800, 0x304f92). In the original the clip never ends and no
+  failure follows. OG-700: `CityPlayback::updatePlayerDeath` makes him dead at once, and the normal failure follows.
 
 **Tests.** `--take-car-smoke-test` (matrix suffix `+jack`, ctest `take_traffic_car`) at checkpoint 18: a cancelled walk, the left
 door, driving, leaving and entering again, the right door, a police car whose driver needs another officer's slot, and a dead car.

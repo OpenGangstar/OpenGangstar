@@ -230,6 +230,10 @@ public:
 struct RetailPlayer {
     static constexpr uint32_t inVehicleFlag = 0x400u, moveToTargetFlag = 0x1000u, flag200 = 0x200u,
                               driverEjectFlag = 0x80000u;
+    // Character::die 0x2f2d95: +0xf0 bit 0x2000 while a death clip (86 / 175) plays or waits; its end
+    // (switchCombatAnimation 0x2f517d) turns it into 0x4000, dead, which alone starts the failure (updateScripts).
+    static constexpr uint32_t dyingFlag = 0x2000u, deadFlag = 0x4000u;
+    static constexpr bool isDeathClip(int32_t id) { return id == 86 || id == 175; }
     // OG-639: +0xf0 bit 0x800, stored only by PlayerTest::hideMesh 0x300d85 (orr) / showMesh 0x301595 (and 0xfffff7ff),
     // which the host's hideMesh / showMesh are (startDriving 0x303b26 / stopDriving 0x3047cc call them here); zeroed with
     // the whole word by PlayerTest::Respawn 0x304a2e and Character::init 0x2f1728. Character::setAnimation 0x2f1dba and

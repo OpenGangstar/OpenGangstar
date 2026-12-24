@@ -333,7 +333,8 @@ class RetailPlayerObject : public RetailCharacter {
     RetailWeapon *getWeapon() override;                                 // 0x301745
     std::int32_t npcCategory428() override;            // never a Player read (NPC word): throws
     void setNpcHitByCar(bool) override;                // never a Player call (NPC): throws
-    void setPlayerHitByCar() override { hitByCar384 = true; } // unknown384[0] = 1
+    void setPlayerHitByCar() override { hitByCar384 = hitLockHeld = true; } // unknown384[0] = 1
+    void clearPlayerHitByCar(); // switchCombatAnimation case 164 0x2f5542..0x2f5552: +0xc8 = 0, unknown384[0] = 0
 
     // OG-255: the Character vehicle field (+188) of the Player is the OG-140 word (carState().vehicle),
     // an object identity (retail_player_object_word.h); setVehicle/getVehicle resolve it through
@@ -397,6 +398,9 @@ class RetailPlayerObject : public RetailCharacter {
     std::array<bool, 4> movementKeys{};     // +378..+381
     bool damageDisabled = false, flag383 = false; // +382 / +383
     bool hitByCar384 = false;               // +384
+    // OG-701, not an original word: the control lock that ContactListener::Add 0x320c64 took for the car that hit this
+    // Player still waits for the end of his get-up clip 164 (switchCombatAnimation 0x2f517d). See releaseLostHitLock.
+    bool hitLockHeld = false;
     std::uint32_t unknown388 = 0;           // +388 previous frame time
     float speed = 0;                        // +412
     bool unknown417 = false, unknown424 = false;
@@ -422,6 +426,8 @@ class RetailPlayerObject : public RetailCharacter {
     friend struct ControllerHost;
     friend struct MoveHost;
     void switchAnimCombatCase(std::int32_t animation);
+    void releaseLostHitLock();
+    void endLostCarInteraction();
     void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {
         if (observer)

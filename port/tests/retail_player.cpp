@@ -3840,6 +3840,24 @@ void testCityPlayerStickMove()
     std::cout << "OG-622: the stick's run, walk and stops, the idle and the mode byte on the player's Character clock\n";
 }
 
+// OG-700: a player who died in the last frames before he sat (0x2000, the death clip) is dead in the seat.
+void testCityDyingWhenSeated()
+{
+    const CityOpening opening{};
+    const CityTerrain terrain{};
+    const auto flagsAfter = [&](uint32_t flags, int32_t health, bool seated) {
+        CityPlayback playback;
+        playback.player = CityPlayerPose{{0.f, 0.f, 0.f}, 0.f};
+        playback.playerHealth = health;
+        playback.playerCombat.movementFlags = flags;
+        require(!playback.updatePlayerDeath(opening, terrain, seated), "OG-700: no second death");
+        return playback.playerCombat.movementFlags;
+    };
+    require(flagsAfter(0x2c00u, 0, true) == 0x4c00u, "OG-700: a dying player in a seat is dead");
+    require(flagsAfter(0x2000u, 0, false) == 0x2000u, "OG-700: on foot the death clip ends first");
+    require(flagsAfter(0x2c00u, 10, true) == 0x2c00u && flagsAfter(0x4c00u, 0, true) == 0x4c00u, "OG-700: nothing else changes");
+}
+
 int main()
 {
     try {
@@ -3857,6 +3875,7 @@ int main()
         testDoorFeedTeleport();
         testDoorFeedCarRemovedDuringExit();
         testDoorFeedJumpOut();
+        testCityDyingWhenSeated();
         testCityJumpOutPlayback();
         testCityPlayerAnimationHost();
         testCityDoorStepBeforeFeed();

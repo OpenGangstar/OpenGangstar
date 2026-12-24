@@ -10739,6 +10739,13 @@ void CityPlayback::requireControlUpdateBeforeWorldStep(const CityTerrain& terrai
 bool CityPlayback::updatePlayerDeath(const CityOpening& opening, const CityTerrain& terrain, bool seated)
 {
     const auto flags = playerCombat.movementFlags;
+    // OG-700, a deliberate deviation (PLAYER.md): a player whose health reached 0 in the last frames before he sits takes
+    // the death clip into the seat, where updateAnim does not run (0x304f92) and the clip never ends. He is dead at once,
+    // as Character::die(false) makes a seated player; the original leaves him there without a failure.
+    if (player && seated && playerHealth <= 0 && (flags & 0x6000u) == 0x2000u) {
+        playerCombat.movementFlags = (flags & ~0x2000u) | 0x4000u;
+        return false;
+    }
     // 0x304f7a / 0x304f7e: +0xf0 0x4000 set goes to the wanted test (0x30501e), 0x2000 set past the branch; 0x305060:
     // health (+0xe0) > 0 goes past it.
     if (!player || (flags & 0x4000u) || (flags & 0x2000u) || playerHealth > 0) return false;

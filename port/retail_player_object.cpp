@@ -362,6 +362,7 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
     host.raisePlayerEvent(11); // EventManager::raise(EvPlayer(22, 11)) 0x304a1c
     movementState().movementFlags = 0; // +0xf0
     unknown424 = false;                // strb 0, +0x1a8
+    hitLockHeld = false;               // OG-701: the unlock below (0x304b94) releases a hit's lock too
     note("PlayerTest::_SetTarget(0,0)");
     setPlayerTarget(nullptr, false);
     host.processWantedLevel(); // WantedLevelManager::getInstance()->+8 = 0; _processWantedLevel 0x342e05
@@ -704,6 +705,71 @@ void RetailPlayerObject::switchContext(std::int32_t next, bool save) {
         host.sampleAndSave();
 }
 
+// ---- OG-701: the lock of a hit by a car --------------------------------------------------------
+void RetailPlayerObject::clearPlayerHitByCar() {
+    lastHitVehicleWord() = nullptr;
+    hitByCar384 = hitLockHeld = false;
+}
+// A deliberate deviation. ContactListener::Add locks the controls and hitByCar plays 17..21; that clip's end leads to the
+// get-up 164, whose end is the only unlock. When the hit finds an uninterruptible clip (the get-up of a jump out of a
+// car), 17..21 waits as the next clip, and switchAnim 0x303bd2 plays a next clip as a loop, which any clip may replace.
+// The walk to a car (PlayerTest::moveTo, setAnim(188)) does, so no get-up follows. The original stays locked until the walk
+// ends in the seat (case 5, 0x304288), and for good when it does not (onTargetCancelled 0x301568 has no unlock).
+// Here the end of the get-up runs as soon as none of its clips plays or waits. A car interaction (+372) and a cinematic
+// hold the same lock and release it themselves, and a dead Player's lock goes with the failure.
+void RetailPlayerObject::releaseLostHitLock() {
+    const auto hitClip = [](std::int32_t id) { return (id >= 17 && id <= 21) || id == 164; };
+    if (!hitLockHeld || healthField() <= 0 || car.carState != RetailPlayerCarState::none || host.isInCinematic() ||
+        hitClip(currentAnimationId()) || hitClip(nextAnimationWord()))
+        return;
+    movementState().movementFlags &= ~0x80000000u;
+    clearPlayerHitByCar();
+    host.unlockControls();
+}
+
+// OG-701, a deliberate deviation: a car interaction (+372) that can never end is over, as if the Player had stopped driving
+// (finishedStopDriving 0x301df9, whose unlock is the partner of the interaction's lock). It cannot end when
+//  * the car is gone: Vehicle::disable 0x311082 (Script::rewind after a failure) clears +312 whatever +372 is, and
+//    updateCarInteraction / switchAnim read it without a test;
+//  * the driver left the car before case 12 reads him (the car exploded);
+//  * a cutscene replaced the clip whose end is the next step (switchAnim 0x303bb9). While it runs, the clips are its own.
+void RetailPlayerObject::endLostCarInteraction() {
+    using namespace RetailPlayerCarState;
+    const auto clip = [&](std::initializer_list<std::int32_t> ids) {
+        return std::any_of(ids.begin(), ids.end(),
+                           [&](std::int32_t id) { return currentAnimationId() == id || nextAnimationWord() == id; });
+    };
+    bool lost = false, clipLost = false;
+    switch (car.carState) {
+    case atDoor: case enter: case entered: lost = !script.nearVehicle; break;
+    case openingDoor: lost = !script.nearVehicle; clipLost = !clip({22, 23}); break;
+    case entering: lost = !script.nearVehicle; clipLost = !clip({9, 10, 11, 12, 1, 2, 3, 4}); break;
+    case throwingDriver: lost = !script.nearVehicle; clipLost = !clip({26, 28, 1, 2, 3, 4}); break;
+    case pullDriver: lost = !script.nearVehicle || !carHost->vehicleFields(script.nearVehicle).driver; break;
+    case exitDoor: case jumpOut: case thrownOut: lost = !car.vehicle; break;
+    default: break;
+    }
+    const bool alive = healthField() > 0;
+    if (!lost && !(clipLost && alive && !host.isInCinematic()))
+        return;
+    movementState().movementFlags &= ~RetailPlayer::driverEjectFlag;
+    if (!alive) { // the failure and Respawn take over: no unlock for a dying Player, and his death clip goes on
+        car.carState = none;
+        car.door = RetailPlayerDoor::none;
+        return;
+    }
+    finishedStopDriving();
+    // finishedStopDriving mobilizes only the car the Player sits in; the one he stood at (case 1 immobilized it) goes on.
+    if (clipLost && script.nearVehicle && carHost->vehicleFields(script.nearVehicle).immobilized)
+        carHost->mobilize(script.nearVehicle);
+    if (!clipLost) { // the clip at the door goes too: its end (switchAnim) would read the car. -1 is always accepted
+        setAnimation(-1, 1.f, false, false, false);
+        setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    }
+    note("Character::resetCollisions");
+    resetCollisions();
+}
+
 // ---- Update 0x304ec9 ------------------------------------------------------------------------
 void RetailPlayerObject::update() {
     auto &m = movementState();
@@ -724,6 +790,14 @@ void RetailPlayerObject::update() {
         setHealth(0);
     const auto has = [&](std::uint32_t mask) { return (m.movementFlags & mask) == mask; };
     bool checkWanted = false;
+    // OG-700, a deliberate deviation: a dying Player whose death clip cannot end any more is dead. The clip can be replaced
+    // (setAnimation(-1), any clip in a cinematic) or overwritten while it waits (setNextAnimation), and with the mesh
+    // hidden (0x800, in a car) updateAnim does not run. Then the original never raises 0x4000: the Player stays at health
+    // 0 without a failure (0x304f7e skips the block below).
+    if (has(RetailPlayer::dyingFlag) && healthField() <= 0 &&
+        (has(RetailPlayer::meshHiddenFlag) || (!RetailPlayer::isDeathClip(currentAnimationId()) &&
+                                               !RetailPlayer::isDeathClip(nextAnimationWord()))))
+        m.movementFlags = (m.movementFlags & ~RetailPlayer::dyingFlag) | RetailPlayer::deadFlag;
     if (!has(0x4000u)) {
         if (!(m.movementFlags & 0x2000u) && healthField() <= 0) {
             if (!(static_cast<std::uint32_t>(currentAnimationId()) - 17u <= 4u)) { // isInHitByCarAnimation
@@ -798,6 +872,7 @@ void RetailPlayerObject::update() {
             }
         }
         updateMoveTo(); // 0x3052cc..0x305354 (OG-603: RetailPlayer::updateMoveTo, the one block)
+        endLostCarInteraction();
         car.update(*carHost); // +372 ? updateCarInteraction : (!+376 ? finishedStopDriving)
         if (!scene().root().locallyVisible())
             scene().root().setVisible(true);
@@ -823,6 +898,7 @@ void RetailPlayerObject::update() {
         updateRetailActorFloor(floor, scene().root(), physics->actor().heightController(), m.animation);
         if (isCurrentAnimation(-1) && healthField() > 0)
             setAnimation(164, 1.f, false, false, false);
+        releaseLostHitLock();
         if (exitPendingFlag() && !isCurrentAnimation(15) && !isCurrentAnimation(13) && !isCurrentAnimation(16) &&
             !isCurrentAnimation(14) && !isCurrentAnimation(30) && !isCurrentAnimation(31) &&
             !isCurrentAnimation(32) && !isCurrentAnimation(33) && !isCurrentAnimation(7) && !isCurrentAnimation(8)) {
