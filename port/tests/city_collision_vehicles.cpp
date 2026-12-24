@@ -2028,6 +2028,172 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns)
         pedestrianCrewCase(retailCar, false, during);
 }
 
+// OG-686: a traffic car's driver whom the player pulls out (CityPlayback, over a parked retail car of its world): the seat of
+// Vehicle::initializeDriver (positionInVehicle(true), show), the thrown-out clip 32 with its root motion, Character::hijacked
+// 0x2f64b9 at its end (+188 NULL, collisions back, +260 the car, +236 0x40000000), clip 164 and AIManager::addAI(npc, 9),
+// whose EvNPC 22 makes a CivAgressiveController attack the car and a CivPassiveController flee. OG-672: a punch on a car is
+// Vehicle::applyDamage(5). `aggressive`: NPC +428 2. `noGround`: no ground under the seat, so SetPhysicInfo's copy of the
+// car's triangle is the driver's only one.
+void verifyThrownOutDriver(const CityActor& retailCar, bool aggressive, bool noGround)
+{
+    auto world = std::make_unique<CityOpening>();
+    world->checkpoint.emplace();
+    world->vehicleActor = 0;
+    world->followCameraMs = 0;
+    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
+    world->cameras.push_back({initial, initial, 0, 0});
+    CityActor car = retailCar;
+    car.position = {0, 0, 0};
+    car.rotationDegrees = {};
+    car.doorClips = {};
+    world->actors.push_back(std::move(car));
+    CityActor player{};
+    player.name = "Player";
+    player.scale = {1, 1, 1};
+    world->actors.push_back(std::move(player));
+    {
+        auto& route = world->payphone.emplace();
+        route.weaponMetatypes[50] = CityWeaponMetatype{"Fists", 0, 0, 25, 12, 1, "", false, false, 150, 1, 0, ""};
+        route.weaponMetatypes[50].object.objectFields[0] = 0x3;
+        route.handRangeCm = 150; // the Fists record's range
+        route.weaponMetatypes[8] = CityWeaponMetatype{"Beretta", 1, 12, 35, 40, 1, "beretta_flash.bdae", false, false,
+                                                      2000, 3, 1, "gun_beretta.bdae"};
+        route.weaponMetatypes[8].object.objectFields[0] = 0xb;
+    }
+    auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+    auto playback = std::make_unique<CityPlayback>();
+    CityItemDropRecorder drops;
+    playback->itemDrops = &drops;
+    auto random48 = std::make_unique<RetailRandom48>();
+    playback->random48 = random48.get();
+    playback->player = CityPlayerPose{{100, 0, 0}, 0};
+    playback->timeAfterCheckpointMs = 0;
+    playback->drive(*world, *terrain, {}, 0, true);
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 1}, 16, false);
+    require(playback->vehicle && playback->vehicle->physics, "The driver fixture's playback car has no Vehicle.");
+    const auto at = playback->vehicle->position;
+
+    auto man = std::make_unique<CityActor>();
+    man->name = aggressive ? "GangMafiaA" : "Civilian";
+    man->scale = {1, 1, 1};
+    man->npcRecord = CityNpcRecord{0x244, {aggressive ? 2 : 0, 1, 26, 1, 0, 0, 100, 1500, 500, 9000000, aggressive ? 1 : 0}};
+    for (const auto& [id, name] : cityPedestrianClipNames) man->combatClips.emplace(id, meleeTestClip(id, name));
+    for (const auto& [id, name] : cityMeleeClipNames) man->combatClips.emplace(id, meleeTestClip(id, name));
+    for (const auto& [id, name] : cityDriverClipNames) {
+        auto clip = meleeTestClip(id, name);
+        CityAnimationChannel root{};
+        root.transform = CityAnimationTransform::translation;
+        root.target = "Bip01-node";
+        root.clipStartMs = id * 10000;
+        root.keys = CityAnimationKeys{{id * 10000, {0, 0, 0, 0}}, {id * 10000 + int32_t(clip.durationMs), {0, 300, 0, 0}}};
+        clip.channels.push_back(root);
+        man->combatClips.insert_or_assign(id, clip);
+    }
+    struct Slot {
+        CityPlayerPose pose;
+        CityPedestrianNpc npc;
+    };
+    auto slots = std::make_unique<std::array<std::optional<Slot>, 1>>();
+    playback->pedestrian = [&](size_t slot) -> CityPlayback::PedestrianSlot {
+        auto& s = slots->at(slot);
+        if (!s) return {};
+        return {&s->pose, &s->npc};
+    };
+    playback->recordNpcDeath = [](int32_t, bool) {};
+    std::int32_t level = 0;
+    playback->aiManager()->wantedLevel = [&level]() -> std::int32_t& { return level; };
+    playback->aiManager()->processWantedLevel = [] {};
+    playback->aiManager()->wanted = [](const RetailAiEvent&) {};
+    playback->aiManager()->nativeCops = [] { return std::vector<std::array<float, 3>>{}; };
+
+    auto traffic = std::make_unique<CityVehicleBody>();
+    traffic->attach(world->actors[0], *terrain, {at[0], at[1] + 3000, 0}, 0,
+                    terrain->groundContact({at[0], at[1] + 3000, 0})->triangle, false);
+    auto& v = traffic->physics->vehicle();
+    for (int i = 0; i < 3; ++i) playback->drive(*world, *terrain, {0, 0}, 16, false); // the world step poses its scene
+    require(!playback->vehicleDriverSlot(v), "OG-686: a car without a driver names one.");
+    if (noGround) { // the car keeps its selected triangle, and no ground is within the driver's reach
+        auto high = v.getPosition();
+        high[2] += 2000;
+        v.setPosition(high);
+    }
+    const auto carPosition = v.getPosition();
+    auto& s = slots->at(0).emplace(Slot{CityPlayerPose{{carPosition[0], carPosition[1], 0}, 0},
+                                        CityPedestrianNpc::spawned(*man, aggressive ? 57 : 107)});
+    if (noGround) s.pose.position[2] = carPosition[2];
+    else s.pose.groundTriangle = terrain->groundContact(s.pose.position)->triangle;
+    playback->spawnPedestrianBody(*world, *terrain, 0);
+    playback->pedestrianInitInVehicle(*world, *terrain, 0, traffic->physics);
+    require(playback->vehicleDriverSlot(v) == std::optional<size_t>(0) && s.npc.hidden,
+            "OG-686: Vehicle +696 does not name the seated driver's slot.");
+    playback->pedestrianPositionInVehicle(0, true);
+    playback->pedestrianShow(0);
+    const auto frame = traffic->physics->seatFrame(true);
+    const auto seat = retailCharacterSeatPosition(true, frame.low, {frame.door[12], frame.door[13], frame.door[14]},
+                                                  frame.right, frame.front);
+    require(!s.npc.hidden && std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
+            "OG-686: Vehicle::initializeDriver did not show the driver in the left seat.");
+
+    // PlayerTest::updateCarInteraction case 12: the driver's getLeftThrownAnimation.
+    auto& m = s.npc.melee;
+    playback->pedestrianSetAnimation(0, 32, 1.0f, false, true, false);
+    int frames = 0;
+    for (; frames < 200 && !playback->driversHijacked; ++frames) playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(playback->driversHijacked == 1 && m.clock.animation == 164 && !s.npc.inVehicle && !s.npc.vehicle.lock() &&
+                (m.movementFlags & 0x40000000u) && !(m.movementFlags & 0x10400u) && m.vehicleTarget == &v,
+            "Character::hijacked: clip 164, +188 NULL, +236 0x40000000, +260 the car.");
+    if (noGround) {
+        require(s.pose.groundTriangle.has_value(), "Character::hijacked: SetPhysicInfo did not copy the car's triangle.");
+        require(std::abs(s.pose.position[2]) < 1, "OG-662: a driver pulled out of a car high above the ground stays in the air.");
+        playback->releasePedestrianBody(0);
+        // The player leaves a car as high: he comes to the ground too and does not wait in PlayerTest +372 8 for good.
+        playback->vehicle->position[2] += 2000;
+        playback->vehicle->occupied = playback->scriptedVehicleExit = true;
+        playback->drive(*world, *terrain, {0, 0}, 16, false);
+        require(!playback->vehicle->occupied && !playback->scriptedVehicleExit && std::abs(playback->player->position[2]) < 1,
+                "The player's exit from a car high above the ground never starts.");
+        return;
+    }
+    const float travel = std::hypot(s.pose.position[0] - seat[0], s.pose.position[1] - seat[1]);
+    require(travel > 290 && travel < 310, "Character::hijacked: the driver does not lie where the clip's root motion ended.");
+    require(!playback->pedestrianHasAi(0), "The thrown out driver has a controller before he got up.");
+    for (frames = 0; frames < 200 && !playback->pedestrianHasAi(0); ++frames) playback->updatePedestrian(*world, *terrain, 0, 16);
+    require(playback->pedestrianAiState(0) == std::optional<uint32_t>(aggressive ? 8 : 5) &&
+                !(m.movementFlags & 0x40000000u),
+            "The driver got up without AIManager::addAI(npc, 9) and EvNPC 22's state.");
+    if (aggressive) {
+        // OG-672: within WeaponManager::getWeaponInList(0)'s range NPC::attackTarget 0x2ff5d1 takes the gun out of an
+        // armed NPC's hand and punches (an unarmed one runs NPC::goToVehicle, which the port holds: COMBAT.md OG-415).
+        s.pose.position = {carPosition[0] + 120, carPosition[1], s.pose.position[2]};
+        playback->meleeRealTimeMs += 10000; // past NPC +340 + +344
+        require(m.vehicleTarget == &v, "The aggressive driver's NPC::attackTarget lost the car.");
+        const auto health = v.state().health;
+        for (frames = 0; frames < 3000 && !playback->vehiclePunches; ++frames)
+            playback->updatePedestrian(*world, *terrain, 0, 16);
+        require(playback->vehiclePunches == 1 && v.state().health == health - 5,
+                "OG-672: a punch on a car is not Vehicle::applyDamage(5).");
+    }
+    // A driven car may be in the air at the press: its Vehicle's pose needs no ground.
+    const std::array<float, 3> away{9000000, 9000000, 0};
+    CityPlayback other;
+    require(!other.spawnVehicle(world->actors[0], *terrain, away, 0) &&
+                other.spawnVehicle(world->actors[0], *terrain, away, 0, true),
+            "OG-686: CityPlayback::spawnVehicle over an existing Vehicle needs ground, or a new car needs none.");
+    // PlayerTest::startDriving's hideMesh 0x300d85: the player in a SpawnPoint car is not drawn, in a level car he is (OG-504).
+    CitySurface body{0, 3, "", {1, 1, 1, 0}, 0, UINT32_MAX, true};
+    other.vehicle->occupied = true;
+    world->vehicleSeated = meleeTestClip(36, "seated");
+    other.playerTestHideMesh(true);
+    const bool levelCar = citySurfaceVisible(body, *world, other);
+    other.vehicle->spawnPointCar = true;
+    require(levelCar && !citySurfaceVisible(body, *world, other),
+            "OG-686: the player seated in a SpawnPoint car is drawn, or the one in a level car is not.");
+    playback->releasePedestrianBody(0);
+    playback.reset();
+    std::cout << "OG-686: a pulled out " << (aggressive ? "aggressive" : "passive") << " driver (the seat, clip 32's root motion, "
+              << "hijacked, clip 164, controller state " << (aggressive ? "8, a punch on the car" : "5") << ").\n";
+}
+
 // OG-487: a car hit on a CityRender fight NPC and on the payphone attacker (ContactListener::Add's characterVehicle NPC
 // branch over MeleeNpc: NPC::SetTarget of the car, Character::hitByCar with the NPC's maximum health, NPC::applyDamage
 // and notifyAttacked, the clip, NPC::setHitByCar, NPC::die), NPC::Update's down part and 164 get-up for a fight NPC, the

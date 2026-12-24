@@ -2745,6 +2745,15 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_skip_aim PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-686: a Continue at script 18, then the player takes traffic cars by both doors and a police car (MISSIONS.md
+    # "OG-686"). The smoke's own checks decide the exit code; it makes its checkpoint save itself.
+    add_test(NAME take_traffic_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/take-car-smoke-test"
+        "-DMODE=--continue-smoke-test --take-car-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(take_traffic_car PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-664: the same start, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
     add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"

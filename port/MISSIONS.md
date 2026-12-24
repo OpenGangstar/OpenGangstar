@@ -3689,3 +3689,63 @@ where it stood, found by the commands' world calls, stopped and released alone, 
 WaitStolen goes on waiting; WaitKilled's marks stay (36). Script 19 then loses the car (ProtectCar fails the mission, the rewind
 disables it and leaves the player his own car) and starts again with a skipped intro; script 20's player dies in the parked car.
 In the other cases he gets out, takes the script's car and plays the mission to its end.
+
+## OG-686: taking a traffic car from its driver
+
+Before this the enter press beside a traffic car ended the game. Listings: `port/build/reviews/OG-686/arm/`.
+
+**Original.**
+
+- **Which car.** GS3DStuff::checkVehicleProximity 0x2dc715 stores the nearest car in PlayerTest +312: |dx|, |dy| and |dz| each
+  below Vehicle +928, and one clear door at least. When the nearest car is dead (0x2dc88e) +312 is NULL, however near another one
+  is. No speed, lock, fire, police or mission test exists. PlayerTest +316 / +320 hold the chosen door.
+- **The walk.** PlayerTest::initDriving 0x301911 starts it and raises EvNPCVehicle(10) (0x30531e). A civilian VehicleController
+  goes to state 4 and stands from then on, also after the player gave up: its table has no row out of state 4. A
+  CopVehicleController goes to state 8, which without a target does not stop the car. A car that leaves the range first makes +312
+  NULL, which cancels the walk. A second press cancels it as well, and that branch runs justStoleCar: the car counts as stolen.
+- **The driver** exists from the opened door on. PlayerTest::updateCarInteraction case 1 stores GS3DStuff::s_vehicle, and the
+  next GS3DStuff::update (0x2e07ba) runs Vehicle::initializeDriver 0x30a8bd: only for a car an AI drives (+344 0x800) without a
+  name. He has the car's +968 metatype (48 in a police car, 104 in the ambulance), or the one GameObjectManager::spawnNPC
+  0x316215 draws. A police car holds this one officer; no car has passengers.
+- **The pull-out.** At the left door +372 runs 2, 12, 13, 3, 4, 5: the player plays clip 26 or 28 and the driver 30 or 32. At the
+  right door it runs 2, 12, 3, 4, 13, 5: the player sits down first and the driver leaves by his own door with clip 7. An empty
+  car runs 2, 3, 4, 5. A driver of metatype 48 raises EvPlayer(8), which makes the player wanted (level 2 at least). Any other
+  driver changes no wanted level.
+- **The driver afterwards.** Character::hijacked 0x2f64b9 at his clip's end: +188 = NULL, collisions on, clip 164, a shout. When he
+  has got up, AIManager::addAI(npc, 9) and EvNPC 22 decide by NPC +428: a passive one flees (state 5), an aggressive one and an
+  officer attack (state 8). Character::throwOutDriver 0x2f4cf9 is an NPC's own carjacking, not the player's.
+- **The car afterwards.** Vehicle::startDriving 0x311180 raises EvVehicleDeactivated (21), clears +344 0x800 and sets 0x10. So a
+  car the player leaves has no controller and gets no new driver. justStoleCar 0x301759 counts stats 21 and 29 once per car.
+
+**Port.** `cityPlaybackCarEntry` binds the traffic car as it binds a parked one (`bindCitySpawnPlaybackCar`); its controller goes
+on until startDriving. `initializeCityDoorVehicleDriver` is initializeDriver's call and shares `citySpawnNpcInVehicle` with the
+police crew. `stepCityDriverPull` carries the two animation ends the door feed has no phase for.
+`CityPlayback::pedestrianSetAnimation`, `cityPedestrianHijacked` and `MeleeNpc::addNpcAi` are the driver's side, over the shared
+`retailCharacterHijacked`. `releaseCityUnusedSpawnCar` gives a car whose walk ended before the door opened back to its SpawnPoint.
+A punch on a car is Vehicle::applyDamage(5) (OG-672). Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 and justStoleCar now act
+on every player car's own Vehicle; `OPENGANGSTAR_OG686_LEGACY_CAR_HOST=1` (diagnostic, implied by the legacy exit) turns that off.
+
+**Deviations and open points.**
+
+- CityRender draws a driver in a mesh slot reserved at the load. With none idle, the farthest pedestrian of his metatype despawns
+  for him; when every one of them sits in a car the car has no driver (`driversNoSlot`).
+- Only a traffic car uses the original's range box; every other car keeps 350 cm and 180 cm in height (OG-332).
+- An unarmed attacker of the seated player holds where he is: NPC::goToVehicle, his own carjacking, is OG-595. That includes an
+  aggressive driver without a gun and the police driver.
+- The player is no longer drawn while he sits in a SpawnPoint car (hideMesh 0x300d85). In a level car he still is (OG-504).
+- SpawnPoint cars have no door animation, so their doors stay shut in the picture (gap row of
+  `CityCrewTransition::openDoorFromInside`).
+- A driver, a police crew or the player who leaves a car high above the ground is on the ground at once, as PhysicAttributes::
+  GetHeight 0x31ff49 puts him there (OG-662). The player's exit first tries the two sides with ground in reach and no wall between;
+  with neither it takes the nearest ground, because PlayerTest would otherwise wait in +372 8 with the controls locked.
+- As in the original, a player whose health reaches 0 in the two frames before he sits (+372 13 at the right door, or 5) plays the
+  death clip in the seat, where PlayerTest::Update returns before updateAnim (+0xf0 0x800, 0x304f92): the clip never ends and no
+  failure follows.
+
+**Tests.** `--take-car-smoke-test` (matrix suffix `+jack`, ctest `take_traffic_car`) at checkpoint 18: a cancelled walk, the left
+door, driving, leaving and entering again, the right door, a police car whose driver needs another officer's slot, and a dead car.
+At a later checkpoint the player takes, drives and leaves a traffic car beside the script's own one, which then carries the mission
+on; checkpoints 28:5, 32 and 37 have no such car, and the test fails there. The harness places the player at the door and holds the right-door car and the police car until their doors open.
+`OPENGANGSTAR_OG686_SOAK=<seed>:<frames>` runs random thefts instead. `verifyThrownOutDriver` (tests/city_collision_vehicles.cpp)
+covers the seat, the throw, hijacked, both controllers, the punch, and a car 20 m above the ground, whose driver and player both
+come to the ground.

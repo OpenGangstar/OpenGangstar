@@ -501,7 +501,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void destroyCarSounds(RetailVehicle &) override {} // ~Vehicle: delete carSounds (the RetailCarSounds it owns)
     void dropExplosionAnimator(RetailVehicle &) override {} // ~Vehicle: the NULL explosion animator
     void removeShadow(RetailVehicle &) override { unreachable("root removeChild(shadow)"); }
-    void vehicleDeactivated(RetailVehicle &) override { unreachable("EventManager::raise(EvVehicleDeactivated)"); }
+    // OG-686: Vehicle::startDriving 0x311180 of a car an AI drives (+344 0x800): the player took it. AIManager::onEvent
+    // case 21 removes its controller (the raise below, where the world's AI half is complete).
+    void vehicleDeactivated(RetailVehicle &) override;
     void setNodePosition(RetailVehicle &, RetailVehicleNode node, const RetailVehiclePoint &p) override {
         if (node != RetailVehicleNode::shadow)
             unreachable("ISceneNode::setPosition of a Vehicle node other than the shadow");
@@ -1314,6 +1316,8 @@ struct CityVehicleWorld::Impl::Ai final : CityAiManager::Side, RetailAiVehicleBi
     // Vehicle +696 as the controllers' NPC: CityRender seats no NPC Character object in the cars the AI drives (the
     // race rival and the traffic have no drawn driver; the Cooper's driver is CityRender's occupant flag), so
     // VehicleController::switchState(11) finds none and only stores the state, as the original does for +696 NULL.
+    // OG-686: a traffic car has one from the opened door to the pull-out; its tables (civVehicle, copVehicle) have no row
+    // into state 11, and the police deployment (EvNPCVehicle 23) leaves a spawned NPC (+4 0x80) alone.
     RetailAiNpc *driverNpc(RetailVehicle &) override { return nullptr; }
     void setDriver(RetailVehicle &, RetailAiNpc *) override { unreachable("Vehicle::setDriver 0x308e49 (vehicle AI)"); }
     RetailAiPoint nextRandomPos(RetailVehicle &vehicle, std::int32_t slot, std::int32_t mode,
@@ -1566,6 +1570,11 @@ void CityVehiclePhysics::Impl::startExplosionAnimation(RetailVehicle &v) {
 void CityVehiclePhysics::Impl::vehicleDestroyed(RetailVehicle &v) {
     if (auto &part = contacts.impl(); part.ai)
         part.ai->owner->raise(RetailAiEvent(20, 0, &v)); // EvVehicleDestroyed(this): AIManager::onEvent case 20
+}
+
+void CityVehiclePhysics::Impl::vehicleDeactivated(RetailVehicle &v) {
+    if (auto &part = contacts.impl(); part.ai)
+        part.ai->owner->raise(RetailAiEvent(21, 0, &v)); // EvVehicleDeactivated(this): AIManager::onEvent case 21
 }
 
 void CityVehiclePhysics::Impl::raiseVehicleEvent(RetailVehicle &v, std::int32_t type) {

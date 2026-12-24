@@ -31,6 +31,9 @@ int wmain(int argc, wchar_t** argv)
             verifyPedestrianCop(retailCar);
             verifyPedestrianCrew(retailCar, false);
             verifyPedestrianCrew(retailCar, true); // OG-621
+            verifyThrownOutDriver(retailCar, false); // OG-686
+            verifyThrownOutDriver(retailCar, true);
+            verifyThrownOutDriver(retailCar, false, true);
             verifyVehicleCameraAfterOpening(retailCar);
             verifyOverlappingSpawnDepenetration(retailCar); // OG-419
             std::cout << "city_collision vehicle fixtures passed\n";

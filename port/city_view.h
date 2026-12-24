@@ -637,6 +637,17 @@ struct CityVehiclePose {
         float rate;
     };
     std::optional<InsideDoor> jumpOutDoor;
+    // OG-686: the player's clip 26 / 28 (PlayerTest::updateCarInteraction case 12 pulls the driver out of the left door)
+    // between the door action's open and enter clips: while it plays the door action stands at the open clip's end.
+    struct DriverThrow {
+        int32_t animation;
+        double elapsedMs, durationMs;
+        bool finished() const { return elapsedMs >= durationMs; }
+    };
+    std::optional<DriverThrow> driverThrow;
+    // OG-686: a SpawnPoint car: PlayerTest::startDriving's hideMesh (0x303b26) hides the seated player in it. In a level car
+    // CityRender still draws him (OG-504).
+    bool spawnPointCar = false;
     double seatedMs = 0;
     double wheelTravel = 0;
     bool airborne = false;
@@ -1381,6 +1392,16 @@ struct CityPlayback {
     // controller calls next.
     RetailAiNpc& pedestrianInitInVehicle(const CityOpening& opening, const CityTerrain& terrain, size_t slot,
                                          const std::shared_ptr<CityVehiclePhysics>& car);
+    // OG-686: the driver Vehicle::initializeDriver 0x30a8bd made (an NPC pedestrianInitInVehicle seated in `slot`):
+    // Character::positionInVehicle 0x2f4a79, Character::show 0x2f4659, and Character::setAnimation 0x2f1d91 of the clips
+    // PlayerTest's pull-out selects on him (7, 30, 32), whose end is Character::hijacked 0x2f64b9.
+    void pedestrianPositionInVehicle(size_t slot, bool left);
+    void pedestrianShow(size_t slot);
+    void pedestrianSetAnimation(size_t slot, int32_t id, float speed, bool loop, bool rootMotion, bool directional);
+    // The SpawnPoint slot of the NPC that is Vehicle +696 (getDriver); none for no driver or the player.
+    std::optional<size_t> vehicleDriverSlot(const RetailVehicle& car) const;
+    std::uint64_t driversHijacked = 0; // the probe's count of Character::hijacked
+    std::uint64_t vehiclePunches = 0;  // Vehicle::applyDamage(5) of a punch on a car (0x2f72b6)
     // OG-537: the probes' counts: spawnNPCInVehicle's crew (initInVehicle), its Character::getOutOfVehicle 0x2f4ead,
     // Character::exitVehicle 0x2f6001 (at the exit clip's end) and exitVehicle's AIManager::addAI(npc, 8) CopController.
     std::uint64_t crewSeated = 0, crewGetOuts = 0, crewExitVehicles = 0, crewCopControllers = 0;
@@ -2090,7 +2111,7 @@ struct CityPlayback {
     // car has its Vehicle from Vehicle::Load; CityRender creates it at the car's first step, so a car never stepped
     // (a parked car not yet entered) gets it here (loadVehiclePhysics), and steps from then on as every GS3DStuff::update
     // Vehicle does (drive()'s parked-car step).
-    const RetailVehicle& playerCarVehicle(const CityOpening& opening, const CityTerrain& terrain);
+    RetailVehicle& playerCarVehicle(const CityOpening& opening, const CityTerrain& terrain);
     // OG-602: EventManager::raise(EvNPCVehicle {19, +8 id, +12 vehicle}) 0x35494d through the session's AIManager.
     void raiseNpcVehicleEvent(const CityOpening& opening, const CityTerrain& terrain, int32_t id, RetailLevelObject* vehicle);
     // OG-465: the car door action and its CControlManager lock, the word (Character::openVehicleDoor 0x2f508c /
@@ -2098,6 +2119,10 @@ struct CityPlayback {
     // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
     void beginDoorAction(size_t side, bool exiting);
     void endDoorAction();
+    // OG-686: Character::setAnimation 0x2f1d91 of the player's clip `id` (26 / 28) in updateCarInteraction case 12.
+    void beginDriverThrow(const CityOpening& opening, int32_t id);
+    // The door action goes back to the open clip's end: +372 12 / 13 and 3 have not started the enter clip yet.
+    void holdDoorOpen(const CityOpening& opening);
     // OG-623: drive()'s gates (the opening car actor and checkpoint, the player, the car placed and not retired, the
     // tutorial time), shared by drive() and stepPlayerDoorBeforeFeed: the car, or NULL.
     CityVehiclePose* driveGatedCar(const CityOpening& opening, const CityTerrain& terrain);
@@ -2175,12 +2200,13 @@ struct CityPlayback {
     // OG-602: stepVehiclePhysics's creation of the car's Vehicle (Vehicle::Load), also run by playerCarVehicle.
     void loadVehiclePhysics(const CityActor& actor, const CityTerrain& terrain, CityVehiclePose& car,
                             std::optional<CityNavigation::TriangleRef> ground);
+    // OG-686: `hasVehicle`: the pose takes an existing Vehicle over, which needs no ground under it.
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
-                      std::array<float, 3> position, float yaw);
+                      std::array<float, 3> position, float yaw, bool hasVehicle = false);
     // OG-579: the enabled car's pose itself, wherever it is kept. `listZeroKept`: spawnVehicle's kept list-0 place.
     std::optional<CityVehiclePose> enabledVehicle(const CityActor& actor, const CityTerrain& terrain,
                                                   std::array<float, 3> position, float yaw,
-                                                  std::optional<std::uint64_t> listZeroKept);
+                                                  std::optional<std::uint64_t> listZeroKept, bool hasVehicle = false);
     // OG-295: the opening vehicle actor's car (the mission's Vehicle LevelObject, aHummer_00) at its
     // placed pose; drive() and activateNextMissionVehicle (vulkan.cpp) are its two callers.
     // openingVehicleRetired: after the LC mission's payout the parked car is gone until a later
@@ -2824,6 +2850,17 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
 // pool's). Throws when no pool slot has the metatype.
 void appendCitySpawnMeshCopies(CityDrawData& draw, const CityAssets& city, const CitySpawnPool& pool,
                                std::vector<CitySpawnMesh>& meshes, uint8_t metatype, size_t count);
+// OG-686: the clips a car's driver plays when the player pulls him out (Vehicle::getSeatedAnimation 0x308f1d,
+// getLeftThrownAnimation 0x308f4d, getLeftEjectAnimation 0x308fa5), by their anim_ingame index.
+inline constexpr CityMeleeClipName cityDriverClipNames[] = {{7, "car_eject_low_left"}, {24, "car_seated_idle_hi"},
+    {25, "car_seated_idle_low"}, {30, "car_thrown_out_hi_left"}, {32, "car_thrown_out_low_left"}};
+// The anim_ingame clip `id`, checked to be `name`, bound to `model`: Character::setAnimation's ids are indexes there.
+CityAnimationClip cityCharacterClip(const CityAnimationLibrary& library, const CityScene& model, int32_t id,
+                                    const char* name);
+// OG-686: `count` meshes of the NPC metatype `metatype`, which no SpawnPoint pool slot holds (the ambulance's driver 104),
+// appended to `meshes` with the driver clips.
+void appendCityDriverMeshes(CityDrawData& draw, const CityAssets& city, std::vector<CitySpawnMesh>& meshes,
+                            uint8_t metatype, size_t count, FileSystemBase& assets, CityAnimationLibraries& libraries);
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false,
                        std::pair<const CityAnimationClip*, double> clip = {}, // OG-489: cityPedestrianClip's clip

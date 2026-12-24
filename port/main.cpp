@@ -353,6 +353,7 @@ int wmain(int argc, wchar_t** argv)
     bool savedOptionsTest = false; // OG-647: --saved-options-smoke-test (both city modes)
     bool arriveSeatedTest = false; // OG-671: --arrive-seated-smoke-test (any mission checkpoint, script 18 to 36)
     bool parkCarTest = false;      // OG-579: --park-car-smoke-test (any mission checkpoint with a script car)
+    bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -477,6 +478,12 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 parkCarTest = true;
+            } else if (std::wcscmp(argv[i], L"--take-car-smoke-test") == 0) {
+                // OG-686: the opening smoke's Continue from a mission checkpoint; the player pulls the driver out of a
+                // traffic car and takes it, before script 18 or beside a running script's own car (MISSIONS.md "OG-686").
+                smokeTest = true;
+                openingSmokeTest = true;
+                takeCarTest = true;
             } else if (std::wcscmp(argv[i], L"--driving-controls-smoke-test") == 0) {
                 // OG-525: the opening smoke's Continue from a script 19 checkpoint; the driving IHud's pedals, radio
                 // toggle, Radio, attack and exit buttons are touched while the drive's WaitCheckpointCar waits
@@ -554,7 +561,8 @@ int wmain(int argc, wchar_t** argv)
                                          "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
                                          "--arrest-refused-smoke-test, --death-smoke-test, --player-gun-smoke-test, "
                                          "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
-                                         "--arrive-seated-smoke-test, --park-car-smoke-test, --retail-session, or "
+                                         "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
+                                         "--retail-session, or "
                                          "--texture <file>.");
             }
         }
@@ -578,6 +586,11 @@ int wmain(int argc, wchar_t** argv)
                             leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                             pedestrianHitTest || explosionVictimsTest || savedOptionsTest || arriveSeatedTest))
             throw std::runtime_error("--park-car-smoke-test runs the City path's Continue or --opening-retry-smoke-test.");
+        // With --continue-smoke-test it writes its own script 18 checkpoint.
+        if (takeCarTest && (retailSession || openingRetryTest || lostRaceTest || continueFallbackEmpty ||
+                            leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
+                            pedestrianHitTest || explosionVictimsTest || savedOptionsTest || arriveSeatedTest || parkCarTest))
+            throw std::runtime_error("--take-car-smoke-test runs the City path's Continue alone.");
         if (drivingControlsTest && (retailSession || openingRetryTest || lostRaceTest || continueTest ||
                                     continueFallbackEmpty || leaveCarTest))
             throw std::runtime_error("--driving-controls-smoke-test runs the City path's Continue alone.");
@@ -710,7 +723,8 @@ int wmain(int argc, wchar_t** argv)
                                 lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
-                                driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest;
+                                driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
+                                takeCarTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -724,7 +738,7 @@ int wmain(int argc, wchar_t** argv)
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
-                           driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest);
+                           driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

@@ -3756,8 +3756,8 @@ The CityPlayback car keeps its bespoke CityVehiclePose / CityMissionCarExplosion
 - Wanted level: `WantedLevelManager()` attaches EvPlayer 22, EvNPC 16 and EvNPCVehicle 19 only; EvVehicleDestroyed (20)
   reaches only AIManager. Destroying a car changes no wanted level itself; the blast's EvNPC 9 of a hurt pedestrian
   reaches the WantedLevelManager as for any NPC (OG-427).
-- Occupants: CityRender traffic cars have no NPC drivers (the original's spawnNPCInVehicle is OG-469's open item), so no
-  occupant dies or ejects here.
+- Occupants: a traffic car has a driver NPC only while the player opens its door and pulls him out (OG-686, MISSIONS.md), so
+  otherwise no occupant dies or ejects here.
 
 ## Port
 
