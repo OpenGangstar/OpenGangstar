@@ -7,8 +7,8 @@
 // theirs: a RetailGameObjectManager over the metatypes.gmap catalogue whose factory creates only Items (new Item(15)
 // 0x2fc3e5 + Item::Load 0x2fc6bd, RetailItem), its RetailScenePoolManager (the Item model pools LevelObject::Load
 // creates, Item::setupSceneNode's collectible / badge glow pools over this world's CGameBillboardFactory, and
-// Character::loadBloodObjects 0x2f18b5's "./blood_puddle.bdae" pool), and the GS3DStuff::update rows that reach an
-// Item:
+// Character::loadBloodObjects 0x2f18b5's "./blood_puddle.bdae" and "./p_blood_00.bdae" pools), and the
+// GS3DStuff::update rows that reach an Item:
 //   * the list-1 loop (0x2e080c..0x2e0824: vt+0x6c Item::Update 0x2fc749, the next object read after the call), then
 //     the list-0 walk (0x2e0872..0x2e089a / 0x2e0b18..0x2e0b8e: GS3DStuff::checkForDespawn 0x2dd0c1, a visible object's
 //     Item::Update, +4 bit 3 into the pickable vector), at the frame's start (captureCitySpawnFrame);
@@ -104,6 +104,12 @@ class CityItemWorld final : public CityItemDrops {
     // Character::removeBloodPuddle 0x2f172d (Character::clean): b_isBloodOn and a puddle: setVisible(false), the
     // parent's removeChild, Character +bloodPuddle = 0. The pooled scene is not returned to its pool (as the original).
     void removeBloodPuddle(void*& puddle) override;
+    // OG-668: added to CityItemFrame::playerPosition, which is the player's place on the ground.
+    void playerRootHeight(float height) override { playerHeight156 = height; }
+    // OG-668: Character::m_bloodSplash over Character::loadBloodObjects' "./p_blood_00.bdae" pool: a child of the scene
+    // root that stays visible once shown (GS3DStuff::updateVisibility 0x2dd7e1 then lists it every frame).
+    // BloodSplashAnimCallback 0x2f2c35 stops its timeline at the first frame.
+    CityBloodSplash* bloodSplash() override;
 
     // GS3DStuff::update 0x2e078d's Item rows at the start of an update that runs GS3DStuff::update: the list-1 loop,
     // then the list-0 walk (checkForDespawn, Item::Update of a visible object, the pickable vector).
@@ -123,7 +129,7 @@ class CityItemWorld final : public CityItemDrops {
     RetailActorDrawList drawList(uint32_t timeMs, const std::array<float, 3>& cameraEye,
                                  const std::array<float, 3>& cameraTarget);
     // The surfaces every scene this world can show would draw (each Item metatype NPC::die drops, the collectible
-    // glow, the puddle), for CityRender's texture reservation before prepareCityMaterialTextures.
+    // glow, the puddle, the blood splash), for CityRender's texture reservation before prepareCityMaterialTextures.
     std::vector<CitySurface> reservationSurfaces();
 
     // The tests' and probes' reads.
@@ -159,6 +165,7 @@ class CityItemWorld final : public CityItemDrops {
     std::optional<DropRecord> lastDropRecord;
     std::map<std::int32_t, std::uint64_t> unboundWeaponCounts;
     int puddlePool = -1;
+    float playerHeight156 = 0;
     std::unique_ptr<Owners> source;
     std::unique_ptr<Impl> d;
     friend class Impl;

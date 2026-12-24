@@ -2859,7 +2859,8 @@ and the despawn.
   the down return zeroes +448 every frame while +196 is set. That is the original's own logic. CityRender's walk caps a
   frame's elapsed time at 250 ms (`cityPedestrianWalkElapsedMs`), so the damage, and the throw for a car that left the
   world, are reached only by the unit test's 1000 ms update.
-- **The hit clips' root motion is not modelled.** The pose stays where the body is.
+- **The hit clips' root motion** was not modelled: the pose stayed where the body was and the fall was drawn up to 2.3 m
+  from it. (OG-696: it moves the body, see COMBAT.md "OG-696".)
 - **A fight NPC's SetTarget(car) still throws (OG-442).** It needs a car target in MeleeState and the combat AI over it.
   It is a car hitting a fight NPC, not a pedestrian, so it is outside this ticket. (OG-487: ported, see "OG-487".)
 - **The player's own car-hit clip 19 is not in the player's combatClips** (OG-485's path, not a pedestrian's).
@@ -3656,8 +3657,8 @@ The wrecked traffic / parked car's 5000 ms chain explosion (the ticket's other h
     pedestrian that never ran keeps NPC::init's words; after a run, setMovementMode's mask and walkToLocation's +236
     mode 2 hand it back to the stand-in walk.
   - `updatePedestrian`: with +236 mode 4 (a native run), Character::updateAnimation's root motion and the movement branch
-    (`cityNpcRootMotion` / `cityNpcMovementBranch`, extracted from the fight NPCs' `updateMeleeNpc`, which now call them
-    with unchanged behaviour), then 0x30029a's goToNextPoint; `cityPedestrianClip` shows the clock's clip during a run.
+    (`cityNpcRootMotion`, since OG-696 `cityNpcUpdateAnimation`, / `cityNpcMovementBranch`, extracted from the fight NPCs'
+    `updateMeleeNpc`, which now call them with unchanged behaviour), then 0x30029a's goToNextPoint; `cityPedestrianClip` shows the clock's clip during a run.
   - `Entry::runToLocation` (ContactListener's reissueRun) runs Character::runToLocation for a pedestrian instead of
     throwing; `Entry::setDestination` also stores the MeleeNpc destination words the movement branch reads.
 - `city_assets.h`: `cityPedestrianClipNames` gains 39 civil_man_run, 44 civil_woman_run and 188 move_run.
@@ -5002,6 +5003,32 @@ Traffic, parked and police cars were drawn with their doors shut while people go
   `vehicleCharacterTransform` keeps the entry's yaw; `CityVehiclePose::seatedYaw` keeps it while he drives
   (UpdateSceneNode 0x302685: updatePosition(GetRotation())). It is therefore fixed in the world: when an NPC opens the door of a car
   that has turned since the entry, the player is shown out of line with the seat until stopDriving 0x304701 turns him to the car.
+
+# OG-691: a driven car's front wheels left the car (CityRender)
+
+The loose pair of wheels in script 36 belongs to the car the player drives, aPickup_00 (`car_ford150.bdae`). Its body was
+never missing. Its front wheels turned about a point far from their axle and circled it as the car drove.
+
+Original: `Vehicle::Load` 0x30ffb5 binds the four wheel nodes +676..+688 by UID (`wheel_front_left-node`,
+`wheel_front_right-node`, `wheel_back_left-node`, `wheel_back_right-node`; `RetailVehicle::bindSceneNodes`) and turns those
+nodes. The mesh hangs below one of them.
+
+Cause: `appendScene` (city_view.cpp) took the pivot from the mesh's own node, unless that node was named like its parent
+plus "1". Three kinds of model name it otherwise:
+- `car_ford150.bdae` and `car_ford150_green.bdae`: `wheel_front_*-node1_PIVOT`.
+- `car_cooper.bdae` and `car_cooper_green.bdae`: `wheel_*-node_PIVOT`.
+- `car_plymouth_flames.bdae`: the right rear wheel is `wheel_back_left-node2`, a second mesh under the left wheel's node.
+
+Port: the pivot is the origin of the wheel node at the mesh. Side and steering come from that node, so the flames
+Plymouth's right rear wheel has its own ground contact and no longer counts as a second left one in the chassis tilt. A
+wheel mesh farther than its radius from all four nodes is an error when the car is loaded. SpawnPoint cars are drawn
+rigid and were not affected.
+
+Deviation: the original turns and lifts both rear wheels of `car_plymouth_flames.bdae` with the left node. The roll is the
+same, but here the right wheel follows its own ground height.
+
+Test: `city_collision_assets` (`retailVehicleWheels`) turns and steers the wheels of all 21 vehicle models and of every
+mission car. No wheel's centre may move by 1 cm (the largest is 0.013 cm).
 
 # OG-707: the car button between the exit clip and finishedStopDriving
 

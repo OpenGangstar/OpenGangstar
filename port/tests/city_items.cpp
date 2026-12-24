@@ -13,6 +13,7 @@
 // the second Beretta, the weapon limit, the shotgun switch, the rocket launcher's stop; Item::addAmmo).
 
 #include "city_assets.h"
+#include "city_blood_splash.h"
 #include "city_collision_fixture.h" // OG-496: the armed fight fixture (CityPlayback over synthetic Characters)
 #include "city_items.h"
 #include "filesystem.h"
@@ -23,6 +24,7 @@
 #include "retail_level_object_kinds.h"
 #include "retail_material.h"
 #include "retail_scene.h"
+#include "retail_timeline.h"
 #include "world_session.h"
 
 #include <algorithm>
@@ -1278,6 +1280,21 @@ void actualAssets(const std::filesystem::path& directory)
     world->clearLevel();
     require(world->itemCount() == 0, "clearLevel kept an Item.");
 
+    // OG-668: an NPC drops the Item at its GetPosition, the scene node about 95 cm above the ground. The player's
+    // GetPosition in the box test is as high above the player's ground (CityItemFrame's position), so the Item is reached
+    // from ground 60 cm lower and not from ground 110 cm lower or higher.
+    world->playerRootHeight(95);
+    world->dropItem(16, {at[0], at[1], at[2] + 95}, 40);
+    world->updateObjects(16, clock += 16, host->frame());
+    const auto onFoot = world->pickups();
+    for (const float dz : {-110.f, 110.f, -60.f}) {
+        host->player = {at[0], at[1], at[2] + dz};
+        world->checkPickableProximity(host->frame());
+        require(world->pickups() == onFoot + (dz == -60.f),
+                "OG-668: the player's reach to an NPC's Item is not measured between the two scene nodes.");
+    }
+    world->playerRootHeight(0);
+
     // Character::showBloodPuddle: the grab, setPosition(0, 0, -13) under the Character's root.
     void* puddle = nullptr;
     world->showBloodPuddle(puddle);
@@ -1319,6 +1336,85 @@ void actualAssets(const std::filesystem::path& directory)
     world->showBloodPuddle(next);
     require(next && next != &scene && world->bloodPuddlesHeld() == 2, "The next puddle is not a second grab.");
     std::cout << "City items: drop, show, pickup on foot and in a car, despawn, weapon, reload, puddle.\n";
+
+    // OG-668: Character::m_bloodSplash through a real fight: the NPC's punch (Character::punch 0x2f710d) shows the one
+    // "./p_blood_00.bdae" scene, its particles are drawn, and BloodSplashAnimCallback 0x2f2c35 stops it.
+    const auto particles = [&](const RetailActorDrawList& list) {
+        std::size_t count = 0;
+        for (const auto& entry : list.registrations) count += entry.node->particleSystem() != nullptr;
+        return count;
+    };
+    world->clearLevel();
+    require(world->drawList(1000, host->camera, at).surfaces.empty(), "OG-668: a splash was drawn before any hit.");
+    const auto terrain = city_collision::armedTestTerrain();
+    auto opening = city_collision::meleeTestOpening(0);
+    RetailRandom48 random;
+    const auto fight = [&] {
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.itemDrops = world.get();
+        playback.player = CityPlayerPose{{0, -100, 0}, 0};
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd();
+        for (int frame = 0; frame < 60 && playback.playerHealth == 300; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == 288 && playback.bloodSplash && !playback.bloodSplashRecord,
+                "OG-668: the punch did not reach the item world's splash.");
+        return *playback.bloodSplash;
+    };
+    const auto shownAt = fight();
+    auto* node = static_cast<RetailActorScene*>(world->bloodSplash()->globals.bloodSplash);
+    require(node && node->root().visible() && node->root().position() == shownAt && node->root().parent(),
+            "OG-668: the splash scene is not visible at the hit under the root node.");
+    // Plays from its start to its end in the frames' time; every frame's particles lie around the hit.
+    std::uint32_t now = 1000;
+    const auto play = [&] {
+        int drawnFrames = 0;
+        for (int frame = 0; frame < 200; ++frame) {
+            const auto list = world->drawList(now += 16, {0, -600, 200}, {0, -100, 90});
+            const auto count = particles(list);
+            drawnFrames += count != 0;
+            require(count == list.surfaces.size(), "OG-668: the splash draws something other than its particles.");
+            for (const auto& vertex : list.vertices)
+                require(std::hypot(vertex.position[0] - shownAt[0], vertex.position[1] - shownAt[1],
+                                   vertex.position[2] - shownAt[2]) < 300,
+                        "OG-668: a splash particle is not at the hit.");
+        }
+        const auto* timeline = retailFirstAnimatorTimeline(node->root());
+        require(timeline && timeline->timeMs() == timeline->startTime() && timeline->getScale() == 0,
+                "OG-668: BloodSplashAnimCallback did not stop the splash at its start.");
+        require(particles(world->drawList(now += 16, {0, -600, 200}, {0, -100, 90})) == 0 && node->root().visible(),
+                "OG-668: the ended splash still draws, or was hidden.");
+        return drawnFrames;
+    };
+    const auto first = play();
+    require(first > 5 && first < 190, "OG-668: the splash was drawn in " + std::to_string(first) + " of 200 frames.");
+    fight();
+    require(world->bloodSplash()->globals.bloodSplash == node, "OG-668: the second fight grabbed another splash.");
+    require(play() > 5, "OG-668: the second hit did not restart the splash.");
+    {
+        // OG-668: the frame's updateAnim gives the item world the player's own +156.
+        auto standing = city_collision::armedTestOpening(0);
+        for (auto& actor : standing.actors) actor.model.nodes[0].translation = {0, 0, 90};
+        CityPlayback playback;
+        playback.itemDrops = world.get();
+        playback.player = CityPlayerPose{{0, 0, 0}, 0};
+        playback.playerAnimationBeforeWorldStep = true;
+        host->player = {0, 0, 0};
+        host->camera = host->outer = {0, 0, 0};
+        world->dropItem(16, {0, 0, 150}, 1);
+        world->updateObjects(16, now += 16, host->frame());
+        const auto before = world->pickups();
+        world->checkPickableProximity(host->frame());
+        require(world->pickups() == before, "OG-668: an Item 150 cm above the player's ground was reached without +156.");
+        playback.updatePlayerAnimation(standing, terrain, 16);
+        world->checkPickableProximity(host->frame());
+        require(world->pickups() == before + 1, "OG-668: the item world did not get the player's +156.");
+    }
+    // Its texture is reserved (CityRender prepares only reserved surfaces' textures).
+    world->clearLevel();
+    require(!world->bloodSplash()->globals.bloodSplash && world->bloodSplash()->globals.bloodSplashPool >= 0,
+            "OG-668: the level reload kept m_bloodSplash (Character::freeBloodObjects 0x2f185c), or lost its pool.");
+    std::cout << "City items: the blood splash of a punch drawn in " << first << " frames.\n";
 }
 } // namespace
 

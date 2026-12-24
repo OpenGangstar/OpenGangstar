@@ -330,6 +330,37 @@ void retailDoorSpawns(RetailDoorContext& context)
             }
         }
         require(pedestrianActors > 0, "No SpawnPoint pedestrian actor carries its NPC record.");
+        // OG-696: a pedestrian's own clip is drawn at his body, however far its root track travels (Character::
+        // updateAnimation 0x2f367a..0x2f368a puts the root back on the scene node after every evaluation).
+        size_t drawnClips = 0, travellingClips = 0;
+        float farthest = 0;
+        for (const auto& mesh : ambientMeshes) {
+            if (!mesh.actor || !mesh.actor->npcRecord || mesh.skins.empty()) continue;
+            std::vector<CityVertex> drawn(mesh.source.size());
+            for (const auto& [clipId, name] : cityPedestrianClipNames) {
+                const auto& clip = mesh.actor->combatClips.at(clipId);
+                for (const auto& channel : clip.channels)
+                    if (channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node") {
+                        const auto a = sampleRetailAnimationChannel(channel, 0);
+                        const auto b = sampleRetailAnimationChannel(channel, int32_t(clip.durationMs));
+                        travellingClips += std::hypot(b[0] - a[0], b[1] - a[1]) > 150;
+                    }
+                for (const double part : {0., 0.5, 0.99}) {
+                    poseCitySpawnMesh(mesh, {500, 500, 30}, {0, 0, 45}, 0, drawn.data(), false,
+                                      {&clip, clip.durationMs * part});
+                    double x = 0, y = 0;
+                    for (const auto& vertex : drawn) {
+                        x += vertex.position[0];
+                        y += vertex.position[1];
+                    }
+                    farthest = std::max(farthest, float(std::hypot(x / drawn.size() - 500, y / drawn.size() - 500)));
+                }
+                ++drawnClips;
+            }
+        }
+        std::cout << "OG-696: " << drawnClips << " pedestrian clips (" << travellingClips << " with a root travel over 1.5 m)"
+                  << " drawn; the middle of the mesh is at most " << farthest << " cm from the body.\n";
+        require(travellingClips > 0 && farthest < 100, "A pedestrian's clip is drawn away from his body.");
     }
     for (const auto metatype : {38, 48, 161}) {
         std::array<std::optional<size_t>, 3> police{};
@@ -2683,6 +2714,74 @@ void retailSpawnCarDoors(RetailDoorContext& context)
 }
 } // namespace
 
+// OG-691: a driven car's wheels stay at its body. `rest` is the car's drawn mesh at `actor`'s placement: each wheel turns
+// about its own axle (the pivot is the centre of its mesh across the axle), so no roll or steering moves it away.
+void verifyWheelsAtBody(const CityActor& actor, const CityVehicleGeometry& geometry, const std::vector<CityVertex>& rest)
+{
+    using Point = std::array<float, 3>;
+    const auto box = [](auto first, auto last) {
+        std::pair<Point, Point> bounds{first->position, first->position};
+        for (; first != last; ++first)
+            for (size_t axis = 0; axis < 3; ++axis) {
+                bounds.first[axis] = std::min(bounds.first[axis], first->position[axis]);
+                bounds.second[axis] = std::max(bounds.second[axis], first->position[axis]);
+            }
+        return bounds;
+    };
+    const auto label = actor.name + " (" + actor.model.path + ")";
+    size_t steers = 0, left = 0;
+    for (const auto& wheel : geometry.wheels) steers += wheel.steers, left += wheel.left;
+    require(geometry.wheels.size() == 4 && steers == 2 && left == 2, ("OG-691: " + label + " has not its four wheels.").c_str());
+    CityVehiclePose pose{actor.position, authoredPoseYaw(actor.rotationDegrees[2])};
+    std::vector<CityVertex> posed(rest.size());
+    float worst = 0;
+    for (const float steering : {0.f, 30.f, -30.f})
+        for (int step = 0; step < 16; ++step) {
+            pose.steering = steering;
+            pose.wheelTravel = float(step) * geometry.wheels.front().radius * 6.2831853f / 16;
+            poseCityVehicle(actor, pose, rest, geometry.wheels, geometry.vehicleMorphs, posed.data());
+            for (const auto& wheel : geometry.wheels) {
+                const auto still = box(rest.begin() + wheel.firstVertex, rest.begin() + wheel.firstVertex + wheel.vertexCount);
+                const auto turned = box(posed.begin() + wheel.firstVertex, posed.begin() + wheel.firstVertex + wheel.vertexCount);
+                Point moved{};
+                for (size_t axis = 0; axis < 3; ++axis)
+                    moved[axis] = (turned.first[axis] + turned.second[axis] - still.first[axis] - still.second[axis]) / 2;
+                worst = std::max(worst, std::hypot(moved[0], moved[1], moved[2]));
+            }
+        }
+    std::cout << "OG-691 " << label << ": wheel centres move " << worst << " cm at most.\n";
+    require(worst < 1,
+            ("OG-691: a wheel of " + label + " leaves the car by " + std::to_string(worst) + " cm as it turns.").c_str());
+}
+
+// OG-691: every car the missions can put in the world: each Vehicle metatype's model, and each car actor of the opening
+// and the missions at its own placement.
+void retailVehicleWheels(RetailDoorContext& context)
+{
+    std::set<std::string> models;
+    for (const auto& vehicle : loadCityVehicleMetatypes(context.assets)) models.insert(vehicle.model);
+    require(models.size() == 21, "OG-691: the vehicle model count changed.");
+    const auto city = std::make_unique<CityAssets>();
+    for (const auto& path : models) {
+        const auto actor = std::make_unique<CityActor>();
+        actor->name = "metatype";
+        actor->scale = {1, 1, 1};
+        actor->model = loadCityScene(context.assets, path);
+        actor->skins = loadCityActorSkins(actor->model);
+        const auto draw = std::make_unique<CityDrawData>(prepareCityActorModel(*city, *actor, true));
+        verifyWheelsAtBody(*actor, *draw, draw->vertices);
+    }
+    size_t cars = 0;
+    for (const auto& actor : context.opening->actors) {
+        if (!actor.vehicleHealth) continue;
+        const auto draw = std::make_unique<CityDrawData>(prepareCityActorModel(*city, actor, true));
+        verifyWheelsAtBody(actor, *draw, draw->vertices);
+        ++cars;
+    }
+    require(cars >= 8, ("OG-691: only " + std::to_string(cars) + " cars of the missions were found.").c_str());
+    std::cout << "OG-691: the wheels of " << models.size() << " car models and " << cars << " mission cars stay at the car.\n";
+}
+
 void poseRetailDoor(const std::filesystem::path& root)
 {
     ResourceFileSystem assets(root);
@@ -2708,6 +2807,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     retailDoorVehicle(context);
     retailDoorParkedSpawnDepenetration(context); // OG-419
     retailSpawnCarDoors(context); // OG-546
+    retailVehicleWheels(context); // OG-691
     // OG-622's stick clips, which the application loads (vulkan.cpp cityLoadPlayerJumpOutClips).
     for (auto& actor : openingOwner->actors)
         if (actor.name == "Player") {

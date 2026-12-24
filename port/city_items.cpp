@@ -1,7 +1,9 @@
 // OG-490: CityRender's GameObjectManager Items and Character blood puddles (city_items.h, VEHICLE.md "OG-490").
 #include "city_items.h"
+#include "city_blood_splash.h"
 
 #include "city_combat_draw.h"
+#include "retail_blood_splash.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
@@ -10,7 +12,9 @@
 #include "retail_events.h"
 #include "retail_game_object_list.h"
 #include "retail_level_object.h"
+#include "retail_world_resources.h"
 #include "retail_timeline.h"
+#include "retail_visibility.h"
 #include "world_host_gs3d.h"
 #include "world_host_kinds.h"
 #include "world_host_npc.h"
@@ -36,6 +40,7 @@ namespace {
 // retailItemDropMetatype's results for the weapon metatypes of the fight and SpawnPoint NPCs, and the cash.
 constexpr std::array<int32_t, 7> droppedItemMetatypes{16, 9, 1, 156, 129, 124, 131};
 constexpr char bloodPuddleName[] = "./blood_puddle.bdae"; // GS3DStuff::load step 11 (retail_world_load.cpp)
+constexpr char bloodSplashName[] = "./p_blood_00.bdae"; // the same call's second argument
 constexpr char collectibleGlowName[] = "./collectible_glow.bdae";
 constexpr char badgeGlowName[] = "./badge_glow.bdae";
 
@@ -79,10 +84,11 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
     {
         tables.setup();
         retailCreateMaterialRenderers(renderers);
-        // Character::loadBloodObjects 0x2f18b5 (GS3DStuff::load step 11): b_isBloodOn -> s_bloodpuddle =
-        // findOrCreatePool("./blood_puddle.bdae", 8, CGameFactory). The blood splash pool belongs to the shot's
-        // particle (Character::shooted's), which CityRender's fight draws through its own owner (OG-431).
-        if (bloodOn) owner.puddlePool = pools.findOrCreatePool(bloodPuddleName, 8, &gameFactory);
+        // Character::loadBloodObjects 0x2f18b5 (GS3DStuff::load step 11): s_bloodpuddle and s_bloodsplash.
+        RetailCharacterGlobals character;
+        character.bloodOn = bloodOn;
+        retailLoadBloodObjects(bloodPuddleName, bloodSplashName, pools, gameFactory, character, splash.globals);
+        owner.puddlePool = character.bloodPuddlePool;
     }
 
     // GameObjectManager::Clear before SceneNodeManager::tearDown (GS3DStuff::tearDown order): `manager` is declared
@@ -163,7 +169,9 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
     bool playerClosestShopIs(const RetailShopObject&) override { unreachable("Shop::Update"); }
     std::array<float, 3> playerPosition() override
     {
-        return word(state("PlayerTest::GetPlayer").playerPosition, "PlayerTest::GetPlayer 0x300dc9 vt+0x30");
+        auto position = word(state("PlayerTest::GetPlayer").playerPosition, "PlayerTest::GetPlayer 0x300dc9 vt+0x30");
+        position[2] += owner.playerHeight156;
+        return position;
     }
     void setClosestShop(RetailShopObject&) override { unreachable("PlayerTest::setClosestShop"); }
     std::uint32_t playerFlags() override { unreachable("Shop::Update PlayerTest +0xf0"); }
@@ -385,6 +393,40 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
         puddle.placedFrame = frame;
     }
 
+    // ---- OG-668: the splash (the session's: RetailWorldCharacterCombat, world_host_npc_combat.cpp)
+    struct Splash final : CityBloodSplash {
+        explicit Splash(Impl& world) : d(world) {}
+        RetailActorScene& scene(void* node, const char* call)
+        {
+            if (!node || node != globals.bloodSplash)
+                throw std::logic_error(std::string("OG-668: ") + call + " of a node that is not Character::m_bloodSplash.");
+            return *static_cast<RetailActorScene*>(node);
+        }
+        void* grab(std::int32_t pool) override { return d.pools.grab(pool, nullptr, 0, nullptr); }
+        void setMaterialFlag(void* node, std::uint32_t flag, bool value) override
+        {
+            setRetailActorMaterialFlag(scene(node, "GS3DStuff::SetMaterialFlag").root(), flag, value);
+        }
+        void addToRoot(void* node) override
+        {
+            d.graph.addChild(d.graph.retain(scene(node, "getRootSceneNode()->addChild").root()));
+        }
+        void setVisible(void* node, bool visible) override { scene(node, "setVisible").root().setVisible(visible); }
+        void setPosition(void* node, const std::array<float, 3>& position) override
+        {
+            scene(node, "setPosition").root().setPosition(position);
+        }
+        void updateAbsolutePosition(void* node, bool recursive) override
+        {
+            scene(node, "updateAbsolutePosition").root().updateAbsolutePosition(recursive);
+        }
+        bool restartTimeline(void* node) override
+        {
+            return retailRestartBloodSplashTimeline(scene(node, "getAnimators").root());
+        }
+        Impl& d;
+    };
+
     // retailActorSceneDrawList of one scene. OG-490 open item: CityRender's actor pass has no driver dynamic lights
     // (CLightSceneNode::OnRegisterSceneNode 0x259335's ESNRP_LIGHT registration and render 0x2596e1's addDynamicLight
     // are not ported), so a light node of the scene (blood_puddle.bdae's "ambient-environment-light") is left out of
@@ -395,6 +437,19 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
         const auto deformation = scene.deformation();
         cityAppendActorDrawList(list, retailActorSceneDrawListWithoutLights(scene, deformation.get(), renderers, lights));
         owner.lightsNotRegistered += lights.size();
+    }
+
+    // OG-668: the splash scene (a particle system) through the active camera's ETS_VIEW matrix; CameraManager's up vector
+    // is always (0, 0, 1), RetailVisibilityCamera's default.
+    void appendSplash(RetailActorDrawList& list, RetailActorScene& scene, const std::array<float, 3>& eye,
+                      const std::array<float, 3>& target)
+    {
+        RetailVisibilityCamera camera;
+        camera.position = eye;
+        camera.target = target;
+        const auto deformation = scene.deformation();
+        cityAppendActorDrawList(list, retailActorSceneDrawList(scene, deformation.get(), renderers,
+                                                               retailVisibilityFrustum(camera).view));
     }
 
     // ---- the frame's OnAnimate and draw
@@ -442,7 +497,8 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
                 } else {
                     root.onAnimate(timeMs); // ISceneNode::OnAnimate: the model / puddle timeline, absolute positions
                 }
-                appendScene(list, scene);
+                if (static_cast<int>(p) == splash.globals.bloodSplashPool) appendSplash(list, scene, eye, target);
+                else appendScene(list, scene);
             }
         }
         ++frame;
@@ -469,6 +525,13 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
         }
         append(billboards.constructScene(collectibleGlowName));
         if (bloodOn) append(gameFactory.constructScene(bloodPuddleName));
+        if (bloodOn) {
+            // A scene without particles has no surface: one quad of each particle system's material stands for them.
+            const auto scene = gameFactory.constructScene(bloodSplashName);
+            for (const auto* node : scene->particleSystems())
+                retailActorDrawListParticles(list, renderers, *node, std::vector<RetailParticleVertex>(4),
+                                             {0, 1, 2, 0, 2, 3}, *node->materialOwner(0));
+        }
         std::vector<CitySurface> surfaces;
         for (auto& surface : list.surfaces) surfaces.push_back(std::move(surface));
         return surfaces;
@@ -495,6 +558,7 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
     RetailMaterialRendererRegistry renderers;
     std::vector<std::weak_ptr<RetailLevelObject>> pickables;
     std::map<const RetailActorScene*, Puddle> puddles;
+    Splash splash{*this};
     std::set<const RetailItem*> unboundWeapons; // weapon Items whose pickup was counted (unboundWeaponPickups)
     std::uint64_t frame = 1;
 };
@@ -520,6 +584,7 @@ std::size_t CityItemWorld::bloodPuddlesHeld()
     return held;
 }
 void CityItemWorld::removeBloodPuddle(void*& puddle) { d->removeBloodPuddle(puddle); }
+CityBloodSplash* CityItemWorld::bloodSplash() { return &d->splash; }
 namespace {
 struct FrameScope {
     const CityItemFrame*& slot;

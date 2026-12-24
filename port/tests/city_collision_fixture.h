@@ -264,7 +264,8 @@ inline CityAnimationClip meleeTestClip(int32_t id, const char* name)
         root.transform = CityAnimationTransform::translation;
         root.target = "Bip01-node";
         root.clipStartMs = start;
-        root.keys = CityAnimationKeys{{start, {0, 0, 0, 0}}, {start + int32_t(duration), {0, 400, 0, 0}}};
+        // OG-696: along the model's front (0, -1), as anim_ingame's: Character::updateAnimation turns the track itself.
+        root.keys = CityAnimationKeys{{start, {0, 0, 0, 0}}, {start + int32_t(duration), {0, -400, 0, 0}}};
         clip.channels.push_back(root);
     }
     return clip;
@@ -296,6 +297,7 @@ inline CityOpening meleeTestOpening(float attackerYaw)
     route.cinematicPlacements.push_back({0, "Loco_00", {0, 0, 0}, {0, 0, attackerYaw}, true});
     auto& attacker = opening.actors.emplace_back();
     attacker.name = "Loco_00";
+    attacker.scale = {1, 1, 1};
     attacker.payphoneOnly = true;
     attacker.npcRecord = meleeTestRecord();
     attacker.npcHealth = 100;

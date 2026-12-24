@@ -992,6 +992,8 @@ struct CityPedestrianNpc {
 // CityPedestrianWalk stand-in's walk or idle.
 std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestrianNpc& npc);
 
+class CityBloodSplash; // OG-668 (city_blood_splash.h): Character::m_bloodSplash
+
 // OG-490: the GameObjectManager and SceneNodeManager owners NPC::die reaches on CityRender's path. The renderer binds
 // its item world (CityItemWorld, city_items.h: the GameObjectManager's Items, their scene pools, the pickable
 // proximity and the pickup, and Character::loadBloodObjects' puddle pool).
@@ -1005,6 +1007,13 @@ public:
     virtual void showBloodPuddle(void*& puddle) = 0;
     // Character::removeBloodPuddle 0x2f172d (Character::clean 0x2f1b95) over the same word.
     virtual void removeBloodPuddle(void*& puddle) = 0;
+    // OG-668: PlayerTest +156 of this update, the height of the player's scene node above the ground. An Item lies at the
+    // GetPosition of the NPC that dropped it, which is that high too, and checkPickableProximity's box on foot
+    // (0x2deba1: 100 cm on every axis) reads the player's GetPosition.
+    virtual void playerRootHeight(float) {}
+    // OG-668: Character::loadBloodObjects' other pool and m_bloodSplash. NULL: this owner draws none, and the playback
+    // records the calls (CityPlayback::bloodSplashRecord).
+    virtual CityBloodSplash* bloodSplash() { return nullptr; }
 };
 
 // OG-496: Application +0x50, the Player's WeaponManager, as CityPlayback's player reaches it (CityRender's
@@ -1275,7 +1284,7 @@ struct CityPlayback {
     // OG-415: device->getTimer()->getRealTime() for the melee AI (the playback's accumulated frame time, ms),
     // lrand48 (the application stream, bound by the renderer each frame), the sounds the AI played this frame
     // (SoundManager playEx ids, drained by the renderer), NPC::triggerCombatSFX's s_combatSFXTimer and the
-    // Character::m_bloodSplash position last shown (not drawn: open item).
+    // Character::m_bloodSplash position last shown (OG-668: drawn by the renderer's CityItemDrops::bloodSplash).
     uint32_t meleeRealTimeMs = 0;
     // OG-480: GameObjectList::Add 0x314b0c's order of list 0: the last sequence number handed out (nextListZeroAdd) to
     // an object appended to list 0 (a SpawnPoint spawn, a fight opponent's Enable, a payphone NPC's Enable).
@@ -1289,6 +1298,9 @@ struct CityPlayback {
     std::vector<int32_t> meleeSounds;
     int32_t combatSfxTimer = 0;
     std::optional<std::array<float, 3>> bloodSplash;
+    // OG-668: the splash of a playback without the renderer's item world (CityBloodSplashRecord), created by its first
+    // Character's hit. Copies of this playback share it (detachedCopy does not).
+    std::shared_ptr<CityBloodSplash> bloodSplashRecord;
     // OG-422: NPC +392 (the weapon type NPC::equipWeapon creates) of the NPCs an NPCWeapon (82, 0x33a616:
     // NPC::SetWeapon 0x2fda11) set this session, by name; any other NPC keeps NPC::Load's record value. The NPC
     // objects outlive their scripts, so the value carries through a chain of scenes.

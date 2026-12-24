@@ -1,5 +1,6 @@
 // city_collision_test (OG-448 split): the NPC melee and armed fight AI.
 #include "city_collision_fixture.h"
+#include "city_blood_splash.h"
 #include "retail_ai.h"
 #include "retail_character.h"
 #include "retail_height.h"
@@ -453,6 +454,49 @@ void verifyMeleeAi()
                                                     melee.clock.animation == 92 || melee.clock.animation == 93 ||
                                                     melee.clock.animation == 95),
                 "The NPC punched a player out of reach.");
+    }();
+    [&] {
+        // OG-668: Character::showBloodSplash 0x2f30d5. Character::punch 0x2f710d shows it at the victim's position (the
+        // scene node, Character +156 above the ground) raised by half the attacker's own +156 (0x2f7376..0x2f73a6);
+        // Character::kick 0x2f6fb9 at the victim's position (0x2f70c6). One scene, grabbed once, restarted by each hit.
+        auto opening = armedTestOpening(0);
+        opening.actors[0].npcRecord = meleeTestRecord(0x244, 0);
+        opening.actors[0].model.nodes[0].translation = {0, 0, 90};
+        opening.actors[1].model.nodes[0].translation = {0, 0, 80};
+        CityPlayback playback;
+        playback.random48 = &random;
+        playback.player = CityPlayerPose{{0, -100, 0}, 0};
+        playback.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        playback.payphoneEnabled["Loco_00"] = playback.nextListZeroAdd(); // OG-482: script 17's Enable
+        for (int frame = 0; frame < 40 && playback.playerHealth == 300; ++frame) {
+            require(!playback.bloodSplash && !playback.bloodSplashRecord == (frame == 0), "OG-668: a splash without a hit.");
+            playback.updateLocoFight(opening, terrain, 16);
+        }
+        const auto splash = std::dynamic_pointer_cast<CityBloodSplashRecord>(playback.bloodSplashRecord);
+        const std::array<float, 3> chest{playback.player->position[0], playback.player->position[1], 80 + 45};
+        require(playback.playerHealth == 288 && splash && splash->absolutePosition == chest && splash->position == chest &&
+                    playback.bloodSplash == chest,
+                "OG-668: the punch's blood splash is not at the victim's position + half the attacker's +156.");
+        require(splash->grabs == 1 && splash->restarts == 1 && splash->visible && splash->inRoot &&
+                    splash->materialFlags == std::map<std::uint32_t, bool>{{2, false}, {16, true}, {128, false}},
+                "OG-668: Character::showBloodSplash's calls on the splash scene are not the original's.");
+        for (int frame = 0; frame < 400 && playback.playerHealth == 288; ++frame) playback.updateLocoFight(opening, terrain, 16);
+        require(playback.playerHealth == 276 && splash->grabs == 1 && splash->restarts == 2 &&
+                    playback.bloodSplashRecord == splash,
+                "OG-668: the second punch did not restart the one splash scene.");
+        // The player's kick of a Character on the ground (-1: Character::isDown).
+        CityPlayback fighter;
+        fighter.random48 = &random;
+        fighter.player = CityPlayerPose{{0, 0, 0}, 0};
+        fighter.payphonePursuer = CityPlayerPose{{0, 80, 0}, 0};
+        fighter.payphoneAttack = CityActorAttack{"Loco_00", "Player"};
+        fighter.payphoneEnabled["Loco_00"] = fighter.nextListZeroAdd();
+        fighter.payphoneMelee.flags4 = 0x244;
+        fighter.payphoneOpponentHealth = 100;
+        for (int frame = 0; frame < 60 && !fighter.bloodSplash; ++frame)
+            fighter.punchPayphoneOpponent(opening, terrain, 16, frame % 30 == 0, true);
+        require(fighter.bloodSplash == std::array<float, 3>{0, 80, 90} && fighter.payphoneOpponentHealth < 100,
+                "OG-668: the kick's blood splash is not at the victim's position.");
     }();
     [&] {
         // Facing: an NPC in range facing away turns turnStep (10) degrees a frame before its first punch.

@@ -278,13 +278,13 @@ Deviations (documented, not original):
   the original (OG-438 below: LC_00 and Juan_00 now join).
 * (Superseded by OG-423: the ported getAttackableTarget; EvNPC reaches the guards' AIManager.)
   getAttackableTarget was the port's nearest-hostile choice (Side) with the health > 25 test, and
-  EvNPC events had no consumer. npcGoToVehicle held until OG-595 (WANTED.md). The blood splash records its position but
-  is not drawn (Character +156 is taken as 0). The lock billboard is not drawn.
+  EvNPC events had no consumer. npcGoToVehicle held until OG-595 (WANTED.md). The blood splash was not
+  drawn and Character +156 was taken as 0 until OG-668 (below). The lock billboard is not drawn.
 * NPC::applyDamage 0x2fed91 subtracts the damage from +220 without a floor (a 100-health Loco ends at -8
   after nine Fists hits). The port clamps the opponent's health at 0, as the old punch code did, because
   the CityPlayback defeat and payphone checks test `health == 0` (OG-415 review).
 * Root motion uses the run / walk clips' Bip01 root speed along the NPC's front; punch root motion
-  is ignored.
+  is ignored. (OG-696: replaced by Character::updateAnimation's sampled root for every clip, below.)
 * The player's own punch (PlayerTest::attack) kept the half-clip contact until OG-423, which lands
   it in the frame of the press. The player's clock tracks only the punched reactions, and input is
   held only during 86 and 164.
@@ -1655,3 +1655,79 @@ What moved, from a per-frame trace of the player against the toggle:
 Tests: tests/retail_player.cpp testPlayerMoveBody (clips, rates, mode byte, turn, +308, facing, refusals) and
 testCityPlayerStickMove (the run, walk and stops on the clock, the handover's velocity, the blocked and allowed lock turn,
 Character::Stop, a dead player's -1, Respawn's idle). Mutation: cityPlayerSetAnim without the cache store fails the second.
+
+# OG-668: the blood splash in the city game (CityRender)
+
+Four empty `MeleeNpc` bodies (`addToRoot`, `setMaterialFlag`, `setNodeVisible`, `updateNodeAbsolutePosition`) and a
+constant `restartBloodSplashTimeline` kept CityRender from drawing `Character::m_bloodSplash`.
+
+Original (`build/reviews/OG-668/arm`):
+- `Character::showBloodSplash` 0x2f30d5 (b_isBloodOn): the first hit grabs `s_bloodsplash` (a pool of
+  `./p_blood_00.bdae`, `Character::loadBloodObjects` 0x2f18b5), sets material flags 2 off, 16 on and 128 off and adds the scene
+  to the root node. Every hit then does setVisible(true), setPosition, updateAbsolutePosition and, on the first animator's
+  timeline, setLoop(false), jumpTo(start), setScale(1) and the callback. There is one scene for the whole game. A second hit
+  moves and restarts it. The second vector argument is not read, so it has no direction, and no bone is involved.
+- It has four callers: `Character::shoot` (0x2f5e3e, the ray's hit point), `Character::kick` (0x2f70c6, the victim's
+  position), `Character::punch` (0x2f73a6, the victim's position raised by half the attacker's +156) and
+  `PlayerTest::snipe` (0x305980, the ray's hit point). A car, a fire and an explosion raise none, and the game has no other
+  melee weapon. The Player is a victim like any other.
+- The function draws no random number. `Character::punch`'s sound draw (lrand48 % 3) comes before it, as already ported.
+- `BloodSplashAnimCallback` 0x2f2c35 ends it: jumpTo(start), setScale(0). The node stays visible and has no particles.
+
+Port:
+- `city_blood_splash.h`: `CityBloodSplash`, the scene's calls. `CityItemWorld` (city_items.cpp) implements it over its scene
+  pools and draws it with the actor pass. A playback without that owner has a `CityBloodSplashRecord`.
+- `retail_blood_splash.h`: the timeline restart, one body for both hosts.
+- `LevelObject::GetPosition` 0x31684d of a Character is its scene node, which stands +156 (the Bip01-node's Z, about 95 cm)
+  above the ground. `MeleeNpc::combatPosition` and `objectPosition` gave the ground, so a shot was aimed at the feet and its
+  splash lay on the ground. They now add `meleeRootHeight156`. `combatHeight156` was the constant 0. The rays of
+  `canSeeLevelObject` and `CastRay` therefore start and end at hip height too, which moves some fights by a few frames.
+- Every other reader of a Character's vt+0x30 position has the same height (review):
+  - `Item::checkPickableProximity` (100 cm in X, Y and Z on foot). A dead NPC's Item lies at the NPC's scene node, so it was
+    95 cm above the player's ground position, and out of reach where he stood 5 cm lower. `CityItemDrops::playerRootHeight` gives the item
+    world the player's +156 after his animation.
+  - `NPC::isOutsideSearchRadius` 0x2fd565, and the positions the AIManager controllers read (`CityPlaybackAiPlayer`,
+    `CityFightAi`, `CityPedestrianAi`).
+  - `Explosion::applyExplosionDamage` 0x32f769, for the pedestrians, the fight NPCs and the payphone attacker.
+  - A hidden NPC in a seat (+236 0x400, +4 bit 1 clear) has the position of the car: NPC::GetPosition 0x2fd70d.
+
+Open: the player's own entry in `applyExplosionDamage` is still at the ground, so he takes a few points too much near a wreck (57 for
+49 at 650 cm of an 800 blast). vulkan.cpp makes that entry, and its script 36 smoke computes the same amount from the ground.
+
+Limit: a pedestrian or fight NPC that only walks or stands by the stand-in's clip (its clock at -1) takes the rest pose's
+height, not the walk's (a few centimetres).
+
+Tests: `city_collision_test` (the punch's and the kick's position, the calls, one grab, one restart per hit), `city_items_test
+--assets` (a fight's splash drawn from the retail scene around the hit, its end, a second hit, the level reload).
+
+# OG-696: a Character is drawn at his body in the city game (CityRender)
+
+A surviving officer who fled along his own car was drawn up to 2.7 m from his shadow. He was not alone: every NPC with a clip of
+his own (a flee, a car hit, the exit from a car, a pull-out) was drawn with the clip's Bip01-node track still in the skeleton.
+The run moved the pose and the track moved the drawing again, and each loop jumped back. A car hit's fall moved only the
+drawing.
+
+Original, `Character::updateAnimation` 0x2f3489 (`build/reviews/OG-668/arm`): after every evaluation the root node gets
+setPosition(0, 0, 0) (0x2f367a..0x2f368a), whatever +149 is, and its Z is kept as +156. With +149 and a body, the root's
+displacement in the frame, turned by the scene node, becomes the body's velocity. `Character::hitByCar` 0x2f6299 selects
+17..21 with +149 set.
+
+Port:
+- `cityNpcUpdateAnimation` runs `retailCharacterUpdateAnimation`, the one body that the player and the retail session use,
+  for the fight NPCs, the payphone attacker and the SpawnPoint pedestrians. It replaces `cityNpcRootMotion` (the average speed
+  of the run and walk clips only) and OG-686's `cityNpcTakeClipTravel` (the thrown-out clip's whole travel at its end).
+- `cityNpcClipSkeleton` draws, and gives the melee code, the clip with its root at (0, 0, +156).
+- As in the original, `Character::setAnimation` leaves the root cache, so the first frame of a clip with +149 also carries the
+  difference between the two clips' roots.
+
+Deviations: a step off CityRender's ground or through a wall gets no velocity. The stand-in walk of a pedestrian keeps its own
+motion. The Player's enter, exit and pull-out clips still leave his body at the door until they end (up to 1.1 m).
+
+Checked against the retail session (review): a pedestrian hit at 28 km/h plays clip 18 there, its root travels (-46.85, -227.08) as
+in CityRender, the body is carried away and pushed by the car, 164 follows after 3 seconds and ends 1.25 seconds later.
+
+Diagnostic: `OPENGANGSTAR_OG696_REPORT_DRAWN_AWAY=1` reports on stderr every Character whose root is drawn more than 50 cm from his pose,
+and every pedestrian whose pose is that far from his body.
+
+Tests: `city_collision_test --vehicles` (a car hit's fall gives the body 2 m/s along the front; the thrown-out clip carries the
+driver over its 3 m) and the asset mode (every clip of every SpawnPoint pedestrian is drawn within a metre of the body).

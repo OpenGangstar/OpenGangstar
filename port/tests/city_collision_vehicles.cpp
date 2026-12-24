@@ -817,13 +817,26 @@ void verifyPedestrianBodies(const CityActor& retailCar)
     // metatypes.gmap's PedMan (107: +4 0x244, NPC +428 0, maximum health 100, cash 26) and FatCop (48: NPC +428 3).
     auto pedMan = std::make_unique<CityActor>();
     pedMan->name = "PedMan";
+    pedMan->scale = {1, 1, 1};
     pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
     auto fatCop = std::make_unique<CityActor>();
     fatCop->name = "FatCop";
     fatCop->npcRecord = CityNpcRecord{0x244, {3, 1, 64, 0, 3, 0, 100, 1500, 500, 9000000, 1}};
     // OG-489: the clips their NPC code selects (CityActor::combatClips of a spawn actor: cityPedestrianClipNames).
-    for (auto* actor : {pedMan.get(), fatCop.get()})
+    for (auto* actor : {pedMan.get(), fatCop.get()}) {
         for (const auto& [id, name] : cityPedestrianClipNames) actor->combatClips.emplace(id, meleeTestClip(id, name));
+        actor->scale = {1, 1, 1};
+    }
+    {
+        // OG-696: the car hit's fall travels: 120 cm along the front in its 600 ms.
+        auto& fall = pedMan->combatClips.at(19);
+        CityAnimationChannel root{};
+        root.transform = CityAnimationTransform::translation;
+        root.target = "Bip01-node";
+        root.clipStartMs = fall.source->startMs;
+        root.keys = CityAnimationKeys{{fall.source->startMs, {0, 0, 0, 0}}, {fall.source->endMs, {0, -120, 0, 0}}};
+        fall.channels.push_back(root);
+    }
     // OG-489: the retail Weapon metatypes MeleeNpc reads (NPC::die's equipWeapon): Fists (50, +4 0x3) and the Beretta
     // (8, +4 0xb: Weapon::dropsOnNPCDeath), metatypes.gmap.
     {
@@ -990,6 +1003,14 @@ void verifyPedestrianBodies(const CityActor& retailCar)
         auto update = step();
         require(!update.walk && cityPedestrianClip(man->npc).first == &pedMan->combatClips.at(19),
                 "During the car-hit clip the pedestrian walked or showed another clip.");
+        {
+            // OG-696: Character::updateAnimation 0x2f3489: hitByCar's +149 makes the fall's travel the body's velocity
+            // (120 cm in 600 ms: 2 m/s along the front), so the body and the drawn root stay together.
+            const auto front = host->front();
+            const auto v = body->linearVelocity();
+            require(std::abs(v[0] - 2 * front[0]) < 0.05f && std::abs(v[1] - 2 * front[1]) < 0.05f,
+                    "A car hit's clip did not move the pedestrian's body by its root motion.");
+        }
         while (man->npc.melee.clock.animation == 19 && frames < 100) update = step();
         require(frames == 38 && man->npc.melee.clock.animation == -1 && man->npc.melee.lastAnimation == 19 &&
                     body->collisionsRemoved() && !update.walk,
@@ -1311,6 +1332,7 @@ void verifyAmbientExplosionVictims(const CityActor& retailCar)
 
     auto pedMan = std::make_unique<CityActor>();
     pedMan->name = "PedMan";
+    pedMan->scale = {1, 1, 1};
     pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
     for (const auto& [id, name] : cityPedestrianClipNames) pedMan->combatClips.emplace(id, meleeTestClip(id, name));
     struct Slot {
@@ -1347,6 +1369,27 @@ void verifyAmbientExplosionVictims(const CityActor& retailCar)
     parked.attach(world->actors[0], *terrain, {at[0] + 350, at[1] + 400, 0}, 0, std::nullopt, false);
     RetailVehicle& parkedVehicle = parked.physics->vehicle();
 
+    // OG-668: an NPC is a victim at its scene node, +156 above the ground.
+    {
+        using Victim = RetailCityExplosionVictim;
+        CityNode root{};
+        root.name = "Bip01-node";
+        root.parent = -1;
+        root.translation = {0, 0, 90};
+        root.rotation = {0, 0, 0, 1};
+        root.scale = {1, 1, 1};
+        pedMan->model.nodes.push_back(root);
+        playback->locoOpponents["Loco_00"].melee.rootHeight156 = 85;
+        std::vector<Victim> listed(1);
+        listed[0].kind = Victim::Kind::npc;
+        listed[0].name = "Loco_00";
+        listed[0].position = {1, 2, 3};
+        playback->appendExplosionWorldVictims(*terrain, &source, listed, {});
+        require(listed.size() == 5 && listed[0].position[2] == 88 && listed[1].position[2] == near->pose.position[2] + 90,
+                "OG-668: an explosion victim's position is not its scene node's.");
+        playback->locoOpponents.clear();
+        pedMan->model.nodes.clear();
+    }
     // The world-body victims: the three pedestrians with bodies and the parked car, not the source.
     std::vector<RetailCityExplosionVictim> victims;
     playback->appendExplosionWorldVictims(*terrain, &source, victims,
@@ -1478,6 +1521,7 @@ void verifyPedestrianFlee(const CityActor& retailCar)
 
     auto pedMan = std::make_unique<CityActor>();
     pedMan->name = "PedMan";
+    pedMan->scale = {1, 1, 1};
     pedMan->npcRecord = CityNpcRecord{0x244, {0, 1, 26, 1, 0, 0, 100, 1500, 500, 4000000, 0}};
     for (const auto& [id, name] : cityPedestrianClipNames) pedMan->combatClips.emplace(id, meleeTestClip(id, name));
     auto copMan = std::make_unique<CityActor>(*pedMan);
@@ -1671,6 +1715,7 @@ void verifyPedestrianCop(const CityActor& retailCar)
 
     auto copMan = std::make_unique<CityActor>();
     copMan->name = "FatCop";
+    copMan->scale = {1, 1, 1};
     copMan->npcRecord = CityNpcRecord{0x244, {3, 1, 26, 1, 0, 0, 100, 1500, 500, 9000000, 0}};
     for (const auto& [id, name] : cityPedestrianClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
     for (const auto& [id, name] : cityMeleeClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
@@ -1844,6 +1889,7 @@ static void pedestrianCrewCase(const CityActor& retailCar, bool carDespawns, Cre
 
     auto copMan = std::make_unique<CityActor>();
     copMan->name = "FatCop";
+    copMan->scale = {1, 1, 1};
     copMan->npcRecord = CityNpcRecord{0x244, {3, 1, 26, 1, 0, 0, 100, 1500, 500, 9000000, 0}};
     for (const auto& [id, name] : cityPedestrianClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
     for (const auto& [id, name] : cityMeleeClipNames) copMan->combatClips.emplace(id, meleeTestClip(id, name));
@@ -1889,6 +1935,8 @@ static void pedestrianCrewCase(const CityActor& retailCar, bool carDespawns, Cre
             "Character::initInVehicle: hidden, +188, setDriver (+696 / +968 / +972), +236 0x400, the seated clip.");
     require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
             "Character::initInVehicle: the body is not at the left door's seat point.");
+    require(npc.position() == police->physics->vehicle().getPosition(),
+            "OG-668: a hidden, seated NPC's GetPosition 0x2fd70c is not his car's.");
     require(!playback->pedestrianHasAi(0) && playback->aiManager()->manager().npcControllers().empty(),
             "The crew NPC has a controller before its exitVehicle.");
     // OG-617: Vehicle::cleanTargets 0x30a491 over the crew's list-0 place: another car's (the playback car's) leaves
@@ -2140,7 +2188,12 @@ void verifyThrownOutDriver(const CityActor& retailCar, bool aggressive, bool noG
     auto& m = s.npc.melee;
     playback->pedestrianSetAnimation(0, 32, 1.0f, false, true, false);
     int frames = 0;
-    for (; frames < 200 && !playback->driversHijacked; ++frames) playback->updatePedestrian(*world, *terrain, 0, 16);
+    // OG-696: the clip's root motion is the body's velocity, which the world frame after each NPC::Update integrates.
+    for (; frames < 200 && !playback->driversHijacked; ++frames) {
+        playback->updatePedestrian(*world, *terrain, 0, 16);
+        playback->stepCharacterWorld(*world, *terrain, 16, playback->characterWorldFrames(*terrain));
+    }
+    playback->pedestrianBodyUpdate(0); // the last frame's step
     require(playback->driversHijacked == 1 && m.clock.animation == 164 && !s.npc.inVehicle && !s.npc.vehicle.lock() &&
                 (m.movementFlags & 0x40000000u) && !(m.movementFlags & 0x10400u) && m.vehicleTarget == &v,
             "Character::hijacked: clip 164, +188 NULL, +236 0x40000000, +260 the car.");

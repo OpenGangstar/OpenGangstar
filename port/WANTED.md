@@ -494,8 +494,8 @@ Deviations (checked):
 - `Vehicle::openDoorFromInside` runs on the car's own door animators since OG-546 (VEHICLE.md); `crewDoorsUnanimated` counts a
   car without them (no animator database). The door dummy for the seat is
   read by its uid ("dummy_door_front_left-node"): the CityRender loadScene leaves +316 / +320 NULL.
-- The exit clip's root motion is not applied (CityRender's pedestrians pose a yaw and a position only); the
-  positionAtDoor placement at its end is.
+- The exit clip's root motion moves the officer's body since OG-696 (COMBAT.md "OG-696"); the positionAtDoor placement at
+  its end follows it.
 - OG-621: a car that despawns while its crew is in its exit clip: the car's OnDespawn cleanTargets (0x310ec2 ->
   0x30a4e8) stores the crew's +188 = NULL (Character::setVehicle 0x2f14ad, `cityCrewSetVehicleNull`), so exitVehicle
   takes its +188 NULL path (no car words, so no mobilize of the despawned car, and no door placement), as the original
@@ -522,7 +522,7 @@ Open (ticket text in build/reviews/OG-537/notes.md):
 2. PlayerTest +368 (playerMoveTarget) in the vehicle host.
 3. (Ported in review: the crew's `SpawnPoint::releaseSpawnObject` pool join and s_spawnedCops.)
 4. Door animators on CityRender spawn cars (openDoorFromInside's door words, drawn door and sounds 122 / 113).
-5. The exit clip's root motion.
+5. (Done in OG-696: the exit clip's root motion.)
 
 ### OG-532: the arrest and the busted flow (NPC::_arrest, GSFailure, Revive, GSBustedMenu)
 

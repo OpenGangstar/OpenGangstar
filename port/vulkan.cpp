@@ -32421,7 +32421,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             for (int step = 0; step < 400 && !seated(); ++step) update(16);
                             if (!seated()) throw std::runtime_error("Script 36's pickup could not be entered at the wall.");
                             // Nothing moves the PlayerTest body while the player drives: it stays where they got in.
-                            const auto body = playback.player->position;
+                            auto body = playback.player->position;
                             const auto healthAtEntry = pickup.health;
                             // The pickup's 500 health would take many rams at this wall (OG-428: the run-up the backing
                             // off allows loses little; VEHICLE.md): it is staged near its end, and the rams below take
@@ -32430,6 +32430,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             key = 'W';
                             touch->message(window, WM_KEYDOWN, key, 0);
                             int still = 0, held = 0;
+                            int pullOuts = 0;
+                            const auto throwOuts = playback.playerThrowOuts, characterHits = playback.characterCarHits;
                             impacts = 0;
                             for (frames = 0; frames < 6000 && pickup.health > 0; ++frames) {
                                 const auto before = pickup.health;
@@ -32439,6 +32441,35 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     ++impacts;
                                     std::cout << "OG-428 ram: " << speedBefore * 0.036f << " km/h, health " << before
                                               << " -> " << pickup.health << ".\n" << std::flush;
+                                }
+                                // OG-696: a gang member the pickup hits lands where the hit's clip carries them, gets up and can
+                                // pull the player out (OG-595). The player waits for the controls and gets in again. Only that is
+                                // allowed: once, after a car hit on a Character, and out of a pickup that stands (NPC::goToVehicle
+                                // needs getSpeed() <= 10, and the opened door immobilizes it).
+                                if (!seated() && playback.playerThrowOuts != throwOuts && !playback.missionFailure) {
+                                    if (++pullOuts > 1 || playback.playerThrowOuts != throwOuts + 1 ||
+                                        playback.characterCarHits == characterHits || std::abs(speedBefore) * 0.036f > 10)
+                                        throw std::runtime_error("Script 36's pickup lost its driver without the one attacker it had hit (" +
+                                                                 std::to_string(playback.playerThrowOuts - throwOuts) + " pull-outs, " +
+                                                                 std::to_string(playback.characterCarHits - characterHits) + " car hits, " +
+                                                                 std::to_string(speedBefore * 0.036f) + " km/h).");
+                                    touch->message(window, WM_KEYUP, key, 0);
+                                    for (int step = 0; step < 600 && (render.scriptPlayerCar.carState != RetailPlayerCarState::none ||
+                                                                      playback.controlsLocked() || playback.playerCombat.clock.animation == 164);
+                                         ++step)
+                                        update(16);
+                                    cityPressEnterAtSmokeCar(render, pickup, [&](double ms) { update(ms); },
+                                                             [&](WPARAM k, bool down) { touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, k, 0); }, true, 16);
+                                    for (int step = 0; step < 400 && !seated(); ++step) update(16);
+                                    if (!seated() || playback.missionFailure)
+                                        throw std::runtime_error("Script 36's pickup could not be entered again after an attacker's pull-out.");
+                                    body = playback.player->position;
+                                    std::cout << "OG-696: an attacker pulled the player out of the pickup; the player is seated again with "
+                                              << playback.playerHealth << " health.\n" << std::flush;
+                                    key = 'W';
+                                    touch->message(window, WM_KEYDOWN, key, 0);
+                                    still = held = 0;
+                                    continue;
                                 }
                                 if (!seated() || playback.missionFailure)
                                     throw std::runtime_error("Script 36's pickup drive left the seat or failed the mission.");

@@ -4,6 +4,7 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
+#include "retail_blood_splash.h"
 #include "retail_camera.h"
 #include "retail_collada_animator.h"
 #include "retail_controls.h"
@@ -269,18 +270,6 @@ void RetailWorldCharacterCombat::updateNodeAbsolutePosition(void *node, bool rec
 }
 
 bool RetailWorldCharacterCombat::restartBloodSplashTimeline(void *node) {
-    auto &root = splash(node, "Character::showBloodSplash 0x2f3116 getAnimators").root();
-    // 0x2f3116..0x2f3122: *getAnimators().begin() with no empty-list test, then getTimelineCtrl (vt+0x44).
-    if (root.animatorCount() == 0)
-        refuse("Character::showBloodSplash 0x2f3116: the blood splash scene has no animator; the original reads the "
-               "empty list's head.");
-    auto *timeline = retailFirstAnimatorTimeline(root);
-    if (!timeline)
-        return false; // 0x2f3128: a NULL controller ends
-    timeline->setLoop(false);                // 0x2f3130 vt+0x40
-    timeline->jumpTo(timeline->startTime()); // 0x2f313a vt+0xc jumpTo(+0x10)
-    timeline->setScale(1.0f);                // 0x2f3144 vt+0x48
-    // 0x2f314c / 0x2f314e: +0xc callbackData = m_bloodSplash (its ISceneNode), +8 = BloodSplashAnimCallback.
-    timeline->setCallback(retailBloodSplashAnimCallback, &root);
-    return true;
+    // OG-668: the one body, CityRender's too (retail_blood_splash.h).
+    return retailRestartBloodSplashTimeline(splash(node, "Character::showBloodSplash 0x2f3116 getAnimators").root());
 }

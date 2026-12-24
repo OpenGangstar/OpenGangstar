@@ -1,4 +1,5 @@
 #include "city_view.h"
+#include "city_blood_splash.h"
 #include "city_assets.h"
 #include "retail_device_screen.h"
 #include "retail_ai.h"
@@ -771,6 +772,14 @@ void cityLoadExplosionMaterialFlags(RetailMaterialState& state)
 
 namespace {
 
+// OG-511: the car model's four wheel nodes (Vehicle::Load's +676..+688: the bindSceneNodes UIDs) whose meshes
+// Vehicle::hideWheels hides. OG-691: and which turn the wheels.
+bool cityVehicleWheelNode(const CityNode& node)
+{
+    return node.name == "wheel_front_left-node" || node.name == "wheel_front_right-node" ||
+           node.name == "wheel_back_left-node" || node.name == "wheel_back_right-node";
+}
+
 void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& scene,
                  const Transform& root, uint32_t startMs, const CityActor* actor = nullptr,
                  size_t actorIndex = 0, CityVehicleGeometry* vehicle = nullptr,
@@ -946,11 +955,41 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 [](const CityVertex& a, const CityVertex& b) { return a.position[2] < b.position[2]; });
             const auto radius = (limits.second->position[2] - limits.first->position[2]) / 2;
             if (radius > 0) {
-                // The mesh child cancels the wheel node translation to place its prepositioned vertices.
-                const auto& pivot = node.parent >= 0 && node.name == scene.nodes.at(node.parent).name + "1"
-                    ? parent[3] : transform[3];
-                vehicle->wheels.push_back({firstNodeVertex, count, pivot, radius, frontWheel,
-                                       node.name.find("_left") != std::string::npos});
+                // OG-691: Vehicle::Load binds the wheel nodes +676..+688 by these four UIDs and turns them (setRotation), so a
+                // wheel's mesh turns about its wheel node's origin, whatever node below carries it ("...-node1",
+                // "...-node1_PIVOT"); that child cancels the translation to place its prepositioned vertices. The wheel node
+                // is the one at the mesh: car_plymouth_flames.bdae hangs its right rear wheel under wheel_back_left-node
+                // ("...-node2"; the same roll there, both on one axle line), and its contact and side are the right wheel's.
+                Vec3 lower = begin->position, upper = begin->position;
+                for (auto vertex = begin; vertex != draw.vertices.end(); ++vertex)
+                    for (size_t axis = 0; axis < 3; ++axis) {
+                        lower[axis] = std::min(lower[axis], vertex->position[axis]);
+                        upper[axis] = std::max(upper[axis], vertex->position[axis]);
+                    }
+                const auto centre = scale(add(lower, upper), 0.5f);
+                std::optional<size_t> wheelNode;
+                Vec3 pivot{};
+                float nearest = 0;
+                for (size_t i = 0; i < scene.nodes.size(); ++i) {
+                    if (!cityVehicleWheelNode(scene.nodes[i])) continue;
+                    // A wheel node may follow the mesh node: its transform is composed here, not read from `transforms`.
+                    auto origin = nodeTransform(scene.nodes[i]);
+                    for (auto up = scene.nodes[i].parent; up >= 0; up = scene.nodes[up].parent)
+                        origin = compose(nodeTransform(scene.nodes[up]), origin);
+                    const auto offset = add(point(root, origin[3]), scale(centre, -1));
+                    const auto distance = std::sqrt(dot(offset, offset));
+                    if (wheelNode && distance >= nearest) continue;
+                    wheelNode = i;
+                    nearest = distance;
+                    pivot = point(root, origin[3]);
+                }
+                // A wheel away from every wheel node would leave the car as it turns.
+                if (!wheelNode || nearest > radius)
+                    throw std::runtime_error("OG-691: the wheel mesh " + node.name + " of " + scene.path +
+                                             " is at none of Vehicle::Load's four wheel nodes.");
+                const auto& wheelName = scene.nodes[*wheelNode].name;
+                vehicle->wheels.push_back({firstNodeVertex, count, pivot, radius, wheelName.compare(0, 12, "wheel_front_") == 0,
+                                           wheelName.find("_left") != std::string::npos});
             }
         }
     }
@@ -1120,6 +1159,67 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
         transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
     }
     return transforms;
+}
+
+// The Bip01-node's local Z in a clip at `time` (Character +156, 0x2f3670..0x2f3678), or of the rest pose without a clip.
+// None: the model has no such node.
+std::optional<float> cityClipRootHeight(const CityScene& model, const CityAnimationClip* clip, double time)
+{
+    const auto root = std::find_if(model.nodes.begin(), model.nodes.end(),
+                                   [](const CityNode& node) { return node.name == "Bip01-node"; });
+    if (root == model.nodes.end()) return std::nullopt;
+    CityNode pose{};
+    pose.translation = root->translation;
+    if (clip)
+        for (const auto& channel : clip->channels)
+            if (channel.node == static_cast<size_t>(root - model.nodes.begin()))
+                applyAnimationChannel(pose, channel, time, clip->durationMs);
+    return pose.translation[2];
+}
+
+// OG-696: the skeleton of an NPC's clip as Character::updateAnimation 0x2f3489 leaves it: the root goes back to its
+// scene node after every evaluation (setPosition(0, 0, 0), 0x2f367a..0x2f368a, whatever +149), and only its height stays,
+// as +156. The clip's horizontal travel is the body's velocity (cityNpcUpdateAnimation) and never reaches the draw.
+std::vector<Transform> cityNpcClipSkeleton(const CityScene& model, const CityAnimationClip& clip, double time)
+{
+    const auto height = cityClipRootHeight(model, &clip, time);
+    if (!height) return animatedSkeleton(model, clip, time, false);
+    const std::array<float, 3> root{0, 0, *height};
+    return animatedSkeleton(model, clip, time, false, &root);
+}
+
+// OG-696: OPENGANGSTAR_OG696_REPORT_DRAWN_AWAY=1 names every Character whose Bip01-node is drawn more than 50 cm (XY) from
+// the position his body and shadow have, once per Character and clip and again for each further 25 cm.
+bool cityOg696ReportDrawnAway()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG696_REPORT_DRAWN_AWAY");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
+}
+
+void cityReportAway(const std::string& who, const std::string& what, const Vec3& drawn, const Vec3& position)
+{
+    const auto away = std::hypot(drawn[0] - position[0], drawn[1] - position[1]);
+    if (!(away > 50)) return;
+    static std::map<std::pair<std::string, std::string>, float> reported;
+    auto& last = reported[{who, what}];
+    if (last && away < last + 25) return;
+    last = away;
+    std::cerr << "OG-696: " << who << " is drawn " << away / 100 << " m from his body at (" << position[0] << ", "
+              << position[1] << "): " << what << ".\n";
+}
+
+void cityReportDrawnRoot(const CityActor& actor, const char* path, const std::string& clip, const Transform& world,
+                         const std::vector<Transform>& joints)
+{
+    if (!cityOg696ReportDrawnAway()) return;
+    for (size_t i = 0; i < actor.model.nodes.size(); ++i)
+        if (actor.model.nodes[i].name == "Bip01-node") {
+            cityReportAway(actor.name, std::string(path) + " " + clip, point(world, joints.at(i)[3]), world[3]);
+            return;
+        }
 }
 
 void poseSkinnedMesh(const CityScene& model, const CitySkin& skin, const std::vector<Transform>& transforms,
@@ -1682,14 +1782,6 @@ CityMaterialMode cityVehiclePoolNodeMode(int32_t type)
 
 namespace {
 
-// OG-511: the car model's four wheel nodes (Vehicle::Load's +676..+688: the bindSceneNodes UIDs) whose meshes
-// Vehicle::hideWheels hides.
-bool citySpawnWheelNode(const CityNode& node)
-{
-    return node.name == "wheel_front_left-node" || node.name == "wheel_front_right-node" ||
-           node.name == "wheel_back_left-node" || node.name == "wheel_back_right-node";
-}
-
 // OG-511: each model node's model-space matrix in the car's Vehicle scene (the animator's relative where it wrote one,
 // else the authored one, composed down from the scene root as updateAbsolutePosition does), and whether it is hidden
 // (its own flag or an ancestor's off; under a wheel node once the wheels are hidden).
@@ -1710,7 +1802,7 @@ CitySpawnCarNodes citySpawnCarNodes(const CityScene& model, const CitySpawnCarSc
         const auto local = car.relative[i] ? affine(*car.relative[i]) : nodeTransform(node);
         nodes.live.push_back(compose(node.parent < 0 ? identity : nodes.live.at(node.parent), local));
         const bool parentHidden = node.parent >= 0 && nodes.hidden.at(node.parent);
-        nodes.hidden.push_back(parentHidden || !car.visible[i] || (car.wheelsHidden && citySpawnWheelNode(node)));
+        nodes.hidden.push_back(parentHidden || !car.visible[i] || (car.wheelsHidden && cityVehicleWheelNode(node)));
     }
     return nodes;
 }
@@ -1928,9 +2020,10 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
     }
     if (!actor.fightIdle) return;
     // OG-489: NPC::Update's own clip (cityPedestrianClip) at its time, else the stand-in's walk or idle.
-    const auto transforms = clip.first ? animatedSkeleton(actor.model, *clip.first, clip.second, false)
+    const auto transforms = clip.first ? cityNpcClipSkeleton(actor.model, *clip.first, clip.second)
         : animatedSkeleton(actor.model, walking ? *actor.pursuitWalk : *actor.fightIdle,
                            std::fmod(elapsedMs, (walking ? *actor.pursuitWalk : *actor.fightIdle).durationMs), walking);
+    cityReportDrawnRoot(actor, "pedestrian", clip.first ? clip.first->name : walking ? "walk" : "idle", transform, transforms);
     for (const auto& range : mesh.skins) {
         if (range.node) range.node->origin = point(transform, transforms.at(range.nodeIndex)[3]);
         poseSkinnedMesh(actor.model, actor.skins[range.skin], transforms, transform, nullptr,
@@ -4035,7 +4128,9 @@ struct CityPlaybackAiPlayer final : CityAiManager::Player {
     std::optional<std::array<float, 3>> position() override
     {
         if (!playback.player) return std::nullopt;
-        return playback.player->position;
+        auto position = playback.player->position;
+        position[2] += playback.playerCombat.rootHeight156; // vt+0x30: the scene node (OG-668)
+        return position;
     }
     // OG-531: PlayerTest +312 / +368 / +372 (the native PlayerTest's words: CityPlayback::playerObjectWord /
     // playerCarState372).
@@ -4771,8 +4866,21 @@ MeleePose meleeBodyPose(const MeleeBody& body)
         pose.joints = cityPlayerClockSkeleton(actor, *body.melee, *clip, time, pose.world);
         return pose;
     }
-    pose.joints = clip ? animatedSkeleton(actor.model, *clip, time, clip->name == "move_walk") : restSkeleton(actor.model);
+    // OG-696: an NPC's likewise (cityNpcClipSkeleton). The player's before the first evaluation keeps the clip's root.
+    pose.joints = !clip       ? restSkeleton(actor.model)
+                  : body.player ? animatedSkeleton(actor.model, *clip, time, clip->name == "move_walk")
+                                : cityNpcClipSkeleton(actor.model, *clip, time);
     return pose;
+}
+
+// OG-668: Character +156 (0x2f3670..0x2f3678: the Bip01-node's own Z after the clip's evaluation) of the clip a melee body
+// shows, or of its rest pose. LevelObject::GetPosition 0x31684d is the scene node's absolute position, which NPC::Update
+// (0x3001e8's SetPosition) and PlayerTest::Update (0x3053bc..0x3053e2) keep this high above the ground.
+float meleeRootHeight156(const MeleeBody& body)
+{
+    if (body.player && body.melee->clock.animation != -1 && cityPlayerClockRoot(*body.melee)) return body.melee->rootHeight156;
+    const auto [clip, time] = cityMeleeClip(*body.actor, *body.melee);
+    return cityClipRootHeight(body.actor->model, clip, time).value_or(0.f); // no scene: unit fixtures only (updatePlayerReaction)
 }
 
 std::optional<size_t> meleeNodeIndex(const CityActor& actor, std::string_view name)
@@ -4825,7 +4933,7 @@ RetailPhysicsZBounds meleeBodyBounds(const MeleeBody& body)
 // writes back. The gun scene hangs from the right hand's r_h_weapon-node (NPC::equipWeapon 0x2fe269, the second gun
 // of a double weapon from l_h_weapon-node); its LevelObject::GetPosition is that node's absolute position, and the
 // muzzle flash's parent is the gun's flash_dummy_gun-node, whose absolute position starts Weapon::shoot's bullet
-// trace. The flash and the gun are not drawn by CityRender (open item): drawMuzzleFlash records the flash origin.
+// trace. CityRender draws the flash and the gun (OG-431, city_combat_draw.h); drawMuzzleFlash records the flash origin.
 // OG-496: the Player's Weapon is its WeaponManager's current one (PlayerTest::getWeapon 0x301745 /
 // WeaponManager::getCurrentWeapon 0x3314b9, CityPlayback::playerArmory) when that is a gun: every Weapon function runs
 // on that persistent RetailWeaponState (its clip and last shot are the WeaponManager's), with this object as the
@@ -5134,19 +5242,71 @@ int32_t cityPlayerSpecificAnimation(const CityPlayback& playback, const CityActo
     return retailCharacterSpecificAnimation(request, host);
 }
 
+// OG-668
+static char bloodSplashRecordNode; // m_bloodSplash of every record: a copied playback keeps a valid identity
+static void requireBloodSplashRecord(const void* node, const char* call)
+{
+    if (node != &bloodSplashRecordNode)
+        throw std::logic_error(std::string("OG-668: ") + call + " of a node CityBloodSplashRecord::grab did not return.");
+}
+void* CityBloodSplashRecord::grab(std::int32_t)
+{
+    ++grabs;
+    return &bloodSplashRecordNode;
+}
+void CityBloodSplashRecord::setMaterialFlag(void* node, std::uint32_t flag, bool value)
+{
+    requireBloodSplashRecord(node, "SetMaterialFlag");
+    materialFlags[flag] = value;
+}
+void CityBloodSplashRecord::addToRoot(void* node)
+{
+    requireBloodSplashRecord(node, "addChild");
+    inRoot = true;
+}
+void CityBloodSplashRecord::setVisible(void* node, bool value)
+{
+    requireBloodSplashRecord(node, "setVisible");
+    visible = value;
+}
+void CityBloodSplashRecord::setPosition(void* node, const std::array<float, 3>& value)
+{
+    requireBloodSplashRecord(node, "setPosition");
+    position = value;
+}
+void CityBloodSplashRecord::updateAbsolutePosition(void* node, bool)
+{
+    requireBloodSplashRecord(node, "updateAbsolutePosition");
+    absolutePosition = position; // a child of the root node, which stays at the origin
+}
+bool CityBloodSplashRecord::restartTimeline(void* node)
+{
+    requireBloodSplashRecord(node, "getAnimators");
+    ++restarts;
+    return true;
+}
+
+static CityBloodSplash& cityBloodSplash(CityPlayback& playback)
+{
+    auto* drawn = playback.itemDrops ? playback.itemDrops->bloodSplash() : nullptr;
+    if (drawn) return *drawn;
+    if (!playback.bloodSplashRecord) playback.bloodSplashRecord = std::make_shared<CityBloodSplashRecord>();
+    return *playback.bloodSplashRecord;
+}
+
 namespace {
 class MeleeNpc final : public RetailNpcCombat, public RetailNpcCombatHost, public RetailAiNpcCore {
 public:
     MeleeNpc(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain, MeleeBody self)
         : playback(playback), opening(opening), terrain(terrain), self(std::move(self)), fists(*opening.payphone),
-          gun(playback, *opening.payphone, this->self)
+          gun(playback, *opening.payphone, this->self), splash(cityBloodSplash(playback))
     {
         // Character::s_fistsCombatSequence as the first Character::bindAnimation 0x2f23fd stores it (the player's
         // world-load bind; retail_actor_animation.cpp retainAnimatorTimeline).
-        combatGlobals.fistsCombatSequence = {144, 94, 92, 93, 95, 90, 91};
+        splash.globals.fistsCombatSequence = {144, 94, 92, 93, 95, 90, 91};
     }
 
-    RetailNpcCombatContext context() { return {*this, *this, characterGlobals, combatGlobals}; }
+    RetailNpcCombatContext context() { return {*this, *this, characterGlobals, splash.globals}; }
     // OG-422: NPC +388, the equipped Weapon: Fists (type 0) or the gun createWeapon built. OG-496: the Player's is its
     // WeaponManager's current Weapon (PlayerTest::getWeapon 0x301745): a gun whose clips CityRender's player carries
     // (cityPlayerGunCarried), else Fists (a gun without them: CityPlayback::playerUnboundGunAttacks, open item).
@@ -5287,8 +5447,7 @@ public:
     std::int32_t& combatPunchLast() override { return self.melee->punchLast; }
     std::int32_t& combatKickIndex() override { return self.melee->kickIndex; }
     std::int32_t& combatAccuracy() override { return self.melee->accuracy; }
-    // Character +156 is not established for a CityRender actor; it places only the blood splash (not drawn).
-    float combatHeight156() override { return 0; }
+    float combatHeight156() override { return meleeRootHeight156(self); }
     MeleeObject combatSelf() override { return meleeToken(*self.melee); }
     MeleeObject combatTarget() override // Character +260 (OG-487: a car target's token)
     {
@@ -5326,7 +5485,20 @@ public:
         return retailCharacterShoot(context().characterContext(), speed, pressed);
     }
     RetailCombatWeapon* combatWeaponOrNull() override { return &weapon(); }
-    RetailCombatPoint combatPosition() override { return self.pose->position; }
+    // LevelObject::GetPosition 0x31684d: the scene node, +156 above the ground the pose stands on.
+    RetailCombatPoint combatPosition() override { return nodePosition(playback, self); }
+    static RetailCombatPoint nodePosition(CityPlayback& playback, const MeleeBody& body)
+    {
+        // NPC::GetPosition 0x2fd70c: seated (+236 0x400) and hidden (+4 bit 1 clear), the position of the car +188.
+        if (body.pedestrian && (body.melee->movementFlags & 0x400u)) {
+            const auto& npc = cityPedestrianOf(playback, body);
+            if (npc.hidden && npc.inVehicle)
+                if (const auto car = npc.vehicle.lock()) return car->vehicle().getPosition();
+        }
+        auto position = body.pose->position;
+        position[2] += meleeRootHeight156(body);
+        return position;
+    }
     RetailCombatPoint combatFront() override { return meleeFront(meleeRotation(self.pose->yaw)); }
     RetailCombatPoint combatRight() override { return meleeRight(meleeRotation(self.pose->yaw)); }
     RetailActorHeadingQuaternion combatRotation() override { return meleeRotation(self.pose->yaw); }
@@ -5501,7 +5673,7 @@ public:
         if (record().fields[0] != 5) return false;
         if (!self.melee->searchOrigin)
             throw std::logic_error("NPC::isOutsideSearchRadius 0x2fd565: " + self.name + "'s +360 was never stored.");
-        const auto& p = self.pose->position;
+        const auto p = combatPosition(); // vt+0x30 at 0x2fd588
         const auto& o = *self.melee->searchOrigin;
         const float dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2];
         return (dx * dx + dy * dy) + dz * dz > static_cast<float>(record().fields[9]);
@@ -5587,7 +5759,7 @@ public:
         if (isPlayerVehicle(object)) return playback.vehicle->position; // OG-595: canSee's
         const auto b = need(object);
         if (b.player && playback.playerSeatedInHeldCar()) return playback.vehicle->position; // OG-635: else his own
-        return b.pose->position;
+        return nodePosition(playback, b);
     }
     std::int32_t objectAnimation(MeleeObject object) override { return objectAnimationOf(need(object)); }
     bool objectIsDead(MeleeObject object) override
@@ -5680,7 +5852,7 @@ public:
         if (!playback.cameraLookAt) meleeUnported("CameraManager::getLookAt without a camera update");
         return *playback.cameraLookAt;
     }
-    // CHudManager's hit warning (the side the shot came from): recorded, CityRender draws no HUD warning (open item).
+    // CHudManager's hit warning (the side the shot came from): recorded, and drawn by CityRender's HUD (OG-431).
     void hitWarning(std::int32_t side) override
     {
         playback.hitWarning = side;
@@ -5698,16 +5870,30 @@ public:
     // OG-423: EventManager::raise(EvNPC(state, npc)) to the fight NPCs' AIManager controllers (CityFightAi).
     void raiseNpcEvent(std::int32_t state, MeleeObject npc) override;
     void raiseNpcDespawn(MeleeObject) override { meleeUnported("EvNPCDespawn"); }
-    // Character::showBloodSplash 0x2f30d5's scene calls: the splash position is recorded, not drawn (open item).
-    void* grabBloodSplash(std::int32_t) override { return &playback.bloodSplash; }
-    void setMaterialFlag(void*, std::uint32_t, bool) override {}
-    void addToRoot(void*) override {}
-    void setNodeVisible(void*, bool) override {}
-    void setNodePosition(void*, const RetailCombatPoint& position) override { playback.bloodSplash = position; }
-    void updateNodeAbsolutePosition(void*, bool) override {}
-    bool restartBloodSplashTimeline(void*) override { return false; }
+    // OG-668: Character::showBloodSplash 0x2f30d5's scene calls on the one m_bloodSplash scene.
+    void* grabBloodSplash(std::int32_t pool) override { return splash.grab(pool); }
+    void setMaterialFlag(void* node, std::uint32_t flag, bool value) override { splash.setMaterialFlag(node, flag, value); }
+    void addToRoot(void* node) override { splash.addToRoot(node); }
+    // NPC::attachWeaponToHand 0x2fd4bd shows the hand and its gun through the same call. Their one visible state is the
+    // equipped Weapon: CityCombatDraw draws its gun, shown, in the hand node (CityArmedHand).
+    void setNodeVisible(void* node, bool visible) override
+    {
+        if (node == &leftHand || node == &rightHand || node == weapon().sceneNode() || node == weapon().secondaryNode()) {
+            if (!visible) meleeUnported("ISceneNode::setVisible(false) of a hand or its gun");
+            return;
+        }
+        splash.setVisible(node, visible);
+    }
+    void setNodePosition(void* node, const RetailCombatPoint& position) override
+    {
+        playback.bloodSplash = position;
+        splash.setPosition(node, position);
+    }
+    void updateNodeAbsolutePosition(void* node, bool recursive) override { splash.updateAbsolutePosition(node, recursive); }
+    bool restartBloodSplashTimeline(void* node) override { return splash.restartTimeline(node); }
     MeleeObject attackableTarget(MeleeObject npc) override;
-    // The hand nodes' gun scenes (NPC::attachWeaponToHand 0x2fe1f5): CityRender draws no gun (open item).
+    // The hand nodes' children (NPC::attachWeaponToHand 0x2fd4bd): CityCombatDraw hangs the equipped Weapon's gun from the
+    // hand itself (CityArmedHand), so there is no child list to change here.
     void handRemoveAll(void*) override {}
     void handAddChild(void*, void*) override {}
     std::int32_t unarmedRange() override { return fists.range(); }
@@ -5796,7 +5982,7 @@ public:
     MeleeGun gun;
     char leftHand = 0, rightHand = 0; // NPC +324 / +328 scene node identities
     RetailCharacterGlobals characterGlobals;
-    RetailCharacterCombatGlobals combatGlobals;
+    CityBloodSplash& splash; // OG-668: Character's statics, shared by every Character
 };
 
 // NPC::notifyAttacked 0x2fed45 (from NPC::applyDamage 0x2fed91): SetTarget(source) (vt+0xdc) when there is one, then
@@ -6475,34 +6661,79 @@ void meleeDetect(MeleeNpc& npc)
     retailNpcDetect(detect, detect);
 }
 
-// NPC::Update's run / walk root motion (Character::updateAnimation 0x2f3489 with Character+149 set) along the front (the
-// clip's Bip01-node speed), on the ground and short of walls, while the pose walks (its clock holds the run or walk clip).
-// OG-485: with a body, Character::updateAnimation's velocity (the root displacement per second, m/s) for the world frame
-// to integrate; CityRender's ground and wall guards decide it as they decided the move. OG-501: shared by the fight NPCs
-// (updateMeleeNpc) and the SpawnPoint pedestrians' runs of their own (CityPlayback::updatePedestrian: NPC::flee).
-void cityNpcRootMotion(MeleeNpc& npc, const MeleeBody& self, const CityTerrain& terrain, CityCharacterBody* characterBody,
-                       int32_t elapsed)
-{
-    auto& melee = *self.melee;
-    auto& pose = *self.pose;
-    if (pose.walking && melee.clock.rootMotion && elapsed > 0) {
-        const auto speed = meleeRootSpeed(self.actor->combatClips.at(melee.clock.animation));
-        const auto front = npc.combatFront();
-        const float travel = speed * float(elapsed) * 0.001f;
-        auto next = add(pose.position, {front[0] * travel, front[1] * travel, 0});
+// OG-696: a CityRender NPC as the host of Character::updateAnimation 0x2f3489's one body (retailCharacterUpdateAnimation,
+// as the player's CityPlayerAnimationHost): its clock steps, the Bip01-node's track is sampled, and with +149 the root's
+// displacement in this frame becomes the body's velocity, for every clip (the runs, a car hit's fall 17..21, the exit and
+// thrown-out clips), which the world frame integrates (OG-485). The skeleton's root at (0, 0, +156) is
+// cityNpcClipSkeleton's.
+// Deviations: a step that would leave CityRender's ground or cross a wall has no velocity (crossesWall); an NPC without a
+// body (no vehicle world) has its pose moved here. `moves` false: the SpawnPoint stand-in walk owns the pose and is drawn
+// instead of the clock's clip (cityPedestrianClip), so the clip moves nothing.
+class CityNpcAnimationHost final : public RetailCharacterAnimationHost {
+public:
+    CityNpcAnimationHost(const MeleeBody& self, const CityTerrain& terrain, CityCharacterBody* body, int32_t elapsed, bool moves)
+        : self(self), terrain(terrain), body(body), elapsed(elapsed), moves(moves)
+    {
+    }
+    RetailAnimationClock& animationClock() override { return self.melee->clock; }
+    bool animationRootBound() override { return true; } // NPC::Load's bindAnimation("Bip01")
+    const CityAnimationChannel& animationRootChannel(std::int32_t animation) override
+    {
+        const auto& clip = self.actor->combatClips.at(animation);
+        for (const auto& channel : clip.channels)
+            if (channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node") return channel;
+        // The library has no track of the root: it stands where the last setPosition left it.
+        standing.transform = CityAnimationTransform::translation;
+        standing.target = "Bip01-node";
+        standing.clipStartMs = self.melee->clock.startMs;
+        standing.keys = CityAnimationKeys{{0, {0, 0, 0, 0}}};
+        return standing;
+    }
+    RetailAnimationPoseEvaluator* animationPose() override { return nullptr; }
+    bool animationBodyPresent() override { return moves; }
+    std::array<float, 16> animationAbsoluteTransformation() override
+    {
+        return sceneMatrix(actorTransform(*self.actor, self.pose));
+    }
+    std::array<float, 2> animationStoredDirection() override
+    {
+        meleeUnported("Character::updateAnimation 0x2f374c's stored direction (+150) of an NPC");
+    }
+    void wakeAnimationBody() override {} // setRootVelocity wakes the body
+    void setAnimationBodyVelocity(float x, float y) override
+    {
+        auto& pose = *self.pose;
+        const float seconds = float(elapsed) * 0.001f;
+        auto next = add(pose.position, {x * 100.f * seconds, y * 100.f * seconds, 0});
         next[2] = pose.groundZ();
-        if (const auto ground = terrain.groundContact(next, pose.groundTriangle)) {
-            next[2] = pose.stepZ(ground->height);
-            if (!crossesWall(terrain, pose.position, next, 28)) {
-                if (characterBody) {
-                    characterBody->setRootVelocity(front[0] * speed / 100.f, front[1] * speed / 100.f);
-                } else {
-                    pose.position = next;
-                    pose.groundTriangle = ground->triangle;
-                }
-            }
+        const auto ground = terrain.groundContact(next, pose.groundTriangle);
+        if (ground) next[2] = pose.stepZ(ground->height);
+        const bool free = ground && !crossesWall(terrain, pose.position, next, 28);
+        if (body) {
+            body->setRootVelocity(free ? x : 0.f, free ? y : 0.f);
+        } else if (free) {
+            pose.position = next;
+            pose.groundTriangle = ground->triangle;
         }
     }
+    void setAnimationRootHeight(float z) override { self.melee->rootHeight156 = z; }
+    void setAnimationRootPosition(const std::array<float, 3>& position) override { self.melee->rootPosition = position; }
+
+private:
+    const MeleeBody& self;
+    const CityTerrain& terrain;
+    CityCharacterBody* body;
+    int32_t elapsed;
+    bool moves;
+    CityAnimationChannel standing{};
+};
+
+// Character::updateAnimation 0x2f3489 of a CityRender NPC (0x2fff0c). Returns whether the clip reached its last frame.
+bool cityNpcUpdateAnimation(const MeleeBody& self, const CityTerrain& terrain, CityCharacterBody* body, int32_t elapsed,
+                            bool moves)
+{
+    CityNpcAnimationHost host(self, terrain, body && body->alive() ? body : nullptr, elapsed, moves);
+    return retailCharacterUpdateAnimation(host, float(elapsed));
 }
 
 // OG-439: NPC::Update's movement branch (0x300504; a walkToLocation / runToLocation in progress: +356 & 3, GuardController
@@ -6513,7 +6744,7 @@ void cityNpcRootMotion(MeleeNpc& npc, const MeleeBody& self, const CityTerrain& 
 // Character::startTurn(8) (0x30087c). Returns whether it arrived.
 // Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint's Box2D ray) is not run, so the adjusted
 // destination is the destination (as step 4 sets it in a cinematic); the root motion still stops at walls
-// (cityNpcRootMotion's crossesWall). OG-595: on the way to a car door (+356 0x2800) it is run (cityNpcBeforeUpdate): the
+// (CityNpcAnimationHost's crossesWall). OG-595: on the way to a car door (+356 0x2800) it is run (cityNpcBeforeUpdate): the
 // car itself may stand between the NPC and the door.
 bool cityNpcMovementBranch(MeleeNpc& npc, const MeleeBody& self)
 {
@@ -6582,11 +6813,12 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
                           [&](std::int32_t damage, RetailVehicle& car) {
                               if (meleeNpcApplyDamage(self, damage)) meleeNotifyAttackedByCar(npc, car);
                           });
+    // OG-485: NPC::UpdateSceneNode 0x2fffce (0x30042a when down): the pose is the body's, integrated by the last world
+    // frame; alive, the body's velocity was zeroed before Character::updateAnimation (0x2ffef4..0x2ffefc).
+    auto* characterBody = cityNpcBodyUpdate(playback, self);
     // 0x2fff0c: Character::updateAnimation, then NPC::switchAnim on the clip's last frame.
     if (melee.clock.animation != -1) {
-        const float advance = float(elapsed) * melee.clock.rate;
-        const bool last = retailAnimationLastFrame(melee.clock, advance);
-        melee.clock.cursor += advance;
+        const bool last = cityNpcUpdateAnimation(self, terrain, characterBody, elapsed, true);
         if (last) {
             retailCharacterSwitchAnimation(cc);
             const auto a = melee.clock.animation;
@@ -6602,14 +6834,10 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     const auto run = npc.combatSpecificAnimation(188), walk = npc.combatSpecificAnimation(202);
     pose.walking = melee.clock.animation == run || melee.clock.animation == walk;
     pose.clipTimeMs += elapsed;
-    // OG-485: NPC::UpdateSceneNode 0x2fffce (0x30042a when down): the pose is the body's, integrated by the last world
-    // frame; alive, the body's velocity was zeroed before Character::updateAnimation (0x2ffef4..0x2ffefc).
-    auto* characterBody = cityNpcBodyUpdate(playback, self);
     if (isDown()) { // 0x2fff40 / 0x300428: +196 set: +448 = 0 (OG-487: a car hit's, as a pedestrian's)
         if (characterBody && characterBody->hitByVehicle()) melee.downMs = 0;
         return;
     }
-    cityNpcRootMotion(npc, self, terrain, characterBody, elapsed);
     if (*self.health > 0) cityNpcReapproachVehicle(npc); // OG-595: 0x300178 (+356 0x800 / 0x2000)
     // 0x300206: without +356 0x400, the attack branch, else the movement, wait and frozen branches.
     if (melee.flags356 & 0x400u) return;
@@ -7730,7 +7958,7 @@ void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
     const auto before = playback.player ? std::optional(playback.player->position) : std::nullopt;
     readBack();
     // OG-595 deviation: the original's thrown-out player passes through a wall beside the car (no collisions, 0x30558c) and
-    // collides again behind it. CityRender's root motion stops at walls (cityNpcRootMotion), and so does this one.
+    // collides again behind it. CityRender's root motion stops at walls (CityNpcAnimationHost), and so does this one.
     if (jumpOut && clock >= 30 && before && crossesWall(*owner->terrain, *before, playback.player->position, 28)) {
         playback.player->position = *before;
         b.place(*before);
@@ -8047,6 +8275,10 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
     // The body part (OG-442): Character::SetPosition of a moved pose, NPC::UpdateSceneNode's read back and, alive, the
     // velocity reset (0x2ffef4..0x2ffefc).
     result.body = pedestrianBodyUpdate(slot);
+    if (result.body && cityOg696ReportDrawnAway()) {
+        const auto at = result.body->positionCm();
+        cityReportAway("pedestrian " + std::to_string(slot), "his pose", resolved.pose->position, {at[0], at[1], 0});
+    }
     CityCharacterBodies::Entry* entry = nullptr;
     if (characterBodies)
         if (const auto found = characterBodies->pedestrians.find(slot); found != characterBodies->pedestrians.end())
@@ -8122,9 +8354,7 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
     // 83..85 with +356 0x40 goToCombatIdle or with 4 the idle, 96 the idle); +4 bit 1 clear returns (a SpawnPoint
     // pedestrian is shown: OnSpawn's +4 |= 2).
     if (melee.clock.animation != -1) {
-        const float advance = float(elapsed) * melee.clock.rate;
-        const bool last = retailAnimationLastFrame(melee.clock, advance);
-        melee.clock.cursor += advance;
+        const bool last = cityNpcUpdateAnimation(body, terrain, entry->body.get(), elapsed, cityPedestrianClip(npc).first != nullptr);
         if (last) {
             auto n = cityPedestrianMelee(*entry, body);
             const auto cc = n.context().characterContext();
@@ -8174,7 +8404,7 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
             (melee.flags356 & 0x840u) == 0x40u && !(melee.movementFlags & 0x30000u) && !(melee.flags356 & 0x2000u);
         // OG-501: a run of the pedestrian's own: its controller's NPC::flee 0x2fea79 (CivPassiveController::switchState(5))
         // ran Character::runToLocation 0x2f3fa5 (+236 mode 4, the run clip). Character::updateAnimation's root motion
-        // (cityNpcRootMotion), then, without +356 0x400, the movement branch (cityNpcMovementBranch: flee's +356 2 until
+        // (cityNpcUpdateAnimation above), then, without +356 0x400, the movement branch (cityNpcMovementBranch: flee's +356 2 until
         // the arrival; flee's 0x400000 skips NPC::Stop, so the run clip and its root motion go on after the EvNPC 1).
         // OG-524: likewise the attack branch of a controller's NPC::attackTarget (the run, combat idle and attack clips:
         // the walk / run clip moves the pose, updateMeleeNpc's pose.walking) and CopController state 10's
@@ -8186,7 +8416,6 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
             const auto run = n.combatSpecificAnimation(188);
             resolved.pose->walking = melee.clock.animation == run ||
                                      ((attack || approach) && melee.clock.animation == n.combatSpecificAnimation(202));
-            cityNpcRootMotion(n, body, terrain, entry->body.get(), elapsed);
             if (approach) cityNpcReapproachVehicle(n); // 0x300178
             if (!(melee.flags356 & 0x400u)) {
                 if (attack) {
@@ -8331,6 +8560,14 @@ void CityPlayback::appendExplosionWorldVictims(const CityTerrain& terrain, const
 {
     using Victim = RetailCityExplosionVictim;
     if (!terrain.heightmap) return;
+    // OG-668: the renderer listed the fight NPCs at their places on the ground; vt+0x30 GetPosition (0x32f85e..0x32f864)
+    // is the scene node, +156 higher. The player's own entry is still at the ground (COMBAT.md "OG-668", open).
+    for (auto& v : victims) {
+        if (v.kind != Victim::Kind::npc) continue;
+        if (const auto opponent = locoOpponents.find(v.name); opponent != locoOpponents.end())
+            v.position[2] += opponent->second.melee.rootHeight156;
+        else if (payphoneAttack && payphoneAttack->attacker == v.name) v.position[2] += payphoneMelee.rootHeight156;
+    }
     // The SpawnPoint pedestrians with a live body (OG-442: NPC::init's initPhysic at the spawn, until NPC::Update's dead
     // release or the despawn's cleanPhysic): NPC::applyDamage 0x2fed91 on the renderer's NPC words.
     if (characterBodies && characterBodies->context == terrain.heightmap) {
@@ -8344,7 +8581,9 @@ void CityPlayback::appendExplosionWorldVictims(const CityTerrain& terrain, const
             Victim v;
             v.kind = Victim::Kind::pedestrian;
             v.name = "SpawnPoint pedestrian " + std::to_string(slot);
-            v.position = resolved.pose->position; // Character vt+0x30 GetPosition (the scene node's)
+            // vt+0x30 NPC::GetPosition (0x32f85e..0x32f864): the scene node, +156 above the ground, or the car (OG-668).
+            v.position = resolved.pose->position;
+            if (const auto body = cityPedestrianMeleeBody(*this, *e)) v.position = MeleeNpc::nodePosition(*this, *body);
             v.worldBody = true;
             v.identity = &npc;
             v.health = &npc.health; // Character +0xdc, unclamped (its NPC::Update reads dead at <= 0)
@@ -8576,7 +8815,7 @@ struct CityFightAi final : CityAiManager::Side {
         }
         void setRotation(const std::array<float, 4>&) override { meleeUnported("NPC vt+0x48 SetRotation"); }
         std::int32_t weaponType() override { return ai.with(name, [](MeleeNpc& n) { return n.weapon().weaponType(); }); }
-        RetailAiPoint position() override { return need().pose.position; }
+        RetailAiPoint position() override { return ai.with(name, [](MeleeNpc& n) { return n.combatPosition(); }); }
         RetailAiPoint nextRandomPos(std::int32_t, std::int32_t, const RetailAiPoint&) override
         {
             meleeUnported("PhysicAttributes::GetNextRandomPos 0x31cf75");
@@ -8831,12 +9070,10 @@ struct CityPedestrianAi final : CityAiManager::Side {
         }
         void setRotation(const std::array<float, 4>&) override { meleeUnported("NPC vt+0x48 SetRotation (pedestrian)"); }
         std::int32_t weaponType() override { return with("NPC weapon", [](MeleeNpc& n) { return n.weapon().weaponType(); }); }
-        // vt+0x30 NPC::GetPosition: the pose (NPC::UpdateSceneNode's read back of its body).
+        // vt+0x30 NPC::GetPosition: the scene node, +156 above the pose (OG-668).
         RetailAiPoint position() override
         {
-            auto* pose = entry("NPC::GetPosition").pose();
-            if (!pose) throw std::logic_error("OG-501: NPC::GetPosition of a SpawnPoint pedestrian without its pose.");
-            return pose->position;
+            return with("NPC::GetPosition", [](MeleeNpc& n) { return n.combatPosition(); });
         }
         // getPhysicAttributes() (+24) -> GetNextRandomPos(slot, mode, position) 0x31cf75 on the pedestrian's PhysicInfo:
         // its selected triangle (the pose's ground triangle, PhysicAttributes' live height triangle) and its random-edge
@@ -9448,30 +9685,6 @@ void cityPedestrianExitVehicle(MeleeNpc& n, bool left)
     ++playback.crewExitVehicles;
 }
 
-// The root displacement of a finished car clip. Character::updateAnimation moved the original's Character by the clip's
-// root motion while it played (+149, his collisions removed); CityRender draws the clip with its root track, so the pose
-// takes the track's whole displacement here. It stops short of a wall and stays on the ground, as the root motion of every
-// CityRender Character does (cityNpcRootMotion).
-void cityNpcTakeClipTravel(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const CityActor& actor,
-                           const CityAnimationClip& clip)
-{
-    const auto& terrain = *e.owner->terrain;
-    const auto root = std::find_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel& channel) {
-        return channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node";
-    });
-    if (root == clip.channels.end()) throw std::logic_error("OG-686: no root motion in " + clip.name + ".");
-    const auto first = sampleRetailAnimationChannel(*root, 0);
-    const auto last = sampleRetailAnimationChannel(*root, static_cast<int32_t>(clip.durationMs));
-    const auto travel = direction(placementTransform({}, {}, actor.scale, pose.yaw),
-                                  {last[0] - first[0], last[1] - first[1], 0});
-    for (const float part : {1.f, 0.75f, 0.5f, 0.25f}) {
-        const auto next = add(pose.position, scale(travel, part));
-        if (!terrain.groundContact(next, pose.groundTriangle) || crossesWall(terrain, pose.position, next, 28)) continue;
-        cityCrewPlace(e, pose, next);
-        break;
-    }
-}
-
 // Character::hijacked 0x2f64b9 (the thrown-out clip's end): retailCharacterHijacked.
 void cityPedestrianHijacked(MeleeNpc& n)
 {
@@ -9481,8 +9694,6 @@ void cityPedestrianHijacked(MeleeNpc& n)
         throw std::logic_error("OG-686: Character::hijacked of a pedestrian without its body entry.");
     auto& e = *playback.characterBodies->pedestrians.at(slot);
     auto& npc = cityPedestrianNeed(e, "Character::hijacked");
-    auto& pose = *e.pose();
-    cityNpcTakeClipTravel(e, pose, *npc.actor, npc.actor->combatClips.at(npc.melee.clock.animation));
     // A car despawned during the clip stored +188 = NULL (Vehicle::cleanTargets 0x30a4e8).
     CityCrewTransition transition(e, n, npc.inVehicle ? cityCrewVehicle(npc, "Character::hijacked") : nullptr);
     retailCharacterHijacked(transition);
@@ -10060,6 +10271,7 @@ CityPlayback CityPlayback::detachedCopy() const
     // OG-438 review: nor the BulletTraceManager (not copyable) and the renderer's impact scenes (OG-431
     // bulletTraceView): the copy's first armed shot creates its own manager, so its shots and its OnAnimate
     // cannot reach this playback's traces or CityRender's CityCombatDraw.
+    copy.bloodSplashRecord.reset(); // OG-668
     copy.bulletTraces.reset();
     copy.bulletTraceView = nullptr;
     // OG-490 review: nor the renderer's item world (CityItemDrops): a copy's NPC::die must not create Items or grab
@@ -11081,8 +11293,7 @@ public:
     {
         return retailCharacterIsTargetInRange(context(), range, cone); // Character::isTargetInRange 0x2f3d41
     }
-    // OG-504: PlayerTest::snipe 0x30577d's Character::showBloodSplash 0x2f30d5 on the Player at the hit point (the
-    // splash position is recorded, not drawn, as for the NPCs' shots).
+    // OG-504: PlayerTest::snipe 0x30577d's Character::showBloodSplash 0x2f30d5 on the Player at the hit point.
     void showBloodSplash(const RetailCombatPoint& point) override
     {
         retailCharacterShowBloodSplash(context(), point);
@@ -11420,6 +11631,9 @@ void CityPlayback::updatePlayerAnimation(const CityOpening& opening, const CityT
     if (!player || !opening.payphone || playerMeshHidden()) return;
     const auto elapsed = static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.));
     updatePlayerReaction(*this, opening, terrain, elapsed);
+    if (itemDrops) // OG-668: PlayerTest::Update's setPosition (0x3053bc..0x3053e2) follows updateAnim with +156
+        itemDrops->playerRootHeight(meleeRootHeight156(
+            MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true}));
     cityPlayerGuardStickRun(*this, terrain, elapsed); // OG-622
 }
 
@@ -13326,7 +13540,13 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
              clip == cityPlayerCombatClip(actor, playback).first);
         const auto transforms = clockSkeleton
             ? cityPlayerClockSkeleton(actor, playback.playerCombat, *clip, clipTime, world)
+            // OG-696: every clip of a fight NPC or attacker (its melee clock's, and the defeat, aim, walk and idle stand-ins).
+            : (loco || pursuer) && opening.vehicleActor != range.actor
+            ? cityNpcClipSkeleton(actor.model, *clip, clipTime)
             : animatedSkeleton(actor.model, *clip, clipTime, removeRootMotion);
+        if (opening.vehicleActor != range.actor)
+            cityReportDrawnRoot(actor, missionPlacement ? "cinematic" : loco ? "fighter" : pursuer ? "attacker" : "actor", clip->name,
+                                world, transforms);
         if (range.node) range.node->origin = point(world, transforms.at(range.nodeIndex)[3]);
         // OG-431: an armed melee body's gun hangs from its hand weapon nodes on the skeleton drawn here (NPC::equipWeapon
         // 0x2fe269 / attachWeaponToHand 0x2fd4bd). A defeated body shows none (NPC::die's weapon drop is not ported).
