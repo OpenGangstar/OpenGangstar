@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -325,6 +326,8 @@ public:
     virtual bool playing(unsigned id) const = 0;
     virtual float volume(unsigned id) const = 0;
     virtual void pump() = 0;
+    // Port-only: from now on every player's output is silence. Volumes, positions and the clock are not affected.
+    virtual void muteOutput() { throw std::logic_error("This media backend has no output to mute."); }
 };
 
 // SoundManager (Android build) over the GLMediaPlayer backend.
@@ -375,6 +378,23 @@ public:
     void setListenerPos(const std::array<float, 3>& position, const std::array<float, 3>& lookAt,
                         const std::array<float, 3>& up) const;
     void stopAll();
+    // ---- OG-679: the one SoundManager outlives the main menu and every game (AUDIO.md "Main menu, game and quit").
+    // SoundManager::playLowFpsMusic 0x352ba9 (flag 2, nativePlaySoundBig at the music volume whatever the id's type) and
+    // stopLowFpsMusic 0x353361 (flag 2, nativeStopAllSounds: every player stops, not the music alone).
+    void playLowFpsMusic(unsigned id, bool loop);
+    void stopLowFpsMusic();
+    // Application::startSoundThread 0x2d446c (GSMainMenu::ctor) and stopSoundThread 0x2d4440 (GSMainMenu::dtor and
+    // Application::Quit) over Application +0x98: the main menu's looped music 29, once per start.
+    static constexpr unsigned mainMenuMusic = 0x1d;
+    void startSoundThread();
+    void stopSoundThread();
+    bool soundThreadStarted() const { return soundThread; }
+    // GS3DStuff::unload 0x2deaf2..0x2deb2e: SoundManager::clear 0x352750 deletes the SoundManager, init 0x352775 makes a
+    // new one, and the two volumes read before are set again. The Java players are not the SoundManager's: what sounds
+    // goes on. The radio catalog ends with it (attachRadio again), as do the car sounds and every flag.
+    void recreate();
+    // Port-only, for automated runs: this SoundManager's output is silent from now on, with every volume as it is.
+    void muteOutput() { media->muteOutput(); }
     // GLMediaPlayer.setVolumeBig: absolute player volume.
     void setGain(unsigned id, float gain);
     // Port-only backend capability; the Android SoundManager never changes pitch.
@@ -461,6 +481,7 @@ private:
     int soundsPlaying = 0;
     bool cutsceneFlag = false;
     bool playBracket = false;  // SoundManager +0x8c
+    bool soundThread = false;  // Application +0x98; not the SoundManager's: recreate keeps it
     std::unique_ptr<Callbacks> callbacks;
     std::unique_ptr<SlotHost> slotHost;
     std::unique_ptr<RetailCarSounds> carSounds;

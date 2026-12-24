@@ -198,7 +198,8 @@ What the original does:
 Font metrics are endpoints. `get_units_per_em` 0x3b1ff0 and `get_height` 0x3b253c ask the platform
 glyph providers: the default bitmap provider (1024 and its entity height * 20), else a FreeType face,
 else 1 and 0. The port's host answers for its device fonts through
-`gameloft_set_font_metrics_provider` (menu_font.cpp: a 1024 EM and the GDI ascent + descent).
+`gameloft_set_font_metrics_provider` (menu_font.cpp: 1000 and 1242, the `head` and `hhea` values of the
+retail font01.ttf and font02.ttf, which FreeType reports to the original).
 Kerning, descent, leading and DefineFont3 come from the fork font; glyph advances from the fork's
 `get_glyph` (the device font in production).
 
@@ -253,11 +254,40 @@ Differences from the original that remain:
   transform's alpha multiplier is 0 (0x3d2f1e..0x3d2f28). The fork displays such a sprite, so its
   `set_blend_mode` call (and its draws) happen where the original's do not.
 
+### Font names and missing characters (OG-714)
+
+`MenuManager::get_fontfile` 0x2e48e8, the original's font file callback, ignores the name, bold and italic: it answers
+`font01.ttf`, or `font02.ttf` while MenuManager +0x198 (the Asian font word) is set. The FreeType glyph provider
+0x3b3bfc draws every device-font character of the SWFs from that file. No glyph comes from Android through JNI. The
+provider of menu_font.cpp ignores the name in the same way. Before OG-714 it refused every name but "Arial" and the
+GROBOLDpro ones, so the About texts (SWF font 234, "Times New Roman", which carries no glyphs) were drawn as
+gameswf's empty boxes.
+
+`menu_text_test` (`menu_text_assets`) draws every distinct character of every retail string pack through the three
+SWF font names in use and requires a glyph. Five Japanese characters (U+5BCC, U+7C8B, U+8C4A, U+FF06, U+FF79) are not
+in font02.ttf. The original draws the font's .notdef box for them; the port draws them from Unifont (documented
+deviation).
+
+### Text that leaves its field (OG-715)
+
+`edit_text_character::display` 0x3d9890 draws its text records without a mask. The fork masked them with the field's
+rectangle, which cut the first lines of long questions: a field that is not multiline is centred vertically by Gameloft's
+extension, so a text higher than its field starts above it. `patch_gameswf` (cmake/gameswf/gameloft_extensions.cmake)
+removes that mask. Clip layers of the SWF itself (the About list) still clip.
+
+`menu_text_test` lays out every retail string, in every language, in every field that takes a string from the tables
+(12042 texts). 368 of them are larger than their field in the port. The same layout with the retail FreeType metrics
+gives 723; 363 texts are in both sets, so those are the original's own. The other five are at the limit and come from
+GDI's rounded advances: `Texts.txtCutsceneDialog` (German 0x7064, Spanish 0x5f, at most one pixel),
+`Texts.txtRaceTimer` (Spanish 0x30f7, half a pixel), the achievements title 0x30a3 in French and `widgetHelp.text`
+0x1072 in English (one more wrapped line). They are drawn whole. The test holds the set of overflowing fields.
+
 ## Limitations
 
 - **Text layout endpoints.** The layout is the original's; the font metrics, glyph advances and
-  glyph images are the port's device font, so line heights and widths differ from the retail
-  bitmap fonts. `<font face>` resolves the face through `movie_def_impl::find_font`, and bold and
+  glyph images are the port's device font. The face, its EM and its line height are the original's (font02.ttf
+  for its FreeType face; the bitmap provider answers only for `.fnt` paths), but GDI rasterizes it and rounds each
+  advance to a whole pixel, so widths and glyph pixels can differ a little. `<font face>` resolves the face through `movie_def_impl::find_font`, and bold and
   italic are passed to the device font through the fork font's flags around `get_glyph`.
 - **UTF-8.** The decoder is the tu-testbed one; only valid UTF-8 was compared with the original.
 - **html_reader tag buffer.** The original copies each tag into a 512-byte stack buffer, and a

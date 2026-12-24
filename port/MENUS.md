@@ -203,12 +203,13 @@ centre.
   the AS callbacks through `InvokeASCallback` 0x3eefad (the member function called with no
   arguments in the sprite's environment, or its parent sprite's).
 - **In game.** The runtime moves into `CityRender::menu` (or stays the ApplicationWorld's);
-  `enterGame` is GSMainMenu::dtor 0x2e2fc9's `popAll(true)`. The slot-2, slot-9 and slot-11 requests
+  `enterGame` is GSMainMenu::dtor 0x2e2fc9's `popAll(true)` and `stopSoundThread` (AUDIO.md, "Main menu, game and
+  quit"). The slot-2, slot-9 and slot-11 requests
   reach `RetailMenuManager::setText` (HUD.md).
 - **Labels.** Each widget's UpdateLocalization sets its texts through `RenderFX::SetText` with
   StringManager strings (html as the original passes it). The Texts fields name the SWF's "Arial"
-  font. The glyph provider draws them with the retail GROBOLDpro face (HUD.md, "Device font"), not
-  the Windows Arial.
+  font, the About list "Times New Roman". The glyph provider draws every name with the retail GROBOLDpro
+  face (GAMESWF.md, "Font names and missing characters"; HUD.md, "Device font").
 
 The opening smoke test drives the original main menu with touches: btnMain2 (OptionVolumes), the
 SFX btnMute (Widgets::Volumes::OnEvent's save into the smoke's fresh save directory), IGMenu

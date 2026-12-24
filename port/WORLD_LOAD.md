@@ -2174,7 +2174,7 @@ call, and where `~RetailWorldSession` runs it:
 | 0x2df4ea | PhysicAttributes::CleanWorld 0x319e51 | member destruction: listener, filter, physicsWorld (after every body owner) |
 | 0x2df4ee..0x2df508 | s_TrailMgr->CleanUp 0x349149, delete, = NULL | explicit, `RetailSessionHost::deleteTrailManager()` (OG-380) |
 | 0x2df50a | LevelObject::freeHighlights 0x316909 | member destruction: the session host's highlight tables |
-| 0x2df50e..0x2df522 | Map::clean 0x328b11, CarSounds::Clean 0x35020d, SoundManager::clear 0x352751 | not session steps: application owners; OG-385: the ApplicationWorld's RetailHud (Map) and RetailAudio (CarSounds, SoundManager), released by the quit sequence after the MenuRuntime ("Application::Quit owner") |
+| 0x2df50e..0x2df522 | Map::clean 0x328b11, CarSounds::Clean 0x35020d, SoundManager::clear 0x352751 | not session steps: application owners; OG-385: the ApplicationWorld's RetailHud (Map) and the application's RetailAudio (CarSounds, SoundManager; OG-679), released by the quit sequence after the MenuRuntime ("Application::Quit owner") |
 | 0x2df526..0x2df590 | the five visibility arrays | member destruction: `pass` |
 
 The test `retailNeverLoadedTeardown` (tests/world_session.cpp) pins the unconditional CameraManager::clean: the
@@ -2262,11 +2262,11 @@ opening smoke also runs it after its recorded frames, "Retail session quit: ..."
 | Original | Native |
 | --- | --- |
 | 0x2d4cda isGameLoaded, SaveGame::SampleAndSave unless Mission state 4 (0x2d4dfc..0x2d4e26) | documented gap: no native quit save |
-| 0x2d4ce6 stopSoundThread 0x2d4440, 0x2d4cf4 UnRegisterForUpdate(SoundManager) | documented gap: startSoundThread is not composed (OG-290) |
+| 0x2d4ce6 stopSoundThread 0x2d4440, 0x2d4cf4 UnRegisterForUpdate(SoundManager) | OG-679: `RetailAudio::stopSoundThread` on the application's RetailAudio; its update is a call of ApplicationWorld::update |
 | 0x2d4cfe AchievementManager::clear 0x345e54 | documented gap: RetailAchievementState is the session's, released with it |
 | 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession); the legacy CityRender is released here |
 | tearDown 0x2df44a MenuManager::tearDown 0x2e6148 | `RetailApplication::bindMenu(nullptr)`, then the MenuRuntime's destructor (after the session's remaining steps, which natively run with the MenuRuntime alive) |
-| tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; OG-407: its +0 `texture` holds the driver texture the switch-on Map::setMap loaded, and Map::clean's removeTexture(+0) is not modelled: the texture ends with the application driver), then RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, freed in RetailAudio's member order rather than as two separate calls) |
+| tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; OG-407: its +0 `texture` holds the driver texture the switch-on Map::setMap loaded, and Map::clean's removeTexture(+0) is not modelled: the texture ends with the application driver), then `stopAll` (appDeinit's nativeStopAllSounds) on the application's RetailAudio, which ends with presentImages' locals (OG-679) |
 | 0x2d4d20.. the Application owners, Vehicle::UnRegisterCarSoundsCallbacks, the device, FileManager::Destroy | presentImages' remaining locals as it returns |
 
 The MenuRuntime is now declared before the ApplicationWorld that borrows it, so an exception out of presentImages

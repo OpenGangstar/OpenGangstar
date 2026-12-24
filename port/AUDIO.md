@@ -510,8 +510,8 @@ to the SoundManager."
 
 **Construction.** `SoundManager::getInstance` 0x2d40cd builds the SoundManager at its first use. The constructor
 0x353525 builds the RadioStationController member (call 0x35358a) and then resets the frequency table (0x35359c).
-`ApplicationWorld`'s constructor therefore calls `attachRadio(loadRetailRadio(files), randomizer)` right after its
-`RetailAudio`. Neither the original nor the port draws a random number there.
+`ApplicationWorld`'s constructor therefore calls `attachRadio(loadRetailRadio(files), randomizer)` on the application's
+`RetailAudio`, which has no radio after `recreate`. Neither the original nor the port draws a random number there.
 
 **Update.** `Application::_Update` 0x2d4a01 runs the registered objects in registration order, then the state machine
 (0x2d4a38), then the MenuManager (0x2d4a42). The SoundManager is the last registered object. `Application::Init`
@@ -547,6 +547,41 @@ It drives a short, straight way and fails if the car is damaged, because a damag
 OG-666. The test `retail_session_drive_radio` runs it. With `OPENGANGSTAR_OG664_CLOSE_IN_CAR=1` (test
 `retail_session_close_in_car`) the same smoke closes the game in the car while attaches are waiting, and fails if the
 exit event finds a receiver that was attached after the close began.
+
+### Main menu, game and quit (OG-679)
+
+The original has one SoundManager (`SoundManager::getInstance` 0x2d40cd) and one set of Java players for the whole run.
+
+| Change | Original |
+| --- | --- |
+| Intro movie | `GSMoviePlayer::update`: nativeStopAllSounds, then the video |
+| Splash | `GSSplash::update` 0x2e3830: `playLowFpsMusic(29, loop)` once the video has ended; the tap calls `stopLowFpsMusic` (0x2e389a) |
+| Main menu opens | `GSMainMenu::ctor`: `Application::startSoundThread` 0x2d446c: `playLowFpsMusic(29, loop)` unless Application +0x98 is set, then +0x98 = 1 |
+| New Game, Continue | `GSMainMenu::dtor` 0x2e2fc9: `popAll(true)`, `stopSoundThread` 0x2d4440: `stopLowFpsMusic`, +0x98 = 0 |
+| In-game menu | `pauseAllSounds` (every player stops, menu sounds still play), on leaving `resumeAllSounds` and the ambient sound |
+| Quit to the main menu | `GS3DStuff::unload` 0x2deaf2..0x2deb2e: both volumes read, `clear`, `init`, volumes set again; no player call. Then `GSMainMenu::ctor` |
+| Application resumes | `GlobalResumingUpdate`: `playLowFpsMusic(29, loop)` when the main menu or the splash is on top |
+| Session end | `Application::Quit`: `stopSoundThread`; `appDeinit`: nativeStopAllSounds |
+
+`stopLowFpsMusic` 0x353361 is nativeStopAllSounds. So the sound of the New Game button ends as soon as the game starts
+to load: that is the original's behaviour. Sound 29 is the main menu's music.
+
+**Port.** `RetailAudio::playLowFpsMusic`, `stopLowFpsMusic`, `startSoundThread` and `stopSoundThread` are those
+functions. `RetailAudio::recreate` is unload's `clear` and `init`: the flags, the radio, the car sounds and the cutscene
+words start again, the volumes and the playing players stay, and Application +0x98 stays. `RetailAudio::muteOutput`
+silences the output of automated runs without touching a volume.
+
+`presentImages` owns the one RetailAudio (`applicationSound`). MenuRuntime borrows it, and through it the CityRender and
+every ApplicationWorld. Before, the menu, the CityRender and each ApplicationWorld had their own output: the menu's
+music never played, a menu sound ran on for the quarter of a second already queued, and a volume changed in the game did
+not reach the main menu.
+
+**Difference.** The port does not stop or restart the music when its window loses and regains the focus.
+
+`retail_audio_test` (`retail_audio_calls`) and `menu_sound_test` (`menu_sound_assets`) hold the calls and their order over a recording media
+backend. `menu_audio_output_test` (`menu_audio_output`) runs the same way (movie, splash, main menu, game, pause, main menu,
+game) over a recorded output device and compares every sample with the decoded file: no gap, no repeat, no cut, and
+silence where the original stops its players.
 
 ## World host sound part (OG-199, K12)
 

@@ -184,11 +184,11 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     bool backTouchHeld = false;
     std::optional<RetailAchievementState> achievements;
     ResourceFileSystem& assets;
-    // SoundManager::getInstance on the main menu (GSMainMenu::ctor 0x2e2ff5 startSoundThread): this runtime's
-    // RetailAudio until the application's (ApplicationWorld's) is bound; OG-290 makes the SoundManager the
-    // application's one.
-    RetailAudio menuSound;
-    RetailAudio* soundManager = nullptr;  // OG-288 bindSoundManager: the application's SoundManager
+    // OG-679: SoundManager::getInstance 0x2d40cd, the application's one (the constructor's argument), or without one
+    // (tests) a RetailAudio of this runtime's own.
+    const std::unique_ptr<RetailAudio> ownSound;
+    RetailAudio& menuSound;
+    RetailAudio* soundManager = nullptr;  // OG-288 bindSoundManager: a test's SoundManager
     RetailPreferencesSource* preferencesSource = nullptr; // OG-395 bindPreferences: the application's Preferences
     RetailPreferencesTarget* preferenceTarget = nullptr;  // OG-479 bindPreferenceTarget: its stores
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
@@ -197,8 +197,21 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // checkpoint (MenuRuntime's constructor).
     const bool retailSession;
 
-    Runtime(ResourceFileSystem& assets, RetailStringManager& strings, bool session)
-        : strings(strings), assets(assets), menuSound(assets), retailSession(session) {}
+    Runtime(ResourceFileSystem& assets, RetailStringManager& strings, bool session, RetailAudio* applicationSound)
+        : strings(strings), assets(assets), ownSound(applicationSound ? nullptr : std::make_unique<RetailAudio>(assets)),
+          menuSound(applicationSound ? *applicationSound : *ownSound), retailSession(session) {}
+
+    // OG-679: GSMainMenu::ctor's Application::startSoundThread 0x2d446c (0x2e302c): the main menu's music. Without an
+    // output device the menu stays silent and says so.
+    void startMusic()
+    {
+        if (ownSound) return;
+        try {
+            menuSound.startSoundThread();
+        } catch (const std::runtime_error& error) {
+            std::cerr << "The main menu's music does not play: " << error.what() << '\n';
+        }
+    }
 
     // GSMainMenu::ctor 0x2e2ff5 (the constructor, and MenuRuntime::enterMainMenu after a quit to the menu):
     // SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x2e3014 with GSLoading::s_bGameLoaded clear restores the
@@ -395,8 +408,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailMenuFX& menuFXStack() override { return menuFX; }
     // SoundManager::playEx 0x352b69 (id, NULL, false, 1.0f, 0, true, 1.0f, NULL) inside the
     // SoundManager +0x8c bracket (0x2e5198 / 0x2e51b0, push 0x2e652c / 0x2e654a, pop 0x2e63e6 / 0x2e63fe).
-    // OG-288: the application's SoundManager while one is bound (MenuRuntime::bindSoundManager), else this
-    // runtime's own RetailAudio.
+    // OG-679: on the application's SoundManager (sound()).
     void playSound(int32_t id) override
     {
         if (id < 0) throw std::out_of_range("RetailMenuHost::playSound: negative retail sound id.");
@@ -730,8 +742,8 @@ bool menuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm
 }
 
 MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                         RetailStringManager& strings, bool retailSession)
-    : runtime(std::make_unique<Runtime>(assets, strings, retailSession))
+                         RetailStringManager& strings, bool retailSession, RetailAudio* applicationSound)
+    : runtime(std::make_unique<Runtime>(assets, strings, retailSession, applicationSound))
 {
     runtime->loadSavedGame();
     const std::unique_ptr<IFileStream> file(assets.openResource(menuFile));
@@ -777,6 +789,7 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     // OG-398: GSMainMenu::ctor 0x2e2ff5: MenuManager::push("MainMenu" 0x413c7c, true) 0x2e64bd (Menus::MainMenu's
     // GotFocus 0x2e87f5 sets the four buttons; Continue is enabled when saveGameExists).
     runtime->menuManager.push("MainMenu", true);
+    runtime->startMusic();
 
     std::cout << "GameSWF bound " << opener.boundCount << " retail menu bitmaps.\n";
     std::cout << "GameSWF advanced the retail main menu and found its four primary buttons.\n" << std::flush;
@@ -802,8 +815,8 @@ void MenuRuntime::advance(double milliseconds)
         runtime->backTouchHeld = false;
         pointer(backTouchX, backTouchY, false);
     }
-    // GSMainMenu::ctor's startSoundThread: on the main menu this runtime's SoundManager streams here; the
-    // bound application SoundManager is its owner's to update.
+    // GSMainMenu::ctor's startSoundThread: on the main menu the SoundManager streams here; in the game its players are
+    // the running world's to update.
     if (!runtime->inGame && !runtime->soundManager) runtime->menuSound.update();
 }
 
@@ -969,6 +982,8 @@ void MenuRuntime::enterGame()
     runtime->inGame = true;
     runtime->held.reset();
     runtime->backTouchHeld = false;
+    // OG-679: Application::stopSoundThread 0x2d4440 (0x2e2fd2): every sound of the menu ends here, the button's too.
+    if (!runtime->ownSound) runtime->menuSound.stopSoundThread();
 }
 
 void MenuRuntime::enterMainMenu()
@@ -978,8 +993,7 @@ void MenuRuntime::enterMainMenu()
     // touch screen), SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x2e3014 with the game unloaded
     // (loadSavedGame: the menu achievements, and the FileStream::Exist answer the push reads), MenuManager::push(
     // "MainMenu", true) 0x2e3026 (Menus::MainMenu::GotFocus 0x2e87f5) and Application::startSoundThread 0x2e302c
-    // (this runtime's SoundManager streams again in advance). The application's SoundManager binding (the world's)
-    // must have ended with the world (ApplicationWorld::quit).
+    // (startMusic; the SoundManager streams again in advance). A test's SoundManager binding must have ended.
     if (!runtime->inGame)
         throw std::logic_error("MenuRuntime::enterMainMenu: GSMainMenu::ctor 0x2e2ff5 runs after a quit to the menu; "
                                "the main menu is already shown.");
@@ -996,6 +1010,7 @@ void MenuRuntime::enterMainMenu()
     runtime->held.reset();
     runtime->backTouchHeld = false;
     runtime->menuManager.push("MainMenu", true);
+    runtime->startMusic();
 }
 
 void MenuRuntime::setText(const RetailHudText& text, int32_t* height)

@@ -774,8 +774,8 @@ struct Voice {
         WAVEHDR header{};
     };
 
-    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain)
-        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop), gain(supportedGain(gain))
+    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain, const bool& muted)
+        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop), gain(supportedGain(gain)), muted(muted)
     {
         if (!file) throw std::runtime_error("Missing audio resource " + retailSoundPath(id));
         decoder = std::make_unique<VorbisStream>(*file);
@@ -858,6 +858,7 @@ struct Voice {
             followingValid = currentValid && nextFrame(following);
         }
         const auto channels = decoder->channels();
+        const float gain = muted ? 0.f : this->gain;
         size_t rendered = 0;
         for (; rendered < capacity && currentValid; ++rendered) {
             for (size_t channel = 0; channel < channels; ++channel) {
@@ -881,6 +882,7 @@ struct Voice {
     long long durationMs = 0;
     bool loop;
     float gain;
+    const bool& muted; // the backend's (muteOutput)
     float pitch = 1;
     HWAVEOUT device = nullptr;
     std::deque<Buffer> pending;
@@ -911,7 +913,7 @@ public:
             return;
         }
         if (voice != voices.end()) voices.erase(voice);
-        auto created = std::make_unique<Voice>(assets, id, loop, volume);
+        auto created = std::make_unique<Voice>(assets, id, loop, volume, muted);
         if (created->pump()) {
             stamp(id, *created);
             voices.emplace(id, std::move(created));
@@ -961,6 +963,7 @@ public:
             }
         }
     }
+    void muteOutput() override { muted = true; }
 
 private:
     struct Clock {
@@ -984,6 +987,7 @@ private:
     }
     FileSystemBase& assets;
     RetailScenePoolTimer* clockSource;
+    bool muted = false; // the voices read it: declared before them
     std::map<unsigned, std::unique_ptr<Voice>> voices;
     std::map<unsigned, Clock> clock;
 };
@@ -1233,6 +1237,56 @@ void RetailAudio::stopAll()
 {
     // nativeStopAllSounds -> GLMediaPlayer.stopAllBig(-1).
     if (flags & 2) media->stopAll();
+}
+
+void RetailAudio::playLowFpsMusic(unsigned id, bool loop)
+{
+    // 0x352ba9.
+    if (!(flags & 2)) return;
+    if (id >= soundNames.size()) throw std::out_of_range("Retail sound id outside Res.array.");
+    media->playBig(id, playbackVolume, loop);
+}
+
+void RetailAudio::stopLowFpsMusic()
+{
+    stopAll(); // 0x353361: the same flag test and nativeStopAllSounds
+}
+
+void RetailAudio::startSoundThread()
+{
+    // 0x2d446c. The first call also makes the SoundManager and registers it for the updates (0x2d4484..0x2d44ac), which
+    // this object's owner does. The word is set last: without an output device playBig throws and the music has not started.
+    if (soundThread) return;
+    playLowFpsMusic(mainMenuMusic, true);
+    soundThread = true;
+}
+
+void RetailAudio::stopSoundThread()
+{
+    // 0x2d4440.
+    if (!soundThread) return;
+    stopLowFpsMusic();
+    soundThread = false;
+}
+
+void RetailAudio::recreate()
+{
+    slots = RetailSoundSlots(soundTypes(soundNames));
+    flags = 2;
+    sfxVolume = 1;
+    soundsPlaying = 0;
+    cutsceneFlag = false;
+    playBracket = false;
+    carSounds.reset();
+    v6Feed = {};
+    v6Running = false;
+    radioTrack = -1;
+    radioStation = 0;
+    schedule = {};
+    radio.reset();
+    // 0x2deb26 / 0x2deb2e: both setters push the bare bus volume to the players that still sound.
+    setMusicVolume(playbackVolume);
+    setSfxVolume(effectsPlaybackVolume);
 }
 
 void RetailAudio::setPitch(unsigned id, float pitch)

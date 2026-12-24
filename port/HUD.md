@@ -1179,14 +1179,15 @@ driving element, so it keeps the stand-in too.
   the text reaches the dialog bottom have no consumer here.
 - **Route objectives without the Message box.** A route objective in slot 9 is drawn without the
   OBJECTIVE frame, because message172 is not open for it.
-- **Device font.** Glyph images, advances and the line height come from the port's device font
-  (menu_font.cpp), not the retail bitmap glyph provider, so the text pixels are not the original's.
+- **Device font.** Glyph images and advances come from GDI (menu_font.cpp), not from the original's FreeType
+  provider, so the text pixels are not the original's. The line height is the font file's (OG-714).
   Since OG-146 the face is the retail one. newmenu.swf names "Arial" (font 20) for every Texts
-  field and page label, and GROBOLDpro (font 187) for one button field. Retail ships no Arial:
+  field and page label, GROBOLDpro (font 187) for one button field, and "Times New Roman" (font 234)
+  for the About list. Retail ships none of them but GROBOLDpro:
   TextStyles.gmap names `./font01.ttf` for all 14 styles. font01.ttf is GROBOLDpro, with the same
   EM, ascent and descent as font02.ttf and advances within 1/1000 EM. Its cmap covers every
   character of every non-Japanese `.glyph` set (dialog, objective, missiontitle, button, title
-  and the rest). The provider therefore draws "Arial" with GROBOLDpro (font02.ttf, the superset it
+  and the rest). The provider therefore draws every font name (OG-714) with GROBOLDpro (font02.ttf, the superset it
   already loads), and Unifont for missing characters. Layout is unchanged: it is the ported
   append_text/align_line, which uses GROBOLDpro advances and line height and font 20's DefineFont3
   kerning, the original's source of kerning. Font 20 has 909 Arial kerning pairs, for example

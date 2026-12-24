@@ -10,8 +10,10 @@
 
 #include <chrono>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace {
@@ -40,12 +42,107 @@ void inventory(ResourceFileSystem& assets)
     check(names.size() == 274 && vorbis == 249 && empty == 25, "Retail audio inventory changed.");
     std::cout << "Retail audio: " << vorbis << " mono 22050 Hz Ogg Vorbis, " << empty << " empty slots.\n";
 }
+
+// OG-679: the calls that reach GLMediaPlayer, in order, and which players sound.
+struct Recorder final : RetailMediaBackend {
+    struct Player { float volume; bool loop; };
+    explicit Recorder(std::string& log) : log(log) {}
+    void playBig(unsigned id, float volume, bool loop) override
+    {
+        players[id] = {volume, loop};
+        log += "play " + std::to_string(id) + (loop ? " loop" : "") + " " + std::to_string(int(volume * 100 + .5f)) + "; ";
+    }
+    void setVolumeBig(unsigned id, float volume) override
+    {
+        if (const auto player = players.find(id); player != players.end()) player->second.volume = volume;
+    }
+    void stopBig(unsigned id) override { players.erase(id); }
+    void stopAll() override
+    {
+        players.clear();
+        log += "stop all; ";
+    }
+    void setPitch(unsigned, float) override {}
+    bool mediaPlaying(int id) const override { return id >= 0 && playing(unsigned(id)); }
+    bool playing(unsigned id) const override { return players.count(id) != 0; }
+    float volume(unsigned id) const override
+    {
+        const auto player = players.find(id);
+        return player == players.end() ? 0.f : player->second.volume;
+    }
+    void pump() override {}
+    std::string& log;
+    std::map<unsigned, Player> players;
+};
+
+// The main menu, a game, its pause and the quit to the main menu on one SoundManager, as the original's calls reach it:
+// GSMainMenu::ctor 0x2e302c, GSMainMenu::dtor 0x2e2fd2, GSInGameMenu 0x2e27a8, GS3DStuff::unload 0x2deaf2..0x2deb2e.
+void menuAndGame(ResourceFileSystem& assets)
+{
+    std::string log;
+    const auto expect = [&](const char* calls, const char* what) {
+        if (log != calls) throw std::runtime_error(std::string(what) + ": \"" + log + "\", not \"" + calls + "\".");
+        log.clear();
+    };
+    RetailAudio audio(readRetailSoundIndex(assets), std::make_unique<Recorder>(log));
+    audio.setBusVolumes(0.5f, 0.25f);
+    audio.stopSoundThread();
+    expect("", "Application::stopSoundThread before the first start");
+    audio.startSoundThread();
+    audio.startSoundThread();
+    expect("play 29 loop 25; ", "The main menu's music starts once, at the music volume");
+    audio.play(214, false);
+    log.clear();
+    audio.stopSoundThread();
+    expect("stop all; ", "Leaving the main menu stops every sound");
+    check(!audio.playing(214) && !audio.playing(29) && !audio.soundThreadStarted(),
+          "The New Game sound or the menu music outlived the main menu.");
+    // stopLowFpsMusic of the splash has no such word.
+    audio.playLowFpsMusic(29, true);
+    audio.stopLowFpsMusic();
+    expect("play 29 loop 25; stop all; ", "The splash music");
+
+    // The game: a paused radio and a cutscene, then the quit to the main menu with the button's sound still playing.
+    RetailIrrlichtRandomizer random;
+    audio.attachRadio(loadRetailRadio(assets), random);
+    audio.playRadio(2);
+    audio.beginCutscene();
+    audio.initCarSounds(RetailEngineSound::v6Na, 0);
+    audio.setUnknown140(true);
+    audio.pauseAllSounds();
+    audio.setBusVolumes(0.75f, 0.6f);
+    audio.play(214, false, 0.5f);
+    log.clear();
+    audio.recreate();
+    expect("", "SoundManager::clear and init make no player call");
+    check(audio.playing(214) && audio.mixGain(214) == 0.75f,
+          "A sound that plays while the SoundManager is made again goes on, at the bus volume the setters push.");
+    check(audio.managerFlags() == 2 && !audio.radioOn() && audio.radioTrackId() == -1 && audio.radioStationIndex() == 0 &&
+              !audio.radioStations() && audio.cutsceneDepth() == 0 && !audio.inCutscene() && !audio.carSoundState() &&
+              !audio.unknown140(),
+          "The new SoundManager kept a word of the old one.");
+    check(audio.effectsVolume() == 0.75f && audio.musicVolume() == 0.6f, "GS3DStuff::unload sets the two volumes again.");
+    audio.update(33.0); // no radio track is picked without a radio
+    audio.startSoundThread();
+    expect("play 29 loop 60; ", "The main menu's music after the quit");
+    audio.recreate();
+    check(audio.soundThreadStarted(), "Application +0x98 is not the SoundManager's.");
+    bool refused = false;
+    try {
+        audio.muteOutput();
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    check(refused, "A backend without an output answered muteOutput.");
+    std::cout << "Main menu music, game start, pause and quit on one SoundManager passed.\n";
+}
 }
 
 int wmain(int argc, wchar_t** argv)
 try {
-    if (argc != 2) {
-        std::cerr << "Usage: retail_audio_test <extracted game data directory>\n";
+    const bool callsOnly = argc == 3 && std::wstring(argv[2]) == L"--calls"; // no output device: retail_audio_calls
+    if (argc != 2 && !callsOnly) {
+        std::cerr << "Usage: retail_audio_test <extracted game data directory> [--calls]\n";
         return 2;
     }
     check(retailSoundPath(4) == "raw_004.ogg" && retailSoundPath(29) == "raw_029.ogg" &&
@@ -54,7 +151,10 @@ try {
 
     ResourceFileSystem assets(argv[1]);
     inventory(assets);
+    menuAndGame(assets);
+    if (callsOnly) return 0;
     RetailAudio audio(assets);
+    audio.muteOutput(); // the whole test is silent; the volumes below stay what they are
     audio.setBusVolumes(0, 0);
 
     // V6 adapter: startDriving -> InitV6naSounds startup 176 and the 180 idle
@@ -102,6 +202,7 @@ try {
 
     audio.setBusVolumes(0.8f, 0.8f);
     RetailAudio slowAudio(assets);
+    slowAudio.muteOutput();
     audio.play(CityDoorSounds::closeId, false, 0, 2);
     slowAudio.play(CityDoorSounds::closeId, false, 0, 0.5f);
     for (int i = 0; i < 200 && audio.playing(CityDoorSounds::closeId); ++i) {

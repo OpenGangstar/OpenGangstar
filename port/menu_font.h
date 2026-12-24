@@ -4,9 +4,9 @@
 
 class FileSystemBase;
 void installMenuFont(FileSystemBase& assets);
-// font::get_units_per_em / get_height for the device fonts installMenuFont provides: a 1024-unit
-// EM (the retail bitmap glyph provider's) and the face's ascent + descent in those units. False
-// for other fonts or before installMenuFont.
+// font::get_units_per_em 0x3b1ff0 / get_height 0x3b253c for the device font installMenuFont provides: the retail face's EM
+// and ascender - descender (1000 and 1242 for GROBOLDpro). As in the original, every font name and its bold and italic
+// flags get the same face (OG-714). False before installMenuFont.
 bool retailMenuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm, float* height);
 
 class RetailCaptionFont {

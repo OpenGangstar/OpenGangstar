@@ -37,8 +37,11 @@ public:
     // `strings` is Application +0x44 (RetailApplication::strings), borrowed: it outlives the runtime.
     // `retailSession`: the world session (--retail-session) loads Continue from Gangstar2.sav, so the main
     // menu's FileStream::Exist answer is that file's (OG-183 review); otherwise the Windows checkpoint's.
+    // OG-679: `applicationSound` is the application's one SoundManager (SoundManager::getInstance 0x2d40cd), borrowed: the
+    // main menu starts and stops its music there, and everything the menus play goes to it, in the game too. Without it
+    // (tests) the runtime plays on an own RetailAudio, without the music.
     MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                RetailStringManager& strings, bool retailSession = false);
+                RetailStringManager& strings, bool retailSession = false, RetailAudio* applicationSound = nullptr);
     ~MenuRuntime();
     void advance(double milliseconds);
     // A touch (MenuManager::update's cursor 0): down while pressed. Moves without a press are not
@@ -113,13 +116,10 @@ public:
     // any save is read): the menu's state, made a fresh one over the retail catalogue (nothing completed) when no save or
     // quit provided one. The next world session keeps a copy of it (RetailWorldSessionOwners::achievements).
     const RetailAchievementState& achievementManager();
-    // OG-288: MenuManager's SoundManager::playEx (RetailMenuHost::playSound) on the application's SoundManager
-    // while one is bound (the retail-session ApplicationWorld's RetailAudio); nullptr unbinds. Unbound (the main
-    // menu and the default CityRender path) it plays on this runtime's own RetailAudio, a second output that
-    // stays until OG-290 makes the SoundManager the application's.
+    // OG-288: another SoundManager for MenuManager's SoundManager::playEx (RetailMenuHost::playSound) while one is bound;
+    // nullptr unbinds. OG-679: only tests bind one; the application gives its SoundManager to the constructor.
     void bindSoundManager(RetailAudio* soundManager);
-    // OG-398: SoundManager::getInstance as the menu reaches it: the bound application SoundManager, else this
-    // runtime's own (the application's Preferences source reads and writes the bus volumes through it).
+    // OG-398: SoundManager::getInstance as the menu reaches it: the bound one, else the constructor's (the application's Preferences source reads and writes the bus volumes through it).
     RetailAudio& soundManager();
     // OG-395: Widgets::Volumes::OnEvent 0x2eff19's save tail, Preferences::SampleAndSave 0x3438e5 of
     // Preferences::GetDefaultFilename 0x343785, on the application's one Preferences source

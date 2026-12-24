@@ -176,3 +176,25 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.cpp"
     [=[		matrix  mat = get_world_matrix(); 
 		m_world_matrix = mat;
 ]=])
+# OG-715: display 0x3d9890..0x3d9da8 draws the border (when the field has one) and then calls display_glyph_records with
+# no mask between them, so a text taller or wider than its rect shows whole. format_text centres the lines of a field
+# without the multiline flag on the rect, so a wrapped question starts above it; the fork's mask cut those lines off.
+# Masks of the movie (clip layers, the lists) are set outside this function and still apply.
+patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.cpp"
+    [=[		//  text should not exceed the bounds of the box
+		render::begin_submit_mask();
+		render::fill_style_color(0,	m_background_color);
+		render::draw_mesh_strip(&icoords[0], 4); 
+		render::end_submit_mask();
+
+		// Draw our actual text. 
+		display_glyph_records(matrix::identity, this, m_text_glyph_records, 
+			m_def->m_root_def); 
+
+		// turn off mask
+		render::disable_mask();
+]=]
+    [=[		// Draw our actual text (the original has no mask here).
+		display_glyph_records(matrix::identity, this, m_text_glyph_records, 
+			m_def->m_root_def); 
+]=])

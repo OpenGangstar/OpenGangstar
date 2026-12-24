@@ -840,9 +840,6 @@ struct CityRender : CityMaterialPipelines {
     CityRender& operator=(const CityRender&) = delete;
     ~CityRender()
     {
-        // OG-596: the in-game MenuRuntime's SoundManager binding (CityReviveHost::pushBustedMenu: `audio`, declared after
-        // `menu`, ends first).
-        if (menu) menu->bindSoundManager(nullptr);
         // OG-162: the world unload's WantedLevelManager::clean 0x342ad5 (detach 22/16/19).
         if (wantedHost) wanted.manager().clean(*wantedHost);
         // OG-431: the combat scenes borrow the animator database and the CGameFactory declared after them.
@@ -1849,7 +1846,7 @@ struct CityRender : CityMaterialPipelines {
     const CityCinematicPlacement* payphoneLockTarget = nullptr;
     const CityCinematicPlacement* payphoneLockMarker = nullptr;
     bool payphoneTargetLocked = false;
-    std::unique_ptr<RetailAudio> audio;
+    RetailAudio* audio = nullptr; // OG-679: the application's SoundManager
     std::unique_ptr<RadioPlayback> radio;
     size_t nextAudio = 0;
     bool fireSoundActive = false;
@@ -5619,14 +5616,8 @@ void CityReviveHost::pushBustedMenu()
         if (raster) city.bustedMenuHost = std::make_unique<CityRasterBribeHost>(city);
         else city.bustedMenuHost = std::make_unique<CityBustedMenuHost>(city);
     }
-    if (!raster) {
-        if (!city.menu || !city.touchScreen)
-            throw std::logic_error("OG-596: pushState<GSBustedMenu> without the in-game menu runtime or the touch screen.");
-        // OG-596: SoundManager::getInstance 0x2d40cd as MenuManager::push's playEx (0xdf) reaches it: CityRender's one
-        // SoundManager (`audio`, where the OG-532 push sound played through cityMissionAudio and GSBustedMenu's 214 / 219
-        // play), not the menu runtime's own second output (MenuRuntime::bindSoundManager).
-        city.menu->bindSoundManager(city.audio.get());
-    }
+    if (!raster && (!city.menu || !city.touchScreen))
+        throw std::logic_error("OG-596: pushState<GSBustedMenu> without the in-game menu runtime or the touch screen.");
     city.bustedMenu = std::make_unique<RetailGSBustedMenu>(*city.bustedMenuHost);
     ++city.bustedMenuPushes;
     city.stateMachineTopChanged = true; // _pushState stores the new top at once (OG-460)
@@ -8139,7 +8130,7 @@ void advanceCityAiVehicleWorld(CityRender& city, CityVehiclePhysics& physics, do
     // OG-463: the world's controllers are the session's AIManager's, with the CityPlayback as PlayerTest.
     bindCityAiManager(city);
     city.playback.random48 = city.random48;
-    city.playback.audio = city.audio.get();
+    city.playback.audio = city.audio;
     // OG-509: the playback's world callees (as its own frames'), the explosion callees of a world car included.
     const auto callees = city.playback.worldCallees();
     CityVehicleStatistics statistics;
@@ -20741,9 +20732,9 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
 //
 // ApplicationWorld holds the Application::Init 0x2d5591 owners that RetailApplication does not hold yet, in Init
 // order, and the RetailWorldSession over them. They are not RetailApplication members while the switch exists:
-// with it off, CityRender keeps its own RetailAudio / RetailHud / RetailCameraManager (the OG-151 duplicates) and
-// a second SoundManager would open a second output. OG-290 removes the switch and moves them into
-// RetailApplication. The rows whose original object is the world's are facades that resolve the session at the
+// with it off, CityRender keeps its own RetailHud / RetailCameraManager (the OG-151 duplicates). OG-290 removes the
+// switch and moves them into RetailApplication. OG-679: the SoundManager is the application's one already
+// (presentImages). The rows whose original object is the world's are facades that resolve the session at the
 // call (the session is built after them and borrows them); a row reached with no session, or before the world
 // load step that creates its object, throws std::logic_error naming the original function.
 // OG-398: Application +0x4c CHudManager (Application::Init 0x2d56a8) over "./huds.bsprite": built with the
@@ -20947,10 +20938,8 @@ class ApplicationWorld {
     // Application::Init's s_materialRenderer (0x2d5750). OG-288: its MaterialRenderer registry (createMaterialRenderers,
     // the GameSWF render handler id 27) is the one MenuRuntime's renderer built (MenuRuntime::materialRenderers).
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer;
-    // SoundManager (Application::startSoundThread's SoundManager::init), with Preferences::LoadAndApply's bus volumes.
-    // OG-411: GLMediaPlayer's System.currentTimeMillis reads the smokes' simulated device clock (deviceClock), the
-    // steady_clock otherwise.
-    RetailAudio audio;
+    // OG-679: SoundManager::getInstance 0x2d40cd: the application's one, which the main menu played on before.
+    RetailAudio& audio;
     RetailCameraManager camera; // CameraManager::getInstance 0x332539
     // Menus::MainMenu +0x68 (GameContinue 0x2e738d): Notify 0x2ea478 stores 1 for Continue (button 0) only.
     RetailMainMenuState mainMenu;
@@ -21029,7 +21018,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                                    MenuRuntime& runtime, ApplicationHud& applicationHud, RetailRandom48& random48,
                                    RetailVirtualTimer& deviceTimer, bool gameContinue, RetailScenePoolTimer* deviceClock)
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
-      applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets, deviceClock),
+      applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(runtime.soundManager()),
       hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, applicationHudSpritePath(), hudSprite, true)),
       hud(applicationHud.hud), retroEffect(applicationHud.retroEffect), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
@@ -21056,11 +21045,6 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     // after entering a car ended the game. A missing or malformed file throws here, naming it, as the session's other
     // required files do (AUDIO.md "OG-664").
     audio.attachRadio(loadRetailRadio(files), randomizer);
-    // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes (as CityRender applies them).
-    if (const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename)); file) {
-        const auto preferences = readRetailAudioPreferences(*file);
-        audio.setBusVolumes(preferences.effects, preferences.music);
-    }
     // Menus::MainMenu::Notify 0x2ea478: +0x68 = 1 only for Continue (button 0); New Game leaves the ctor's 0.
     mainMenu.gameContinue = gameContinue;
     const auto screenSize = app.screenDimensions();
@@ -21096,10 +21080,9 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     // MenuManager::update 0x2e4e7d's owners: the application TouchScreenBase and StateMachine::getTimeStamp 0x2d6195.
     menu.bindManagerOwners(touch, app.stateMachine());
     // OG-288: CHudManager's four control slots draw and route through their own HudElement (bound before any IHud
-    // show), MenuManager's SoundManager::playEx is this SoundManager, GSLoading::s_bGameLoaded is the session
+    // show), GSLoading::s_bGameLoaded is the session
     // loader's word, and the application's GS* menu rows reach this world's owners.
     hud.bindControls(&*hudControls.drawables);
-    menu.bindSoundManager(&audio);
     menu.bindGameLoaded(world->loader().gameLoadedWord());
     app.gsMenus().bindWorldRows(&gsMenuRows);
     app.gsMenus().bindWorldOwners(&world->hud(), &audio, &camera); // OG-353
@@ -21252,7 +21235,6 @@ void ApplicationWorld::quit()
     // OG-478: the Menus::Map callees end first (MenuManager::popAll has run: Map::Update's quit, or the quit sequence
     // after the MenuManager stack's last frame).
     menu.bindInGame(nullptr);
-    menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
     scriptManagerDraw.reset();
     // OG-664: apply the attaches still pending (EventManager::refresh 0x3548d9, which only a raise runs). The AI
@@ -21340,10 +21322,10 @@ void ApplicationWorld::quitToMainMenu()
     //   0x2de97c CHudManager::init 0x3235a5: +0xcc = NULL, activeHud (+4) = +8 (the walking HUD), below.
     //   0x2dea58 Map::clean 0x328b10: not modelled, as in Application::Quit (the Map texture ends with the driver).
     //   0x2deaba GSLoading::setGameLoaded(false): the loader's word ends with the session (quit() unbinds it).
-    //   0x2deb02..0x2deb2e SoundManager::clear / init / allocBuffers / the volumes: the world's RetailAudio ends with
-    //            this ApplicationWorld (the caller destroys it); the next world builds its own with the saved volumes.
+    //   0x2deb02..0x2deb2e SoundManager::clear / init / allocBuffers / the volumes: RetailAudio::recreate, below.
     session.beginUnload();
     quit();
+    audio.recreate(); // OG-679: the flags (GSInGameMenu's pause), the radio and the car sounds end; what sounds goes on
     hud.minimap().deregisterAllForMapTracking();
     hud.init();
 }
@@ -21752,6 +21734,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         // OG-508: the HUD is painted and touched 1:1 on the application's screen (the device screen); nothing shifts.
         application->bindHud(&applicationHud->hud);
     }
+    // OG-679: SoundManager::getInstance 0x2d40cd, application lifetime: the splash, the main menu, the CityRender and every
+    // ApplicationWorld play on it. GLMediaPlayer's System.currentTimeMillis is the smokes' simulated clock where their
+    // frames advance one (OG-411), the steady_clock otherwise; automated runs are silent.
+    std::optional<RetailAudio> applicationSound;
+    if (application) {
+        RetailScenePoolTimer* mediaClock = nullptr;
+        if (retailSession && (smokeTest || openingSmokeTest)) mediaClock = &smokeClock;
+        else if (!retailSession && openingSmokeTest) mediaClock = &cityMediaClock;
+        applicationSound.emplace(*assets, mediaClock);
+        if (smokeTest || openingSmokeTest) applicationSound->muteOutput();
+        application->bindSoundManager(&*applicationSound); // OG-398
+        // OG-647: Application::Init 0x2d5732 Preferences::LoadAndApply: the steering and throttle modes on the
+        // application's CHudManager, the tutorials flag, the bus volumes, before the first sound. MenuRuntime's constructor
+        // reports a damaged file; the blocks before the damage are applied here.
+        (void)application->loadPreferences(*assets);
+    }
+    // A sound that cannot play (no output device) is reported and the application goes on.
+    const auto playOnApplication = [&](const auto& call) {
+        try {
+            call(*applicationSound);
+        } catch (const std::runtime_error& error) {
+            std::cerr << error.what() << '\n';
+        }
+    };
     // OG-332 / OG-345: the process's one libc lrand48 stream. Every CityRender (PlayerTest, the camera shake, the
     // pedestrian walk) and the ApplicationWorld (its RetailWorldSession and AIManager) borrow it. Application::Init
     // 0x2d56da..0x2d56ea seeds it once: srand48(device->getTimer()->getRealTime()), os::Timer::getRealTime's wall
@@ -21863,8 +21869,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //            GetDefaultFilename()) (0x2d4dfc..0x2d4e26). Documented gap: no native quit save (the retail-session
     //            world has no SaveGame::SampleAndSave owner yet), so quitting saves nothing.
     //   0x2d4ce6 Application::stopSoundThread 0x2d4440 (when +0x98: the sound thread stop, SoundManager::stopLowFpsMusic,
-    //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): the port has no sound thread to stop, and
-    //            SoundManager::update (OG-664) is a call in ApplicationWorld::update, which does not run after this.
+    //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): SoundManager::update (OG-664) is a call in
+    //            ApplicationWorld::update, which does not run after this.
     //   0x2d4cfe AchievementManager::clear 0x345e54 (the achievement arrays): documented gap, the native
     //            RetailAchievementState is the world session's and is released with it below.
     //   0x2d4d0a..0x2d4d1a popState while the StateMachine is not empty, then 0x2d4d1c GS3DStuff::tearDown 0x2df418:
@@ -21880,9 +21886,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //            after RetailApplication::bindMenu(nullptr) (MenuManager::getInstance is not reached after Quit).
     //   0x2df514 Map::clean 0x328b10 (driver removeTexture(+0), +0 = NULL), 0x2df518 CarSounds::Clean 0x35020c
     //            (SoundFade::Clean, CarSounds::UnregisterCallbacks), 0x2df522 SoundManager::clear 0x352750 (delete the
-    //            SoundManager, s_instance = NULL): RetailAudio, the ApplicationWorld's own owner, released by its
-    //            destruction (its RetailCarSounds / CarSounds callbacks and its media output, in RetailAudio's member
-    //            order rather than as two separate calls). OG-398: the Map is the application RetailHud's
+    //            SoundManager, s_instance = NULL): OG-679 the application's RetailAudio, released with presentImages'
+    //            locals; appDeinit's nativeStopAllSounds is the stopAll at the end of the sequence. OG-398: the Map is the application RetailHud's
     //            (RetailHud::map(), ApplicationHud). OG-407: its +0 (RetailMapState::texture) is the driver texture
     //            the switch-on Player context's Map::setMap loaded; Map::clean's removeTexture(+0) / +0 = NULL is not
     //            modelled: the texture ends with the application driver, the RetailMapState with presentImages.
@@ -21892,6 +21897,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     //   OG-398: the application's bindings into the menu runtime (bindMenu, bindSoundManager, bindPreferences) end
     //   before it dies on every path: the default path moved the runtime into cityRender (CityRender::menu).
     const auto quitApplication = [&] {
+        if (applicationSound) applicationSound->stopSoundThread(); // 0x2d4ce6
         sessionFrame.reset(); // OG-286b: the switch-on 3D frame borrows the world's session
         if (applicationWorld) applicationWorld->quit();
         if (application) {
@@ -21904,7 +21910,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         cityRender.reset();
         retiredWorld.reset(); // OG-478: a world a quit to the menu ended (only left by an exception out of its update)
         menu.reset(); // MenuManager::tearDown 0x2e6148
-        applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c, SoundManager::clear 0x352750
+        applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c
+        if (applicationSound) applicationSound->stopAll(); // appDeinit: nativeStopAllSounds
         if (application) application->bindHud(nullptr);
     };
     // OG-476: the in-game menu's quit to the main menu on the retail session: Menus::Map::Update 0x2ebb31's confirmed
@@ -21915,10 +21922,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // and MenuManager stay; a later Continue or New Game builds the next ApplicationWorld over them. OG-478: it is the
     // ApplicationWorld's quit owner (bindQuitToMainMenu), reached from Menus::Map::Update inside the world's
     // MenuManager::update, as the original's switchState<GSMainMenu> runs inside Map::Update (0x2ebc36). The world
-    // object outlives that update (retiredWorld): its RetailAudio (GS3DStuff::unload's SoundManager::clear 0x352750)
-    // ends after GSMainMenu::ctor here (documented order difference: the ctor's startSoundThread starts this
-    // runtime's own SoundManager, a second RetailAudio, while the world's is silent: its sounds were paused by the
-    // in-game menu and SoundManager::endCutscene ran).
+    // object outlives that update (retiredWorld).
     const auto quitToMainMenu = [&] {
         if (!applicationWorld || !menu || !application)
             throw std::logic_error("OG-476: the quit to the main menu needs the retail session's world and menu runtime.");
@@ -22365,7 +22369,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-425: the player car's Vehicle draws from the application lrand48 stream and plays through
                 // SoundManager (Vehicle::collision / playDriveSfx).
                 playback.random48 = cityRender->random48;
-                playback.audio = cityRender->audio.get();
+                playback.audio = cityRender->audio;
                 // OG-435: ContactListener::Add's EventManager::raise(EvPlayer) reaches CityRender's EvPlayer receiver,
                 // the WantedLevelManager (as CityWantedHost::raisePlayerEvent).
                 // OG-463: the raise goes through the session's AIManager EventManager (CityPlayback::raisePlayerEvent),
@@ -23076,13 +23080,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // the next frame's fire update stops it as the car's sound (a no-op after the entry's unload).
                 }
             } else playback.advance(cityRender->opening, delta, pressed);
-            if (cityRender->audio && !missionTitleActive(*cityRender)) {
+            if (cityRender->audio) {
                 const auto& cues = cityRender->opening.audio;
-                while (cityRender->nextAudio < cues.size() &&
+                while (!missionTitleActive(*cityRender) && cityRender->nextAudio < cues.size() &&
                        cues[cityRender->nextAudio].timeMs <= playback.elapsedMs) {
                     playCue(cues[cityRender->nextAudio++]);
                 }
-                try {
+                try { // OG-679: under a mission title too: what sounds goes on
                     cityRender->audio->update();
                 } catch (const std::runtime_error& error) {
                     std::cerr << error.what() << '\n';
@@ -25685,6 +25689,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << (continueGame ? "Continue" : "New Game") << ").\n" << std::flush;
                     return false;
                 }
+                applicationSound->stopSoundThread(); // OG-679: GSMainMenu::dtor, before the load that no frame interrupts
                 try {
                     // GS3DStuff::load step 11's ScriptManager::loadScript, then (Continue) loadGame(false) 0x33ef25:
                     // OG-183: retailScriptManagerLoadGame (the world session's loadGame) over a ScriptManager of
@@ -25798,16 +25803,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->scriptTransformations = loadRetailScriptTransformations(city);
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
-                    render->audio = std::make_unique<RetailAudio>(*assets, openingSmokeTest ? &cityMediaClock : nullptr);
-                    try {
-                        const std::unique_ptr<IFileStream> file(assets->openSavedFile(retailPreferencesFilename));
-                        if (file) {
-                            const auto preferences = readRetailAudioPreferences(*file);
-                            render->audio->setBusVolumes(preferences.effects, preferences.music);
-                        }
-                    } catch (const std::runtime_error& error) {
-                        std::cerr << "Could not load retail audio preferences: " << error.what() << '\n';
-                    }
+                    render->audio = &*applicationSound;
                     if (openingSmokeTest) render->audio->setBusVolumes(0, 0);
                     if (hasRadio) {
                         try {
@@ -26219,6 +26215,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (openingSmokeTest) throw;
                     std::cerr << (continueGame ? "Continue" : "New Game") << " setup failed: "
                               << error.what() << '\n' << std::flush;
+                    playOnApplication([](RetailAudio& sound) { sound.startSoundThread(); }); // the main menu stays
                 }
                 if (cityRender) {
                     loadCityCamera(*cityRender);
@@ -26257,7 +26254,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         }
         if (introFinished) {
             if (!fadeTime) {
+                playOnApplication([&](RetailAudio& sound) { sound.update(milliseconds); });
                 if (!touch->takePress()) return false;
+                applicationSound->stopLowFpsMusic(); // OG-679: GSSplash::update 0x2e389a
                 fadeTime = 0;
                 machine._switchState(new StartupFrame([&] {
                     drawFull(blendSplash(*splash, splash->opacities.at(shownFadeFrame)));
@@ -26274,7 +26273,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession,
+                                                 &*applicationSound);
             // OG-481: launchTwitter's nativeOpenBrowser 0x2d1869 on Windows: the shell's "open" of the URL, only in the
             // interactive application and only from the Infos button 4 click (its Confirm's yes). Smokes bind nothing,
             // so a launchTwitter there throws instead of opening a browser.
@@ -26288,11 +26288,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                   << std::flush;
                 });
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
-            application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
-            // OG-647: Application::Init 0x2d5732 Preferences::LoadAndApply: the steering and throttle modes on the
-            // application's CHudManager, the tutorials flag, the bus volumes on the menu's SoundManager. A damaged file was
-            // reported by MenuRuntime's constructor; the blocks before the damage are applied here.
-            (void)application->loadPreferences(*assets);
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             touch->startMenuPointer();
@@ -26328,6 +26323,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         showSplash();
         if (smokeTest) return true;
         introFinished = true;
+        // OG-679: GSSplash::update once the video has ended: the menu's music, until the tap.
+        playOnApplication([](RetailAudio& sound) { sound.playLowFpsMusic(RetailAudio::mainMenuMusic, true); });
         touch->takePress();
         return false;
     };
@@ -26340,13 +26337,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     if (smokeTest) {
         if (logo) {
             update(logoDuration);
-            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession);
+            menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession,
+                                                 &*applicationSound);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
-            application->bindSoundManager(&menu->soundManager());          // OG-398: SoundManager::getInstance
-            // OG-647: Application::Init 0x2d5732 Preferences::LoadAndApply: the steering and throttle modes on the
-            // application's CHudManager, the tutorials flag, the bus volumes on the menu's SoundManager. A damaged file was
-            // reported by MenuRuntime's constructor; the blocks before the damage are applied here.
-            (void)application->loadPreferences(*assets);
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             menu->advance(1000.0 / 30);

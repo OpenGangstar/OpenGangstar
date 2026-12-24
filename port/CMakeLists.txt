@@ -555,6 +555,9 @@ if(BUILD_TESTING)
 
     add_executable(retail_audio_test tests/retail_audio.cpp)
     target_link_libraries(retail_audio_test PRIVATE opengangstar_assets)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS) # OG-679: the calls alone, without an output device
+        add_test(NAME retail_audio_calls COMMAND retail_audio_test "${OPENGANGSTAR_RETAIL_ASSETS}" --calls)
+    endif()
 
     add_executable(retail_radio_test tests/retail_radio.cpp)
     target_link_libraries(retail_radio_test PRIVATE opengangstar_assets)
@@ -1105,6 +1108,35 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_script_game_assets COMMAND retail_script_game_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-714 / OG-715: every retail string in the fields of newmenu.swf (glyph coverage, drawn extent, field sizes).
+if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+    add_executable(menu_text_test tests/menu_text.cpp menu_runtime.cpp menu_runtime_renderfx.cpp menu_font.cpp
+        menu_raster.cpp menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
+    target_include_directories(menu_text_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/ai"
+        "${WCH_SOURCE}/persistence")
+    target_link_libraries(menu_text_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
+    add_test(NAME menu_text_assets COMMAND menu_text_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+endif()
+
+# OG-679: the main menu on the application's SoundManager: its music, its sounds, and their end when a game starts.
+if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+    add_executable(menu_sound_test tests/menu_sound.cpp menu_runtime.cpp menu_runtime_renderfx.cpp menu_font.cpp
+        menu_raster.cpp menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
+    target_include_directories(menu_sound_test PRIVATE "${WIN32_GAME_SOURCE}/ai" "${WCH_SOURCE}/persistence")
+    target_link_libraries(menu_sound_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
+    add_test(NAME menu_sound_assets COMMAND menu_sound_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    # The same way through the menus as the samples an output device gets (tests/menu_audio_output.cpp includes retail_audio.cpp).
+    add_executable(menu_audio_output_test tests/menu_audio_output.cpp menu_runtime.cpp menu_runtime_renderfx.cpp menu_font.cpp
+        menu_raster.cpp menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
+    target_include_directories(menu_audio_output_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/ai"
+        "${WCH_SOURCE}/persistence")
+    target_link_libraries(menu_audio_output_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
+    add_test(NAME menu_audio_output COMMAND menu_audio_output_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
 endif()
 
 # OG-131 Gameloft GameSWF extensions (gameswf_ext.cpp is built into gameswf_core by cmake/GameSWF.cmake).
