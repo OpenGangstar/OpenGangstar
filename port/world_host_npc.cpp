@@ -65,6 +65,10 @@ RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, c
         object.disable(); // vt+0x78
         return next;
     }
+    // OG-693: OnDespawn 0x310f80 takes the Vehicle from the Player and leaves the Player in its +696 for the next use of
+    // the pooled object (world_host_ai.h retailVehicleReleasePlayer).
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
+        retailVehicleReleasePlayer(*vehicle);
     object.onDespawn(); // vt+0x1c
     if (despawnCategory(o.tables.category[object.cachedMetatype()])) {
         if (!o.spawnPoints)

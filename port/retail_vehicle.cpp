@@ -1737,7 +1737,7 @@ void RetailVehicle::stopDriving() {
     cleanupSounds();
     if (driver == host.player())
         freeTireTrails();
-    driver = nullptr; // setDriver(0)
+    setDriver(nullptr, nullptr); // setDriver(0): +696, which the contact record holds as an identity too
     flags344 &= ~0x10u;
     setFlags(flags() | 4u); // unknown4 |= 4
 }

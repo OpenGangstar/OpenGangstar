@@ -657,6 +657,9 @@ class RetailWorldSession {
     // OG-284: the K05 RetailWorldPlayerFrame (null before step 9), the frame part of the application's
     // RetailWorldPlayerCombat (RetailWorldSessionOwners::playerCombat, built over this session's parts).
     RetailWorldPlayerFrame *playerFrame() { return playerFramePart.get(); }
+    // OG-693: the host GSFailure runs over. A test calls its respawnPlayer (PlayerTest::Respawn 0x3049e5), the row that a
+    // death or an arrest reaches, without the state's HUD and media.
+    RetailGSFailureHost &failureHost();
     // OG-355: PlayerTest::attack 0x305a1d / Vehicle::shoot 0x310909, the CControlManager handlers' attack callees. The
     // step-9 part; a call before step 9 throws naming `callee`.
     RetailWorldPlayerAttack &playerAttack(const char *callee);
@@ -831,6 +834,7 @@ class RetailWorldSession {
     struct Frontier;
     struct Loading;
     struct WantedWorld;
+    struct PlayerRespawn;
     struct LoadingCallees;
     struct GameStateHost;
     struct ShopMenus;
@@ -1002,6 +1006,8 @@ class RetailWorldSession {
     // session's owners per call, including the K13 part built after the loader.
     std::unique_ptr<RetailWorldSessionScriptGameOwners> scriptGameOwners;
     std::unique_ptr<RetailWorldScriptGame> scriptGamePart;
+    // OG-693: PlayerTest::Respawn as GSFailure::update and SaveGame::LoadAndApply call it (over o.playerRespawn).
+    std::unique_ptr<RetailPlayerRespawn> playerRespawnPart;
     std::unique_ptr<WantedWorld> wantedWorld; // K32: the boundary's wantedWorld (resolves wantedHostObject)
     // ---- OG-254: K41 and K31 (built before the K30 host that borrows the save source and the Reward; the K31
     // session rows resolve the session per call, the adapter resolves the K29 host built after the session host)

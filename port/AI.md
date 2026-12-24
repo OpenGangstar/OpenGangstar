@@ -490,3 +490,44 @@ next to the OG-113 oracle replay.
   `CityPedestrianAi` (goToNextPoint, wait, SetTarget, attackTarget). No CityRender smoke yet drives a gang member
   through EvPlayer 9 / 10 or the 8 -> 6 -> 2 -> 1 cycle. The smoke wiring in city_view.cpp / vulkan.cpp is the OG-533
   follow-up (`build/reviews/OG-533/notes.md`).
+
+## OG-693: the Player's stale driver word (deviation)
+
+Vehicle +696 is the driving Character. Only the Vehicle constructor and `Vehicle::setDriver` 0x308e49 write it. The
+Player is stored there by PlayerTest::updateCarInteraction case 5 (0x3042c8), and every ordinary exit clears it through
+`Vehicle::stopDriving` 0x309189: leaving (CDrivingControlHandler, state 8), being thrown out (0x2f4d6e, state 14),
+teleportTo 0x304968, Vehicle::disable 0x3110fc, Vehicle::explode 0x313260, death water 0x3144a6, ~Vehicle 0x311454 and
+the Script commands. Two paths take the car from the Player without it:
+
+* `PlayerTest::Respawn` 0x3049e5, after a death or an arrest in the car: 0x304a7c is setVehicle(NULL), which stores
+  +192 and nothing else;
+* `Vehicle::OnDespawn` 0x310e75: 0x310f88, the same setVehicle(NULL).
+
+The car keeps the Player in +696, goes to the SpawnPoint pool with it (OnDespawn, Vehicle::init 0x30fedd and
+SpawnPoint::spawn 0x3067d5 do not touch the word) and comes back as an AI car. What the original does then, when a
+police car stops at the end of its drive (EvNPCVehicle 19, value 23, CopVehicleController::onEvent 0x341bc4..0x341c40):
+
+* +4 bit 0x80 of the Player on foot is clear, so vt+0x78 `Character::disable` 0x2f19b9 runs on him: his scene is
+  hidden, his body and PhysicAttributes are deleted (Character::clean 0x2f3039) and he moves to GameObjectManager
+  list 2, the disabled objects;
+* setDriver(NULL) follows, and nothing on this path enables him again.
+
+The original does not stop with an error, but the Player disappears from the running game. The native port stopped at
+the same read (`RetailWorldAiVehicleHost::driverNpc`: the word is not an NPC).
+
+The port does not reproduce this. `retailVehicleReleasePlayer` (world_host_ai.h) runs Vehicle::stopDriving on a car
+whose +696 is the Player, in the two places that leave the word behind: the session's PlayerTest::Respawn
+(`RetailWorldSession::PlayerRespawn`, which GSFailure::update and SaveGame::LoadAndApply call) before the original body,
+and `retailGameObjectDespawn` before OnDespawn. An NPC driver is left alone. The `driverNpc` stop stays: with the word
+cleared, a Player there is a new error and not this one.
+
+While the Player really drives, no controller meets him: Vehicle::startDriving 0x311149 raises EvVehicleDeactivated
+(21), on which the AIManager removes the car's controller, and clears +344 bit 0x800, without which processAIFlags
+raises nothing. The state-11 read of VehicleController::switchState (0x3426ee) needs the scripted table's state 8, which
+only Script opcode 37 and Character::switchMoveAnimation 0x2f6a50 set; both seat an NPC as +696 and set 0x800, so a
+Player who takes that car afterwards removes the controller through event 21 before he becomes +696.
+
+The word has a second native copy, the contact record's driver: ContactListener::Add reads +696 itself (0x320922,
+0x320940) to credit the Player with a victim of the car he drives (0x320bb8). `RetailVehicle::stopDriving` cleared
+only the first, so a car the Player had left still counted as driven by him; its setDriver(NULL) now clears both.
+`world_host_npc_assets` checks both releases and an ordinary exit through the session. The table of every +696 reader is in the ticket's notes.

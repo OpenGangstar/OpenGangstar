@@ -720,6 +720,19 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
 // K32 (OG-219): the boundary's RetailWantedHost. The boundary is built before the loader whose
 // s_bGameLoaded word the K13 state reads, so the session's RetailWorldWantedHost (over that K13
 // part) is built last and every row resolves it at the call.
+// OG-693: PlayerTest::Respawn 0x3049e5 of this session. Respawn empties the Player's +192 (0x304a7c vt+0x10
+// setVehicle(NULL)) without Vehicle::stopDriving, so the car he died or was arrested in would keep him as its driver.
+struct RetailWorldSession::PlayerRespawn final : RetailPlayerRespawn {
+    RetailWorldSession &s;
+    explicit PlayerRespawn(RetailWorldSession &session) : s(session) {}
+    void respawn() override {
+        if (auto *player = s.playerTest.get(); player && player->hasVehicleWord())
+            retailVehicleReleasePlayer(
+                s.playerFramePart->vehicle(player->carState().vehicle, "PlayerTest::Respawn 0x3049e5 (+192)"));
+        s.o.playerRespawn.respawn();
+    }
+};
+
 struct RetailWorldSession::WantedWorld final : RetailWantedHost {
     RetailWorldSession &s;
     explicit WantedWorld(RetailWorldSession &session) : s(session) {}
@@ -1106,7 +1119,7 @@ struct RetailWorldSession::FailureStateHost final : RetailGSFailureHost {
     bool playerHasVehicle() override {
         return player("PlayerTest::getVehicle 0x301231 (GSFailure::update)").getVehicle() != nullptr;
     }
-    void respawnPlayer() override { s.o.playerRespawn.respawn(); } // PlayerTest::Respawn 0x3049e5 (K04)
+    void respawnPlayer() override { s.playerRespawnPart->respawn(); } // PlayerTest::Respawn 0x3049e5 (K04)
     void stopPlayer() override { player("PlayerTest::Stop 0x301a3d (GSFailure::dtor)").stop(); }
     // CHudManager +0x88 MiniMap (the application RetailHud always builds it): +0x44 = GetPlayer() ? GetPlayer()
     // + 4 : NULL.
@@ -1188,6 +1201,8 @@ struct RetailWorldSession::BlockingTutorialStateHost final : RetailGSBlockingTut
 const RetailAnimObject *RetailWorldSession::failureAnimation() const {
     return failureStateHost->animation ? &*failureStateHost->animation : nullptr;
 }
+
+RetailGSFailureHost &RetailWorldSession::failureHost() { return *failureStateHost; }
 
 std::vector<RetailGSFailureDraw> RetailWorldSession::takeFailureDraws() { return std::exchange(failureStateHost->draws, {}); }
 
@@ -1555,9 +1570,10 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     playerVehiclePart = std::make_unique<RetailWorldPlayerVehicle>(RetailWorldPlayerVehicleOwners{
         [this]() { return playerTest.get(); }, *vehicleAttributesPart, *vehicleHostPart});
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
+    playerRespawnPart = std::make_unique<PlayerRespawn>(*this);
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
-        *scriptGameOwners, o.files, &o.hud.minimap(), *playerWeaponHostPart, o.playerRespawn, o.failureCutscenes});
+        *scriptGameOwners, o.files, &o.hud.minimap(), *playerWeaponHostPart, *playerRespawnPart, o.failureCutscenes});
     wantedWorld = std::make_unique<WantedWorld>(*this);
     // ---- OG-254: K41 and K31, in the OG-259 order (the K29 adapter, the K31 hosts; K29 after the session host).
     // K41 (OG-228): SaveGame::SampleAndSave's source over the K28 owners and statics and the session host's

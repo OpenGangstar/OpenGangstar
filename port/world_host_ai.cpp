@@ -119,6 +119,14 @@ void retailVehicleSetDriver(RetailVehicle &vehicle, RetailCharacter *driver) {
     vehicle.setDriverRecord(metatype, *behavior); // +968 (0x308e72), +972 (0x308e7c)
 }
 
+bool retailVehicleReleasePlayer(RetailVehicle &vehicle) {
+    auto *driver = dynamic_cast<RetailCharacter *>(const_cast<RetailLevelObject *>(vehicle.driverObject()));
+    if (!driver || !driver->isPlayer())
+        return false;
+    vehicle.stopDriving(); // Vehicle::stopDriving 0x309189
+    return true;
+}
+
 // ---------------------------------------------------------------- the owner
 RetailWorldAi::RetailWorldAi(const RetailWorldAiOwners &owners) : o(owners) {
     if (!o.events || !o.player || !o.wanted || !o.processWantedLevel || !o.inCinematic || !o.gom || !o.tables ||

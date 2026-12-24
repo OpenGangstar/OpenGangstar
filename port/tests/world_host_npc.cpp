@@ -220,6 +220,11 @@ struct EventLog final : RetailEventReceiver {
             events.attach(id, this);
         events.refresh();
     }
+    void detach(RetailEventManager &events) { // before this recorder dies: a later raise would call it
+        for (const auto id : {16, 18, 22})
+            events.detach(id, this);
+        events.refresh();
+    }
 };
 
 RetailSprite minimapSprite() {
@@ -434,6 +439,7 @@ struct RigMedia final : StrictMediaBackend {
 // dies after `delete playerTest` stops sounds 123 / 106 in its D2's cleanupSounds). OG-384: here none does.
 bool teardownMedia = false;
 std::vector<unsigned> teardownStopBig;
+std::vector<unsigned> *releasedCarStopBig = nullptr; // OG-693: recorded while the Player's car is released
 std::vector<unsigned> *objectivePlayBig = nullptr; // OG-652
 void RigMedia::playBig(unsigned id, float volume, bool loop) {
     if (!objectivePlayBig)
@@ -442,6 +448,8 @@ void RigMedia::playBig(unsigned id, float volume, bool loop) {
         objectivePlayBig->push_back(id);
 }
 void RigMedia::stopBig(unsigned id) {
+    if (releasedCarStopBig)
+        return releasedCarStopBig->push_back(id);
     if (!teardownMedia)
         StrictMediaBackend::stopBig(id);
     teardownStopBig.push_back(id);
@@ -490,7 +498,12 @@ RetailWorldSession &bound(RetailWorldSession *session, const char *facade) {
 // OG-193: the K08 part's texture-filter owner (K04); its K12 callees are the session's RetailWorldSound
 // (OG-199).
 struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    std::size_t *filtered = nullptr; // OG-693: counted while a check despawns a Vehicle (the renderer's filters)
     void setMaterialFiltering(RetailActorSceneNode &, bool, bool) override {
+        if (filtered) {
+            ++*filtered;
+            return;
+        }
         retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
     }
 };
@@ -527,7 +540,12 @@ struct RigExplosionHost final : RetailExplosionHost {
 };
 // K28's PlayerTest::Respawn 0x3049e5 (K04, unported).
 struct StrictPlayerRespawn final : RetailPlayerRespawn {
-    void respawn() override { retailWorldSessionReach("K04", "PlayerTest::Respawn 0x3049e5 (K28 LoadAndApply)"); }
+    std::function<void()> production; // OG-693: set while a check runs the session's respawn
+    void respawn() override {
+        if (production)
+            return production();
+        retailWorldSessionReach("K04", "PlayerTest::Respawn 0x3049e5 (K28 LoadAndApply)");
+    }
 };
 // The CHudManager +36 AnalogStick / CControlManager +8 objects of the HUD transitions (K25 controls).
 struct StrictHudControls final : RetailWorldHudControls {
@@ -913,6 +931,96 @@ void driveBadly(Application &app, RetailWorldSession &session) {
     player->carState().vehicle = kept;
 }
 
+// OG-693: a Vehicle the Player leaves without Vehicle::stopDriving loses him as its +696 driver: the session's
+// PlayerTest::Respawn 0x3049e5 (its setVehicle(NULL) only empties the Player's +192) and GameObjectManager::despawn
+// 0x316579 -> Vehicle::OnDespawn 0x310e75 (the same setVehicle(NULL), 0x310f88), after which the SpawnPoint pool hands
+// the object out as another car. The word left behind reached CopVehicleController::onEvent 0x341bda.
+void stalePlayerDriver(Application &app, RetailWorldSession &session) {
+    auto &manager = *session.loader().manager();
+    auto *player = session.player().get();
+    std::int32_t metatype = 0; // any retail Vehicle: this rig's catalogue has no police car
+    while (metatype < 255 && (session.tables().category[metatype] != 3 ||
+                              session.tables().poolId[metatype] == RetailLevelObjectTables::noPool))
+        ++metatype;
+    require(metatype < 255, "OG-693: a retail Vehicle metatype");
+    const auto kept = player->carState().vehicle;
+    const auto spawned = [&]() -> RetailVehicle & {
+        auto &vehicle = dynamic_cast<RetailVehicle &>(manager.spawnGameObject(metatype));
+        vehicle.onSpawn();
+        return vehicle;
+    };
+    const auto seatPlayer = [&](RetailVehicle &vehicle) {
+        player->carState().vehicle = player->objectWords().word(vehicle);
+        retailVehicleSetDriver(vehicle, player);
+        vehicle.storeFlags4(vehicle.flags() & ~4u); // Vehicle::startDriving 0x311149's +4 and +344 words
+        vehicle.aiFlags() |= 0x10u;
+        require(vehicle.driverObject() == static_cast<RetailLevelObject *>(player) && vehicle.contactState().driver,
+                "OG-693: the Player drives the car");
+    };
+    const auto released = [&](RetailVehicle &vehicle, const std::string &when) {
+        require(!vehicle.driverObject(), "OG-693: " + when + ": +696 no longer holds the Player");
+        require(!vehicle.contactState().driver, "OG-693: " + when + ": the contact record has no driver");
+    };
+    auto &car = spawned();
+    seatPlayer(car);
+    std::vector<unsigned> stopped; // Vehicle::_cleanupSounds of a car the Player drove
+    releasedCarStopBig = &stopped;
+    std::size_t respawns = 0;
+    app.respawn.production = [&] {
+        ++respawns;
+        released(car, "PlayerTest::Respawn");
+        require(player->hasVehicleWord(), "OG-693: Respawn still meets its +192 (0x304a60) and runs exitCar");
+        player->setVehicleWord({}); // 0x304a7c
+    };
+    session.failureHost().respawnPlayer();
+    released(car, "after PlayerTest::Respawn");
+    require(!stopped.empty(), "OG-693: the Player's car stops its sounds");
+    require(respawns == 1 && !(car.aiFlags() & 0x10u) && (car.flags() & 4u),
+            "OG-693: the car is left as Vehicle::stopDriving 0x309189 leaves it");
+    // An NPC driver stays: only the Player's word is stale after his Respawn.
+    car.aiFlags() |= 0x800u;
+    car.setDriverRecord(108, 1);
+    session.gs3d().initializeDriver(player->objectWords().word(car));
+    const auto *npc = car.driverObject();
+    require(npc != nullptr, "OG-693: the car has an NPC driver");
+    app.respawn.production = [&] { ++respawns; };
+    player->carState().vehicle = player->objectWords().word(car);
+    session.failureHost().respawnPlayer();
+    require(respawns == 2 && car.driverObject() == npc, "OG-693: an NPC driver is not released");
+    player->carState().vehicle = RetailPlayerObjectWord{};
+    session.failureHost().respawnPlayer();
+    require(respawns == 3 && car.driverObject() == npc, "OG-693: Respawn on foot reaches no car");
+    app.respawn.production = {};
+
+    // Every ordinary exit ends in the session's Vehicle::stopDriving row: the driver that its ContactListener compares
+    // with the Player (Add 0x320922 / 0x320940) goes with +696, so the parked car is no longer driven by him.
+    car.setDriverRecord(-1, 0);
+    seatPlayer(car);
+    const auto playerDrives = [&] {
+        return session.contactHost().vehicle(car.ownerIdentity()).driver == session.contactHost().playerOwner();
+    };
+    require(playerDrives(), "OG-693: the contact listener sees the Player drive the car");
+    session.playerVehicle().vehicleStopDriving(player->objectWords().word(car));
+    released(car, "Vehicle::stopDriving");
+    require(!playerDrives(), "OG-693: the contact listener sees no Player in the car he left");
+
+    // The despawn: the pooled object that the next SpawnPoint::getSpawnObject 0x306735 returns.
+    auto &pooled = spawned();
+    seatPlayer(pooled);
+    std::size_t filtered = 0;
+    app.vehicleSceneFiltering.filtered = &filtered;
+    app.aiPlayerBound = true; // the K21 owner asks for the Player on this path
+    retailGameObjectDespawn(pooled, RetailDespawnOwners{session.lock(), session.host().events(), session.tables(),
+                                                        manager.lists(), session.spawnPoints()});
+    app.vehicleSceneFiltering.filtered = nullptr;
+    app.aiPlayerBound = false;
+    released(pooled, "GameObjectManager::despawn");
+    require(!player->hasVehicleWord(), "OG-693: Vehicle::OnDespawn 0x310f88 emptied the Player's +192");
+    releasedCarStopBig = nullptr;
+    player->carState().vehicle = kept;
+    std::cout << "stale Player driver: Respawn and despawn release the car, an NPC driver stays\n";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -1268,6 +1376,7 @@ void retail(const std::filesystem::path &directory) {
             ++checked;
         }
         lock.getInstance().setTarget(nullptr);
+        events.detach(session->host().events());
         std::cout << "despawn: " << checked << " of " << og194DespawnCases.size() << " original cases\n";
     }
 
@@ -1433,6 +1542,7 @@ void retail(const std::filesystem::path &directory) {
     }
     initializeDriver(*app, *session);
     driveBadly(*app, *session);
+    stalePlayerDriver(*app, *session);
     std::cout << "K17 assets checks passed\n";
     // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
     // then GS3DStuff::tearDown 0x2df419's steps), then the application (its K17 / K21 owners), then the AI's

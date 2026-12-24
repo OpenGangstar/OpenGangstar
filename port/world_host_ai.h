@@ -213,6 +213,15 @@ RetailNpc &retailGameObjectManagerSpawnNpcInVehicle(RetailGameObjectManager &, R
 // The native +696 store also carries the driver's physics identity (the contact record); +968 /
 // +972 are RetailVehicle::setDriverRecord (Tuning::driverMetatype / driverBehavior).
 void retailVehicleSetDriver(RetailVehicle &, RetailCharacter *driver);
+// OG-693 (deviation, AI.md "The Player's stale driver word"): the Player leaves a Vehicle without one of the exits that
+// run Vehicle::stopDriving 0x309189. PlayerTest::Respawn 0x3049e5 (a death or an arrest in the car) and
+// Vehicle::OnDespawn 0x310e75 only store NULL in the Player's +192 (PlayerTest::setVehicle 0x301f01) and leave the
+// Player in the Vehicle's +696. The original keeps that word through the SpawnPoint pool: the next cop car that is this
+// object meets it at CopVehicleController::onEvent 0x341bda and disables the Player on foot. Here a Vehicle whose +696
+// is the Player runs the stopDriving every other exit runs (its sounds, the tire trails, +696 = NULL, +344 bit 4, +4
+// bit 4). Any other driver, and NULL, stay as they are.
+// Returns whether the word was the Player's.
+bool retailVehicleReleasePlayer(RetailVehicle &);
 
 // ---------------------------------------------------------------- hosts
 class RetailWorldAiWorld final : public RetailAiWorld {
