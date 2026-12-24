@@ -1623,11 +1623,14 @@ run a command already, or, when neither has, 90 for a death and 91 otherwise. `s
 `s_failure` 1. The new failure's scene plays once. With only one of the scenes running nothing changes: it starts
 over, as in the original, for example after a death whose own scene was seen before, or a failed mission.
 
-This covers the retail session. CityRender runs the failure scripts through its own `RetailMissionManager` and
-`runCityFailureCutsceneScripts`, which have neither the rewind nor this rule, so there a death in the arrest scene, or an arrest in
-the death scene, still leaves both Dialogs open for ever (shown in both orders by a probe of the OG-711 review).
+Both modes run the rewind and this rule through one function, `rewindScriptsAfterFailure` (retail_mission.cpp, OG-720):
+`RetailScriptManager::update` in the retail session, and `RetailScriptExecution::rewindRunningScripts` in CityRender, whose
+`CityMissionHost::rewindRunningScripts` calls it for the failure scripts 90 to 92. Before OG-720 CityRender started the second
+scene without a rewind, and both Dialogs stayed open for ever.
 
-Tests: tests/retail_script_scene_end.cpp (`testFailureInAFailureScene`: both orders, one scene alone, a failed mission).
+Tests: tests/retail_script_scene_end.cpp (`testFailureInAFailureScene`: both orders, one scene alone, a failed mission) and
+tests/retail_mission_production.cpp (`testCityFailureInAFailureScene`: both orders, early and with the Dialog open, one scene
+alone).
 
 # OG-712: ActorGetOut (39) 'Player' on foot, and MoveTo (24) into a car on the way out (deviation)
 

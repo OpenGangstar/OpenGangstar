@@ -185,6 +185,8 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     // NPC overrides them (0x2fd7c5 / 0x2fd789). Required, no default.
     virtual void walkToLocation(const RetailActorHeadingPoint &) = 0;
     virtual void runToLocation(const RetailActorHeadingPoint &) = 0;
+    // OG-721 (PLAYER.md): whether a turn (+0x120) waits for the end of a walk that needs its clip. No slot of the original.
+    virtual bool turnWaitsForWalk() const { return false; }
     virtual RetailWeapon *getWeapon() = 0;                                // 0xd8, pure
     // 0xdc Character::SetTarget0x2f147d: raw store (Player overrides it).
     virtual void setTarget(const std::shared_ptr<RetailTargetEntity> &);

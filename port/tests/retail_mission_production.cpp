@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -940,6 +941,127 @@ void testAssets(const std::string& path)
     std::cout << "retail_mission_production: " << checked << " intro animations; MISSION_END in " << updates
               << " updates, cash for " << countdown << " updates\n";
 }
+// OG-720: a death in the arrest scene and an arrest in the death scene (OG-711) on CityRender: its RetailMissionManager and its
+// scripts 90..92 (RetailScriptExecution) with the hooks of runCityFailureCutsceneScripts, where the rewind is the execution's
+// rewindRunningScripts.
+std::vector<int32_t> cityFailureInScene(uint32_t first, uint32_t next, int32_t cause, bool early = false)
+{
+    using State = RetailScriptVm::State;
+    // CinematicStart (15), Dialog (56: time, portrait, text), CinematicEnd (16), and Wait (57) 0 in 90.
+    CityScriptProgram program(93);
+    for (const uint32_t id : {90u, 91u}) {
+        std::vector<uint8_t> dialog;
+        for (const int32_t value : {0, 2, id == 90 ? 12384 : 12380})
+            for (const auto byte : word(value)) dialog.push_back(byte);
+        program[id] = {{15, {}}, {56, dialog}, {16, {}}};
+        if (id == 90) program[id].push_back({57, word(0)});
+    }
+    RetailScriptExecution scripts(program);
+    RetailMissionTextState missionText;
+    RetailMission mission(missionText);
+    RetailMissionConditions conditions;
+    RetailMissionConditionSlots slots(conditions);
+    SlotHost missionHost(slots);
+    int32_t cinematic = 0, text = -1, cameras = 0, idles = 0, rewound = -1; // rewound: the cinematic state the rewind leaves
+    bool pressed = false;
+    std::vector<int32_t> shown;
+    RetailTravelHooks travel;
+    travel.occupiedVehicle = [] { return std::string_view(); }; // on foot
+    RetailMissionHooks hooks;
+    hooks.mission = &mission;
+    hooks.missionHost = &missionHost;
+    hooks.cinematicPhase = [&] { return static_cast<RetailCinematicPhase>(cinematic); };
+    hooks.setCinematicPhase = [&](RetailCinematicPhase phase, bool) { cinematic = static_cast<int32_t>(phase); };
+    hooks.selectCamera = [&](const CityScriptCamera& camera) {
+        require(!camera.scene && camera.transitionMs == 0, "OG-720: the rewind enters the player camera at once");
+        ++cameras;
+    };
+    hooks.menuDepth = [] { return 0; };
+    hooks.hideTutorial = [] {};
+    hooks.menuTextId = [&](int32_t) { return text; };
+    hooks.menuText = [&](int32_t, int32_t id, int32_t* layout) {
+        if (layout) *layout = 0;
+        if (id != -1) shown.push_back(id);
+        text = id;
+    };
+    hooks.dialogArrow = [](bool) {};
+    hooks.dialogBottomLimit = [] { return 0; };
+    hooks.screenDimensions = [] { return std::array<int32_t, 2>{480, 320}; };
+    hooks.dialogCharacterAnimation = [](int32_t) {};
+    hooks.screenPressed = [&] { return pressed; };
+
+    struct World final : RetailMissionManagerHost {
+        std::function<void()> rewind, run;
+        uint32_t flags = 0;
+        bool arrested = false;
+        int32_t failures = 0;
+        uint32_t playerFlags() override { return flags; }
+        bool playerUnknown424() override { return arrested; }
+        void enterFailure() override { ++failures; }
+        void rewindRunningScripts() override { rewind(); }
+        int32_t introAnimation() override { return -1; }
+        bool introAnimationOver() override { return true; }
+        void updateIntroAnimation(int32_t) override {}
+        bool updateRevive(int32_t) override
+        {
+            run();
+            return false;
+        }
+    } world;
+    RetailMissionManager manager;
+    world.rewind = [&] {
+        scripts.rewindRunningScripts(manager.failure(), 0, &travel, &hooks);
+        ++idles;
+        rewound = cinematic;
+        require(mission.getState() == 0, "OG-720: the rewind ends with Mission::idle");
+    };
+    world.run = [&] {
+        if (manager.failure()) return;
+        if (cinematic == 1) cinematic = 2; // the bar switch, with the bars' animation over
+        else if (cinematic == 3) cinematic = 0;
+        scripts.tick(16, 0, {}, [] {}, [] {}, false, &travel, {}, &hooks);
+    };
+    const auto update = [&] { manager.update(mission, missionHost, world, 16); };
+    const auto index = [&](uint32_t id) { return scripts.vm().commandIndex(id); };
+    const auto state = [&](uint32_t id) { return scripts.vm().state(id); };
+    scripts.unlock(first, RetailScriptVm::anyContext, 0);
+    if (!early) {
+        for (int32_t i = 0; i < 6; ++i) update();
+        require(index(first) == 1 && text != -1 && cinematic == 2, "OG-720: the first scene's Dialog is open");
+    }
+    if (cause == 5) world.flags = 0x4000;
+    else world.arrested = true;
+    update();
+    require(world.failures == 1 && manager.failure() == cause, "OG-720: GSFailure is pushed");
+    if (next) scripts.unlock(next, RetailScriptVm::anyContext, 0);
+    world.flags = 0, world.arrested = false;
+    cinematic = 0; // enterFailure's setState(0)
+    shown.clear();
+    update();
+    require(idles == 1 && index(first) == 0 && (state(first) == State::running) == !next && cameras == (early ? 0 : 1) &&
+                rewound == (early ? 0 : 3) && !manager.failure(),
+            "OG-720: the first scene is rewound with its cinematic, and ends when another scene follows it");
+    for (int32_t i = 0; i < 40; ++i) {
+        pressed = i % 10 == 9;
+        update();
+    }
+    require(cinematic == 0 && state(90) == State::locked && state(91) == State::locked && text == -1,
+            "OG-720: the scenes end after the taps (" + std::to_string(first) + ", " + std::to_string(next) + ")");
+    return shown;
+}
+
+void testCityFailureInAFailureScene()
+{
+    using Texts = std::vector<int32_t>;
+    for (const bool early : {false, true}) {
+        require(cityFailureInScene(90, 91, 5, early) == Texts{12380}, "OG-720: a death in the arrest scene on CityRender");
+        require(cityFailureInScene(91, 90, 2, early) == Texts{12384}, "OG-720: an arrest in the death scene on CityRender");
+    }
+    // A failure whose own scene was seen before starts the running one over, as in the session.
+    cityFailureInScene(90, 0, 5);
+    cityFailureInScene(91, 0, 2);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -950,6 +1072,7 @@ int main(int argc, char** argv)
         testConditionOwnership();
         testClock();
         testManager();
+        testCityFailureInAFailureScene();
         testDriveWellMission();
         testDriveWellUnbound();
         testDriveBadVehicle();

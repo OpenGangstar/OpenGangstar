@@ -7468,6 +7468,31 @@ void checkedDomains() {
     }
 }
 
+// OG-721: a turn (Character::startTurn) whose direction the NPC has reached, while he walks to a location. The original selects the
+// idle 165, which has no root motion, and he never arrives (executed: port/build/reviews/OG-720/review/arm/og721n_oracle.py).
+void turnInWalk() {
+    const auto turned = [](std::uint32_t flags356) {
+        World w{Config("cat428=1;anim=40;flags240=2;flags356=" + std::to_string(flags356) +
+                       ";dest=0,-1000,0;adjusted=0,-1000,0;limit=100;pos=0,0,0;front=0,1,0;right=1,0,0")};
+        Rig r(w);
+        auto &m = r.c.movementState();
+        const auto back = r.c.getFront();
+        m.turnDirection = {-back[0], -back[1], -back[2]};
+        m.turnSpeed = 8.f;
+        m.turning = true;
+        w.logger.events.clear();
+        w.logger.recording = true;
+        r.c.update(16);
+        w.logger.recording = false;
+        const auto &events = w.logger.events; // 36 is the idle 165 of this NPC's animation context 1
+        return std::make_pair(std::find(events.begin(), events.end(), "v:setAnimation(36,3f800000,0,0,0)") != events.end(), m.turning);
+    };
+    for (const std::uint32_t walk : {1u, 2u})
+        require(turned(walk) == std::make_pair(false, true), "OG-721: an NPC's walk keeps its clip and the turn waits");
+    require(turned(0) == std::make_pair(true, false), "OG-721: without a walk an NPC's turn ends in the idle");
+    require(turned(5) == std::make_pair(true, false), "OG-721: a path follower's turn ends as in the original");
+}
+
 // ---- Load over real retail NPC records (OG-116 GameObjectManager loader).
 struct LoadFactory final : RetailGameObjectFactory {
     World &w;
@@ -7828,6 +7853,7 @@ int main(int argc, char **argv) {
         constructorDefaults();
         uncleanedNpcFade();
         checkedDomains();
+        turnInWalk();
         {
             const auto grabbed = npcgrab::run();
             std::cout << "retail_npc: NPC grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps

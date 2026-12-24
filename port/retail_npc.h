@@ -251,6 +251,8 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     void die(bool animate) override;                                  // 0xa8 host 0x2ff01d
     void walkToLocation(const Point &) override;                      // 0xd0 0x2fd7c5
     void runToLocation(const Point &) override;                       // 0xd4 0x2fd789
+    // OG-721: walkToLocation (1) or runToLocation (2) is on. A path follower (4) recovers from the idle by itself (0x30029a).
+    bool turnWaitsForWalk() const override { return (flags356 & 3u) && !(flags356 & 4u); }
     RetailWeapon *getWeapon() override { return weapon; }             // 0xd8 0x2fd441
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override; // 0xdc 0x3009d1
     virtual void goToVehicle(const std::shared_ptr<RetailNpcVehicle> &, bool left, bool run, bool force,

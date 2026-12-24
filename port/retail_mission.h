@@ -379,6 +379,11 @@ public:
                  const RetailTravelHooks* travel = nullptr,
                  const std::function<void(const CityAudioCue&)>& playAudio = {},
                  const RetailMissionHooks* mission = nullptr);
+    // OG-720: ScriptManager::update's failure branch for CityRender's failure scenes (scripts 90 and 91), the body
+    // RetailScriptManager::update runs: rewindRunningScripts 0x33ec05 of these scripts, Mission::idle included (`mission`'s
+    // Mission), and the end of the older of two failure scenes (OG-711). `failureFlags` is the s_failure the update found.
+    void rewindRunningScripts(int32_t failureFlags, int32_t playerContext, const RetailTravelHooks* travel,
+                              const RetailMissionHooks* mission);
 
 private:
     friend class RetailMissionScriptHost;

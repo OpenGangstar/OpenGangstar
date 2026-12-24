@@ -1773,6 +1773,22 @@ std::optional<uint32_t> olderFailureScene(const RetailScriptVm& vm, int32_t fail
     const bool arrestIsOlder = arrestBegun != deathBegun ? arrestBegun : (failureFlags & 4) != 0;
     return arrestIsOlder ? arrest : death;
 }
+
+// ScriptManager::update's failure branch: rewindRunningScripts 0x33ec05, then OG-711's end of the older failure scene. The
+// one body of both modes: RetailScriptManager::update and RetailScriptExecution::rewindRunningScripts (CityRender).
+void rewindScriptsAfterFailure(RetailScriptVm& vm, int32_t failureFlags)
+{
+    const auto older = olderFailureScene(vm, failureFlags);
+    vm.rewindRunningScripts(); // it undoes the cinematic of the older scene, too
+    if (older) vm.setState(*older, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
+}
+}
+
+void RetailScriptExecution::rewindRunningScripts(int32_t failureFlags, int32_t playerContext,
+                                                 const RetailTravelHooks* travel, const RetailMissionHooks* mission)
+{
+    const Call call{playerContext, travel, mission};
+    withHost(call, [&](RetailScriptHost&) { rewindScriptsAfterFailure(*machine, failureFlags); });
 }
 
 void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& world, int32_t elapsed)
@@ -1809,9 +1825,7 @@ void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& wo
         else if (world.playerUnknown424()) failureFlags |= 2;
         if (failureFlags) world.enterFailure();
     } else {
-        const auto older = olderFailureScene(vm, failureFlags);
-        vm.rewindRunningScripts(); // it undoes the cinematic of the older scene, too
-        if (older) vm.setState(*older, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
+        rewindScriptsAfterFailure(vm, failureFlags);
         failureFlags = 0;
     }
 

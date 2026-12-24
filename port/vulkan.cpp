@@ -5610,7 +5610,7 @@ void rewindCityMissionAttempt(CityRender& city);
 void setCityScriptManagerState(CityRender& city, int32_t& word, int32_t state); // OG-502
 bool cityOg502StoreOnly();                                                       // OG-502
 void syncCityHud(CityRender& city);                                             // OG-502
-void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed);
+bool runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed, RetailMissionHost* rewindMission = nullptr);
 void beginCityFailureCinematicUpdate(CityRender& city, int32_t elapsed);
 void stepCityMissionCinematicBars(CityRender& city, int32_t elapsed); // OG-539
 void stepCityMissionSkipButton(CityRender& city);                     // OG-541
@@ -5771,7 +5771,7 @@ public:
         // ScriptManager::update's s_failure handling. OG-502: setState(0) 0x33f1ed (0x33f5f0) on the mission
         // cinematics' +16 (the failure cutscene scripts' is 0: they start at GSFailure's press). popAll(false) and the
         // camera shake reset are the production failure acknowledgement's resets (CityPlayback and the
-        // route state), hideDialogArrow and the character SetAnim(-1) have no production widget.
+        // route state).
         city.failureMissionState = city.mission.getState(); // OG-566: the Mission state the failure idles (smoke log)
         // OG-572: the running script's cinematic action (setScriptObjectAction(0, 512) of the scene's 15, unset by its
         // 16) as the failure finds it; the rewind after the press runs it (rewindCityCinematicAction).
@@ -5779,6 +5779,11 @@ public:
         city.failureCinematicScene = phase.scene && phase.started && !phase.ended ? phase.scene : nullptr;
         city.failureSceneMs = city.postFightCinematic ? city.postFightCinematic->elapsedMs() : -1;
         setCityScriptManagerState(city, city.missionCinematicState, 0);
+        // OG-720: a failure in a failure scene (script 90 or 91): the one +16 is 0, hideDialogArrow 0x2e41a9 and the
+        // Dialog portrait's SetAnim(-1).
+        setCityScriptManagerState(city, city.failureCinematicState, 0);
+        city.failureDialogArrow = false;
+        city.failureDialogCharacter = -1;
         // OG-502 review: +16 is 0 now, so no timeline scene owns it; the scene the word was set for must not give
         // CinematicEnd's 3 and the bar switch's 0 (State3's WantedLevelManager restore, State0's CHudManager::show
         // under GSFailure) when syncCityMissionCinematicState next sees GSFailure on top.
@@ -5808,7 +5813,7 @@ public:
     void rewindRunningScripts() override
     {
         rewindCityMissionAttempt(city);
-        city.mission.idle(*this);
+        if (!runCityFailureCutsceneScripts(city, 0, this)) city.mission.idle(*this); // OG-720: their rewind idles it
     }
     bool updateRevive(int32_t elapsed) override
     {
@@ -7965,9 +7970,15 @@ public:
         if (const auto& car = city.playback.vehicle; car && car->doorAction && !car->doorAction->exiting &&
                                                      car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs)
             (car->doorAction->side == 0 ? fields.leftDoorClosed : fields.rightDoorClosed) = false;
+        // OG-713: before the entry they are the Vehicle's: case 1 goes on to +372 3 at a door that is not closed.
+        if (const auto& car = city.playback.vehicle; car && !car->doorAction && !car->occupied && car->physics &&
+                                                     car->physics->hasDoorAnimators()) {
+            const auto closed = city.playback.playerCarDoorsClosed();
+            fields.leftDoorClosed = closed[0];
+            fields.rightDoorClosed = closed[1];
+        }
         // OG-546: behind the open clip the Vehicle's words (switchAnim closes the other door too when it is open), but for
-        // the door that a level car moves with doorAction. Before it, updateCarInteraction case 1 always calls openDoor
-        // (beginPlayerCarEntry tests the words there).
+        // the door that a level car moves with doorAction.
         if (const auto& car = city.playback.vehicle; car && car->doorAction && !car->doorAction->exiting && car->physics &&
                                                      car->physics->hasDoorAnimators() &&
                                                      car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs) {
@@ -8350,7 +8361,14 @@ public:
     }
     // Vehicle::setDriver(player) / Vehicle::startDriving: CityVehiclePose::occupied, which
     // CityPlayback::drive set at the enter press, and the drive input it then applies.
-    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override { playbackCar(vehicle, "Vehicle::setDriver 0x00308e49"); }
+    // OG-713: CityRender keeps the Player as the driver in CityVehiclePose::occupied; a driver who still sat inside (the door
+    // was open, so +372 12 did not pull him out) is no longer Vehicle +696.
+    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override
+    {
+        auto& car = playbackCar(vehicle, "Vehicle::setDriver 0x00308e49");
+        if (car.physics && city.playback.vehicleDriverSlot(car.physics->vehicle()))
+            car.physics->vehicle().setDriver(nullptr, nullptr);
+    }
     void vehicleStartDriving(RetailPlayerObjectWord vehicle) override { playbackCar(vehicle, "Vehicle::startDriving"); }
     void vehicleStopDriving(RetailPlayerObjectWord vehicle) override
     {
@@ -8704,6 +8722,11 @@ static void stepCityDriverPull(CityRender& city, int32_t stateBefore)
     if (!playback.vehicle) return;
     auto& car = *playback.vehicle;
     auto& player = city.scriptPlayerCar;
+    // OG-713: updateCarInteraction case 1 found the door open (1 -> 3, no Vehicle::openDoor): the entry starts behind the open
+    // clip, without a sound.
+    if (stateBefore == atDoor && player.carState == enter && !car.doorAction && !car.occupied &&
+        playback.beginPlayerCarEntry(city.opening, player.door == RetailPlayerDoor::left ? 0 : 1))
+        throw std::logic_error("OG-713: PlayerTest +372 1 -> 3 at a closed door.");
     if (car.doorAction) {
         if (car.driverThrow) {
             if (!car.driverThrow->finished()) return;
@@ -16312,14 +16335,17 @@ void saveCityFailureCutsceneGame(CityRender& city, int32_t script)
 //  - Wait (57, 0x33ad06): no callee;
 //  - Script::finalize: saveCityFailureCutsceneGame.
 void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel);
-void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
+// OG-720: with `rewindMission` (the host of city.mission) it is that update's failure branch instead: the scripts are rewound
+// (RetailScriptExecution::rewindRunningScripts, Mission::idle included) and none runs. Script::rewind's cinematic action
+// (0x339b4c) enters the player camera (selectCamera).
+bool runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed, RetailMissionHost* rewindMission)
 {
-    if (!city.failureCutsceneScripts) return;
+    if (!city.failureCutsceneScripts) return false;
     auto& scripts = *city.failureCutsceneScripts;
     std::array<bool, 3> wasRunning{};
     for (uint32_t i = 0; i < wasRunning.size(); ++i)
         wasRunning[i] = scripts.vm().state(0x5a + i) == RetailScriptVm::State::running;
-    if (std::none_of(wasRunning.begin(), wasRunning.end(), [](bool running) { return running; })) return;
+    if (std::none_of(wasRunning.begin(), wasRunning.end(), [](bool running) { return running; })) return false;
     RetailTravelHooks travel;
     bindRetailScriptWorld(city, travel);
     RetailMissionHooks hooks;
@@ -16358,6 +16384,16 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
     hooks.screenDimensions = [] { return std::array<int32_t, 2>{cityScreen().width, cityScreen().height}; }; // OG-508
     hooks.dialogCharacterAnimation = [&city](int32_t animation) { city.failureDialogCharacter = animation; };
     hooks.screenPressed = [&city] { return city.failureScreenPressed; };
+    if (rewindMission) {
+        hooks.selectCamera = [&city](const CityScriptCamera& camera) {
+            cityCameraDefault(city.camera, cityCameraScene(city), camera.transitionMs);
+            city.touchScreenInputs = true; // setTouchScreenInputs(true) 0x339b9a
+        };
+        hooks.mission = &city.mission;
+        hooks.missionHost = rewindMission;
+        scripts.rewindRunningScripts(city.missionManager.failure(), 0, &travel, &hooks);
+        return true;
+    }
     const std::function<void()> saveGame = [&] {
         for (uint32_t i = 0; i < wasRunning.size(); ++i)
             if (wasRunning[i] && scripts.vm().state(0x5a + i) == RetailScriptVm::State::locked) {
@@ -16369,6 +16405,7 @@ void runCityFailureCutsceneScripts(CityRender& city, int32_t elapsed)
     };
     scripts.tick(elapsed, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, saveGame, false, &travel,
                  {}, &hooks);
+    return true;
 }
 
 // OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled) for the CityPlayback car a

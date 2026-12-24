@@ -320,6 +320,51 @@ without a target. The camera leaves mode 1 (the lock's) only.
 line to stderr when, for that many frames in a row and with no cinematic, menu, tutorial or failure up, the controls are locked,
 a car interaction does not end, or the Player has health 0 (`RetailWorldSession::ControlWatch`).
 
+## OG-721: a turn that ends in a scripted walk (deviation)
+
+ActorWalkTo 0x33b37c and ActorRunTo 0x33b1e4 (commands 25 and 26) do not end a turn that `Character::startTurn` 0x2f1781 began.
+`PlayerTest::Update` goes on turning the Player, and when the heading is within 8.1 degrees of the direction it selects the idle 165
+and ends the turn
+(0x305460..0x30547c), whatever he does. If that happens in a scripted walk, the idle replaces the walk clip and its root motion.
+The Player stands with flags240 0x8002, and WaitForStop (5) waits for ever. Executed under unicorn
+(`build/reviews/OG-720/arm/og721_oracle.py`): with a turn on at the start of the walk, the original hangs when the way to the
+marker is within 8.1 degrees of the direction the marker gives, and walks on otherwise.
+
+Play can reach it. MoveTo (24) of a Player who stands within 10 cm of the target starts a turn of up to 23 updates instead of
+moving him. In script 65 the target is the checkpoint that starts the scene, and the walk follows 500 ms later in nearly the
+marker's direction; in script 27 (commands 43 and 44) the walk follows at once. Both need the Player within 10 cm of one point, so it is rare.
+
+The port does not end the turn while a scripted walk runs (0x8000 with 0xfe in the low byte). The walk keeps its clip, and the turn
+ends after the arrival, which starts one towards the marker's direction in any case.
+
+`Character::Update` 0x2f405d has the same statement for NPCs (0x2f4232..0x2f425e), and commands 25 and 26 for an NPC hang the same way:
+he stands in clip 165 with +356 bit 1 or 2 set, never arrives, and WaitForStop waits for ever
+(`build/reviews/OG-720/review/arm/og721n_oracle.py`). `NPC::Update` 0x2ffe0d starts a turn at each arrival (0x30087c), at the moment
+WaitForStop ends, so two walks in a row are enough if the second goes nearly in the direction of the first marker. `RetailNpc`
+therefore keeps the turn on while he walks or runs to a location (`turnWaitsForWalk`). An NPC on a path (bit 4) is left as in the original:
+the idle sends him to his next point (0x30029a).
+No script reaches it at the usual frame rate (`build/reviews/OG-720/review/logs/geo721n.log`, 340 walks). Three depend on the frame rate, because the turn counts updates and
+the wait before the walk counts time: script 66 (command 36, then WaitForStop 39: 90 degrees, 12 updates in 800 ms), script 63 (177: 12 in
+500 ms) and script 51 (116: 17 in 800 ms, 122: 10 in 500 ms). Below 15 to 24 frames per second, or with a stall in that wait, the turn is still on.
+
+Tests: tests/retail_player_update.cpp (`turnInWalkChecks`), tests/retail_npc.cpp (`turnInWalk`).
+
+## OG-713: a car whose door is open
+
+updateCarInteraction case 1 goes to +372 2 with `Vehicle::openDoor` at a closed door, and straight to 3 at a door that is not
+closed. switchAnim tests the driver only at the end of the open clip, so 12 (pull the driver out) follows 2 and never 1. Executed
+under unicorn for both sides, each door state and each driver (`build/reviews/OG-720/arm/og713_oracle.py`):
+
+| Door | Driver inside | Driver none, or out before the clip ends |
+| --- | --- | --- |
+| closed | 1, 2, 12 | 1, 2, 3 |
+| opening or open | 1, 3 | 1, 3 |
+
+At an open door the Player therefore sits down although a driver is inside. That is the original, and both modes do it. The retail
+session reads the Vehicle's door words +1002 and +1003. CityRender took the door as closed before the entry and went to 2 and 12.
+
+Test: tests/retail_player.cpp (`testEntryByDoorAndDriver`).
+
 ## One animation body for both players (OG-643)
 
 `RetailPlayerObject::move` was a second body of PlayerTest::move 0x3026b9. It now builds a `RetailPlayerMoveHost`

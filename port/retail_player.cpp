@@ -966,7 +966,9 @@ void RetailPlayerDoorFeed::step(RetailPlayer& player, RetailPlayerHost& host, co
         fed = Phase::opening;
         break;
     case Phase::opening:  // car_open_door ended
-        player.switchAnim(host);
+        // OG-713: not when it never played: the door was open, case 1 (0x3041a4) went to 3 and case 3 has the enter clip on.
+        // Its end is switchAnim's, one phase later.
+        if (player.carState != entering) player.switchAnim(host);
         fed = Phase::entering;
         break;
     case Phase::entering: // car_enter_car ended

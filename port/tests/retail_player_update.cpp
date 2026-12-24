@@ -249,6 +249,27 @@ struct DeviationWorld {
     }
     std::uint32_t flags() { return player->movementState().movementFlags; }
 };
+// OG-721: a turn (Character::startTurn) that ends while a scripted walk runs. The original selects the idle 165 with 0x8002
+// still set, and the walk never arrives (executed: port/build/reviews/OG-720/arm/og721_oracle.py).
+void turnInWalkChecks() {
+    const auto turned = [](std::uint32_t flags) {
+        DeviationWorld d(flags, 202, -1, 200);
+        auto &m = d.player->movementState();
+        m.turning = true;
+        m.turnSpeed = 8.f;
+        const auto back = d.player->getFront(); // GetFront 0x31782d is the negated heading
+        m.turnDirection = {-back[0], -back[1], -back[2]}; // the heading is there already: the turn ends in this update
+        const auto at = d.player->getPosition(); // the walk goes on for 1000 cm in the same direction
+        for (std::size_t i = 0; i < 3; ++i)
+            m.destinationCm[i] = at[i] + 1000.f * m.turnDirection[i];
+        d.frame(false, true);
+        return std::make_pair(d.player->currentAnimationId(), m.turning);
+    };
+    for (const std::uint32_t walk : {0x8002u, 0x8004u})
+        require(turned(walk) == std::make_pair(std::int32_t(202), true), "OG-721: a scripted walk keeps its clip and the turn waits");
+    for (const std::uint32_t still : {0x1u, 0x8001u})
+        require(turned(still) == std::make_pair(std::int32_t(165), false), "OG-721: without a walk the turn ends in the idle");
+}
 void deathClipChecks() {
     const std::string ends = "Character::switchCombatAnimation";
     for (const std::int32_t clip : {175, 86}) {
@@ -475,6 +496,7 @@ int main(int argc, char **argv) {
     try {
         wrapChecks();
         deathClipChecks();
+        turnInWalkChecks();
         lostHitLockChecks();
         lostTargetChecks();
         lostVehicleChecks();

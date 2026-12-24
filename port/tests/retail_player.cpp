@@ -2620,6 +2620,67 @@ void testCityDoorStepBeforeFeed()
     std::cout << "OG-623: the door part of drive() before the door feed: the press, one door clip advance, its end\n";
 }
 
+// OG-713: the entry through CityRender's door feed for every door, driver and side, against the original's table
+// (port/build/reviews/OG-720/logs/og713_oracle.log): updateCarInteraction case 1 goes to 3 at a door that is not closed,
+// without Vehicle::openDoor, whoever sits inside; only the end of the open clip (switchAnim 22 / 23) asks for the driver.
+void testEntryByDoorAndDriver()
+{
+    for (const bool left : {true, false})
+        for (const bool closed : {true, false})
+            for (const std::string driver : {"none", "npc", "leaves"}) { // "leaves": he is out before the open clip ends
+                RetailPlayerScriptState script;
+                RetailPlayer player;
+                player.script = &script;
+                script.nearVehicle = testWord("car");
+                player.door = left ? RetailPlayerDoor::left : RetailPlayerDoor::right;
+                player.carState = RetailPlayerCarState::atDoor; // onTargetReached
+                RecordingHost host({{"driver", driver}, {left ? "leftClosed" : "rightClosed", closed ? "1" : "0"}, {"rand", "0"}});
+                host.tracked = &player;
+                RetailPlayerDoorFeed feed;
+                std::vector<int32_t> states;
+                const auto frame = [&](Phase phase) {
+                    RetailPlayerDoorObservation seen{phase, testWord("car"), player.door, false};
+                    seen.walkToDoor = true;
+                    seen.callerChecksVehicleProximity = true;
+                    feed.frame(player, host, seen);
+                    states.push_back(player.carState);
+                };
+                frame(Phase::onFoot);
+                if (closed) {
+                    frame(Phase::opening);
+                    if (driver == "leaves") host.c["driver"] = "none";
+                }
+                frame(Phase::entering);
+                frame(Phase::entering);
+                const auto count = [&](const std::string& name) {
+                    return std::count_if(host.log.begin(), host.log.end(),
+                                         [&](const std::string& line) { return line.rfind(name, 0) == 0; });
+                };
+                const auto expected = !closed ? std::vector<int32_t>{3, 4, 4}
+                                      : driver != "npc" ? std::vector<int32_t>{2, 2, 3, 4}
+                                      : left ? std::vector<int32_t>{2, 2, 12, 13}
+                                             : std::vector<int32_t>{2, 2, 12, 3};
+                std::string got;
+                for (const auto state : states) got += " " + std::to_string(state);
+                const std::string name = std::string(left ? "left" : "right") + " door " + (closed ? "closed" : "open") +
+                                         ", driver " + driver + ": +372" + got;
+                require(states == expected, "OG-713: " + name);
+                require(count("Vehicle::openDoor(") == (closed ? 1 : 0) && count("Vehicle::closeDoor(") == 0 &&
+                            count("GS3DStuff::s_vehicle=") == (closed ? 1 : 0),
+                        "OG-713: Vehicle::openDoor and s_vehicle, no closeDoor before the enter clip's end; " + name);
+                if (states.back() != RetailPlayerCarState::entering) continue;
+                host.log.clear();
+                frame(Phase::closing); // the enter clip's end: switchAnim 9..12 closes the door
+                require(count("Vehicle::closeDoor(") == (closed ? 0 : 1) && player.currentAnimation >= 1 &&
+                            player.currentAnimation <= 4,
+                        "OG-713: the end of the enter clip closes the door that stands open; " + name);
+                frame(Phase::seated);
+                frame(Phase::seated);
+                require(player.vehicle == testWord("car") && player.carState == RetailPlayerCarState::none,
+                        "OG-713: the Player takes the seat; " + name);
+            }
+}
+
 // OG-627: RetailPlayerDoorObservation::callerChecksVehicleProximity. GS3DStuff::checkVehicleProximity 0x2dc715 (called
 // by GS3DStuff::update at 0x2e0c00, after the physics loop) is the only +312 store of the frame (0x2dc8a4 NULL,
 // 0x2dc928 the car); PlayerTest::Update 0x304ec9 only reads +312. With the flag the feed's frame makes no +312 store (the
@@ -3908,6 +3969,7 @@ int main()
         testCheckpointDuringDoorAnimation();
         testVehicleExplosionFinished();
         testDoorFeedCallerChecksVehicleProximity();
+        testEntryByDoorAndDriver();
         testCityCheckVehicleProximityGuard();
         testCitySniperReloadBeforeLock();
         testMoveIntoVehicleGetVehicle();

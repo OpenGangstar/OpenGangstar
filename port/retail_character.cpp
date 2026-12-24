@@ -429,7 +429,8 @@ void RetailCharacter::update(std::int32_t elapsed) {
             }
         }
     }
-    if (movement.turning && turnToward(movement.turnDirection, movement.turnSpeed)) {
+    // OG-721, a deliberate deviation (PLAYER.md "OG-721"): the original (0x2f4232..0x2f425e) ends the turn during a walk, too.
+    if (movement.turning && turnToward(movement.turnDirection, movement.turnSpeed) && !turnWaitsForWalk()) {
         setAnimation(getSpecificAnimation(165), 1.f, false, false, false);
         movement.turning = false;
         movement.turnDirection = {0, 0, 0};

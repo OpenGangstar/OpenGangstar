@@ -801,7 +801,11 @@ void RetailPlayerObject::endLostCarInteraction() {
 // ---- Update 0x304ec9 ------------------------------------------------------------------------
 void RetailPlayerObject::update() {
     auto &m = movementState();
-    if (m.turning && turnToward(m.turnDirection, m.turnSpeed)) {
+    // OG-721, a deliberate deviation (PLAYER.md "OG-721"): a turn that is still on when a scripted walk starts does not end
+    // during the walk. The original (0x305460..0x30547c) ends it as soon as the walk's heading is within 8 degrees of the
+    // turn's direction, and its clip 165 replaces the walk's: the Player stands with 0x8000 set and WaitForStop never ends.
+    const auto scriptedWalk = [&] { return (m.movementFlags & 0x8000u) && (m.movementFlags & 0xfeu); };
+    if (m.turning && turnToward(m.turnDirection, m.turnSpeed) && !scriptedWalk()) {
         setAnimation(getSpecificAnimation(165), 1.f, false, false, false);
         m.turning = false;
         m.turnDirection = {0.f, 0.f, 0.f};
