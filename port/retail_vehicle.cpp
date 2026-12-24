@@ -2848,16 +2848,22 @@ void RetailVehicle::processAIFlags() {
             if (!(flags344 & 0x4000u)) {
                 flags344 |= 0x4000u;
                 host.raiseVehicleEvent(*this, 18);
-                if (unknown240 == 3 && !(flags344 & 0x08000000u) && !isDrivenByPlayer())
+                // OG-726, a deliberate deviation (AI.md "OG-726"): the event can call the pursuit off. WantedLevelManager::
+                // onEvent 0x343141 sets the level to 0 for the player context 1, and CopVehicleController::onEvent answers
+                // EvWantedEscaped with clearOnAlert, which stops the siren and stores +140 = NULL. The original goes on
+                // with the siren and reads the target's vtable (0x31296c, 0x312aca, 0x312aec) without a test.
+                if (target140 && unknown240 == 3 && !(flags344 & 0x08000000u) && !isDrivenByPlayer())
                     playSiren();
             }
-            pursuitDestination();
-            if (distanceSQ < 2250000.0f && !(flags344 & 0x40000u) && host.objectSpeed(*target140) < 10.0f) {
-                flags344 |= 0x40000u;
-                host.raiseVehicleEvent(*this, 24);
-            } else if (flags344 & 0x40000u) {
-                flags344 &= ~0x40000u;
-                host.raiseVehicleEvent(*this, 25);
+            if (target140) {
+                pursuitDestination();
+                if (distanceSQ < 2250000.0f && !(flags344 & 0x40000u) && host.objectSpeed(*target140) < 10.0f) {
+                    flags344 |= 0x40000u;
+                    host.raiseVehicleEvent(*this, 24);
+                } else if (flags344 & 0x40000u) {
+                    flags344 &= ~0x40000u;
+                    host.raiseVehicleEvent(*this, 25);
+                }
             }
         } else if (flags344 & 0x4000u) {
             cleanupTargetDetection();

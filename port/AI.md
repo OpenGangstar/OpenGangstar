@@ -534,6 +534,31 @@ The word has a second native copy, the contact record's driver: ContactListener:
 only the first, so a car the Player had left still counted as driven by him; its setDriver(NULL) now clears both.
 `world_host_npc_assets` checks both releases and an ordinary exit through the session. The table of every +696 reader is in the ticket's notes.
 
+## OG-726: a police car whose pursuit is called off as it sees the Player (deviation)
+
+`Vehicle::_processAIFlags` 0x312081 raises EvNPCVehicle 18 (0x31293c) when a pursuing car sees its target for the first time.
+Every receiver runs inside that call, and `WantedLevelManager::onEvent` 0x343141 is the first of them. With PlayerTest +428 (the
+player context) 1 it sets the wanted level to 0 after every event (0x3431c0). If the level was above 0, `_processWantedLevel`
+0x342e05 raises EvWantedEscaped (24), and `CopVehicleController::onEvent` 0x341a72 answers with `Vehicle::clearOnAlert`
+0x3108d5: siren off, +140 = NULL. Back in `_processAIFlags` the car starts its siren again and reads the target's vtable
+without a test (0x31296c, 0x312aca or 0x312aec, by the bits 0x200000 and 0x100000 of +344). Executed under unicorn
+(`build/reviews/OG-720/review/arm/og726_oracle.py`): the original reads address 0 for context 1 with a wanted level above 0,
+and returns for context 0 or level 0.
+
+Context 1 is the prison (scripts 46 and 48 to 51). Entering it resets the level, no command of these scripts sets a level above 0, and every event sets it back
+to 0, so the case is rare. What remains is a shot within 30 m of a police car: event 22/2 reaches the level manager first and the police car's
+controller raises the level to 1 after it. Twelve automated runs of these scripts with fights and shots (60000 frames) never kept a level
+above 0. The crash was met in a run whose test probe had set the level to 1.
+
+Deviation: when the target is gone after event 18, `RetailVehicle::processAIFlags` skips the rest of the sighting: no siren, no
+destination, no event 24 or 25. The car drives on to the point `switchState(1)` has just given it. Nothing else changes.
+
+The other raises are safe. After 19, 23, 24 and 25 the next read of +140 has its own test, and between the test at 0x3124d8 and the
+last read at 0x3125d8 nothing is raised. `NPC::_detect` 0x2ff181 raises EvNPC 18 in the same way, and `CopController` drops its
+target then, too, but the code after the event only compares the target.
+
+Test: tests/retail_vehicle.cpp (`og726`).
+
 ## OG-704: a guard and the car the Player no longer has
 
 `GuardController::onEvent` 0x341f31 answers EvPlayer 9 (startDriving 0x3045c1) and 10 (stopDriving 0x304701) with

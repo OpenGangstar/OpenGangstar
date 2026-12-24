@@ -2352,6 +2352,69 @@ std::size_t og613() {
     return checks;
 }
 
+// ---- OG-726: _processAIFlags 0x312081 of a police car that sees its target for the first time, while event 18 calls the
+// pursuit off (Vehicle::clearOnAlert, as CopVehicleController::onEvent 0x341a72 does on EvWantedEscaped). The original reads the
+// NULL target (port/build/reviews/OG-720/review/arm/og726_oracle.py); the port ends the sighting there. Without that the car
+// starts the siren, takes the target's place and raises 24 when it stands near a slow target.
+std::size_t og726() {
+    struct PursuitHost final : Host {
+        using Host::Host;
+        bool callOff = false;
+        std::vector<std::int32_t> events;
+        void raiseVehicleEvent(RetailVehicle &v, std::int32_t type) override {
+            events.push_back(type);
+            if (type == 18 && callOff)
+                v.clearOnAlert();
+        }
+    };
+    const OriginalScenario &s = originalScenarios[0];
+    std::size_t checks = 0;
+    for (const std::uint32_t side : {0u, 0x100000u, 0x200000u})
+        for (const bool callOff : {false, true}) {
+            Rig rig;
+            PursuitHost host{rig.terrain, rig.log};
+            host.loadBoundaries = false;
+            host.nodes = ~0u;
+            host.visible = 1;
+            host.targetSpeed = 0.0f;
+            host.callOff = callOff;
+            rig.physics.contacts.host = &host;
+            rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+            auto &record = rig.metatypes.records[s.metatype];
+            record.type = 3;
+            record.name = s.name;
+            record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+            rig.factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                           {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+            rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, host);
+            RetailVehicle &v = *rig.vehicle;
+            auto definition = definitionOf(s);
+            definition.vehicleWords[0] = 3; // +240: a police car
+            v.load(definition, 3, rig.factory);
+            const std::string name = std::string("OG-726: ") + (callOff ? "called off" : "goes on") + ", side " + std::to_string(side);
+            require(v.kind240() == 3, name + ": a police car");
+            v.driveToLocation({5000.0f, 0.0f, 0.0f}, false);
+            v.setAiTarget(&v); // a target with a scene at distance 0
+            v.aiFlags() = 0x800u | 0x400u | 0x1000u | 0x2000u | side;
+            const auto before = v.aiState().destination;
+            v.processAIFlags();
+            const bool siren = (v.aiFlags() & 0x08000000u) != 0;
+            const auto after = v.aiState().destination;
+            if (callOff) {
+                require(host.events == std::vector<std::int32_t>{18, 19}, name + ": only the sighting and its end are raised");
+                require(!v.aiTarget() && !siren && (v.aiFlags() & 0x47000u) == 0 && after == before,
+                        name + ": no target, no siren, and the car keeps its destination");
+            } else {
+                require(host.events.size() >= 2 && host.events[0] == 18 && host.events[1] == 24, name + ": 18, then 24");
+                require(v.aiTarget() == &v && siren && (v.aiFlags() & 0x44000u) == 0x44000u && after != before,
+                        name + ": the pursuit starts");
+            }
+            checks += 2;
+            rig.vehicle.reset();
+        }
+    return checks;
+}
+
 // ---- OG-339: Vehicle::OnSpawn 0x30bbbd / Vehicle::OnDespawn 0x310e75 against the original execution
 // (og339_oracle.py: LevelObject::OnSpawn / OnDespawn and Character::SetTarget run, every other callee is an
 // endpoint there). Natively every callee runs: the RetailVehicleDisableHost rows are compared in the oracle's
@@ -3030,6 +3093,7 @@ int main(int argc, char **argv) {
         const std::size_t disableRows = og308::run();
         og336UnboundDisable();
         const std::size_t cleanTargetChecks = og613();
+        og726();
         const std::size_t enableRows = og329::run();
         const std::size_t spawnRows = og339::run();
         const std::size_t bodyNodeRows = og360::run();
