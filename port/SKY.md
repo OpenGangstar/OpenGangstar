@@ -187,8 +187,10 @@ There are no texture-transform (UV) tracks and no ambient, emissive or specular 
 In the retail files that pointer is the next record. For the particle tracks the copied word
 is 4. For `car_light_0x` the copied word is itself a relocation, so the original RGB bytes
 are the low bytes of a heap address. `CityColorAnimationTrack` keeps `baseWord` and
-`baseRelocated`. `retailColorTrackBaseWord` adds a load address. No search was made for
-later runtime writes to SAnimation+0x20.
+`baseRelocated`. `retailColorTrackBaseWord` adds a load address. `postLoadProcess`
+does not write SAnimation+0x20 or the word behind it (0x2ae0a9, whole function read for OG-675), and
+the original's `applyValue`, executed on `p_fire_00` after it, writes 04 00 00 and the track's alpha
+(PARTICLES.md "OG-675").
 
 ## Original-execution comparison (tracks)
 

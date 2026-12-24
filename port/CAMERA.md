@@ -1010,6 +1010,52 @@ placed yet. No camera code changed.
   the camera active in `addCameraNode` (load step 5's addCameraSceneNode 0x218a45, setActiveCamera at 0x218a9a)
   rather than at construction.
 
+## Script scenes and the car exit in CityRender (OG-680)
+
+**The scenes.** `cinematic_cameras_test --assets` decodes every script with the Script VM decoder and compares the
+CamSets of all CityRender scenes with it: 177 CamSets, in order, with their transitions, against positions and
+look-at words read from the SceneCamera records. It then runs the production timeline over every scene in 20 ms
+steps (27,527 frames). Every frame lies on the straight line between the two script cameras within 1 cm, with
+the CameraManager's own projection (50 degrees, 50 to 9000 cm). The scenes without a decoded CamDefault have
+none in their script, or one of 0 ms (script 17), which is what `stepCityCamera` uses.
+
+**Walls.** The original's cameras have no collision with walls: `FollowCamera` 0x333789 / 0x333ab1,
+`VehicleCamera` 0x33530d / 0x335849, `CameraManager::update` 0x332771 and `enterMode` 0x3322bd query nothing but
+the ground height in `FollowCamera::init`. The test cuts the pyramid from the eye to the near plane with the static
+city's 140,879 triangles. Four script cameras of the retail data are inside it for 1 to 8 frames; the test pins
+them:
+
+- script 28: `SceneCamera_c2m601` (end of its transition) and `SceneCamera_c2m604` (start);
+- script 29: `SceneCamera_C2M704`;
+- script 36: `SceneCamera_C3M2_10`.
+
+The blurred wall of scripts 19 and 31 while the player gets into the car is the original's too.
+`PlayerTest::initDriving` 0x301911 calls `goBehind(car)`, which puts the camera 450 cm behind the player, away from
+the car. There a wall stands closer than that behind the place where the test harness puts him.
+
+**The car exit** was the port's fault. `PlayerTest::stopDriving` 0x304701 puts the player in the seat
+(`positionInVehicle` 0x2f4a79) and turns him to the car before `updateCarInteraction` case 6 calls
+`_SetTarget(0, true)`, which enters the follow camera over 0.3 s. `FollowCamera::init` fixes the transition's end from
+the player's position at that moment. CityRender's player pose stays where he got in until
+`CityPlayback::drive` starts the exit, later in the same frame. The camera therefore flew for 0.3 s towards the
+place where he had got in, through whatever stood between, and then jumped back. `cityCameraSeatedPlayer` now
+gives the camera host the seat, and during the exit clip the seat plus the clip's root motion. The seat equals
+`retailCharacterSeatPosition` (checked against the original) within 0.1 cm.
+
+The jump-out (`updateCarInteraction` case 9) and the pull-out (case 14) leave the seat before their camera call, so
+the camera reads the player's pose there: the door dummy, or the seat. The jump-out enters the follow camera twice in one
+frame (`_SetTarget` and `exitCar`). The second entry starts where the first one ends, so the view cuts at once; that is
+the original's.
+
+Open: when the exit clip ends, the player's pose changes from the clip's end to the place 210 cm beside the car that
+`CityPlayback::drive` chose. That is a step of 27 to 66 cm in one frame, and the camera now takes it together with the
+player. In the original the player stays where the clip's root motion brought him.
+
+The spawn frustum follows the camera, so checkpoint 31's random streams changed with it (vulkan.cpp's pins).
+
+`cinematic_cameras_test --assets <root> --trace <file>...` runs the wall checks over recorded frames. The probe that
+records them is `port/build/reviews/OG-675/probe/og680-trace.patch`.
+
 ## Limitations
 
 - The oracle's libm results (`sinf`, `cosf`, `acosf`, `sin`, `cos`) are

@@ -14142,6 +14142,34 @@ float cameraOpponentRootHeight(const CityActor* actor, const CityFightOpponent& 
     return cameraClipRootHeight(*actor, clip, time, opponent.pose.yaw);
 }
 
+// OG-680: the player Character's scene transform while he leaves the car. PlayerTest::stopDriving 0x304701 places him at the
+// seat (positionInVehicle 0x2f4a79) and turns him to the car (0x3047b4) before updateCarInteraction case 6 calls
+// _SetTarget -> CameraManager::enterMode(0, player, 0.3) 0x30133e, whose FollowCamera::init fixes the transition's end from
+// that position; the exit clip's root motion then moves him out. CityPlayback::player keeps the place where he got in
+// until drive() starts the exit and the place beside the door from then on, so the camera reads the drawn place here.
+std::optional<Transform> cityCameraSeatedPlayer(const CityOpening& opening, const CityPlayback& playback)
+{
+    if (!playback.player || !playback.vehicle || !opening.vehicleActor || !opening.vehicleCharacterClips) return std::nullopt;
+    const auto& vehicle = *playback.vehicle;
+    const bool exiting = vehicle.doorAction && vehicle.doorAction->exiting;
+    if (!exiting && (vehicle.doorAction || !vehicle.occupied)) return std::nullopt;
+    auto pose = vehicle;
+    if (!exiting) pose.doorAction = CityVehiclePose::DoorAction{vehicle.buttonExitSide.value_or(0), true, 0};
+    const auto& clip = (*opening.vehicleCharacterClips)[pose.doorAction->side].exit;
+    auto world = vehicleCharacterTransform(openingPlayer(opening), opening.actors.at(*opening.vehicleActor), pose,
+                                           (*opening.vehicleCharacterClips)[pose.doorAction->side], clip);
+    const auto root = std::find_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel& channel) {
+        return channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node";
+    });
+    if (root != clip.channels.end()) {
+        const auto first = sample(*root, 0, clip.durationMs);
+        const auto now = sample(*root, std::min(pose.doorAction->elapsedMs, double(clip.durationMs)), clip.durationMs);
+        const auto moved = direction(world, {now[0] - first[0], now[1] - first[1], 0});
+        for (size_t i = 0; i < 2; ++i) world[3][i] += moved[i];
+    }
+    return world;
+}
+
 class CityCameraHost final : public RetailCameraHost {
 public:
     CityCameraHost(CityCameraWorld& world, const CityCameraScene& scene) : world(world), scene(scene) {}
@@ -14151,6 +14179,7 @@ public:
         const auto& playback = scene.playback;
         if (object == CityCameraWorld::player) {
             auto at = playback.player ? playback.player->position : openingPlayer(scene.opening).position;
+            if (const auto seat = cityCameraSeatedPlayer(scene.opening, playback)) at = {(*seat)[3][0], (*seat)[3][1], (*seat)[3][2]};
             at[2] += cityPlayerRootHeight(scene.opening, playback);
             return at;
         }
@@ -14351,8 +14380,10 @@ private:
     float floor(RetailCameraObject object) const
     {
         const auto& playback = scene.playback;
-        if (object == CityCameraWorld::player)
+        if (object == CityCameraWorld::player) {
+            if (const auto seat = cityCameraSeatedPlayer(scene.opening, playback)) return (*seat)[3][2];
             return playback.player ? playback.player->position[2] : openingPlayer(scene.opening).position[2];
+        }
         if (object == CityCameraWorld::vehicle) return car().position[2];
         if (object == CityCameraWorld::payphonePursuer && playback.payphonePursuer)
             return playback.payphonePursuer->position[2];
@@ -14363,6 +14394,7 @@ private:
         const auto& playback = scene.playback;
         if (object == CityCameraWorld::player) {
             const auto& actor = openingPlayer(scene.opening);
+            if (const auto seat = cityCameraSeatedPlayer(scene.opening, playback)) return *seat;
             return actorTransform(actor, playback.player ? &*playback.player : nullptr);
         }
         if (object == CityCameraWorld::vehicle) return vehicleTransform(vehicleActor(), car());

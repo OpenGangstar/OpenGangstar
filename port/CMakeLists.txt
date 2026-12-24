@@ -620,6 +620,23 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-675 the particle nodes CityRender draws, over the session's RetailActorScene and RetailColladaAnimator.
+target_sources(opengangstar_physics PRIVATE retail_particle_effect.cpp)
+if(MSVC)
+    set_source_files_properties(retail_particle_effect.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_particle_effect_test tests/retail_particle_effect.cpp)
+    target_link_libraries(retail_particle_effect_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_particle_effect_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_particle_effect COMMAND retail_particle_effect_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_particle_effect_assets COMMAND retail_particle_effect_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-235 the constructScene(name, factory) 0x297ddc animator tail in the native factories
 # (CGameBillboardFactory, CGameFactory, CCarFactory), against original ARM execution
 # (tests/retail_collada_scene_tail_original.inc, port/build/reviews/OG-235/og235_construct_scene.py).
@@ -2070,6 +2087,13 @@ if(BUILD_TESTING)
     add_executable(world_host_android_stubs_test tests/world_host_android_stubs.cpp)
     target_link_libraries(world_host_android_stubs_test PRIVATE opengangstar_session)
     add_test(NAME world_host_android_stubs COMMAND world_host_android_stubs_test)
+endif()
+
+# OG-680: every script scene's cameras against the scripts and the static city, and the camera of the car exit.
+if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+    add_executable(cinematic_cameras_test tests/cinematic_cameras.cpp city_view.cpp)
+    target_link_libraries(cinematic_cameras_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    add_test(NAME cinematic_cameras_assets COMMAND cinematic_cameras_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
 endif()
 
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,

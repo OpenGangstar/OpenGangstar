@@ -24,6 +24,8 @@
 #include "retail_scene_manager.h"
 #include "retail_material_renderer.h"
 #include "retail_visibility.h"
+#include "retail_particle_effect.h" // OG-675
+#include "retail_actor_resource.h"
 #include "retail_sprite.h"
 #include "retail_sky.h"
 #include "retail_animation.h"
@@ -661,11 +663,9 @@ CityFragmentConstants citySkyFragment(const CityTexture& texture, const CitySurf
 
 struct CityVehicleEffect {
     CityScene scene;
-    CityAnimationClip clip{};
-    size_t node = 0;
-    std::optional<RetailParticleSystem> simulation; // original irr::ps port (OG-152)
-    double clockMs = 0;                              // OnAnimate timeMs source (integer ms)
-    std::array<float, 16> world{};                   // node AbsoluteTransformation
+    std::shared_ptr<RetailActorLoadedResource> resource; // the pool scene's BRES, shared by its instances
+    std::unique_ptr<RetailParticleEffect> simulation;    // OG-675: the retail session's particle scene and animator
+    double clockMs = 0;                                  // OnAnimate timeMs source (integer ms)
     std::vector<CityParticle> particles;             // city billboard view of simulation
     std::string texture;
     uint32_t firstVertex = 0;
@@ -676,13 +676,12 @@ struct CityVehicleEffect {
 // OG-511: Vehicle::grabSceneNode 0x310499's two pool nodes of one CityRender world car that owns its explosion (a
 // SpawnPoint car, the Cooper's, the race rival's): p_smoke_00 at +816 (repairGlass) and p_fire_00 at +896 (repairLight),
 // each an instance of the pool scene CityRender::vehicleEffects[0] / [1] holds (CGameFactory pools of 5 that grow on
-// demand, so every car has its own). `vehicle`: whose nodes they are (a new Vehicle grabs fresh ones); `jumps` /
-// `timelineMs`: the node timeline the renderer runs from the car's last ITimelineController::jumpTo.
+// demand, so every car has its own). `vehicle`: whose nodes they are (a new Vehicle grabs fresh ones); `jumps`: the car's
+// last ITimelineController::jumpTo the node's timeline took.
 struct CityWorldCarEffects {
     std::array<CityVehicleEffect, 2> nodes;
     std::weak_ptr<CityVehiclePhysics> vehicle;
     std::array<uint32_t, 2> jumps{};
-    std::array<float, 2> timelineMs{};
 };
 
 // OG-511 review diagnostic only: OPENGANGSTAR_OG511_LEGACY=1 draws no world car wreck effect (no pool node instances,
@@ -2163,7 +2162,7 @@ Image rasterCaption(const CityDialogue& dialogue, bool title = false,
 // IParticleSystem::init: the effect restarts with its original seed and no particles.
 void resetVehicleEffect(CityVehicleEffect& effect)
 {
-    if (effect.simulation) effect.simulation->init();
+    if (effect.simulation) effect.simulation->restart();
     effect.clockMs = 0;
     effect.particles.clear();
 }
@@ -2215,8 +2214,6 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
             emitter.maxParticles > (UINT32_MAX - draw.vertices.size()) / 6)
             throw std::runtime_error(std::string("Invalid city particle definition ") + paths[i]);
         auto& effect = city.vehicleEffects[i];
-        effect.clip = readCityParticleClip(*city.animatorDatabase, scene); // OG-393: the load's one decode
-        effect.node = static_cast<size_t>(node - scene.nodes.begin());
         effect.texture = std::move(texture);
         effect.firstVertex = static_cast<uint32_t>(draw.vertices.size());
         effect.surface.texture = effect.texture;
@@ -2230,7 +2227,8 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
         effect.surface.node = std::make_shared<CitySurfaceNode>();
         draw.vertices.resize(draw.vertices.size() + size_t(emitter.maxParticles) * 6);
         effect.scene = std::move(scene);
-        effect.simulation.emplace(cityParticleSystem(effect.scene));
+        effect.resource = RetailActorLoadedResource::load(assets, paths[i]);
+        effect.simulation = std::make_unique<RetailParticleEffect>(effect.resource, *city.animatorDatabase, paths[i]);
     }
 }
 
@@ -2278,7 +2276,8 @@ void prepareCityLevelCars(CityRender& city, const CityDrawData& draw)
 void prepareCityWorldCarEffects(CityRender& city, CityDrawData& draw, std::optional<size_t> cooperActor,
                                 std::optional<size_t> rivalActor)
 {
-    city.spawnCarEffects.assign(city.spawnMeshes.size(), std::nullopt);
+    city.spawnCarEffects.clear();
+    city.spawnCarEffects.resize(city.spawnMeshes.size());
     if (cityOg511Legacy()) return;
     const auto& smoke = city.vehicleEffects[0];
     const auto& fire = city.vehicleEffects[1];
@@ -2297,15 +2296,15 @@ void prepareCityWorldCarEffects(CityRender& city, CityDrawData& draw, std::optio
             const auto& pool = city.vehicleEffects[i];
             auto& node = car.nodes[i];
             node.scene = pool.scene;
-            node.clip = pool.clip;
-            node.node = pool.node;
+            node.resource = pool.resource;
             node.texture = pool.texture;
             node.surface = pool.surface;
             node.surface.node = std::make_shared<CitySurfaceNode>();
             node.firstVertex = static_cast<uint32_t>(draw.vertices.size());
             node.surface.firstIndex = node.firstVertex; // Nonindexed particle vertex range.
             draw.vertices.resize(draw.vertices.size() + size_t(node.scene.particleEmitters.front().maxParticles) * 6);
-            node.simulation.emplace(cityParticleSystem(node.scene));
+            node.simulation = std::make_unique<RetailParticleEffect>(node.resource, *city.animatorDatabase,
+                                                                     i ? "./p_fire_00.bdae" : "./p_smoke_00.bdae");
         }
         return car;
     };
@@ -2402,21 +2401,27 @@ void updateCitySky(CityRender& city, const CityCameraPose& pose)
 }
 
 // OG-511: one frame of a vehicle particle node, the one step of the CityPlayback car's effects, the explosion burst and
-// every world car's pool nodes: the node's timeline at `animation` ms (the emitter node's own track and, when `emit`, the
-// BirthRate track there), under `root`; then collada::CParticleSystemSceneNode::OnAnimate 0x2a7189 on the node's clock.
-void stepCityVehicleEffect(CityVehicleEffect& effect, float animation, bool emit, const CityParticleFrame& root, float ms)
+// every world car's pool nodes: the scene's OnAnimate under `root` on the node's clock. It runs the scene's timeline on,
+// applies every track there (node, emitter parameters, material colour) and updates the particles
+// (collada::CParticleSystemSceneNode::OnAnimate 0x2a7189). OG-675: RetailParticleEffect, the retail session's own scene
+// and animator.
+void stepCityVehicleEffect(CityVehicleEffect& effect, const CityParticleFrame& root, float ms)
 {
-    const auto frame = cityParticleFrame(effect.scene, effect.node, effect.clip, animation, root);
-    effect.surface.node->origin = frame.origin;
-    effect.world = cityParticleWorld(frame);
-    // The original track takes integer ms (CAnimationTrack::applyValue(int, ...), OG-160).
-    effect.simulation->settings.birthRate =
-        emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), static_cast<int32_t>(animation)) : 0.f;
-    // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: update((float)timeMs / 1000).
     effect.clockMs += ms;
-    effect.simulation->worldMatrix = &effect.world;
-    effect.simulation->onAnimate(static_cast<uint32_t>(effect.clockMs));
-    effect.particles = cityParticles(*effect.simulation);
+    effect.simulation->step(cityParticleWorld(root), static_cast<uint32_t>(effect.clockMs));
+    const auto& absolute = effect.simulation->absolute();
+    effect.surface.node->origin = {absolute[12], absolute[13], absolute[14]};
+    effect.particles = cityParticles(effect.simulation->system());
+}
+
+// OG-675: the explosion node in its one-shot clip, which restarts when `burst.elapsedMs` was put back to 0.
+// ExplosionAnimCallback 0x32f611 hides the node (setVisible(false)) at the clip's end, with whatever particles still live.
+void stepCityExplosionBurst(CityVehicleEffect& burst, const CityParticleFrame& root, float ms)
+{
+    if (burst.elapsedMs == 0) burst.simulation->jumpTo(burst.simulation->startMs());
+    burst.elapsedMs += ms;
+    if (!burst.simulation->completed()) stepCityVehicleEffect(burst, root, ms);
+    if (burst.simulation->completed()) burst.particles.clear();
 }
 
 // OG-511: one world car's pool nodes in one frame, from the words its Vehicle::Update (0x313b01's damage and dead branches,
@@ -2434,20 +2439,22 @@ void stepCityWorldCarEffects(CityWorldCarEffects& car, const std::shared_ptr<Cit
         for (auto& node : car.nodes) resetVehicleEffect(node);
         car.vehicle = body;
         car.jumps = {};
-        car.timelineMs = {};
     }
     const bool owned = body && body->ownsExplosion() && body->effects().hasEffectNodes;
     for (size_t i = 0; i < car.nodes.size(); ++i) {
         auto& effect = car.nodes[i];
         const auto* words = owned ? (i ? &body->effects().light : &body->effects().glass) : nullptr;
-        const auto time = words && anchor ? cityVehiclePoolNodeTime(*words, car.jumps[i], car.timelineMs[i], ms)
-                                          : std::nullopt;
-        if (!time) {
+        if (!words || !anchor || !words->visible) {
             effect.particles.clear();
             continue;
         }
+        if (words->jumps != car.jumps[i]) {
+            car.jumps[i] = words->jumps;
+            effect.simulation->jumpTo(words->timelineMs);
+        }
+        effect.simulation->setScale(words->timelineScale);
         effect.surface.materialMode = cityVehiclePoolNodeMode(words->materialType);
-        stepCityVehicleEffect(effect, *time, true, *anchor, ms);
+        stepCityVehicleEffect(effect, *anchor, ms);
     }
 }
 
@@ -2525,10 +2532,7 @@ void updateVehicleEffects(CityRender& city, double deltaMs, bool playbackEffects
         // car not yet active): the one node at its position, as with them.
         auto& burst = city.vehicleEffects[2];
         if (city.worldExplosionBurst && !burst.texture.empty()) {
-            burst.elapsedMs += ms;
-            const auto duration = static_cast<float>(burst.clip.durationMs);
-            const auto animation = std::min(burst.elapsedMs, duration);
-            stepCityVehicleEffect(burst, animation, animation < duration, CityParticleFrame{*city.worldExplosionBurst}, ms);
+            stepCityExplosionBurst(burst, CityParticleFrame{*city.worldExplosionBurst}, ms);
         }
         updateCityWorldCarEffects(city, ms);
         return;
@@ -2550,14 +2554,20 @@ void updateVehicleEffects(CityRender& city, double deltaMs, bool playbackEffects
         auto& effect = city.vehicleEffects[i];
         if (effect.texture.empty()) continue;
         const bool burst = i == 2;
-        if (active[i]) effect.elapsedMs += ms;
-        const auto duration = static_cast<float>(effect.clip.durationMs);
-        if (!burst && effect.elapsedMs >= duration) effect.elapsedMs = std::fmod(effect.elapsedMs, duration);
-        const auto animation = std::min(effect.elapsedMs, duration);
-        const bool emit = active[i] && (!burst || animation < duration);
         const CityParticleFrame vehicleRoot{burst && city.worldExplosionBurst ? *city.worldExplosionBurst : vehicle.position};
-        stepCityVehicleEffect(effect, animation, emit, burst ? vehicleRoot : anchor.value_or(vehicleRoot), ms);
-        if (!active[i]) effect.elapsedMs = 0;
+        if (burst) {
+            if (active[i]) stepCityExplosionBurst(effect, vehicleRoot, ms);
+            else {
+                effect.elapsedMs = 0;
+                effect.particles.clear();
+            }
+            continue;
+        }
+        // OG-675: Vehicle::Update 0x313c92..0x313d1e jumps to the timeline's middle in every damaged frame, so the clip never
+        // runs; otherwise the timeline stands at its start, where nothing is born.
+        const auto start = effect.simulation->startMs(), end = effect.simulation->endMs();
+        effect.simulation->jumpTo(active[i] ? retailParticleEffectMiddle(start, end) : start);
+        stepCityVehicleEffect(effect, anchor.value_or(vehicleRoot), ms);
     }
     if (!cityOg511Legacy()) updateCityWorldCarEffects(city, ms);
 }
@@ -11258,9 +11268,16 @@ CitySpawnWreckDraw citySpawnWreckReport(CityRender& render, size_t slot, const c
         const auto& words = i ? effects.light : effects.glass;
         const auto& node = car->nodes[i];
         line << (i ? " p_fire_00" : " p_smoke_00") << " visible " << words.visible << " lighting " << words.lighting
-             << " type " << words.materialType << " timeline " << car->timelineMs[i] << " of " << words.timelineEndMs
+             << " type " << words.materialType << " timeline " << node.simulation->timelineMs() << " of " << words.timelineEndMs
              << " (scale " << words.timelineScale << ", " << words.jumps << " jumps) birth rate "
-             << node.simulation->settings.birthRate << ", " << node.particles.size() << " particles;";
+             << node.simulation->settings().birthRate << ", " << node.particles.size() << " particles;";
+        // OG-675: the colour that reached the drawn vertices, (4, 0, 0) for the fire and not the material's own bright one.
+        const auto fire = retailMaterialRgba(0xff000004u);
+        for (size_t v = 0; i == 1 && v < node.particles.size() * 6; ++v) {
+            const auto& drawn = render.vertices.at(node.firstVertex + v).color;
+            if (drawn[0] != fire[0] || drawn[1] != fire[1] || drawn[2] != fire[2])
+                throw std::runtime_error("OG-675 smoke: a burning car's fire has another colour than (4, 0, 0).");
+        }
     }
     const auto& mesh = render.spawnMeshes.at(slot);
     auto rotation = pose->rotation;
@@ -12382,7 +12399,8 @@ void cityCrewBlastSmoke(CityRender& render, const std::function<void(double)>& u
         const auto copsBefore = pool.spawnedCops();
         update(16);
         if (frame == 1 || frame == 60 || frame == 300) line("frame " + std::to_string(frame) + " after it");
-        if (exitFrame < 0 && playback.crewExitVehicles > exitsBefore) {
+        // This officer's own exitVehicle, which clears his +236 0x10000 (0x2f604e): the count is of every crew's.
+        if (exitFrame < 0 && playback.crewExitVehicles > exitsBefore && npc() && !(npc()->melee.movementFlags & 0x10000u)) {
             exitFrame = frame;
             line("exitVehicle at frame " + std::to_string(frame));
         }
@@ -18474,8 +18492,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 particleView = retailVisibilityFrustum(retailCamera).view;
             }
             auto* vertices = city.vertices.data() + effect.firstVertex;
-            const auto written = poseCityParticles(*effect.simulation, *particleView,
-                                                   effect.scene.materials.begin()->second.state.diffuse, vertices);
+            // OG-675: the word the material's colour track left (p_fire_00: 4, 0, 0, A), not the material's own.
+            const auto written = poseCityParticles(effect.simulation->system(), *particleView,
+                                                   effect.simulation->materialColor(), vertices);
             if (written != effect.particles.size() * 6) throw std::runtime_error("Particle render data changed size.");
             std::memcpy(static_cast<char*>(mapped) + effect.firstVertex * sizeof(CityVertex), vertices,
                         written * sizeof(CityVertex));
@@ -31274,24 +31293,29 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // world with the player seated in it, so the closing's end and the frames after it draw with the van
                         // there. Dropping the van at the Release again brings the earlier default pins back.
                         // Deterministic across runs.
-                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? (og659Old ? 0x344d7c03u : 0x133f7eefu)
-                                                                       : og623Order        ? (og659Old ? 0x11e1a156u : 0x5147e482u)
-                                                                       : og614Root         ? (og659Old ? 0x4cb6728cu : 0x57f0345fu)
-                                                                       : og602Walk         ? (og659Old ? 0x27d18e1fu : 0x338f9aebu)
-                                                                                           : (og659Old ? 0x13ae87deu : 0x37b409cdu))
-                                                          : og508Legacy ? (og659Old ? 0x0c9d2576u : 0x6c6db180u) : 0x59064b92u;
+                        // OG-680 re-pin of the same modes (was Randomizer 0x5147e482, lrand48 0x8719bb1a7868 by default): the exit's
+                        // follow camera starts from the player's seat, not from where he got in, so the spawn frustum
+                        // of the frames after it covers other SpawnPoints. Returning nothing from city_view.cpp's
+                        // cityCameraSeatedPlayer brings the earlier pins back. CAMERA.md "OG-680". Deterministic across runs.
+                        const uint32_t pinnedRandomizer = og539Span ? (cityOg527LegacyExit() ? (og659Old ? 0x54f670abu : 0x30291fdfu)
+                                                                       : og623Order        ? (og659Old ? 0x51c58fabu : 0x2b9ee98fu)
+                                                                       : og614Root         ? (og659Old ? 0x4cb6728cu : 0x11aec420u)
+                                                                       : og602Walk         ? (og659Old ? 0x5147e482u : 0x2d5ee74bu)
+                                                                                           : (og659Old ? 0x08f3bd7bu : 0x2b6a41beu))
+                                                          : og508Legacy ? (og659Old ? 0x06672f9eu : 0x4f592f55u) : 0x59064b92u;
                         // OG-508 review: OPENGANGSTAR_OG502_STORE_ONLY's own lrand48 pin moves with the aspect too
                         // (0xc4d401eb7dca on the legacy screen, 0x485789a98525 on the device screen; the Randomizer is
                         // the mode's).
-                        const uint64_t pinnedLrand48 = og539Span ? (og659Old ? (cityOg527LegacyExit() ? 0xa4637cce1d6eull
-                                                                                 : og623Order ? 0xa4637cce1d6eull
-                                                                                 : og614Root ? 0x6d070800f10full : 0xb91d86800b0dull)
-                                                                    : cityOg527LegacyExit() ? 0x5d6dc37bee20ull
-                                                                    : og623Order ? 0x8719bb1a7868ull
-                                                                    : og614Root ? 0x296b39dd7d24ull
-                                                                    : og602Walk ? 0x168b4b230d93ull : 0x5130491f63b1ull)
+                        const uint64_t pinnedLrand48 = og539Span ? (og659Old ? (cityOg527LegacyExit() ? 0x601c95cb5f79ull
+                                                                                 : og623Order ? 0xb91d86800b0dull
+                                                                                 : og614Root ? 0x9749c46e6294ull
+                                                                                 : og602Walk ? 0x6d070800f10full : 0xce1f4810bfb3ull)
+                                                                    : cityOg527LegacyExit() ? 0x27935a7e35ddull
+                                                                    : og623Order ? 0x31d0654fd1daull
+                                                                    : og614Root ? 0x6ee7a252b453ull
+                                                                    : og602Walk ? 0xbabcd93523abull : 0xb418cdda65f5ull)
                                                        : cityOg502StoreOnly() ? (og508Legacy ? 0xc4d401eb7dcaull : 0x485789a98525ull)
-                                                       : og508Legacy        ? (og659Old ? 0x6d070800f10full : 0x0059bd1563ecull)
+                                                       : og508Legacy        ? (og659Old ? 0xa4637cce1d6eull : 0x5130491f63b1ull)
                                                                             : 0xc9195f0d1548ull;
                         if (arriveSeatedTest) {
                             // OG-619: another path than the pinned one. The released van's player, with the police after
