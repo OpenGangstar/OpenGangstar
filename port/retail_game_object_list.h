@@ -13,6 +13,8 @@ class RetailGameObjectManagerLists;
 // Reports `where` and the rejection on stderr and aborts: the diagnosis a throw out of a noexcept
 // destructor would lose to a bare std::terminate.
 [[noreturn]] void retailTeardownAbort(const char *where, const char *what) noexcept;
+// OG-684: takes the reason before the process ends (error_report.cpp's log and dialog); none by default.
+extern void (*retailTeardownReport)(const char *where, const char *what) noexcept;
 
 // Orthogonal interface on the SAME canonical entity as RetailTargetEntity.
 // Owns its sole intrusive hook; never a separate registry/snapshot/control block.

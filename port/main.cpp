@@ -2,6 +2,7 @@
 #include "retail_constants.h"
 #include "retail_mission.h"
 #include "city_assets.h"
+#include "error_report.h"
 #include "filesystem.h"
 #include "intro_movie.h"
 #include "menu_swf.h"
@@ -29,7 +30,7 @@ namespace {
 // test then takes Continue from it: ScriptManager::loadGame(false) 0x33ef25 over the checkpoint.
 void requireFreshSaveDirectory(const std::filesystem::path& saves, const char* flag)
 {
-    if (saves.empty() || (std::filesystem::exists(saves) && !std::filesystem::is_empty(saves)))
+    if (saves.empty() || (std::filesystem::exists(saves) && !emptyButForErrorLog(saves)))
         throw std::runtime_error(std::string(flag) + " writes its own save: give a fresh, empty --save-dir.");
 }
 
@@ -74,7 +75,7 @@ constexpr char smokeSaveDirMarkerText[] = "OpenGangstar smoke test save director
 
 bool isFreshSaveDirectory(const std::filesystem::path& saves)
 {
-    return !saves.empty() && (!std::filesystem::exists(saves) || std::filesystem::is_empty(saves));
+    return !saves.empty() && (!std::filesystem::exists(saves) || emptyButForErrorLog(saves));
 }
 
 void markSmokeSaveDirectory(const std::filesystem::path& saves)
@@ -352,8 +353,32 @@ HWND createWindow(uint32_t clientWidth, uint32_t clientHeight, Win32TouchInput& 
 }
 }
 
+// OG-684: the error log and, for a player, the error dialog, before anything can fail.
+void startErrorReport(int argc, const wchar_t* const* argv)
+{
+    std::filesystem::path defaultSaves;
+    try {
+        defaultSaves = defaultSaveDirectory();
+    } catch (const std::exception& error) {
+        std::cerr << "No error log: " << error.what() << '\n';
+    }
+    const auto variable = [](const wchar_t* name) {
+        std::wstring value(GetEnvironmentVariableW(name, nullptr, 0), L'\0');
+        value.resize(GetEnvironmentVariableW(name, value.data(), DWORD(value.size())));
+        return value;
+    };
+    const auto setting = variable(L"OPENGANGSTAR_ERROR_DIALOG");
+    const bool automated =
+        variable(L"OPENGANGSTAR_BACKGROUND_WINDOW") == L"1" || !variable(L"OPENGANGSTAR_FRAME_DUMP").empty();
+    const auto plan = planErrorReport(argc, argv, defaultSaves, setting.c_str(), automated, outputRedirected());
+    startErrorReport(plan.log, plan.dialog == ErrorReportPlan::box     ? errorDialogBox
+                               : plan.dialog == ErrorReportPlan::print ? errorDialogPrint
+                                                                       : nullptr);
+}
+
 int wmain(int argc, wchar_t** argv)
 {
+    startErrorReport(argc, argv);
     bool smokeTest = false;
     bool openingSmokeTest = false;
     bool openingRetryTest = false; // OG-452: --opening-retry-smoke-test
@@ -378,6 +403,7 @@ int wmain(int argc, wchar_t** argv)
     bool savedOptionsTest = false; // OG-647: --saved-options-smoke-test (both city modes)
     bool arriveSeatedTest = false; // OG-671: --arrive-seated-smoke-test (any mission checkpoint, script 18 to 36)
     bool parkCarTest = false;      // OG-579: --park-car-smoke-test (any mission checkpoint with a script car)
+    bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test (with --retail-session)
     bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
@@ -392,7 +418,9 @@ int wmain(int argc, wchar_t** argv)
                      "--driving-controls-smoke-test | --arrest-smoke-test | --arrest-refused-smoke-test | "
                      "--death-smoke-test | --player-gun-smoke-test | --player-sniper-smoke-test | "
                      "--drive-radio-smoke-test | --saved-options-smoke-test] "
-                     "[--retail-session]\n";
+                     "[--retail-session] [--error-dialog]\n";
+        recordFatalError("No game data folder was given. Start the game from the Launcher, or drop the folder with the "
+                         "extracted game data onto gangstar-wch.exe.");
         return 2;
     }
 
@@ -469,6 +497,12 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 prisonTest = true;
+            } else if (std::wcscmp(argv[i], L"--session-keys-smoke-test") == 0) {
+                // OG-677: the same start, played through the window's key messages and then through pad states
+                // (application_input_smoke.cpp). OPENGANGSTAR_OG677_SOAK=<seed>:<frames> gives random input instead.
+                smokeTest = true;
+                openingSmokeTest = true;
+                sessionKeysTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue in either city mode over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -581,6 +615,8 @@ int wmain(int argc, wchar_t** argv)
                 const auto selected = retailLanguage(std::filesystem::path(argv[++i]).u8string());
                 if (!selected) throw std::runtime_error("Unknown retail language.");
                 language = *selected;
+            } else if (std::wcscmp(argv[i], L"--error-dialog") == 0) {
+                // OG-684: planErrorReport has read it.
             } else if (std::wcscmp(argv[i], L"--save-dir") == 0 && i + 1 < argc && saves.empty()) {
                 saves = argv[++i];
             } else {
@@ -594,7 +630,8 @@ int wmain(int argc, wchar_t** argv)
                                          "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
                                          "--prison-smoke-test, "
-                                         "--retail-session, or "
+                                         "--session-keys-smoke-test, "
+                                         "--retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
         }
@@ -665,8 +702,12 @@ int wmain(int argc, wchar_t** argv)
                                      "(with --retail-session).");
         if (prisonTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
                            skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
-                           continueFallbackEmpty))
+                           continueFallbackEmpty || sessionKeysTest))
             throw std::runtime_error("--prison-smoke-test runs the retail session's prison alone (with --retail-session).");
+        if (sessionKeysTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
+                                skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
+                                continueFallbackEmpty))
+            throw std::runtime_error("--session-keys-smoke-test runs the retail session's Continue alone (with --retail-session).");
         if (savedOptionsTest &&
             (quitToMenuTest || pauseResumeTest || missionStartTest || openingRetryTest || lostRaceTest ||
              continueTest || continueFallbackEmpty || leaveCarTest || drivingControlsTest || arrestTest || playerGunTest ||
@@ -681,7 +722,7 @@ int wmain(int argc, wchar_t** argv)
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
-                                         !savedOptionsTest && !skipAimTest && !prisonTest;
+                                         !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -692,9 +733,16 @@ int wmain(int argc, wchar_t** argv)
         if (pauseResumeTest) requireFreshSaveDirectory(saves, "--pause-resume-smoke-test");
         if (missionStartTest) requireFreshSaveDirectory(saves, "--mission-start-smoke-test");
         if (driveRadioTest) requireFreshSaveDirectory(saves, "--drive-radio-smoke-test");
+        if (sessionKeysTest) requireFreshSaveDirectory(saves, "--session-keys-smoke-test");
         if (skipAimTest) requireFreshSaveDirectory(saves, "--skip-aim-smoke-test");
         if (savedOptionsTest) requireFreshSaveDirectory(saves, "--saved-options-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
+        // OG-684: a player's likely mistakes, in words that say what to do.
+        const std::filesystem::path data = argv[1];
+        if (!std::filesystem::is_directory(data))
+            throw std::runtime_error("The game data folder does not exist. Give the folder that holds the extracted game data.");
+        if (!std::filesystem::is_regular_file(data / "Version_pycst.bin"))
+            throw std::runtime_error("This folder does not hold the extracted game data: it has no Version_pycst.bin.");
         if (markSaves) markSmokeSaveDirectory(saves);
         ResourceFileSystem assets(argv[1], saves);
         if (continueTest && retailSession) writeSessionContinueSave(assets, saves);
@@ -707,7 +755,7 @@ int wmain(int argc, wchar_t** argv)
             for (size_t i = 0; i < values.size(); ++i) writeRetailBlock(options, int32_t(i) - 1, values[i]);
             assets.replaceSaveFile(retailPreferencesFilename, options);
         }
-        if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || (savedOptionsTest && retailSession)) {
+        if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || sessionKeysTest || (savedOptionsTest && retailSession)) {
             // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
             // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
             const auto bytes = readShippedRetailSave(assets);
@@ -761,7 +809,7 @@ int wmain(int argc, wchar_t** argv)
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                 driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
-                                takeCarTest || prisonTest;
+                                takeCarTest || prisonTest || sessionKeysTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -776,13 +824,16 @@ int wmain(int argc, wchar_t** argv)
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
                            driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                           prisonTest);
+                           prisonTest, sessionKeysTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }
         return 0;
     } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
+        reportFatalError(error.what());
+        return 1;
+    } catch (...) {
+        reportFatalError("The game stopped: an exception without a message.");
         return 1;
     }
 }

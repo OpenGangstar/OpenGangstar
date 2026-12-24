@@ -69,6 +69,26 @@ transparency over a checkerboard. The same option opens uncompressed retail
 bitmaps such as `gameloft_logo_01.bmp` and PNG assets using Windows Imaging
 Component.
 
+## When the game stops with an error
+
+The reason goes to three places:
+
+- **stderr**, as before. The Launcher shows it in its log box, with the exit code (1 for an error, 3 for a stop while
+  the game closes or in a failed check, a large number for a crash).
+- **A log file beside the save data**: `OpenGangstar-errors.log` in the `--save-dir` folder, else in
+  `%LOCALAPPDATA%\OpenGangstar\Saves`. Each line is the local time and the reason, and nothing else about the player or
+  the computer. A crash leaves the exception code and its address in the program. At 64 KiB the file becomes
+  `OpenGangstar-errors.old.log`, which replaces the one before it. A smoke test without `--save-dir` writes no file.
+- **A dialog**, only for a player: when the command line holds no option, as after a double click, when the game data
+  folder is dropped on `gangstar-wch.exe`, and its output goes to no file or pipe; and with `--error-dialog`. The
+  Launcher takes the output, so its log box shows the reason instead. A crash shows none.
+
+No dialog appears with any smoke test option, with any other option unless `--error-dialog` is there too, with
+`OPENGANGSTAR_BACKGROUND_WINDOW=1` or `OPENGANGSTAR_FRAME_DUMP`, or with `OPENGANGSTAR_ERROR_DIALOG=0`. An automated run
+that neither redirects its output nor has a smoke test option should set the last one. `OPENGANGSTAR_ERROR_DIALOG=print` writes the dialog's
+text to stderr instead (`tests/error_report.cmake`). The C runtime's own message boxes are off, and every test program
+links `tests/quiet_crt.cpp`, so a failed assertion there ends the program with exit code 3 and its text on stderr.
+
 ## Original startup
 
 The Android JNI bridge calls `appInit` and `appRun`. The recovered startup
@@ -163,7 +183,13 @@ Options or confirmation screen it presses the screen's back button, and on
 the main menu itself it does nothing. With `--retail-session`, Esc and B are
 the Android Back key and the Applications key and Start the Android Menu key
 in game too: Menu or Back pauses, Back leaves a pause submenu, and Back on
-the pause map asks to quit (MENUS.md "Android Back and Menu keys").
+the pause map asks to quit (MENUS.md "Android Back and Menu keys"). There
+Enter, Space or A also closes a caption or continues a dialog.
+In both modes F or Y attacks and fires, Q or X locks a target, Tab or RB
+changes the weapon, and R or D-pad up turns the car radio on and off. With the
+sniper rifle or the camera, F or Y opens the sight, WASD turns it, Q and E
+zoom, and X or LB leaves it. CONTROLS.md "Keyboard and gamepad" has the whole
+table.
 Driving uses simplified handling on the
 retail height mesh. After leaving the parking lot, follow the on-screen
 arrow to the retail payphone checkpoint. Reaching it clears the marker.

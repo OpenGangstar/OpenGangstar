@@ -7,9 +7,14 @@
 #include <stdexcept>
 #include <string>
 
+void (*retailTeardownReport)(const char* where, const char* what) noexcept = nullptr;
+
 void retailTeardownAbort(const char* where, const char* what) noexcept {
-    std::fprintf(stderr, "OpenGangstar teardown failure in %s: %s\n", where ? where : "?", what ? what : "?");
+    if (!where) where = "?";
+    if (!what) what = "?";
+    std::fprintf(stderr, "OpenGangstar teardown failure in %s: %s\n", where, what);
     std::fflush(stderr);
+    if (retailTeardownReport) retailTeardownReport(where, what);
     std::abort();
 }
 

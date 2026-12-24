@@ -649,67 +649,469 @@ void drivingControlsOwner()
     require(press(Button::pressed, RetailButtonType::accelerate).empty(), "deactivate detaches from the owner's events");
 }
 
-void platformMapping()
-{
-    RetailControlInput input;
-    // Original keys per handler, auto-repeat filtered, releases only to the handler that saw the press.
-    auto key = input.key('W', true, RetailControlHandlerKind::onFoot);
-    require(key && key->key == 'W' && key->pressed, "W press on foot");
-    require(!input.key('W', true, RetailControlHandlerKind::onFoot), "W auto-repeat");
-    require(!input.key('W', false, RetailControlHandlerKind::driving), "W release after a handler switch");
-    require(!input.key('W', true, RetailControlHandlerKind::driving), "W in a car is not a keyboard event");
-    require(!input.key('W', false, RetailControlHandlerKind::driving), "W release in a car");
-    require(!input.key('E', true, RetailControlHandlerKind::onFoot), "E on foot is a finger, not a key");
-    input.key('E', false, RetailControlHandlerKind::onFoot);
-    key = input.key('Q', true, RetailControlHandlerKind::sniper);
-    require(key && key->key == 'Q', "Q zooms in the sniper handler");
-    const auto releases = input.releaseAll();
-    require(releases.size() == 1 && releases[0].key == 'Q' && !releases[0].pressed, "focus loss releases Q");
+// ---------------------------------------------------------------- OG-677 RetailControlInput
+using ControlOp = RetailControlTouchOp;
+using ControlOps = std::vector<RetailControlTouchOp>;
 
-    // Fingers: a button gets a still finger at its centre; a stick lands, steps one pixel,
-    // then deflects fully; a hidden target lifts the finger.
-    RetailControlTarget accelerate;
-    accelerate.kind = RetailControlTarget::button;
-    accelerate.buttonType = RetailButtonType::accelerate;
-    accelerate.visible = true;
-    accelerate.region = {400, 200, 440, 240};
-    accelerate.origin = {420, 220};
+constexpr int32_t steerFinger = RetailControlInput::keyFingerBase, gasFinger = steerFinger + 1, carFinger = steerFinger + 3,
+                  attackFinger = steerFinger + 4, backFinger = steerFinger + 6, radioFinger = steerFinger + 7,
+                  cameraFinger = RetailControlInput::cameraFingerId, confirmFinger = steerFinger + 9,
+                  stationFinger = steerFinger + 10;
+
+RetailControlTarget testButton(int32_t type, float x, float y, uint16_t slot)
+{
+    RetailControlTarget target;
+    target.buttonType = type;
+    target.visible = true;
+    target.region = {x - 20, y - 20, x + 20, y + 20};
+    target.origin = {x, y};
+    target.slot = slot;
+    return target;
+}
+
+RetailControlTarget testStick()
+{
     RetailControlTarget stick;
     stick.kind = RetailControlTarget::stick;
     stick.visible = true;
     stick.region = {5, 177, 145, 317};
     stick.origin = {75, 247};
     stick.reach = {42, 42};
-    RetailControlInput::Frame frame{RetailControlHandlerKind::driving, {accelerate, stick}};
-    input.key('W', true, RetailControlHandlerKind::driving);
-    input.key('D', true, RetailControlHandlerKind::driving);
-    const int32_t accelId = RetailControlInput::keyFingerBase + 1, steerId = RetailControlInput::keyFingerBase;
-    auto ops = input.frame(frame);
-    require(ops == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::began, steerId, 75, 247},
-                                                     {RetailControlTouchOp::began, accelId, 420, 220}},
+    stick.slot = hudAnalogStick;
+    return stick;
+}
+
+// The keys a step raises, as "W+" (press) and "W-" (release).
+std::string raised(const RetailControlInput::Step& step)
+{
+    std::string text;
+    for (const auto& key : step.keyboard) text += std::string(text.empty() ? "" : " ") + char(key.key) + (key.pressed ? '+' : '-');
+    return text;
+}
+
+RetailControlInput::Frame footFrame()
+{
+    RetailControlInput::Frame frame;
+    frame.targets = {testStick(), testButton(RetailButtonType::car, 300, 40, hudEnterCar),
+                     testButton(RetailButtonType::attack, 440, 260, hudAttack)};
+    return frame;
+}
+
+RetailControlInput::Frame driveFrame()
+{
+    RetailControlInput::Frame frame;
+    frame.handler = RetailControlHandlerKind::driving;
+    frame.targets = {testButton(RetailButtonType::accelerate, 420, 220, hudButton52), testStick(),
+                     testButton(RetailButtonType::car, 300, 40, hudButton44),
+                     testButton(RetailButtonType::attack, 440, 100, hudButton48)};
+    return frame;
+}
+
+void walkingKeys()
+{
+    RetailControlInput input;
+    auto frame = footFrame();
+    // The movement keys are the original's EvKeyboard, raised again in each frame they are down; the arrows are the
+    // same four directions.
+    input.key('W', true);
+    require(raised(input.frame(frame)) == "W+" && raised(input.frame(frame)) == "W+", "W walks in every frame it is down");
+    input.key(0x27, true); // the right arrow
+    require(raised(input.frame(frame)) == "W+ D+", "the arrow is D");
+    input.key('W', false);
+    require(raised(input.frame(frame)) == "W- D+", "W let go");
+    // Held with its letter key: one of the two let go changes nothing.
+    input.key('D', true);
+    input.key(0x27, false);
+    require(raised(input.frame(frame)) == "D+", "D still held");
+    // A lock: the handler drops events, so its movementKeys are cleared once and nothing is raised.
+    frame.play = false;
+    auto step = input.frame(frame);
+    require(step.clearMovement && step.keyboard.empty(), "a lock clears the movement keys");
+    step = input.frame(frame);
+    require(!step.clearMovement && step.keyboard.empty(), "a lock clears them once");
+    // The key still held afterwards goes on; one let go under the lock gets its release then.
+    frame.play = true;
+    require(raised(input.frame(frame)) == "D+", "a held key goes on after the lock");
+    frame.play = false;
+    input.frame(frame);
+    input.key('D', false);
+    input.frame(frame);
+    frame.play = true;
+    require(raised(input.frame(frame)) == "D-", "a release under the lock arrives after it");
+    require(raised(input.frame(frame)).empty(), "one release");
+    // Into a car with W held: the walk ends, the gas starts, with no new press; and back.
+    input.key('W', true);
+    input.frame(frame);
+    auto car = driveFrame();
+    step = input.frame(car);
+    require(step.clearMovement && step.keyboard.empty() && step.touches == ControlOps{{ControlOp::began, gasFinger, 420, 220}},
+            "W is the gas in the car");
+    step = input.frame(frame);
+    require(raised(step) == "W+" && step.touches == ControlOps{{ControlOp::ended, gasFinger, 420, 220}}, "W walks after the car");
+    // Focus loss lets every key go; Windows sends no WM_KEYUP for them.
+    input.releaseAll();
+    require(raised(input.frame(frame)) == "W-" && raised(input.frame(frame)).empty(), "focus loss lets W go");
+    // A tap between two frames is seen as a press and a release.
+    input.key('S', true);
+    input.key('S', false);
+    require(raised(input.frame(frame)) == "S+" && raised(input.frame(frame)) == "S-", "a tap between two frames");
+}
+
+void attackKey()
+{
+    RetailControlInput input;
+    auto frame = footFrame();
+    input.key('F', true);
+    require(raised(input.frame(frame)) == "F+" && raised(input.frame(frame)) == "F+", "F attacks while it is held");
+    input.key('F', false);
+    require(raised(input.frame(frame)) == "F-" && raised(input.frame(frame)).empty(), "F let go");
+    // Let go under a lock: the handler hears it afterwards. Held through the lock: that press is over.
+    input.key('F', true);
+    input.frame(frame);
+    frame.play = false;
+    input.frame(frame);
+    frame.play = true;
+    require(raised(input.frame(frame)) == "F-" && raised(input.frame(frame)).empty(), "a lock ends the attack");
+    input.key('F', false);
+    input.frame(frame);
+    // No press through a lock: one made under it is not an attack after it.
+    frame.play = false;
+    input.key('F', true);
+    input.frame(frame);
+    frame.play = true;
+    require(raised(input.frame(frame)).empty(), "a press under a lock is no attack");
+    input.key('F', false);
+    input.frame(frame);
+    // With the rifle or the camera in hand the original opens the sight from the button only.
+    frame.sightWeapon = true;
+    input.key('F', true);
+    auto step = input.frame(frame);
+    require(step.keyboard.empty() && step.touches == ControlOps{{ControlOp::began, attackFinger, 440, 260}}, "F opens the sight");
+    input.key('F', false);
+    require(input.frame(frame).touches == ControlOps{{ControlOp::ended, attackFinger, 440, 260}}, "the sight's button let go");
+    // Out of a run: the run ends first, by the key's release or the stick's, and the button is pressed a frame later (two
+    // frames for the stick, which raises its release late). The direction still held is the sight's then, and the walk
+    // goes on after it.
+    input.key('W', true);
+    require(raised(input.frame(frame)) == "W+", "a run with the rifle");
+    input.key('F', true);
+    step = input.frame(frame);
+    require(raised(step) == "W-" && step.touches.empty(), "the run ends before the sight");
+    step = input.frame(frame);
+    require(step.keyboard.empty() && step.touches == ControlOps{{ControlOp::began, attackFinger, 440, 260}}, "then the sight opens");
+    input.key('F', false);
+    input.key('W', false);
+    input.frame(frame);
+    RetailControlInput stick;
+    RetailControlInput::Gamepad state;
+    state.leftY = 1;
+    stick.gamepad(state);
+    stick.frame(frame);
+    state.buttons = 0x8000;
+    stick.gamepad(state);
+    require(stick.frame(frame).touches == ControlOps{{ControlOp::ended, steerFinger, 75, 247}}, "the stick's run ends before the sight");
+    require(stick.frame(frame).touches.empty(), "the stick raises its release first");
+    require(stick.frame(frame).touches == ControlOps{{ControlOp::began, attackFinger, 440, 260}}, "then the pad opens the sight");
+    // A walk that something else cut off for a sight ends after it.
+    RetailControlInput cut;
+    cut.key('W', true);
+    cut.frame(frame);
+    RetailControlInput::Frame sniping;
+    sniping.handler = RetailControlHandlerKind::sniper;
+    require(cut.frame(sniping).clearMovement, "a sight clears the movement keys");
+    cut.key('W', false);
+    cut.frame(sniping);
+    require(raised(cut.frame(frame)) == "W-" && raised(cut.frame(frame)).empty(), "the walk ends after the sight");
+    // A walk that ended under the lock of getting into a car: the player stands when he gets out again.
+    RetailControlInput seat;
+    state = {};
+    state.leftY = 1;
+    seat.gamepad(state);
+    seat.frame(frame);
+    frame.play = false;
+    seat.frame(frame);
+    seat.gamepad({});
+    seat.frame(driveFrame());
+    frame.play = true;
+    require(raised(seat.frame(frame)) == "W-" && raised(seat.frame(frame)).empty(), "the walk ends after the car");
+    // In a car it is the button too.
+    auto car = driveFrame();
+    input.key('F', true);
+    step = input.frame(car);
+    require(step.keyboard.empty() && step.touches == ControlOps{{ControlOp::began, attackFinger, 440, 100}}, "F fires from the car");
+}
+
+void sightKeysAndBack()
+{
+    RetailControlInput input;
+    RetailControlInput::Frame frame;
+    frame.handler = RetailControlHandlerKind::sniper;
+    frame.targets = {testButton(RetailButtonType::exitSight, 30, 30, hudButton120),
+                     testButton(RetailButtonType::attack, 440, 260, hudButton124)};
+    // One step for each WM_KEYDOWN, the key repeat included, as the original's Windows build had it.
+    input.key('Q', true);
+    input.key('Q', true);
+    require(raised(input.frame(frame)) == "Q+ Q+" && raised(input.frame(frame)).empty(), "Q zooms once for each repeat");
+    input.key('Q', false);
+    input.frame(frame);
+    // Every way out is a finger on the exit button, once for a press however long it is held.
+    for (const uint32_t key : {0x1bu, uint32_t('X')}) {
+        input.key(key, true);
+        require(input.frame(frame).touches == ControlOps{{ControlOp::began, backFinger, 30, 30}}, "the exit button");
+        require(input.frame(frame).touches.empty(), "a held press stays down");
+        input.key(key, false);
+        require(input.frame(frame).touches == ControlOps{{ControlOp::ended, backFinger, 30, 30}}, "the exit button let go");
+    }
+    // The skip button takes the back key in a cinematic, when the game takes nothing else.
+    frame = footFrame();
+    frame.play = false;
+    frame.targets.push_back(testButton(RetailButtonType::skip, 500, 20, 0));
+    input.key(0x1b, true);
+    require(input.frame(frame).touches == ControlOps{{ControlOp::began, backFinger, 500, 20}}, "Esc skips a cinematic");
+    frame.targets.back().visible = false;
+    require(input.frame(frame).touches == ControlOps{{ControlOp::ended, backFinger, 500, 20}}, "the hidden button lifts the finger");
+    frame.targets.back().visible = true;
+    require(input.frame(frame).touches.empty(), "the next cinematic's button needs a new press");
+}
+
+void buttonFingers()
+{
+    RetailControlInput input;
+    auto frame = footFrame();
+    input.key('E', true);
+    require(input.frame(frame).touches == ControlOps{{ControlOp::began, carFinger, 300, 40}}, "E lands on the car button");
+    // The button of the next HUD is not pressed by the key that is still down.
+    auto car = driveFrame();
+    require(input.frame(car).touches == ControlOps{{ControlOp::ended, carFinger, 300, 40}}, "another button lifts the finger");
+    require(input.frame(car).touches.empty(), "a held E does not leave the car again");
+    input.key('E', false);
+    input.frame(car);
+    // Pressed twice between two frames: two presses, each with the frame without a finger that Released needs.
+    input.key('E', true);
+    input.key('E', false);
+    input.key('E', true);
+    input.key('E', false);
+    std::string kinds;
+    for (int i = 0; i < 6; ++i)
+        for (const auto& op : input.frame(car).touches) kinds += op.kind == ControlOp::began ? '+' : '-';
+    require(kinds == "+-+-", "two quick presses");
+    // A press under a lock is not kept for later.
+    car.play = false;
+    input.key('E', true);
+    require(input.frame(car).touches.empty(), "no press under a lock");
+    car.play = true;
+    require(input.frame(car).touches.empty(), "no press through a lock");
+    input.key('E', false);
+    input.frame(car);
+    // Focus loss under a finger: it slides off, so the button is canceled and not released.
+    input.key('E', true);
+    input.frame(car);
+    input.releaseAll();
+    require(input.frame(car).touches == ControlOps{{ControlOp::moved, carFinger, -1, -1}}, "focus loss slides the finger off");
+    require(input.frame(car).touches == ControlOps{{ControlOp::ended, carFinger, -1, -1}}, "then it lifts");
+    require(input.frame(car).touches.empty(), "and stays up");
+    // The lock button has no HUD element.
+    input.key('Q', true);
+    const auto step = input.frame(frame);
+    require(step.buttons.size() == 1 && step.buttons[0].buttonType == RetailButtonType::lock &&
+                step.buttons[0].action == RetailVirtualButtonEvent::pressed && input.frame(frame).buttons.empty(),
+            "Q raises the lock button once");
+}
+
+void drivingFingers()
+{
+    // A pedal gets a still finger; the stick lands, then deflects; a hidden target lifts the finger.
+    RetailControlInput input;
+    auto frame = driveFrame();
+    input.key('W', true);
+    input.key('D', true);
+    require(input.frame(frame).touches ==
+                ControlOps{{ControlOp::began, steerFinger, 75, 247}, {ControlOp::began, gasFinger, 420, 220}},
             "keys land fingers");
-    ops = input.frame(frame);
-    require(ops == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::moved, steerId, 117, 247}}, "D deflects the stick");
-    input.key('D', false, RetailControlHandlerKind::driving);
-    input.key('A', true, RetailControlHandlerKind::driving);
-    ops = input.frame(frame);
-    require(ops == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::moved, steerId, 33, 247}}, "A deflects left");
+    require(input.frame(frame).touches == ControlOps{{ControlOp::moved, steerFinger, 117, 247}}, "D deflects the stick");
+    input.key('D', false);
+    input.key('A', true);
+    require(input.frame(frame).touches == ControlOps{{ControlOp::moved, steerFinger, 33, 247}}, "A deflects left");
+    // The game cleared the touch screen (TouchScreenBase::clear): the held keys land again.
+    frame.fingerDown = [](int32_t) { return false; };
+    require(input.frame(frame).touches ==
+                ControlOps{{ControlOp::began, steerFinger, 75, 247}, {ControlOp::began, gasFinger, 420, 220}},
+            "held keys land again on a cleared screen");
+    frame.fingerDown = nullptr;
     frame.targets[0].visible = false;
-    input.key('A', false, RetailControlHandlerKind::driving);
-    ops = input.frame(frame);
-    require(ops == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::ended, steerId, 33, 247},
-                                                     {RetailControlTouchOp::ended, accelId, 420, 220}},
+    input.key('A', false);
+    require(input.frame(frame).touches ==
+                ControlOps{{ControlOp::ended, steerFinger, 75, 247}, {ControlOp::ended, gasFinger, 420, 220}},
             "release and hidden target lift");
-    // Gamepad diagonal on foot: the first move is one pixel on the dominant axis.
+    // Steering by the accelerometer: readings from the first steer until the camera is level again, then none.
+    RetailControlInput tilt;
+    frame = driveFrame();
+    frame.tiltSteering = true;
+    require(!tilt.frame(frame).tilt, "no reading before the first steer");
+    tilt.key('A', true);
+    auto step = tilt.frame(frame);
+    require(step.tilt == -1.f && step.touches.empty(), "A tilts left and needs no finger");
+    // Let go under a lock: the steering is set straight afterwards.
+    frame.play = false;
+    tilt.key('A', false);
+    require(!tilt.frame(frame).tilt, "a lock takes no reading");
+    frame.play = true;
+    int readings = 0;
+    for (int i = 0; i < 100; ++i)
+        if (const auto value = tilt.frame(frame).tilt) {
+            require(*value == 0.f, "straight after the lock");
+            ++readings;
+        }
+    require(readings > 30 && readings < 100, "the readings end");
+}
+
+void padControls()
+{
+    // Diagonal on foot: the first move is one pixel on the dominant axis.
     RetailControlInput pad;
     RetailControlInput::Gamepad state;
     state.leftX = 0.5f;
     state.leftY = 0.75f;
     pad.gamepad(state);
-    RetailControlInput::Frame walk{RetailControlHandlerKind::onFoot, {stick}};
-    require(pad.frame(walk) == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::began, steerId, 75, 247}}, "pad lands");
-    require(pad.frame(walk) == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::moved, steerId, 75, 246}}, "pad nudges");
-    require(pad.frame(walk) == std::vector<RetailControlTouchOp>{{RetailControlTouchOp::moved, steerId, 96, 216}}, "pad deflects");
+    auto walk = footFrame();
+    require(pad.frame(walk).touches == ControlOps{{ControlOp::began, steerFinger, 75, 247}}, "pad lands");
+    require(pad.frame(walk).touches == ControlOps{{ControlOp::moved, steerFinger, 75, 246}}, "pad nudges");
+    require(pad.frame(walk).touches == ControlOps{{ControlOp::moved, steerFinger, 96, 216}}, "pad deflects");
+    // A lock lifts the finger and the handler drops the stick's release. With the stick let go by then, a key release
+    // stops the walk.
+    walk.play = false;
+    require(pad.frame(walk).touches == ControlOps{{ControlOp::ended, steerFinger, 96, 216}}, "a lock lifts the stick's finger");
+    pad.gamepad({});
+    pad.frame(walk);
+    walk.play = true;
+    require(raised(pad.frame(walk)) == "W-" && raised(pad.frame(walk)).empty(), "the walk stops after the lock");
+    // The trigger is analog on the vertical slide.
+    auto drive = driveFrame();
+    RetailControlTarget slide;
+    slide.kind = RetailControlTarget::slideVertical;
+    slide.visible = true;
+    slide.origin = {500, 200};
+    slide.reach = {60, 40};
+    slide.slot = hudSlide80;
+    drive.targets[0] = slide;
+    state = {};
+    state.rightTrigger = 0.5f;
+    pad.gamepad(state);
+    pad.frame(drive);
+    const auto half = pad.frame(drive).touches;
+    require(half.size() == 1 && half[0].kind == ControlOp::moved && half[0].y == 170, "half a trigger is half the slide up");
+    state.rightTrigger = 0;
+    state.leftTrigger = 1;
+    pad.gamepad(state);
+    pad.frame(drive);
+    const auto full = pad.frame(drive).touches;
+    require(full.size() == 1 && full[0].kind == ControlOp::moved && full[0].y == 240, "a full trigger brakes to the slide's end");
+    // Buttons: a press for as long as it is held; the pad's A is E.
+    RetailControlInput buttons;
+    walk = footFrame();
+    state = {};
+    state.buttons = 0x1000;
+    buttons.gamepad(state);
+    require(buttons.frame(walk).touches == ControlOps{{ControlOp::began, carFinger, 300, 40}}, "A lands on the car button");
+    buttons.gamepad(state);
+    require(buttons.frame(walk).touches.empty(), "A held");
+    // The keyboard's E beside it changes nothing until both are up: one finger for one button.
+    buttons.key('E', true);
+    buttons.gamepad({});
+    require(buttons.frame(walk).touches.empty(), "E goes on for A");
+    buttons.key('E', false);
+    require(buttons.frame(walk).touches == ControlOps{{ControlOp::ended, carFinger, 300, 40}}, "both up");
+}
+
+void cameraAndRadio()
+{
+    RetailControlInput pad;
+    RetailControlInput::Gamepad state;
+    state.rightX = 1;
+    pad.gamepad(state);
+    auto frame = footFrame();
+    frame.screen = {569, 320};
+    frame.elapsedMs = 1000.0 / 60; // four pixels a frame at 60 frames a second, eight at 30
+    require(pad.frame(frame).touches == ControlOps{{ControlOp::began, cameraFinger, 284, 160}}, "the camera finger lands");
+    require(pad.frame(frame).touches == ControlOps{{ControlOp::moved, cameraFinger, 288, 160}}, "60 frames a second");
+    frame.elapsedMs = 1000.0 / 30;
+    require(pad.frame(frame).touches == ControlOps{{ControlOp::moved, cameraFinger, 296, 160}}, "30 frames a second");
+    pad.gamepad({});
+    require(pad.frame(frame).touches == ControlOps{{ControlOp::ended, cameraFinger, 296, 160}}, "the stick let go");
+    // The stick's click is the camera's double tap.
+    state = {};
+    state.buttons = 0x0080;
+    pad.gamepad(state);
+    std::string kinds;
+    for (int i = 0; i < 6; ++i)
+        for (const auto& op : pad.frame(frame).touches) kinds += op.kind == ControlOp::began ? '+' : op.kind == ControlOp::ended ? '-' : '.';
+    require(kinds == "+-+-", "the double tap");
+    // A station is a swipe of 20 pixels on the Radio, and the radio toggle a press.
+    RetailControlInput keys;
+    frame = driveFrame();
+    RetailControlTarget radio;
+    radio.kind = RetailControlTarget::swipe;
+    radio.visible = true;
+    radio.origin = {200, 30};
+    radio.reach = {20, 0};
+    radio.slot = hudRadio;
+    frame.targets.push_back(radio);
+    frame.targets.push_back(testButton(RetailButtonType::radioToggle, 150, 30, hudRadioToggle));
+    keys.key(0xdb, true);
+    keys.key(0xdb, false);
+    require(keys.frame(frame).touches == ControlOps{{ControlOp::began, stationFinger, 200, 30}}, "the swipe lands");
+    require(keys.frame(frame).touches == ControlOps{{ControlOp::moved, stationFinger, 180, 30}}, "[ swipes left");
+    require(keys.frame(frame).touches == ControlOps{{ControlOp::ended, stationFinger, 180, 30}}, "the swipe lifts");
+    require(keys.frame(frame).touches.empty(), "one swipe");
+    keys.key('R', true);
+    require(keys.frame(frame).touches == ControlOps{{ControlOp::began, radioFinger, 150, 30}}, "R toggles the radio");
+}
+
+void confirmKey()
+{
+    RetailControlInput input;
+    auto frame = footFrame();
+    require(!input.confirming(), "nothing to confirm");
+    input.key(0x0d, true);
+    require(input.confirming(), "Enter asks for the point");
+    frame.play = false;
+    frame.confirm = std::array<int16_t, 2>{250, 90};
+    require(input.frame(frame).touches == ControlOps{{ControlOp::began, confirmFinger, 250, 90}}, "Enter touches the caption's button");
+    // Three frames down, however short or long the press is.
+    require(input.frame(frame).touches.empty() && input.frame(frame).touches.empty(), "the confirm finger stays");
+    require(input.frame(frame).touches == ControlOps{{ControlOp::ended, confirmFinger, 250, 90}}, "the confirm finger lifts");
+    require(input.frame(frame).touches.empty(), "a held Enter confirms once");
+    input.key(0x0d, false);
+    // With nothing to confirm the key does nothing, and gamepad A is the car button.
+    frame = footFrame();
+    input.key(0x20, true);
+    require(input.frame(frame).touches.empty(), "Space in the game does nothing");
+    // Gamepad A pressed for a caption that still slides in does not take the player out of the car.
+    RetailControlInput pad;
+    RetailControlInput::Gamepad state;
+    state.buttons = 0x1000;
+    auto car = driveFrame();
+    car.captionMoves = true;
+    pad.gamepad(state);
+    require(pad.frame(car).touches.empty(), "A for a moving caption leaves the car alone");
+    car.captionMoves = false;
+    require(pad.frame(car).touches.empty(), "a held A does not leave the car after the caption");
+    pad.gamepad({});
+    pad.frame(car);
+    pad.gamepad(state);
+    require(pad.frame(car).touches == ControlOps{{ControlOp::began, carFinger, 300, 40}}, "A leaves the car without a caption");
+}
+
+void platformMapping()
+{
+    walkingKeys();
+    attackKey();
+    sightKeysAndBack();
+    buttonFingers();
+    drivingFingers();
+    padControls();
+    cameraAndRadio();
+    confirmKey();
     require(retailControlTouchCoordinate(960, 480, 1920) == 240 && retailControlTouchCoordinate(-3, 480, 1920) == -1,
             "client coordinates");
 }

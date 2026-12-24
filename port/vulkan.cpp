@@ -1,4 +1,6 @@
 #include "vulkan.h"
+#include "application_input.h" // OG-677
+#include "application_input_smoke.h"
 #include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
 #include "city_combat_draw.h"
@@ -20385,6 +20387,11 @@ class ApplicationWorld {
     const RetailHudDrawList& lastHudDraw() const { return hudDrawn; }
     // OG-479: bIsInCutscene 0x4b67b0 as this world's session writes it (Application::appKeyPressed / appKeyReleased).
     bool inCutscene() const { return hudInCutscene; }
+    // OG-677: Esc / gamepad B is the skip or the exit sight button's now, not the Android Back key's.
+    bool playInputTakesBack() const { return playInput && playInput->takesBack(); }
+    // OG-677 review: the Android keys wait while a caption is being closed.
+    bool playInputClosesCaption() const { return playInput && playInput->closesCaption(); }
+    const RetailCameraManager& cameraManager() const { return camera; }
 
   private:
     RetailWorldSession& require(const char* row);
@@ -20578,6 +20585,7 @@ class ApplicationWorld {
     std::optional<RetailMenuInGameMap> menuMap;
     std::optional<RetailMenuInGameBinding> menuInGame;
     std::function<void()> quitToMainMenuRequest;
+    std::optional<ApplicationPlayInput> playInput; // OG-677: the keyboard, the gamepad and the camera's touches
     // OG-478 review: true while update() runs. The quit owner (bindQuitToMainMenu) runs inside that update, so this
     // world must outlive it (presentImages' retiredWorld); the destructor stops the process if it does not.
     bool updating = false;
@@ -20789,6 +20797,10 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                 [this] { app.stateMachine().popState(); }}},
         *menuMap);
     menu.bindInGame(&*menuInGame);
+    playInput.emplace(ApplicationPlayInput::Owners{*world, touch, hud, camera, menu, app.stateMachine(), [this] {
+                                                       const auto size = app.screenDimensions();
+                                                       return std::array<int32_t, 2>{size[0], size[1]};
+                                                   }});
 }
 
 // ScriptManager::getInstance 0x33d361 ->getMission 0x33d08d: ScriptManager +0x3c, NULL before GS3DStuff::load step 11's
@@ -20808,18 +20820,16 @@ ApplicationWorld::~ApplicationWorld()
 {
     // OG-478 review: a world released inside its own update() (Menus::Map::Update's quit reaches the application
     // loop's quitToMainMenu there) would return through freed members: refuse it loudly in every build.
-    if (updating) {
-        std::cerr << "ApplicationWorld destroyed inside its own update() (the quit to the main menu must retire the "
-                     "world until update() has returned).\n"
-                  << std::flush;
-        std::abort();
-    }
+    if (updating)
+        retailTeardownAbort("ApplicationWorld::~ApplicationWorld", "destroyed inside its own update() (the quit to the main "
+                                                                   "menu must retire the world until update() has returned).");
     quit();
 }
 
 void ApplicationWorld::quit()
 {
     if (!world) return; // already run by the quit sequence
+    playInput.reset();
     // Application::Quit 0x2d4cd0: the session pops its states (they borrow its parts) before its owners die. The
     // application keeps its ScriptManager binding while they pop: the GS* menu dtors (retail_gs_menus.h) reach
     // ScriptManager::resume 0x33cffd through it.
@@ -20974,7 +20984,9 @@ bool ApplicationWorld::update(int32_t milliseconds)
     hud.update(hudFrame(elapsed), texts);
     for (const auto& text : texts) menu.setText(text);
     world->host().events().update(elapsed);
+    if (playInput) playInput->beforeHud(elapsed); // OG-677
     world->hud().update(elapsed);
+    if (playInput) playInput->afterHud();
     audio.update(elapsed); // OG-664: SoundManager::update 0x353175 (the radio's next track, the slot pass, the voices)
     const bool switched = world->update(elapsed);
     menu.menuManager().update();
@@ -21233,7 +21245,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
                    bool arriveSeatedTest = false, bool skipAimTest = false,
-                   bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false)
+                   bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -21568,14 +21580,34 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return;
                 const POINT clientAt = touch->clientPoint(x, y, client);
                 const auto at = MAKELPARAM(int(clientAt.x), int(clientAt.y));
-                touch->message(window, pressed ? WM_LBUTTONDOWN : WM_LBUTTONUP, pressed ? MK_LBUTTON : 0, at);
+                touch->keyTouch(window, at, pressed);
             }});
     }
+    bool playTakesBack = false;
+    std::vector<AndroidKeyEvent> applicationKeyQueue;
+    int applicationKeyWait = 0;
     const auto applicationKeyEvents = [&] {
         if (!retailSession || !application) return;
-        for (const auto& event : touch->takeAndroidKeys()) {
+        const auto taken = touch->takeAndroidKeys();
+        applicationKeyQueue.insert(applicationKeyQueue.end(), taken.begin(), taken.end());
+        // The frame in which the finger lifts closes the caption, so the keys wait for the one after it.
+        if (applicationWorld && applicationWorld->playInputClosesCaption()) applicationKeyWait = 3;
+        if (applicationKeyWait > 0 && --applicationKeyWait > 0) return;
+        // OG-677 review: a release waits for the frame after its press, or a short press would be a touch no frame sees.
+        for (bool pressed = false; !applicationKeyQueue.empty() && (applicationKeyQueue.front().down || !pressed);) {
+            const auto event = applicationKeyQueue.front();
+            applicationKeyQueue.erase(applicationKeyQueue.begin());
+            pressed |= event.down;
+            // OG-677: a Back press that a button on the screen takes is that button's until it is let go.
+            if (event.key == RetailApplicationKeys::keyBack) {
+                if (event.down) playTakesBack = applicationWorld && applicationWorld->playInputTakesBack();
+                if (playTakesBack) continue;
+            }
             if (event.down) application->keys().pressed(event.key);
-            else application->keys().released(event.key);
+            else {
+                application->keys().released(event.key);
+                touch->cancelKeyTouch(window);
+            }
         }
     };
     const auto updateWorld = [&](double milliseconds) {
@@ -26176,6 +26208,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 continueFallbackSmoke();
                 return;
             }
+            const auto sessionKeysSmoke = [&] { // OG-677
+                sessionContinue(readSessionSave());
+                auto& session = applicationWorld->session();
+                runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
+                const SessionInputSmoke game{session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(),
+                                             machine, applicationWorld->cameraManager(), [&] {
+                                                 smokeClock.advance(33);
+                                                 updateWorld(33);
+                                                 if (!applicationWorld)
+                                                     throw std::runtime_error("Session keys smoke: the run quit to the main menu.");
+                                             }};
+                const char* soak = std::getenv("OPENGANGSTAR_OG677_SOAK");
+                unsigned seed = 0, frames = 0;
+                if (soak && sscanf_s(soak, "%u:%u", &seed, &frames) == 2) runSessionInputSoak(game, seed, frames);
+                else runSessionInputSmoke(game);
+                quitApplication();
+            };
             const auto sessionStateSmoke = [&] {
                 // OG-478: Continue on the retail session, then the in-game menu through the production input path: a
                 // Win32 left-button touch on the HUD pause button (the MiniMap, VirtualButton type 7: the on-foot /
@@ -27142,6 +27191,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest || prisonTest)) {
                 sessionStateSmoke();
+                return;
+            }
+            if (openingSmokeTest && retailSession && sessionKeysTest) {
+                sessionKeysSmoke();
                 return;
             }
             const auto retailOpeningSmoke = [&] {
@@ -33489,14 +33542,14 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
                     bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
-                    bool prisonTest)
+                    bool prisonTest, bool sessionKeysTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
                   playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                  prisonTest);
+                  prisonTest, sessionKeysTest);
 }
 
 bool retailSessionRequested()

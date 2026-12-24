@@ -493,6 +493,147 @@ void verifyCapturedTouch()
 }
 }
 
+// OG-677: the retail session's input: queued keys, the right button as a second finger, the fingers of the keys, and the
+// gamepads merged into one.
+void verifyPlayInput()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    Win32TouchInput input(480, 320);
+    input.message(window, WM_KEYDOWN, 'W', 0);
+    require(input.takePlayKeys().empty(), "Keys were queued before startPlayInput.");
+    input.startPlayInput();
+    input.message(window, WM_KEYDOWN, 'W', 0);
+    input.message(window, WM_KEYDOWN, 'W', 0);
+    input.message(window, WM_KEYUP, 'W', 0);
+    input.message(window, WM_KILLFOCUS, 0, 0);
+    const auto keys = input.takePlayKeys();
+    require(keys.size() == 4 && keys[0].kind == PlayKeyEvent::down && keys[0].key == 'W' && keys[1].kind == PlayKeyEvent::down &&
+                keys[2].kind == PlayKeyEvent::up && keys[3].kind == PlayKeyEvent::focusLost && input.takePlayKeys().empty(),
+            "The game window's keys were not queued in order, repeats and focus loss included.");
+
+    // A key that is let go while Alt is down, and the window menu, which reads the keyboard itself: nothing stays held.
+    input.message(window, WM_KEYDOWN, 'W', 0);
+    input.message(window, WM_SYSKEYUP, 'W', 0);
+    input.message(window, WM_KEYDOWN, 'D', 0);
+    input.message(window, WM_ENTERMENULOOP, 0, 0);
+    const auto alt = input.takePlayKeys();
+    require(alt.size() == 4 && alt[1].kind == PlayKeyEvent::up && alt[1].key == 'W' && alt[3].kind == PlayKeyEvent::focusLost &&
+                input.movement() == std::array{0.f, 0.f},
+            "A key stayed held after Alt or the window menu.");
+
+    // The touch of an Android key stays where it is while the mouse moves, and goes with the key.
+    input.keyTouch(window, at(66, 66), true);
+    input.message(window, WM_MOUSEMOVE, 0, at(300, 300));
+    input.message(window, WM_LBUTTONUP, 0, at(300, 300));
+    input.stepPlayMouse();
+    auto held = input.getTouchIDList();
+    require(held.count == 1 && input.getTouchPoint(held.ids[0])->x == 33, "The mouse moved or ended an Android key's touch.");
+    input.keyTouch(window, at(66, 66), false);
+    require(input.getTouchIDList().count == 0 && GetCapture() != window, "An Android key's touch stayed after its release.");
+    input.keyTouch(window, at(66, 66), true);
+    input.cancelKeyTouch(window);
+    require(input.getTouchIDList().count == 0 && GetCapture() != window, "An Android key's touch was not cancelled.");
+    input.keyTouch(window, at(66, 66), true); // the mouse button takes over
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
+    input.cancelKeyTouch(window);
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(120, 100));
+    input.stepPlayMouse();
+    held = input.getTouchIDList();
+    require(held.count == 1 && input.getTouchPoint(held.ids[0])->x == 60, "The mouse did not take over an Android key's touch.");
+    input.message(window, WM_LBUTTONUP, 0, at(120, 100));
+    require(input.getTouchIDList().count == 0, "The mouse's touch stayed after an Android key's.");
+
+    // Both buttons are fingers, and each moves once per frame however many moves Windows sent.
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
+    input.message(window, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, at(200, 100));
+    auto ids = input.getTouchIDList();
+    require(ids.count == 2 && input.takeCameraDrag() == std::array{0.f, 0.f}, "The right button is not a second finger.");
+    const auto right = ids.ids[1];
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON | MK_RBUTTON, at(240, 100));
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON | MK_RBUTTON, at(260, 120));
+    require(input.getTouchPoint(right)->x == 100, "A mouse finger moved between two frames.");
+    input.stepPlayMouse();
+    auto moved = input.getTouchDisplacement(right);
+    require(input.getTouchPoint(right)->x == 130 && moved.x == 30 && moved.y == 10 && input.getTouchPoint(ids.ids[0])->x == 130,
+            "The frame's mouse move did not carry its whole displacement to both fingers.");
+    input.stepPlayMouse();
+    moved = input.getTouchDisplacement(right);
+    require(moved.x == 0 && moved.y == 0, "A still mouse finger kept its last displacement.");
+    input.message(window, WM_LBUTTONUP, MK_RBUTTON, at(260, 120));
+    require(input.getTouchIDList().count == 1 && GetCapture() == window, "The left button's release took the right finger along.");
+    input.message(window, WM_RBUTTONUP, 0, at(260, 120));
+    require(input.getTouchIDList().count == 0 && GetCapture() != window, "The right finger stayed after its release.");
+    // A release that another program took, and a focus loss.
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
+    input.message(window, WM_MOUSEMOVE, 0, at(210, 100));
+    require(input.getTouchIDList().count == 0, "The right finger stayed without its button.");
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
+    input.message(window, WM_KILLFOCUS, 0, 0);
+    require(input.getTouchIDList().count == 0, "The right finger stayed after a focus loss.");
+
+    // The fingers of the keys. The game can clear the touch screen; a slot taken over belongs to its new finger alone.
+    const auto point = [](short x, short y) { return Point2D<short>(x, y); };
+    require(!input.fingerDown(0x1000) && input.fingerBegan(0x1000, point(50, 60)) && input.fingerDown(0x1000),
+            "A key's finger did not land.");
+    input.fingerMoved(0x1000, point(70, 60));
+    ids = input.getTouchIDList();
+    require(ids.count == 1 && input.getTouchPoint(ids.ids[0])->x == 70, "A key's finger did not move.");
+    input.clear();
+    require(!input.fingerDown(0x1000), "A cleared finger still counts as down.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
+    input.fingerEnded(0x1000);
+    require(input.getTouchIDList().count == 1, "A cleared finger's end lifted the finger that has its slot now.");
+    input.message(window, WM_LBUTTONUP, 0, at(100, 100));
+    for (long i = 0; i < 8; ++i) require(input.fingerBegan(0x1000 + i, point(5, 5)), "Eight fingers did not fit.");
+    require(!input.fingerBegan(0x1010, point(5, 5)) && !input.fingerDown(0x1010), "A ninth finger landed.");
+    input.stopPlayInput();
+    require(input.getTouchIDList().count == 0, "The keys' fingers stayed after stopPlayInput.");
+    DestroyWindow(window);
+
+    // Two gamepads are one; one that is unplugged takes only its own part away, and an empty slot is not asked each frame.
+    std::array<bool, 4> plugged{false, true, false, true};
+    std::array<XINPUT_GAMEPAD, 4> pads{};
+    std::array<int, 4> asked{};
+    pads[1].wButtons = XINPUT_GAMEPAD_A;
+    pads[1].sThumbLX = 9000;
+    pads[3].wButtons = XINPUT_GAMEPAD_B;
+    pads[3].sThumbLX = -32768;
+    pads[3].bRightTrigger = 200;
+    const auto read = [&](DWORD i, XINPUT_STATE& state) -> DWORD {
+        ++asked[i];
+        if (!plugged[i]) return ERROR_DEVICE_NOT_CONNECTED;
+        state.Gamepad = pads[i];
+        return ERROR_SUCCESS;
+    };
+    auto pad = input.readGamepads(read, 1000);
+    require(pad && pad->wButtons == (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B) && pad->sThumbLX == -32768 && pad->bRightTrigger == 200,
+            "Two gamepads were not merged.");
+    plugged[3] = false;
+    pad = input.readGamepads(read, 1016);
+    require(pad && pad->wButtons == XINPUT_GAMEPAD_A && pad->sThumbLX == 9000 && pad->bRightTrigger == 0,
+            "An unplugged gamepad kept its controls held.");
+    plugged[0] = true;
+    pads[0].wButtons = XINPUT_GAMEPAD_X;
+    pad = input.readGamepads(read, 1032);
+    require(pad && pad->wButtons == XINPUT_GAMEPAD_A && asked[0] == 1, "An empty gamepad slot was asked in every frame.");
+    pad = input.readGamepads(read, 1000 + Win32TouchInput::emptyGamepadRetryMs);
+    require(pad && pad->wButtons == (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_X), "A gamepad plugged in later was not found.");
+    plugged = {};
+    require(!input.readGamepads(read, 9000), "No gamepad connected still gave a state.");
+    XINPUT_GAMEPAD raw{};
+    raw.sThumbRY = 32767;
+    raw.sThumbLX = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+    raw.bLeftTrigger = 255;
+    raw.bRightTrigger = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+    input.updateGamepad(raw);
+    const auto normal = input.normalizedGamepad();
+    require(normal.left == std::array{0.f, 0.f} && std::abs(normal.right[1] - 1.f) < 0.001f && normal.leftTrigger == 1.f &&
+                normal.rightTrigger == 0.f,
+            "The gamepad state was not normalised.");
+}
+
 int main() try {
     verifyCapturedTouch();
     Win32TouchInput input(480, 320);
@@ -581,6 +722,7 @@ int main() try {
     verifySkipButton(); // OG-541
     verifyDrivingButtons();
     verifyDeviceScreenTouch();
+    verifyPlayInput();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

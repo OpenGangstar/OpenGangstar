@@ -13,8 +13,8 @@ The original code exists in matched source (`games/gangstar-wch/src/game/input`,
 original at the address in its comment, and the port keeps the single-precision
 operand order (`/fp:strict`).
 
-Nothing in production uses the component yet. This file is the contract for the
-player and world-load integration owners.
+The retail session (`--retail-session`) runs on this component. OG-677 connected its keyboard, gamepad and camera
+touches ("Keyboard and gamepad" below). CityRender, the default mode, has its own input path in `Win32TouchInput`.
 
 ## Structure
 
@@ -212,40 +212,78 @@ OG-508: the touch points are in device-screen units, 569 x 320 at the 854 x 480 
 their `RetailHudElement::touchRegion` on huds.bsprite's 568 canvas, 1:1 on that screen. The control targets above use
 the same regions.
 
-| Win32 input | Original input |
-| --- | --- |
-| Left mouse button | Finger, external id 1 (`Win32TouchInput::message`, unchanged): `touchBegan`/`touchMoved`/`touchEnded` in device-screen coordinates (OG-508). The HUD controls take it, otherwise it is a camera touch: a drag rotates and a tap targets (release point above). |
-| Right mouse button | Finger, external id 2: a second finger, so the camera can be dragged while the stick is held. |
-| Touch and pen pointers (`WM_POINTER*`) | Finger, external id `0x100 + pointerId`, with `retailControlTouchCoordinate` (Win32TouchInput's `coordinate * bound / extent`). |
-| W A S D and arrow keys, on foot | `EvKeyboard` with key = VK code (VK equals Irrlicht `EKEY_CODE`), press and release. `movementKeys`, as in the original Win32 build. |
-| F, on foot or sniping | `EvKeyboard 'F'`: the original attack key (press: attack pressed/held, release: released). |
-| W S A D, arrows, Q, E while sniping | `EvKeyboard`: `incVerticalAngle(±1)`, `rotatePlayer(±1°)`, zoom (`fov--` / `fov++` within 6..50). |
-| E (gamepad A) | Finger on the first visible type-2 button (enter car on foot, exit car while driving). |
-| W / Up, S / Down while driving (gamepad RT / LT) | Finger on the visible accelerate (4) / brake (5) button, otherwise on the vertical slide at the knob centre − minimumY / + maximumY. |
-| A D / Left Right while driving (gamepad left stick X) | Finger on the first visible stick (Mode0), wheel or horizontal slide. It lands at the centre, steps one pixel, then deflects to ± reach (stick radius, 70 for the wheel). |
-| Gamepad left stick, on foot | Finger on the stick (Mode2), deflected `(x, -y) * radius`. The first move is one pixel on the dominant axis, because AnalogStick ignores a first displacement above one pixel on both axes. |
-| F while driving (gamepad X anywhere) | Finger on the visible attack button (type 0). |
-| Tab (gamepad Y) | Finger on the visible weapon button (type 6). |
-| Esc (gamepad B / Start) | Finger on the first visible of: skip (18), exit sight (10), pause / minimap (7). |
-| Left mouse button / Esc / gamepad Back on CityRender in a mission cinematic | OG-541: the ScriptManager +0x48 skip button (type 18) while shown: a touch begun in its region (cinematics_hud frame 1) is the button's (no screen press, no camera touch) and its release inside is Released; Esc / Back is a finger on it (HUD.md "OG-541"). |
-| R | Finger on the radio toggle (type 8). |
-| Gamepad right stick | Finger landing at (240, 160) and moving `round(stick * 8)` pixels a frame (a camera drag; at the screen edge it lifts and lands again). |
+### Keyboard and gamepad
 
-OG-479: the retail session (`--retail-session`) binds Esc / gamepad B to the Android Back key and the
-Applications key / gamepad Start to the Android Menu key instead (Application::appKeyPressed /
-appKeyReleased, MENUS.md "Android Back and Menu keys (OG-479)").
+One table for the retail session (OG-677). `Win32TouchInput` queues the window's keys and merges the gamepads,
+`RetailControlInput` maps them, and `ApplicationPlayInput` (application_input.h) applies the result before
+`CHudManager::update`. CityRender uses the same keys and buttons, except where the last column says otherwise.
+
+| Key | Gamepad | Where | Original input | CityRender |
+| --- | --- | --- | --- | --- |
+| W A S D, arrows | left stick | on foot | keys: `EvKeyboard`, raised in every frame the key is down (Win32's key repeat; `stickEnabled` is false during an attack). Stick: a finger on the AnalogStick, which walks or runs by its deflection | same |
+| A D, Left Right | left stick | driving | the accelerometer reading (`EvAccelerometer`) when the options steer by tilt, else a finger on the stick, wheel or horizontal slide | same |
+| W / S, Up / Down | RT / LT | driving | a finger on the accelerate / brake pedal, or on the vertical slide (a trigger's depth is the slide's) | same |
+| E | A | on foot, driving | a finger on the car button (type 2), or on the shop button (type 3) when that is shown | same |
+| F | Y | on foot, sights | `EvKeyboard 'F'`; with the sniper rifle or the camera in hand, a finger on the attack button, which opens the sight | same |
+| F | Y | driving | a finger on the attack button | same |
+| Q | X | on foot | the lock button's event (type 1; no retail HUD element raises it) | same |
+| Tab | RB | on foot, driving | a finger on the weapon button (type 6) | same |
+| W A S D, arrows, Q, E | right stick (turns only) | sights | keys: one `EvKeyboard` for each `WM_KEYDOWN`, repeats included: turn one step, zoom one step. Stick: the camera finger, which `FPSCamera` reads | same keys |
+| X, Esc | LB, B | sights | a finger on the exit button (type 10) | X and LB only |
+| Esc | B | a cinematic with its skip button | a finger on the skip button (type 18) | same |
+| Esc | B | everywhere else | the Android Back key (OG-479, MENUS.md) | nothing in the game |
+| Applications | Start | everywhere | the Android Menu key (OG-479) | nothing |
+| R | D-pad up | driving | a finger on the radio toggle (type 8) | same |
+| `[` `]` | D-pad left / right | driving | a finger that swipes 20 pixels across the Radio | same |
+| Enter, Space | A | a caption, dialog or failure that waits for a touch | a finger on the caption's btnClose, else at the centre of the screen | mouse only |
+| right mouse button drag | right stick | on foot, driving | a second finger, which `CHudManager` hands to `CameraManager` | same effect |
+| double right click | right stick click | on foot, driving | a double tap on the camera (`processTouchRelease` 0x333095) | recentres in a car |
+| left mouse button | none | everywhere | the first finger: buttons, menus, camera, and a tap on a person to lock | same |
+
+There is no map key: the map is the pause menu's first page, so Esc, B, Applications or Start open it.
+
+Rules, each with a check in `tests/retail_controls.cpp` or `tests/win32_input.cpp`:
+
+- **Held controls** (walk, steer, pedals, camera) let go while the game takes no input (a control lock, a cinematic, a
+  menu, the arrest, the death) and go on afterwards if the key is still down. A direction held while the player gets
+  into a car is the pedal or the steering there, and the other way round.
+- **Presses** (car, attack, weapon, radio, back) need a key press made while the game takes input, and are one press
+  each, however long the key stays down. Key repeat is ignored. A key that goes down and up between two frames counts;
+  a pad is read once a frame.
+- **A walk that the on-foot handler did not see end** (its event was dropped under a lock, a sight or the way into a
+  car) is ended when it listens again. `CControlManager::lock` clears only the movement keys, as in the original.
+- **The sight** opens after the walk has ended (one frame later for the keys, two for the stick), because the sniper
+  handler takes no end of a walk. A mouse click on the attack button in the middle of a walk opens it at once, as a
+  finger does in the original: the player then keeps the walk mode, without moving, until the sight is left.
+- **A caption that slides in or out** has no button on the screen yet. Gamepad A does nothing then; it is not the car
+  button, which would take the player out of the car.
+- **Focus loss** lets every key and button go. A finger on a button slides off first, so the button is canceled and not
+  released.
+- **Two gamepads** are one: the buttons are added, and the stick or trigger that is out further counts. One that is
+  unplugged takes only its own part away. An empty XInput slot is asked every two seconds.
+- **The touch screen has eight slots.** `GSInGameMenu` and others clear it; a held control lands again.
 
 The following are not forwarded:
 
 - **The original driving keyboard.** It writes +984/+988/+992 on the inverted
   edge (a press of W/S clears +984, and a release of S sets it to −1), which
   leaves a car stuck in reverse.
-- **The development keys.**
-- **Keys for another handler.** A key release reaches only the handler that
-  received the press (`keyboardHandler`).
+- **The development keys** (digits, B C G H J L M P T U V Y Z and the F keys: spawns, cash, cameras).
 
-`releaseAll` (WM_KILLFOCUS) returns the releases of the forwarded keys and lifts
-every key and gamepad finger at the next `frame`.
+Checks: `--session-keys-smoke-test --retail-session` (ctest `retail_session_keys`) plays the session by window key
+messages and then by pad states. With `OPENGANGSTAR_OG677_SOAK=<seed>:<frames>` it plays random keys, pad states and mouse
+fingers instead, and fails on any stop, or if anything stays held at the end.
+
+**The pause over a caption.** `GSInGameMenu::ctor` 0x2e28de stores the MenuManager's depth and `update` 0x2e27ee leaves
+the menu when the depth is back at it. In the original, a caption whose close button is down in the frame in which the
+pause opens goes away after the depth was read: the menu closes at once, with its Map page still active under the game
+and its Quit button at (66, 240), under the stick. In the port the Android Back and Menu keys wait while a confirm press
+is on its way or a finger is on the caption's close button, so the pause opens after the caption is gone. No key is lost
+by the wait. The smoke test checks it.
+
+**Mouse or touch only.** The pages of the in-game menus (pause menu, shop, bribe and side mission dialogs) take a click on
+their buttons, as the original takes a finger. The arrow keys, Enter, the D-pad and A do nothing there. Back, on the Map
+page, opens the quit question, which needs a click too; the Menu key closes the pause menu from the Map page.
 
 ### Left click lock on the default Play path (OG-449)
 
@@ -421,50 +459,12 @@ world-load integration (GS3DStuff::load steps 11-13).
    which attaches the on-foot handler. Steps 11-13 call `isLocked()`, `init()`
    and `unlock()` as WORLD_LOAD.md lists. Raise or `refresh()` once before the
    first input so that the constructor's pending attaches apply.
-3. **Per frame**, in the original order:
-   1. Feed `Win32TouchInput::message` (mouse) and the WM_POINTER fingers.
-   2. Call `RetailControlInput::frame` with the active handler and the targets
-      from `retailControlTarget(control)` in resetElements order. Apply its ops
-      as `touchBegan`/`touchMoved`/`touchEnded` on `getID(externalId)` slots.
-   3. Call `TouchScreenBase::update(seconds)`.
-   4. Run `retailHudRouteTouches(resetElements, RetailControlHudScreen,
-      &cameraReceiver, elapsedMs)` while the HUD is unlocked. Set
-      `cameraReceiver.inputs` first (menu consumed cursors, `isInCinematic` and
-      the real time).
-   5. Call `RetailControlManager::update()`.
-
-   `WM_KEYDOWN`/`WM_KEYUP` go to `RetailControlInput::key(vk, down,
-   manager.active())`, and the integration raises the returned event. The HUD
-   shows and hides the controls through its own walking/driving/sniping. The
-   `hudWalking`/`hudDriving` host calls must also call
-   `RetailAnalogStick::switchMode(bothAxes / horizontalMode)`, as
-   CHudManager::walking/driving do.
-4. **Camera tap targeting.** After the routing, when
-   `cameraReceiver.lastRelease == tap`, run `tappedTarget(cameraReceiver.releasePoint,
-   camera position)` (CAMERA.md "Release actions"). On `doubleTap`, run the
-   double-tap action, which `cityCameraDoubleTap` already does. Then reset
-   `lastRelease`.
-5. **What this replaces in production.**
-   - vulkan.cpp `touch->movement(occupied)` → `playback.walk` is replaced by the
-     handler's `move`/`movementKeys`, `accelerate`/`brake`/`turn` host calls.
-   - The interaction, lock and punch presses are replaced by button events 2,
-     1/tap and 0. These are `takeVehiclePress`, `takeTargetLockPress`,
-     `takePunchPress` and `takePress` (gameplay).
-   - `takeCutsceneSkip` is replaced by button 18.
-   - `takeRadioStep` is replaced by buttons 8/9/11.
-   - The camera paths are replaced by the camera finger and
-     `RetailControlCameraReceiver`:
-     - `takeCameraDrag`, `takeCameraTaps` and `takeCameraRecenter`;
-     - `cityCameraTouch` and `cityCameraRelease` (city_view.cpp);
-     - the summed right-button drag in `Win32TouchInput::message`.
-
-     `cityCameraDoubleTap` is kept as the double-tap action.
-   - The gamepad paths in `Win32TouchInput` (`movement`, `updateGamepad` outside
-     menus) are replaced by `RetailControlInput::gamepad`. The menu pointer and
-     menu navigation stay.
-
-   The retired `Win32TouchInput` members can then be deleted. This deletion is
-   in win32_touch.* and tests/win32_input.cpp, and the integration does it.
+3. **Per frame.** `ApplicationWorld::update` calls `ApplicationPlayInput::beforeHud` (window input to touches and
+   events, and `cameraReceiver.inputs`), then `CHudManager::update` (routing), then `afterHud`.
+4. **Camera tap targeting.** `afterHud` acts on `cameraReceiver.lastRelease`: a tap runs `tappedTarget` 0x332f95 at the
+   release point and sets or clears the player's target, a double tap clears it or recentres the vehicle camera.
+5. **CityRender** still uses `Win32TouchInput`'s own members (`movement`, `takeVehiclePress`, `takePunchPress`,
+   `takeCameraDrag` and the others). They can go when that mode goes.
 6. **Host semantics to keep:**
    - `minimapFollow(player)` is the Character subobject (PlayerTest + 4).
    - `setRadioToggle(t)` also writes radio +0x54 bit 0 = !t.
@@ -475,8 +475,6 @@ world-load integration (GS3DStuff::load steps 11-13).
 
 ## Limitations
 
-- **Integration.** The component is not wired into vulkan.cpp or city_view (by
-  design).
 - **Development keys.** The on-foot spawns, cash, items and car tuning, the
   driving repair, deformation weights, health, mesh visibility and camera
   tuning, and the sniper mesh show/hide are reported through `debugKey` and not

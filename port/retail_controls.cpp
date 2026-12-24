@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 // Float operations keep the original single-precision operand order (CONTROLS.md).
 
@@ -1322,6 +1323,18 @@ RetailControlTarget retailControlTarget(const RetailSlideControl& slide)
     return target;
 }
 
+RetailControlTarget retailControlTarget(const RetailHudRadio& radio)
+{
+    RetailControlTarget target;
+    target.kind = RetailControlTarget::swipe;
+    // Radio::processTouch 0x32a88d takes no swipe while the radio is off (+0x54 bit 0).
+    target.visible = radio.isVisible() && !(radio.radioFlags & 1u);
+    target.region = radio.touchRegion;
+    target.origin = regionCenter(radio.touchRegion);
+    target.reach = {20, 0}; // getSwipeDirection needs 12 pixels
+    return target;
+}
+
 int16_t retailControlTouchCoordinate(int32_t client, int16_t bound, int32_t extent)
 {
     if (client < 0) return -1;
@@ -1330,191 +1343,438 @@ int16_t retailControlTouchCoordinate(int32_t client, int16_t bound, int32_t exte
 }
 
 namespace {
-enum Role : int32_t { roleSteer, roleAccelerate, roleBrake, roleCar, roleAttack, roleWeapon, roleBack, roleRadio, roleCamera,
-                      roleCount };
-
-bool isMovementKey(uint32_t key)
-{
-    return key == 'W' || key == 'A' || key == 'S' || key == 'D' || (key >= 37 && key <= 40);
-}
-
-// The keys that go out as original EvKeyboard events, per handler (CONTROLS.md).
-bool originalKey(uint32_t key, RetailControlHandlerKind handler)
-{
-    switch (handler) {
-    case RetailControlHandlerKind::onFoot: return isMovementKey(key) || key == 'F';
-    case RetailControlHandlerKind::sniper: return isMovementKey(key) || key == 'F' || key == 'Q' || key == 'E';
-    case RetailControlHandlerKind::driving: return false;
-    }
-    return false;
-}
-
 // Win32 virtual-key codes (equal to Irrlicht EKEY_CODE).
-constexpr uint32_t VK_TAB_CODE = 0x09, VK_ESCAPE_CODE = 0x1b, VK_LEFT_CODE = 0x25, VK_UP_CODE = 0x26, VK_RIGHT_CODE = 0x27,
-                   VK_DOWN_CODE = 0x28;
-constexpr uint16_t padA = 0x1000, padB = 0x2000, padX = 0x4000, padY = 0x8000, padStart = 0x0010;
+constexpr uint32_t keyTab = 0x09, keyEnter = 0x0d, keyEscape = 0x1b, keySpace = 0x20, keyLeft = 0x25, keyUp = 0x26,
+                   keyRight = 0x27, keyDown = 0x28, keyBracketLeft = 0xdb, keyBracketRight = 0xdd;
+// XINPUT_GAMEPAD_* bits as keys (RetailControlInput::padBase + the bit's number).
+constexpr uint32_t padKey(uint16_t bit)
+{
+    uint32_t number = 0;
+    while (!(bit >> number & 1)) ++number;
+    return 256 + number;
+}
+constexpr uint32_t padUp = padKey(0x0001), padLeft = padKey(0x0004), padRight = padKey(0x0008),
+                   padRightThumb = padKey(0x0080), padLeftShoulder = padKey(0x0100), padRightShoulder = padKey(0x0200),
+                   padA = padKey(0x1000), padB = padKey(0x2000), padX = padKey(0x4000), padY = padKey(0x8000);
+
+// COnFootControlHandler's movementKeys order: W, A, S, D, each with its arrow key.
+constexpr std::array<std::array<uint32_t, 2>, 4> movementKeys{{{'W', keyUp}, {'A', keyLeft}, {'S', keyDown}, {'D', keyRight}}};
+// The keys SniperControlHandler::onKeyboardEvent 0x32f201 takes besides F (CONTROLS.md; F22 / F23 double Q and E).
+constexpr std::array<uint32_t, 10> sightKeys{'Q', 'E', 'W', 'A', 'S', 'D', keyLeft, keyUp, keyRight, keyDown};
 } // namespace
 
-std::optional<RetailKeyboardEvent> RetailControlInput::key(uint32_t virtualKey, bool down, RetailControlHandlerKind handler)
+void RetailControlInput::key(uint32_t virtualKey, bool down)
 {
-    if (virtualKey >= held.size()) return std::nullopt;
-    const bool wasDown = held[virtualKey];
-    held[virtualKey] = down;
-    if (down) {
-        if (wasDown || !originalKey(virtualKey, handler)) return std::nullopt;
-        keyboardHandler[virtualKey] = int32_t(handler) + 1;
-        return RetailKeyboardEvent(0, int32_t(virtualKey), true);
-    }
-    // A release reaches the handler that received the press only.
-    const bool sent = keyboardHandler[virtualKey] == int32_t(handler) + 1;
-    keyboardHandler[virtualKey] = 0;
-    if (!wasDown || !sent) return std::nullopt;
-    return RetailKeyboardEvent(0, int32_t(virtualKey), false);
+    if (virtualKey >= keys.size()) return;
+    auto& state = keys[virtualKey];
+    if (down && state.repeats < 8) ++state.repeats;
+    if (state.down == down) return;
+    state.down = down;
+    // A frame takes one change of a key. Of a burst of taps in one frame the first two are kept.
+    if (++state.changes > 4) state.changes -= 2;
 }
 
-std::vector<RetailKeyboardEvent> RetailControlInput::releaseAll()
+void RetailControlInput::gamepad(const Gamepad& state)
 {
-    std::vector<RetailKeyboardEvent> releases;
-    for (uint32_t key = 0; key < held.size(); ++key) {
-        if (held[key] && keyboardHandler[key]) releases.emplace_back(0, int32_t(key), false);
-        held[key] = false;
-        keyboardHandler[key] = 0;
-    }
+    pad = state;
+    for (uint32_t bit = 0; bit < 16; ++bit)
+        if (const bool down = (state.buttons >> bit & 1) != 0; keys[padBase + bit].down != down) key(padBase + bit, down);
+}
+
+void RetailControlInput::releaseAll()
+{
+    keys = {};
     pad = {};
-    return releases;
+    armed = {};
+    doubleTap = 0;
+    stations = 0;
+    for (const auto role : {roleCar, roleAttack, roleWeapon, roleBack, roleRadio, roleConfirm})
+        if (fingers[size_t(role)].down) fingers[size_t(role)].leaving = Finger::slideOff;
 }
 
-std::vector<RetailControlTouchOp> RetailControlInput::frame(const Frame& context)
+bool RetailControlInput::held(std::initializer_list<uint32_t> list) const
 {
-    const auto keyDown = [&](std::initializer_list<uint32_t> keys) {
-        for (const auto key : keys)
-            if (held[key]) return true;
-        return false;
-    };
-    const auto find = [&](auto predicate) {
-        for (size_t i = 0; i < context.targets.size(); ++i)
-            if (context.targets[i].visible && predicate(context.targets[i])) return int32_t(i);
-        return int32_t(-1);
-    };
-    const auto button = [&](int32_t type) {
-        return find([&](const RetailControlTarget& t) { return t.kind == RetailControlTarget::button && t.buttonType == type; });
-    };
-    const bool driving = context.handler == RetailControlHandlerKind::driving;
-    const bool onFoot = context.handler == RetailControlHandlerKind::onFoot;
+    return std::any_of(list.begin(), list.end(), [&](uint32_t key) { return keys[key].seen; });
+}
 
-    struct Want {
-        bool active = false;
-        int32_t target = -1;
-        std::array<float, 2> deflection{};  // -1..1 of the target's reach (x right, y down)
+bool RetailControlInput::pressed(std::initializer_list<uint32_t> list) const
+{
+    return std::any_of(list.begin(), list.end(), [&](uint32_t key) { return keys[key].pressed; });
+}
+
+bool RetailControlInput::confirming() const
+{
+    if (armed[roleConfirm] || fingers[roleConfirm].down) return true;
+    const auto live = [&](uint32_t key) { return keys[key].seen || keys[key].changes; };
+    return live(keyEnter) || live(keySpace) || live(padA);
+}
+
+template <class Predicate> const RetailControlTarget* RetailControlInput::find(const Frame& frame, Predicate predicate)
+{
+    for (const auto& target : frame.targets)
+        if (target.visible && predicate(target)) return &target;
+    return nullptr;
+}
+
+const RetailControlTarget* RetailControlInput::button(const Frame& frame, int32_t type)
+{
+    return find(frame, [&](const RetailControlTarget& target) {
+        return target.kind == RetailControlTarget::button && target.buttonType == type;
+    });
+}
+
+void RetailControlInput::lift(Finger& finger, Step& step)
+{
+    if (finger.down) step.touches.push_back({RetailControlTouchOp::ended, finger.id, finger.at[0], finger.at[1]});
+    finger.down = false;
+    finger.leaving = Finger::onButton;
+}
+
+// The game took the finger off the screen itself: TouchScreenBase::clear (ScriptManager::checkScreenPress and others).
+bool RetailControlInput::lost(const Finger& finger, const Frame& frame) const
+{
+    return finger.down && frame.fingerDown && !frame.fingerDown(finger.id);
+}
+
+// The keys that go out as original EvKeyboard events, each only while the control it stands for is on the screen.
+void RetailControlInput::keyboardEvents(const Frame& frame, Step& step, bool standStill)
+{
+    const bool onFoot = frame.handler == RetailControlHandlerKind::onFoot;
+    const bool sight = frame.handler == RetailControlHandlerKind::sniper;
+    const auto raise = [&](uint32_t key, bool down) { step.keyboard.emplace_back(0, int32_t(key), down); };
+
+    if (onFoot && frame.play) {
+        const bool stick = find(frame, [](const RetailControlTarget& t) { return t.kind == RetailControlTarget::stick; });
+        for (size_t i = 0; i < movementKeys.size(); ++i) {
+            const uint32_t key = movementKeys[i][0];
+            // onKeyboardEvent 0x32e835 stores stickEnabled, false during an attack: the press is raised again in every
+            // frame, as Win32's key repeat did, so walking goes on after a punch or a lock.
+            if (stick && !standStill && held({key, movementKeys[i][1]})) {
+                raise(key, true);
+                moveSent[i] = true;
+            } else if (std::exchange(moveSent[i], false)) {
+                raise(key, false);
+            }
+        }
+        // The handler never got the end of a walk that a lock or a sight cut off (an EvStickReleased or a key's release), so
+        // the walk cycle still runs. With the direction let go since, a key's release ends it (PlayerTest::stopMoving).
+        if (std::exchange(walkCut, false) && pad.leftX == 0 && pad.leftY == 0 &&
+            std::none_of(moveSent.begin(), moveSent.end(), [](bool sent) { return sent; }))
+            raise('W', false);
+        movementCleared = false;
+    } else if (std::any_of(moveSent.begin(), moveSent.end(), [](bool sent) { return sent; })) {
+        // The handler drops the release now: clear its movementKeys, or the player would walk on by himself. On foot
+        // the release follows when the handler takes events again (it stops the walk cycle).
+        if (!std::exchange(movementCleared, true)) step.clearMovement = true;
+        if (!onFoot) {
+            moveSent = {};
+            movementCleared = false;
+            walkCut = true;
+        }
+    }
+
+    if (sight && frame.play) {
+        // One event for each WM_KEYDOWN, Windows' key repeat included: every press turns or zooms by one step.
+        for (const auto key : sightKeys)
+            for (int32_t n = keys[key].repeats; n > 0; --n) raise(key, true);
+    }
+
+    // The attack key: on foot and in the sights EvKeyboard 'F'. With a sight weapon in hand the original opens the
+    // sight only from the button (onEvent 0x32ed5d), so frame() puts a finger on it.
+    const bool attackKey = (onFoot && !frame.sightWeapon) || sight;
+    if (!frame.play || attackSent != frame.handler) attackHeld = false;
+    if (!frame.play) return;
+    const bool down = held({'F', padY});
+    if (attackSent == frame.handler) {
+        if (attackHeld && down && attackKey) {
+            raise('F', true);
+            return;
+        }
+        raise('F', false);
+        attackSent.reset();
+        attackHeld = false;
+        if (!pressed({'F', padY})) return;
+    }
+    if (attackKey && pressed({'F', padY}) && button(frame, RetailButtonType::attack)) {
+        raise('F', true);
+        attackSent = frame.handler;
+        attackHeld = true;
+    }
+}
+
+// A press control's finger: it lands once for each key press and stays while the key is held.
+void RetailControlInput::press(Role role, bool isPressed, bool isHeld, bool allowed, const RetailControlTarget* target,
+                               int32_t minimumFrames, const Frame& frame, Step& step)
+{
+    auto& finger = fingers[size_t(role)];
+    if (lost(finger, frame)) finger.down = false;
+    if (isPressed) armed[size_t(role)] = true;
+    if (!allowed) armed[size_t(role)] = false;
+    if (finger.down) {
+        ++finger.frames;
+        if (finger.leaving == Finger::slideOff) {
+            step.touches.push_back({RetailControlTouchOp::moved, finger.id, -1, -1});
+            finger.at = {-1, -1};
+            finger.leaving = Finger::slidOff;
+            return;
+        }
+        const bool same = target && target->slot == finger.target.slot && target->buttonType == finger.target.buttonType;
+        if (finger.leaving == Finger::onButton && same && allowed && (isHeld || finger.frames < minimumFrames)) return;
+        // Pressed again in this frame: `armed` keeps the press, and the finger lands in the next one. The button needs
+        // a frame without a finger to raise Released.
+        lift(finger, step);
+        return;
+    }
+    if (!armed[size_t(role)]) return;
+    if (!target) {
+        if (!isHeld) armed[size_t(role)] = false;
+        return;
+    }
+    armed[size_t(role)] = false;
+    finger.target = *target;
+    finger.at = {int16_t(std::lround(target->origin[0])), int16_t(std::lround(target->origin[1]))};
+    finger.down = true;
+    finger.leaving = Finger::onButton;
+    finger.frames = 0;
+    step.touches.push_back({RetailControlTouchOp::began, finger.id, finger.at[0], finger.at[1]});
+}
+
+// A held control's finger: lands at the target's origin, moves to origin + reach the next frame (the original AnalogStick
+// and Wheel ignore a touch with no displacement), and lifts with the key or when the target is hidden.
+void RetailControlInput::follow(Role role, const Want& want, const Frame&, Step& step)
+{
+    auto& finger = fingers[size_t(role)];
+    const bool usable = want.active && want.target;
+    if (finger.down && (!usable || want.target->slot != finger.target.slot || want.target->kind != finger.target.kind ||
+                        want.target->buttonType != finger.target.buttonType))
+        lift(finger, step);
+    if (!usable) return;
+    const auto& target = *want.target;
+    std::array<float, 2> reach = target.reach;
+    if (target.kind == RetailControlTarget::slideVertical) reach = {0, want.deflection[1] < 0 ? target.reach[0] : target.reach[1]};
+    const std::array<int16_t, 2> goal{int16_t(std::lround(target.origin[0] + reach[0] * want.deflection[0])),
+                                      int16_t(std::lround(target.origin[1] + reach[1] * want.deflection[1]))};
+    if (!finger.down) {
+        finger.at = {int16_t(std::lround(target.origin[0])), int16_t(std::lround(target.origin[1]))};
+        finger.down = true;
+        finger.nudged = false;
+        finger.target = target;
+        step.touches.push_back({RetailControlTouchOp::began, finger.id, finger.at[0], finger.at[1]});
+        return;
+    }
+    if (goal == finger.at) return;
+    std::array<int16_t, 2> next = goal;
+    if (!finger.nudged && (target.kind == RetailControlTarget::stick || target.kind == RetailControlTarget::wheel)) {
+        // AnalogStick/Wheel ignore a first displacement that exceeds one pixel on both axes:
+        // step one pixel along the dominant axis first.
+        const int32_t dx = goal[0] - finger.at[0], dy = goal[1] - finger.at[1];
+        if (std::abs(dx) > 1 && std::abs(dy) > 1) {
+            next = finger.at;
+            if (std::abs(dx) >= std::abs(dy))
+                next[0] = int16_t(next[0] + (dx > 0 ? 1 : -1));
+            else
+                next[1] = int16_t(next[1] + (dy > 0 ? 1 : -1));
+        }
+    }
+    finger.nudged = true;
+    finger.at = next;
+    step.touches.push_back({RetailControlTouchOp::moved, finger.id, next[0], next[1]});
+}
+
+// The right stick drags a finger that lands on the screen centre (the default receiver's camera touch when no HUD element
+// is there); at the edge it lifts and lands again. The double tap is the camera's own gesture: it lets a target go on
+// foot and puts the camera behind a standing car.
+void RetailControlInput::camera(const Frame& frame, Step& step)
+{
+    auto& finger = fingers[roleCamera];
+    if (lost(finger, frame)) finger.down = false;
+    const std::array<int16_t, 2> centre{int16_t(frame.screen[0] / 2), int16_t(frame.screen[1] / 2)};
+    if (!frame.play) {
+        doubleTap = 0;
+        cameraRest = {};
+        lift(finger, step);
+        return;
+    }
+    const auto land = [&] {
+        finger.at = centre;
+        finger.down = true;
+        step.touches.push_back({RetailControlTouchOp::began, finger.id, centre[0], centre[1]});
     };
-    std::array<Want, roleCount> want{};
-    // Steering (driving) or walking (gamepad left stick on foot).
-    if (driving) {
-        const float keys = float(keyDown({'D', VK_RIGHT_CODE})) - float(keyDown({'A', VK_LEFT_CODE}));
-        const float x = std::clamp(keys + pad.leftX, -1.0f, 1.0f);
-        if (x != 0) {
-            want[roleSteer] = {true, find([](const RetailControlTarget& t) {
+    if (pressed({padRightThumb}) && frame.handler != RetailControlHandlerKind::sniper) {
+        lift(finger, step);
+        doubleTap = 4;
+        if (!step.touches.empty() && step.touches.back().externalId == finger.id) return; // one frame without the finger
+    }
+    if (doubleTap > 0) {
+        if (doubleTap-- % 2 == 0) land();
+        else lift(finger, step);
+        return;
+    }
+    if (pad.rightX == 0 && pad.rightY == 0) {
+        cameraRest = {};
+        lift(finger, step);
+        return;
+    }
+    if (!finger.down) {
+        land();
+        return;
+    }
+    // 8 pixels in a frame of 1/30 s at full deflection, whatever the frame rate is.
+    const float scale = float(8.0 * frame.elapsedMs * 30.0 / 1000.0);
+    cameraRest[0] += pad.rightX * scale;
+    cameraRest[1] -= pad.rightY * scale;
+    std::array<int16_t, 2> next{};
+    for (size_t axis = 0; axis < 2; ++axis) {
+        const float whole = std::trunc(cameraRest[axis]);
+        cameraRest[axis] -= whole;
+        next[axis] = int16_t(std::clamp(int32_t(finger.at[axis]) + int32_t(whole), 0, int32_t(frame.screen[axis]) - 1));
+    }
+    if (next == finger.at) {
+        const bool atEdge = next[0] == 0 || next[1] == 0 || next[0] == frame.screen[0] - 1 || next[1] == frame.screen[1] - 1;
+        if (atEdge) lift(finger, step);
+        // A still finger must be moved in place, or its last displacement would turn the camera again.
+        else step.touches.push_back({RetailControlTouchOp::moved, finger.id, next[0], next[1]});
+        return;
+    }
+    finger.at = next;
+    step.touches.push_back({RetailControlTouchOp::moved, finger.id, next[0], next[1]});
+}
+
+// One radio station step is a swipe across the Radio (SwipeButton): land, move 20 pixels, lift.
+void RetailControlInput::station(const Frame& frame, Step& step)
+{
+    auto& finger = fingers[roleStation];
+    const auto* radio = find(frame, [](const RetailControlTarget& t) { return t.kind == RetailControlTarget::swipe; });
+    if (!frame.play || !radio) {
+        stations = stationFrame = 0;
+        lift(finger, step);
+        return;
+    }
+    if (pressed({keyBracketRight, padRight})) stations = std::min(stations + 1, 4);
+    if (pressed({keyBracketLeft, padLeft})) stations = std::max(stations - 1, -4);
+    if (stationFrame == 0) {
+        if (stations == 0) return;
+        finger.at = {int16_t(std::lround(radio->origin[0])), int16_t(std::lround(radio->origin[1]))};
+        finger.down = true;
+        step.touches.push_back({RetailControlTouchOp::began, finger.id, finger.at[0], finger.at[1]});
+        stationFrame = 1;
+    } else if (stationFrame == 1) {
+        const int32_t direction = stations > 0 ? 1 : stations < 0 ? -1 : 0;
+        finger.at[0] = int16_t(finger.at[0] + direction * int32_t(radio->reach[0]));
+        step.touches.push_back({RetailControlTouchOp::moved, finger.id, finger.at[0], finger.at[1]});
+        stations -= direction;
+        stationFrame = 2;
+    } else {
+        lift(finger, step);
+        stationFrame = 0;
+    }
+}
+
+RetailControlInput::Step RetailControlInput::frame(const Frame& frame)
+{
+    static_assert(cameraFingerId == keyFingerBase + roleCamera);
+    for (auto& key : keys) {
+        key.pressed = false;
+        if (!key.changes) continue;
+        --key.changes;
+        key.seen = !key.seen;
+        key.pressed = key.seen;
+    }
+
+    Step step;
+    const bool driving = frame.handler == RetailControlHandlerKind::driving;
+    const bool onFoot = frame.handler == RetailControlHandlerKind::onFoot;
+
+    // The attack button opens the sight of a rifle or a camera, and the sniper handler takes no end of a walk: the player
+    // would run on the spot behind the sight. So a walk ends first: the button is pressed one frame after the keys' release,
+    // and two after the stick finger's, because the stick raises its release a frame late.
+    const bool opensSight = onFoot && frame.play && frame.sightWeapon && !fingers[roleAttack].down &&
+                            (pressed({'F', padY}) || armed[roleAttack]) && button(frame, RetailButtonType::attack);
+    const bool stickEnds = std::exchange(stickWalked, onFoot && fingers[roleSteer].down);
+    const bool walkEnds = opensSight && (fingers[roleSteer].down || stickEnds ||
+                                         std::any_of(moveSent.begin(), moveSent.end(), [](bool sent) { return sent; }));
+    keyboardEvents(frame, step, opensSight);
+
+    // PlayerTest::toggleLock through the on-foot handler's lock button (type 1), which no retail HUD element raises.
+    if (onFoot && frame.play && pressed({'Q', padX}))
+        step.buttons.emplace_back(RetailVirtualButtonEvent::pressed, RetailButtonType::lock);
+
+    // Steering (driving) or walking (gamepad left stick on foot), and the pedals.
+    std::array<Want, 3> want{};
+    if (driving && frame.play) {
+        const float keyboard = float(held({'D', keyRight})) - float(held({'A', keyLeft}));
+        const float x = std::clamp(keyboard + pad.leftX, -1.0f, 1.0f);
+        if (frame.tiltSteering) {
+            // CDrivingControlHandler::onEvent smooths the reading for the camera's roll: read on until it is level.
+            if (x != 0) tiltFrames = 60;
+            if (tiltFrames > 0) {
+                --tiltFrames;
+                step.tilt = x;
+            }
+        } else if (x != 0) {
+            want[roleSteer] = {true, find(frame, [](const RetailControlTarget& t) {
                                    return t.kind == RetailControlTarget::stick || t.kind == RetailControlTarget::wheel ||
                                           t.kind == RetailControlTarget::slideHorizontal;
-                               }),
-                               {x, 0}};
+                               }), {x, 0}};
         }
-        const bool accelerate = keyDown({'W', VK_UP_CODE}) || pad.rightTrigger > 0;
-        const bool brake = keyDown({'S', VK_DOWN_CODE}) || pad.leftTrigger > 0;
-        const int32_t slide = find([](const RetailControlTarget& t) { return t.kind == RetailControlTarget::slideVertical; });
-        if (accelerate) {
-            const int32_t b = button(RetailButtonType::accelerate);
-            want[roleAccelerate] = {true, b != -1 ? b : slide, {0, -1}};
-        }
-        if (brake && !(accelerate && button(RetailButtonType::brake) == -1)) {
-            const int32_t b = button(RetailButtonType::brake);
-            want[roleBrake] = {true, b != -1 ? b : slide, {0, 1}};
-        }
-    } else if (onFoot && (pad.leftX != 0 || pad.leftY != 0)) {
-        want[roleSteer] = {true, find([](const RetailControlTarget& t) { return t.kind == RetailControlTarget::stick; }),
-                           {pad.leftX, -pad.leftY}};
+        const bool accelerate = held({'W', keyUp}) || pad.rightTrigger > 0;
+        const bool brake = held({'S', keyDown}) || pad.leftTrigger > 0;
+        const auto* slide = find(frame, [](const RetailControlTarget& t) { return t.kind == RetailControlTarget::slideVertical; });
+        const auto* acceleratePedal = button(frame, RetailButtonType::accelerate);
+        const auto* brakePedal = button(frame, RetailButtonType::brake);
+        // The triggers are analog on the slide; a pedal button and the keys are all or nothing.
+        const auto depth = [](bool key, float trigger) { return key ? 1.0f : std::clamp(trigger, 0.0f, 1.0f); };
+        if (accelerate)
+            want[roleAccelerate] = {true, acceleratePedal ? acceleratePedal : slide, {0, -depth(held({'W', keyUp}), pad.rightTrigger)}};
+        if (brake && !(accelerate && !brakePedal)) // one slide takes one finger
+            want[roleBrake] = {true, brakePedal ? brakePedal : slide, {0, depth(held({'S', keyDown}), pad.leftTrigger)}};
+    } else {
+        // Steering that was on when the game stopped taking input is set back to straight when it takes input again.
+        tiltFrames = driving && tiltFrames > 0 ? 60 : 0;
+        if (onFoot && frame.play && !opensSight && (pad.leftX != 0 || pad.leftY != 0))
+            want[roleSteer] = {true, find(frame, [](const RetailControlTarget& t) { return t.kind == RetailControlTarget::stick; }),
+                               {pad.leftX, -pad.leftY}};
     }
-    if (keyDown({'E'}) && context.handler != RetailControlHandlerKind::sniper) want[roleCar] = {true, button(RetailButtonType::car)};
-    if (pad.buttons & padA) want[roleCar] = {true, button(RetailButtonType::car)};
-    if ((driving && keyDown({'F'})) || (pad.buttons & padX)) want[roleAttack] = {true, button(RetailButtonType::attack)};
-    if (keyDown({VK_TAB_CODE}) || (pad.buttons & padY)) want[roleWeapon] = {true, button(RetailButtonType::weapon)};
-    if (keyDown({VK_ESCAPE_CODE}) || (pad.buttons & (padB | padStart))) {
-        int32_t target = button(RetailButtonType::skip);
-        if (target == -1) target = button(RetailButtonType::exitSight);
-        if (target == -1) target = button(RetailButtonType::pause);
-        want[roleBack] = {true, target};
-    }
-    if (keyDown({'R'})) want[roleRadio] = {true, button(RetailButtonType::radioToggle)};
-    // The right stick drags a finger that lands on the screen centre (the default receiver's
-    // camera touch when no HUD element is there).
-    const std::array<int16_t, 2> cameraStep{int16_t(std::lround(pad.rightX * 8.0f)), int16_t(std::lround(-pad.rightY * 8.0f))};
-    if (cameraStep[0] || cameraStep[1]) want[roleCamera] = {true, -2};
-
-    if (fingers.empty())
-        for (int32_t role = 0; role < roleCount; ++role) fingers.push_back({keyFingerBase + role});
-
-    std::vector<RetailControlTouchOp> ops;
-    for (int32_t role = 0; role < roleCount; ++role) {
+    // A walk into a car counts too: the seat keeps the movement mode, and the player would run on the spot beside the car.
+    if (!driving && !(onFoot && frame.play) && fingers[roleSteer].down) walkCut = true;
+    for (const auto role : {roleSteer, roleAccelerate, roleBrake}) {
         auto& finger = fingers[size_t(role)];
-        const auto& w = want[size_t(role)];
-        const bool usable = w.active && w.target != -1;
-        if (finger.down && (!usable || w.target != finger.target)) {
-            ops.push_back({RetailControlTouchOp::ended, finger.id, finger.at[0], finger.at[1]});
-            finger.down = false;
-        }
-        if (!usable) continue;
-        if (role == roleCamera) {
-            if (!finger.down) {
-                finger.at = {240, 160};
-                ops.push_back({RetailControlTouchOp::began, finger.id, finger.at[0], finger.at[1]});
-                finger.down = true;
-                finger.target = w.target;
-                continue;
-            }
-            const int16_t x = int16_t(std::clamp(finger.at[0] + cameraStep[0], 0, 479));
-            const int16_t y = int16_t(std::clamp(finger.at[1] + cameraStep[1], 0, 319));
-            if (x == finger.at[0] && y == finger.at[1]) {
-                // At the screen edge: lift; the next frame lands at the centre again.
-                ops.push_back({RetailControlTouchOp::ended, finger.id, finger.at[0], finger.at[1]});
-                finger.down = false;
-                continue;
-            }
-            finger.at = {x, y};
-            ops.push_back({RetailControlTouchOp::moved, finger.id, x, y});
-            continue;
-        }
-        const auto& target = context.targets[size_t(w.target)];
-        std::array<float, 2> reach = target.reach;
-        if (target.kind == RetailControlTarget::slideVertical) reach = {0, w.deflection[1] < 0 ? target.reach[0] : target.reach[1]};
-        const std::array<int16_t, 2> goal{
-            int16_t(std::lround(target.origin[0] + reach[0] * w.deflection[0])),
-            int16_t(std::lround(target.origin[1] + reach[1] * w.deflection[1]))};
-        const std::array<int16_t, 2> origin{int16_t(std::lround(target.origin[0])), int16_t(std::lround(target.origin[1]))};
-        if (!finger.down) {
-            finger.at = origin;
-            finger.down = true;
-            finger.nudged = false;
-            finger.target = w.target;
-            ops.push_back({RetailControlTouchOp::began, finger.id, origin[0], origin[1]});
-            continue;
-        }
-        if (goal == finger.at) continue;
-        std::array<int16_t, 2> next = goal;
-        if (!finger.nudged && (target.kind == RetailControlTarget::stick || target.kind == RetailControlTarget::wheel)) {
-            // AnalogStick/Wheel ignore a first displacement that exceeds one pixel on both axes:
-            // step one pixel along the dominant axis first.
-            const int32_t dx = goal[0] - finger.at[0], dy = goal[1] - finger.at[1];
-            if (std::abs(dx) > 1 && std::abs(dy) > 1) {
-                next = finger.at;
-                if (std::abs(dx) >= std::abs(dy))
-                    next[0] = int16_t(next[0] + (dx > 0 ? 1 : -1));
-                else
-                    next[1] = int16_t(next[1] + (dy > 0 ? 1 : -1));
-            }
-        }
-        finger.nudged = true;
-        finger.at = next;
-        ops.push_back({RetailControlTouchOp::moved, finger.id, next[0], next[1]});
+        if (lost(finger, frame)) finger.down = false; // it lands again below
+        follow(role, want[size_t(role)], frame, step);
     }
-    return ops;
+
+    const bool sight = frame.handler == RetailControlHandlerKind::sniper;
+    const auto* car = button(frame, RetailButtonType::car);
+    if (!car) car = button(frame, RetailButtonType::shop); // walking shows the car or the shop button
+    const auto keysPress = [&](Role role, std::initializer_list<uint32_t> list, bool allowed, const RetailControlTarget* target,
+                               int32_t minimumFrames = 0) {
+        press(role, pressed(list), held(list), allowed, target, minimumFrames, frame, step);
+    };
+    keysPress(roleCar, {'E', padA}, frame.play && !sight && !((frame.confirm || frame.captionMoves) && pressed({padA})), car);
+    if (walkEnds) armed[roleAttack] = true;
+    else keysPress(roleAttack, {'F', padY}, frame.play && (driving || (onFoot && frame.sightWeapon)),
+                   button(frame, RetailButtonType::attack));
+    keysPress(roleWeapon, {keyTab, padRightShoulder}, frame.play && !sight, button(frame, RetailButtonType::weapon));
+    keysPress(roleRadio, {'R', padUp}, frame.play && driving, button(frame, RetailButtonType::radioToggle));
+    // Back: the skip button of a cinematic, or the way out of a sight (there X and LB too, as CityRender's). In every
+    // other place Esc and gamepad B are the Android Back key (RetailApplicationKeys).
+    const auto* back = button(frame, RetailButtonType::skip);
+    if (!back && frame.play) back = button(frame, RetailButtonType::exitSight);
+    if (sight) keysPress(roleBack, {keyEscape, padB, 'X', padLeftShoulder}, frame.backButtons, back);
+    else keysPress(roleBack, {keyEscape, padB}, frame.backButtons, back);
+    std::optional<RetailControlTarget> confirm;
+    if (frame.confirm) {
+        confirm.emplace();
+        confirm->origin = {float((*frame.confirm)[0]), float((*frame.confirm)[1])};
+    }
+    // Three frames down, as a menu needs to see the press before the release. The finger does not wait for the key: the
+    // in-game menu opened over a caption whose button is down never closes its own page (GSInGameMenu::ctor 0x2e28de
+    // counts the caption's, which goes away under it).
+    press(roleConfirm, pressed({keyEnter, keySpace, padA}), false, frame.confirm.has_value(), confirm ? &*confirm : nullptr, 3,
+          frame, step);
+    station(frame, step);
+    camera(frame, step);
+
+    for (auto& key : keys) key.repeats = 0;
+    return step;
 }

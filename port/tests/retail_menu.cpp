@@ -689,6 +689,12 @@ void testRenderFX()
         const auto expected = s.events();
         auto state = take(s, 4 * 10 + 2 * order.size());
         std::vector<int64_t> actual;
+        std::map<RetailFxRef, int> named;
+        for (const auto& c : fx.controllers)
+            for (const RetailFxRef r : {RetailFxRef(c.focus), RetailFxRef(c.hover), RetailFxRef(c.cursorSprite), RetailFxRef(c.pressed),
+                                        RetailFxRef(c.drag)})
+                if (r) ++named[r];
+        if (named != host.references) throw std::runtime_error("RenderFX::Controller does not hold the characters it names.");
         for (const auto& c : fx.controllers) {
             actual.insert(actual.end(), {bits(c.last.x), bits(c.last.y), bits(c.last.rotation), c.last.pressed,
                                          FxHost::id(c.focus), FxHost::id(c.hover), FxHost::id(c.cursorSprite),

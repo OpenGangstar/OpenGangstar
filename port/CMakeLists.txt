@@ -126,6 +126,9 @@ target_include_directories(opengangstar_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(opengangstar_assets PRIVATE ole32 shell32 uuid windowscodecs vorbisfile winmm opengangstar_jpeg6b)
 
 add_executable(gangstar-wch
+    application_input.cpp
+    application_input_smoke.cpp
+    error_report.cpp
     city_combat_draw.cpp
     city_items.cpp
     city_view.cpp
@@ -2775,6 +2778,15 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_prison PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-677: the same start, played by the keyboard and then by pad states: skip, walk, fight, aim, pause and drive
+    # (CONTROLS.md "Keyboard and gamepad").
+    add_test(NAME retail_session_keys COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/session-keys-smoke-test"
+        "-DMODE=--session-keys-smoke-test --retail-session"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_keys PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-686: a Continue at script 18, then the player takes traffic cars by both doors and a police car (MISSIONS.md
     # "OG-686"). The smoke's own checks decide the exit code; it makes its checkpoint save itself.
     add_test(NAME take_traffic_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
@@ -2807,5 +2819,24 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
             "-DMODE=${saved_options_mode}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
         set_tests_properties(saved_options_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
+endif()
+
+if(BUILD_TESTING)
+    # OG-684: the error log and the error dialog's hook (README.md "When the game stops with an error").
+    add_executable(error_report_test tests/error_report.cpp error_report.cpp)
+    target_compile_features(error_report_test PRIVATE cxx_std_17)
+    target_link_libraries(error_report_test PRIVATE opengangstar_physics user32)
+    add_test(NAME error_report COMMAND error_report_test)
+    add_test(NAME error_report_game COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/error_report/$<CONFIG>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/error_report.cmake")
+    # No failing check of a test program opens a dialog.
+    get_property(all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target ${all_targets})
+        get_target_property(type ${target} TYPE)
+        if(type STREQUAL "EXECUTABLE" AND NOT target STREQUAL "gangstar-wch")
+            target_sources(${target} PRIVATE tests/quiet_crt.cpp)
+            target_compile_features(${target} PRIVATE cxx_std_17)
+        endif()
     endforeach()
 endif()

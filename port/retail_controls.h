@@ -21,6 +21,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -571,68 +573,139 @@ bool operator==(const RetailControlTouchOp&, const RetailControlTouchOp&);
 
 // A control a keyboard or gamepad finger can press (built from the HUD's element objects).
 struct RetailControlTarget {
-    enum Kind : int32_t { button = 0, stick = 1, wheel = 2, slideHorizontal = 3, slideVertical = 4 };
+    enum Kind : int32_t { button = 0, stick = 1, wheel = 2, slideHorizontal = 3, slideVertical = 4, swipe = 5 };
     Kind kind = button;
     int32_t buttonType = -1;           // button: EvVButton::ButtonType
     bool visible = false;              // HudElement flags & 1
     std::array<float, 4> region{};     // touchRegion (left, top, right, bottom)
     std::array<float, 2> origin{};     // where the finger lands
     std::array<float, 2> reach{};      // stick/wheel/slide: offset for a full deflection (x right, y down)
+    uint16_t slot = 0;                 // the element's CHudManager offset, which tells two buttons of one type apart
 };
 RetailControlTarget retailControlTarget(const RetailHudVirtualButton&);
 RetailControlTarget retailControlTarget(const RetailAnalogStick&);
 RetailControlTarget retailControlTarget(const RetailWheel&);
 RetailControlTarget retailControlTarget(const RetailSlideControl&);
+RetailControlTarget retailControlTarget(const RetailHudRadio&); // the SwipeButton: a finger that swipes across it
 
 // Win32TouchInput's client-to-touch conversion: coordinate * bound / extent, -1 off the left/top.
 int16_t retailControlTouchCoordinate(int32_t client, int16_t bound, int32_t extent);
 
-// Keyboard and gamepad input as original events and fingers. Mouse and touch pointers pass
-// through as fingers. Win32 virtual-key codes equal the Irrlicht EKEY_CODE values EvKeyboard
-// carries. CONTROLS.md lists the mapping.
+// Keyboard and gamepad input as original events and fingers (CONTROLS.md lists the mapping, one table for both). Win32
+// virtual-key codes equal the Irrlicht EKEY_CODE values EvKeyboard carries. Where the original's handlers take a key
+// (EvKeyboard on foot and in the sights) the key goes out as that event; a control that the original has only as touch
+// gets a finger on its button. Two kinds of control:
+//  * Held ones (walk, steer, pedals, camera) follow the key. When the game takes no input for a while (a lock, a
+//    cinematic, a menu) they let go, and go on by themselves if the key is still down afterwards.
+//  * Presses (car, weapon, attack, ...) need a key press made while the game takes input. One press is one press of
+//    the button, however long the key stays down.
 class RetailControlInput {
 public:
-    // External ids of the synthetic fingers (Win32TouchInput uses 1 for the left mouse button).
+    // External ids of the synthetic fingers (Win32TouchInput uses 1 for the left mouse button and 2 for the right one).
     static constexpr int32_t mouseLeftId = 1, mouseRightId = 2, pointerIdBase = 0x100, keyFingerBase = 0x1000;
+    static constexpr int32_t cameraFingerId = keyFingerBase + 8; // the right stick's (roleCamera)
     struct Frame {
         RetailControlHandlerKind handler = RetailControlHandlerKind::onFoot;
-        std::vector<RetailControlTarget> targets;  // CHudManager resetElements order
+        std::vector<RetailControlTarget> targets;  // CHudManager resetElements order, then the skip button
+        // The HUD routes touches and the active handler acts on events: gameplay is the running state, the HUD is
+        // shown and unlocked, CControlManager is not locked and no cinematic runs.
+        bool play = true;
+        bool backButtons = true;          // gameplay is the running state: skip and exit sight take the back key
+        bool sightWeapon = false;         // weapon 8 or 9 in hand: on foot the attack button opens its sight
+        bool tiltSteering = false;        // the options steer by the accelerometer (CDrivingControlHandler +16)
+        double elapsedMs = 1000.0 / 30;
+        std::array<int16_t, 2> screen{480, 320};           // the touch screen (the device screen, OG-508)
+        std::optional<std::array<int16_t, 2>> confirm;     // where a confirm press goes now (nowhere without one)
+        bool captionMoves = false; // a caption slides in or out, its button off the screen: gamepad A is not the car button
+        std::function<bool(int32_t)> fingerDown;           // the touch screen still has this finger (none: yes)
     };
     struct Gamepad {
         float leftX = 0, leftY = 0, rightX = 0, rightY = 0;  // normalized, dead zone applied, +y up
         float leftTrigger = 0, rightTrigger = 0;             // 0..1 past the threshold
         uint16_t buttons = 0;                                // XINPUT_GAMEPAD_* bits
     };
+    // One frame's input, applied in this order before CHudManager::update.
+    struct Step {
+        bool clearMovement = false;                    // COnFootControlHandler::releaseKeyboardKeys 0x32e55d
+        std::vector<RetailKeyboardEvent> keyboard;     // EventManager::raise
+        std::vector<RetailVirtualButtonEvent> buttons; // EventManager::raise: a button the retail HUD never shows
+        std::optional<float> tilt;                     // -1..1 (right): the accelerometer's steering
+        std::vector<RetailControlTouchOp> touches;
+    };
 
-    // WM_KEYDOWN / WM_KEYUP (auto-repeat filtered). Returns the original keyboard event to
-    // raise now, if the key is an original key for the active handler.
-    std::optional<RetailKeyboardEvent> key(uint32_t virtualKey, bool down, RetailControlHandlerKind handler);
+    // WM_KEYDOWN / WM_KEYUP. Every change of a key is seen for at least one frame, so a key that goes down and up
+    // between two frames is a press and a release.
+    void key(uint32_t virtualKey, bool down);
     // Mouse buttons (left: id 1, right: id 2) and touch/pen pointers (pointerIdBase + id).
     static RetailControlTouchOp pointer(RetailControlTouchOp::Kind kind, int32_t externalId, int16_t x, int16_t y)
     {
         return {kind, externalId, x, y};
     }
-    void gamepad(const Gamepad& state) { pad = state; }
-    // Focus loss: every held key and gamepad finger lifts at the next frame; returns the
-    // releases of the keys that went out as original keyboard events.
-    std::vector<RetailKeyboardEvent> releaseAll();
-    // Once per frame before CHudManager::update: the finger operations for the held keys and
-    // gamepad. A finger lands at its target's origin, moves to origin + reach the next frame
-    // (the original AnalogStick and Wheel ignore a touch with no displacement), and lifts
-    // when its input is released or the target is hidden.
-    std::vector<RetailControlTouchOp> frame(const Frame& frame);
+    void gamepad(const Gamepad& state);
+    // The window lost the focus: every key and gamepad control is let go. A button under a finger is not pressed by it:
+    // the finger slides off it first (VirtualButton's Canceled).
+    void releaseAll();
+    // The confirm keys are down or have just been pressed (Frame::confirm is only read then).
+    bool confirming() const;
+    // A confirm press is on its way to its button, or its finger is still down.
+    bool confirmFinger() const { return armed[roleConfirm] || fingers[roleConfirm].down; }
+    Step frame(const Frame& frame);
 
 private:
+    enum Role : int32_t { roleSteer, roleAccelerate, roleBrake, roleCar, roleAttack, roleWeapon, roleBack, roleRadio,
+                          roleCamera, roleConfirm, roleStation, roleCount };
+    static constexpr uint32_t padBase = 256; // gamepad button bit n is key padBase + n
+    struct Key {
+        bool down = false;    // the last message
+        bool seen = false;    // as the frames see it
+        bool pressed = false; // went down in this frame
+        uint8_t changes = 0;  // changes no frame has seen yet
+        uint8_t repeats = 0;  // WM_KEYDOWN messages since the last frame (auto-repeat included)
+    };
     struct Finger {
         int32_t id = 0;
-        int32_t target = -1;
+        RetailControlTarget target;
         std::array<int16_t, 2> at{};
         bool down = false;
         bool nudged = false;
+        enum { onButton, slideOff, slidOff } leaving = onButton; // slides off its button in one frame, lifts in the next
+        int32_t frames = 0;
     };
-    std::array<bool, 256> held{};
-    std::array<int32_t, 256> keyboardHandler{};  // handler kind + 1 that received the key-down, 0 none
+    struct Want {
+        bool active = false;
+        const RetailControlTarget* target = nullptr;
+        std::array<float, 2> deflection{};  // -1..1 of the target's reach (x right, y down)
+    };
+    template <class Predicate> static const RetailControlTarget* find(const Frame&, Predicate);
+    static const RetailControlTarget* button(const Frame&, int32_t type);
+    bool held(std::initializer_list<uint32_t> list) const;
+    bool pressed(std::initializer_list<uint32_t> list) const;
+    void keyboardEvents(const Frame&, Step&, bool standStill);
+    void press(Role, bool isPressed, bool isHeld, bool allowed, const RetailControlTarget*, int32_t minimumFrames,
+               const Frame&, Step&);
+    void follow(Role, const Want&, const Frame&, Step&);
+    void camera(const Frame&, Step&);
+    void station(const Frame&, Step&);
+    void lift(Finger&, Step&);
+    bool lost(const Finger&, const Frame&) const;
+
+    std::array<Key, padBase + 16> keys{};
     Gamepad pad;
-    std::array<int16_t, 2> cameraOffset{};
-    std::vector<Finger> fingers;
+    std::array<bool, 4> moveSent{};       // W A S D: a press went to the on-foot handler and no release yet
+    bool movementCleared = false;
+    bool walkCut = false;                 // a walk ended while the on-foot handler did not listen
+    bool stickWalked = false;             // the stick finger was down at the start of the last frame on foot
+    std::optional<RetailControlHandlerKind> attackSent; // who got the attack key's press and no release yet
+    bool attackHeld = false;              // that press is still the current one
+    std::array<bool, roleCount> armed{};  // a press that has not reached its button yet
+    std::array<Finger, roleCount> fingers = [] {
+        std::array<Finger, roleCount> list{};
+        for (int32_t role = 0; role < roleCount; ++role) list[size_t(role)].id = keyFingerBase + role;
+        return list;
+    }();
+    std::array<float, 2> cameraRest{};    // the camera finger's movement below one pixel
+    int32_t doubleTap = 0;                // frames left of a double tap with the camera finger
+    int32_t stations = 0;                 // swipes still to do, right (+) or left (-)
+    int32_t stationFrame = 0;
+    int32_t tiltFrames = 0;               // the accelerometer reads on until the camera is level again
 };

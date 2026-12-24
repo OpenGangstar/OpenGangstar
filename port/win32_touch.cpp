@@ -92,6 +92,8 @@ void Win32TouchInput::cancelMouseTouch()
 {
     if (mouseSlot < 0) return;
     touchCancelled({}, std::exchange(mouseSlot, -1));
+    keyHoldsTouch = false;
+    leftMoved.reset();
     weaponTouch = false; // OG-497: a cancelled touch raises no Released
     skipTouch = false;   // OG-541: nor does the skip button's
     sniperAttackTouch = false; // OG-504: VirtualButton's Canceled (no handler takes it)
@@ -347,11 +349,229 @@ void Win32TouchInput::recordPointer(MenuPointerEvent event)
         pointerEvents.push_back(event);
 }
 
+XINPUT_GAMEPAD mergeGamepads(const std::vector<XINPUT_GAMEPAD>& gamepads)
+{
+    XINPUT_GAMEPAD merged{};
+    const auto further = [](SHORT& x, SHORT& y, SHORT otherX, SHORT otherY) {
+        if (std::hypot(float(otherX), float(otherY)) <= std::hypot(float(x), float(y))) return;
+        x = otherX;
+        y = otherY;
+    };
+    for (const auto& pad : gamepads) {
+        merged.wButtons |= pad.wButtons;
+        merged.bLeftTrigger = std::max(merged.bLeftTrigger, pad.bLeftTrigger);
+        merged.bRightTrigger = std::max(merged.bRightTrigger, pad.bRightTrigger);
+        further(merged.sThumbLX, merged.sThumbLY, pad.sThumbLX, pad.sThumbLY);
+        further(merged.sThumbRX, merged.sThumbRY, pad.sThumbRX, pad.sThumbRY);
+    }
+    return merged;
+}
+
+std::optional<XINPUT_GAMEPAD> Win32TouchInput::readGamepads(const GamepadReader& read, ULONGLONG nowMs)
+{
+    std::vector<XINPUT_GAMEPAD> connected;
+    for (DWORD i = 0; i < gamepadRetryMs.size(); ++i) {
+        if (nowMs < gamepadRetryMs[i]) continue;
+        XINPUT_STATE state{};
+        if (read(i, state) == ERROR_SUCCESS) {
+            gamepadRetryMs[i] = 0;
+            connected.push_back(state.Gamepad);
+        } else {
+            gamepadRetryMs[i] = nowMs + emptyGamepadRetryMs;
+        }
+    }
+    if (connected.empty()) return std::nullopt;
+    return mergeGamepads(connected);
+}
+
+NormalizedGamepad Win32TouchInput::normalizedGamepad() const
+{
+    const auto trigger = [](BYTE value) {
+        constexpr float threshold = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+        return std::max(0.f, (value - threshold) / (255.f - threshold));
+    };
+    return {normalizedStick(gamepad.sThumbLX, gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),
+            normalizedStick(gamepad.sThumbRX, gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
+            trigger(gamepad.bLeftTrigger), trigger(gamepad.bRightTrigger), gamepad.wButtons};
+}
+
+// ---------------------------------------------------------------- OG-677 the retail session's keys and fingers
+void Win32TouchInput::startPlayInput()
+{
+    playInput = true;
+    playKeys.clear();
+}
+
+void Win32TouchInput::stopPlayInput()
+{
+    playInput = false;
+    playKeys.clear();
+    if (rightSlot >= 0) touchCancelled({}, std::exchange(rightSlot, -1));
+    leftMoved.reset();
+    rightMoved.reset();
+    for (const auto& finger : playFingers)
+        if (fingerDown(finger.id)) touchCancelled({}, finger.slot);
+    playFingers.clear();
+}
+
+// TouchScreenBase::clear frees every slot, also those of fingers that are still down. The next finger can take such a
+// slot, so the old owner must forget it: its later moves and its end would act on the new finger.
+void Win32TouchInput::claimSlot(long slot, const long* owner)
+{
+    if (slot < 0) return;
+    if (owner != &mouseSlot && mouseSlot == slot) {
+        mouseSlot = -1;
+        keyHoldsTouch = false;
+        leftMoved.reset();
+        weaponTouch = skipTouch = sniperAttackTouch = sniperExitTouch = drivingTouch = false;
+    }
+    if (owner != &rightSlot && rightSlot == slot) {
+        rightSlot = -1;
+        rightMoved.reset();
+    }
+    forgetFingers([&](const PlayFinger& finger) { return finger.slot == slot; });
+}
+
+void Win32TouchInput::keyTouch(HWND window, LPARAM coordinates, bool down)
+{
+    keyHoldsTouch = false;
+    message(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, coordinates);
+    keyHoldsTouch = down && mouseSlot >= 0;
+}
+
+void Win32TouchInput::cancelKeyTouch(HWND window)
+{
+    if (!keyHoldsTouch) return;
+    cancelMouseTouch();
+    releaseMouse(window);
+}
+
+void Win32TouchInput::releaseMouse(HWND window)
+{
+    if (rightSlot < 0 && GetCapture() == window) ReleaseCapture();
+}
+
+bool Win32TouchInput::fingerBegan(long externalId, Point2D<short> point)
+{
+    if (!isEnabled()) return false;
+    const long slot = getID(externalId);
+    if (slot < 0) return false;
+    claimSlot(slot, nullptr);
+    forgetFingers([&](const PlayFinger& finger) { return finger.id == externalId; });
+    update(double(GetTickCount64()) / 1000);
+    touchBegan(point, slot);
+    playFingers.push_back({externalId, slot});
+    return true;
+}
+
+bool Win32TouchInput::fingerDown(long externalId)
+{
+    for (const auto& finger : playFingers)
+        if (finger.id == externalId) return getTouchPoint(finger.slot) != nullptr;
+    return false;
+}
+
+void Win32TouchInput::fingerMoved(long externalId, Point2D<short> point)
+{
+    for (const auto& finger : playFingers)
+        if (finger.id == externalId) touchMoved(point, finger.slot);
+}
+
+void Win32TouchInput::fingerEnded(long externalId)
+{
+    for (auto finger = playFingers.begin(); finger != playFingers.end(); ++finger) {
+        if (finger->id != externalId) continue;
+        if (const auto* point = getTouchPoint(finger->slot)) touchEnded(*point, finger->slot);
+        playFingers.erase(finger);
+        return;
+    }
+}
+
+void Win32TouchInput::stepPlayMouse()
+{
+    const auto step = [&](long slot, std::optional<Point2D<short>>& moved) {
+        const auto target = std::exchange(moved, std::nullopt);
+        if (slot < 0) return;
+        const auto* at = getTouchPoint(slot);
+        if (!at) return; // the game cleared the touch screen
+        touchMoved(target ? *target : Point2D<short>(*at), slot);
+    };
+    step(mouseSlot, leftMoved);
+    step(rightSlot, rightMoved);
+}
+
+std::optional<Point2D<short>> Win32TouchInput::clientTouch(HWND window, LPARAM coordinates) const
+{
+    RECT client{};
+    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return std::nullopt;
+    return Point2D<short>(touchCoordinate(GET_X_LPARAM(coordinates), true, client.right),
+                          touchCoordinate(GET_Y_LPARAM(coordinates), false, client.bottom));
+}
+
+void Win32TouchInput::endRightFinger(HWND window)
+{
+    if (rightSlot < 0) return;
+    touchCancelled({}, std::exchange(rightSlot, -1));
+    rightMoved.reset();
+    if (mouseSlot < 0 && GetCapture() == window) ReleaseCapture();
+}
+
+// The messages the retail session takes itself; true when message() has nothing left to do for one.
+bool Win32TouchInput::playMessage(HWND window, UINT type, WPARAM key, LPARAM coordinates)
+{
+    if (type == WM_KEYDOWN || type == WM_KEYUP) {
+        playKeys.push_back({type == WM_KEYDOWN ? PlayKeyEvent::down : PlayKeyEvent::up, int(key)});
+        return false;
+    }
+    if (type == WM_KILLFOCUS) playKeys.push_back({PlayKeyEvent::focusLost, 0});
+    if (type == WM_KILLFOCUS || type == WM_CANCELMODE || type == WM_CAPTURECHANGED) {
+        // The new owner of the capture can be this window itself (the other mouse button's SetCapture).
+        if (type != WM_CAPTURECHANGED || reinterpret_cast<HWND>(coordinates) != window) endRightFinger(window);
+        return false;
+    }
+    if (type == WM_RBUTTONDOWN) {
+        const auto point = clientTouch(window, coordinates);
+        if (!point || !isEnabled()) return true;
+        if (rightSlot >= 0) touchCancelled({}, std::exchange(rightSlot, -1)); // its button-up never came
+        rightMoved.reset();
+        if (GetCapture() != window) SetCapture(window);
+        rightSlot = getID(mouseRightId);
+        claimSlot(rightSlot, &rightSlot);
+        if (rightSlot < 0) {
+            if (mouseSlot < 0 && GetCapture() == window) ReleaseCapture();
+            return true;
+        }
+        update(double(GetTickCount64()) / 1000);
+        touchBegan(*point, rightSlot);
+        return true;
+    }
+    if (type == WM_RBUTTONUP) {
+        if (rightSlot < 0) return true;
+        const auto point = clientTouch(window, coordinates);
+        touchEnded(point ? *point : Point2D<short>(-1, -1), std::exchange(rightSlot, -1));
+        rightMoved.reset();
+        if (mouseSlot < 0 && GetCapture() == window) ReleaseCapture();
+        return true;
+    }
+    if (type == WM_LBUTTONUP && mouseSlot < 0) { // its slot went to another finger (claimSlot)
+        releaseMouse(window);
+        return true;
+    }
+    if (type == WM_MOUSEMOVE && rightSlot >= 0) {
+        if (!(key & MK_RBUTTON)) endRightFinger(window); // another program took the button-up
+        else if (const auto point = clientTouch(window, coordinates)) rightMoved = point;
+        return mouseSlot < 0;
+    }
+    return false;
+}
+
 void Win32TouchInput::pollGamepad(HWND window)
 {
-    XINPUT_STATE state{};
-    if (GetForegroundWindow() == window && XInputGetState(0, &state) == ERROR_SUCCESS)
-        updateGamepad(state.Gamepad);
+    std::optional<XINPUT_GAMEPAD> state;
+    if (GetForegroundWindow() == window)
+        state = readGamepads([](DWORD i, XINPUT_STATE& out) { return XInputGetState(i, &out); }, GetTickCount64());
+    if (state)
+        updateGamepad(*state);
     else {
         // OG-479: a gamepad key held when the window lost the foreground is released (the game window only).
         if (androidKeys && (gamepad.wButtons & XINPUT_GAMEPAD_B)) androidKey(4, false);
@@ -421,18 +641,19 @@ std::array<float, 2> Win32TouchInput::movement(bool driving) const
     const std::array keyboard{axis('D', VK_RIGHT, 'A', VK_LEFT), axis('W', VK_UP, 'S', VK_DOWN)};
     if (keyboard[0] != 0 || keyboard[1] != 0) return keyboard;
 
-    const auto stick = normalizedStick(gamepad.sThumbLX, gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-    const auto trigger = [](BYTE value) {
-        constexpr float threshold = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
-        return std::max(0.f, (value - threshold) / (255.f - threshold));
-    };
-    const auto accelerate = trigger(gamepad.bRightTrigger), brake = trigger(gamepad.bLeftTrigger);
-    const auto vertical = driving && (accelerate > 0 || brake > 0) ? accelerate - brake : stick[1];
-    return {stick[0], vertical};
+    const auto pad = normalizedGamepad();
+    const auto vertical = driving && (pad.rightTrigger > 0 || pad.leftTrigger > 0) ? pad.rightTrigger - pad.leftTrigger : pad.left[1];
+    return {pad.left[0], vertical};
 }
 
 bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordinates)
 {
+    // OG-677 review: a key let go while Alt is down ends with WM_SYSKEYUP, and the window menu (Alt, F10, Alt+Space)
+    // reads the keyboard itself, as another window would: no key may stay held through either.
+    if (type == WM_SYSKEYUP && key != VK_MENU && key != VK_F10) type = WM_KEYUP;
+    if (type == WM_ENTERMENULOOP) type = WM_KILLFOCUS;
+    if (playInput && playMessage(window, type, key, coordinates)) return true; // OG-677
+    if (keyHoldsTouch && (type == WM_MOUSEMOVE || type == WM_LBUTTONUP)) return true;
     if ((type == WM_KEYDOWN || type == WM_KEYUP) && key < keys.size()) {
         if (androidKeys && (key == VK_ESCAPE || key == VK_APPS)) {
             androidKey(key == VK_ESCAPE ? 4 : 82, type == WM_KEYDOWN);
@@ -525,7 +746,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     if (type == WM_MOUSEMOVE && ((mouseSlot >= 0 && !(key & MK_LBUTTON)) || (cameraDragging && !(key & MK_RBUTTON)))) {
         cancelMouseTouch();
         if (std::exchange(cameraDragging, false)) cameraDrag = {};
-        if (GetCapture() == window) ReleaseCapture();
+        releaseMouse(window);
         if (!menuPointer) return false;
     }
     if (type == WM_RBUTTONDOWN && !menuPointer && mouseSlot < 0 && isEnabled()) {
@@ -591,8 +812,9 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         SetCapture(window);
         constexpr long mouseId = 1;
         mouseSlot = getID(mouseId);
+        claimSlot(mouseSlot, &mouseSlot);
         if (mouseSlot < 0) {
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return false;
         }
         touchBegan(point, mouseSlot);
@@ -619,39 +841,40 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     } else if (type == WM_LBUTTONUP) {
         touchEnded(point, mouseSlot);
         mouseSlot = -1;
+        leftMoved.reset();
         if (std::exchange(sniperAttackTouch, false)) {
             // OG-504: VirtualButton::processTouchRelease 0x32c68d: Released inside the region, else Canceled (which
             // SniperControlHandler::onEvent ignores).
             if (!menuPointer && valid && insideRegion(sniperAttackRegion, point)) punchReleased = true;
             recordPointer({point.x, point.y, false, false});
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return true;
         }
         if (std::exchange(sniperExitTouch, false)) {
             if (!menuPointer && valid && insideRegion(sniperExitRegion, point)) ++exitSightReleases;
             recordPointer({point.x, point.y, false, false});
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return true;
         }
         if (std::exchange(drivingTouch, false)) {
             // OG-525: touchEnded above: the routing pass's VirtualButton::processTouchRelease 0x32c68d raises Released
             // (the touch was in the region the frame before) or Canceled.
             recordPointer({point.x, point.y, false, false});
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return true;
         }
         if (std::exchange(skipTouch, false)) {
             // OG-541: VirtualButton::processTouchRelease 0x32c68d: Released while the touch is still in the region.
             if (!menuPointer && valid && insideRegion(skipRegion, point)) ++skipReleases;
             recordPointer({point.x, point.y, false, false});
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return true;
         }
         if (std::exchange(weaponTouch, false)) {
             // OG-497: VirtualButton::processTouchRelease 0x32c68d: Released while the touch is still in the region.
             if (!menuPointer && valid && insideWeaponRegion(point)) ++weaponReleases;
             recordPointer({point.x, point.y, false, false});
-            if (GetCapture() == window) ReleaseCapture();
+            releaseMouse(window);
             return true;
         }
         // OG-449: outside a menu, the left button's touch is the camera finger's (CHudManager's default receiver,
@@ -664,9 +887,10 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             cameraTouchReleases.push_back(leftTouch);
         }
         recordPointer({point.x, point.y, false, false});
-        if (GetCapture() == window) ReleaseCapture();
+        releaseMouse(window);
     } else if (mouseSlot >= 0) {
-        touchMoved(point, mouseSlot);
+        if (playInput) leftMoved = point; // OG-677: stepPlayMouse moves the finger, once per frame
+        else touchMoved(point, mouseSlot);
         recordPointer({point.x, point.y, true, true});
         if (weaponTouch || sniperAttackTouch || sniperExitTouch || drivingTouch || skipTouch)
             return true; // OG-497 / OG-504 / OG-525 / OG-541: no camera move

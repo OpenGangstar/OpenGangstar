@@ -6,8 +6,10 @@
 #include <windows.h>
 #include <xinput.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -67,6 +69,26 @@ struct HudButtonRegion {
     int32_t type = -1;
     std::array<float, 4> region{};
 };
+
+// OG-677: one keyboard message of the retail session's game window: a WM_KEYDOWN (Windows auto-repeat included), a
+// WM_KEYUP, or the loss of the focus, which lets every key go.
+struct PlayKeyEvent {
+    enum Kind { down, up, focusLost };
+    Kind kind = down;
+    int key = 0; // the Windows virtual-key code; 0 for focusLost
+};
+
+// OG-677: a gamepad state in the units the control code uses: each stick with its XInput dead zone taken out (-1..1, y up),
+// the triggers from 0 at XINPUT_GAMEPAD_TRIGGER_THRESHOLD to 1, and the XINPUT_GAMEPAD_* button bits.
+struct NormalizedGamepad {
+    std::array<float, 2> left{}, right{};
+    float leftTrigger = 0, rightTrigger = 0;
+    uint16_t buttons = 0;
+};
+
+// OG-677: the connected gamepads as one: a button that any of them holds is held, each trigger is the one pressed
+// furthest, each stick the one pushed furthest. A gamepad that is unplugged only takes its own part away.
+XINPUT_GAMEPAD mergeGamepads(const std::vector<XINPUT_GAMEPAD>& gamepads);
 
 struct TouchIDList {
     std::array<long, 8> ids{};
@@ -167,7 +189,14 @@ public:
     std::optional<CameraTouchHold> takeCameraTouchHold();
     unsigned cameraTouchSequence() const { return cameraTouchCount; }  // the last camera touch's `sequence` (0: none)
     std::array<float, 2> movement(bool driving = false) const;
+    // OG-677: reads every connected gamepad (mergeGamepads) while the window is in the foreground. An empty XInput slot is
+    // asked again only every emptyGamepadRetryMs: XInputGetState is slow for a gamepad that is not there.
     void pollGamepad(HWND window);
+    static constexpr ULONGLONG emptyGamepadRetryMs = 2000;
+    using GamepadReader = std::function<DWORD(DWORD, XINPUT_STATE&)>;
+    // The state pollGamepad passes on, read through `read` at the time `nowMs`; nullopt with no gamepad connected.
+    std::optional<XINPUT_GAMEPAD> readGamepads(const GamepadReader& read, ULONGLONG nowMs);
+    NormalizedGamepad normalizedGamepad() const;
     void updateGamepad(const XINPUT_GAMEPAD& state);
     void startMenuPointer();
     void stopMenuPointer() { menuPointer = false; pointerEvents.clear(); navigation = {}; }
@@ -179,6 +208,26 @@ public:
     // releases of the keys still held (Android delivers the key up).
     void startAndroidKeys() { androidKeys = true; }
     std::vector<AndroidKeyEvent> takeAndroidKeys() { return std::exchange(androidKeyEvents, {}); }
+    // OG-677 review: the touch of an Android key (Application::ProcessKeyEvent 0x2d40fd posts it at a fixed point). It
+    // goes the left button's way, but the mouse's own moves and button-up do not end it. A key let go without a touch
+    // of its own (a cinematic drops the release) cancels what its press left (cancelKeyTouch).
+    void keyTouch(HWND window, LPARAM coordinates, bool down);
+    void cancelKeyTouch(HWND window);
+    // OG-677: the retail session's own input, on while its world exists. The keyboard messages are queued for
+    // takePlayKeys. The right mouse button is a second finger on the touch screen (CONTROLS.md) and not CityRender's
+    // summed drag. Each mouse finger moves once per frame, in stepPlayMouse: it goes to its last position, or stays,
+    // which ends its displacement (getTouchDisplacement keeps the last move's until the next one).
+    void startPlayInput();
+    void stopPlayInput();
+    std::vector<PlayKeyEvent> takePlayKeys() { return std::exchange(playKeys, {}); }
+    void stepPlayMouse();
+    // OG-677: the fingers that stand for keys and gamepad controls, by external id (RetailControlTouchOp). fingerBegan
+    // answers false when all eight touch slots are taken. fingerDown is false for a finger the game took off the
+    // screen itself (TouchScreenBase::clear, clearTouchPoint).
+    bool fingerBegan(long externalId, Point2D<short> point);
+    void fingerMoved(long externalId, Point2D<short> point);
+    void fingerEnded(long externalId);
+    bool fingerDown(long externalId);
     const std::vector<MenuPointerEvent>& menuPointerEvents() const { return pointerEvents; }
     void clearMenuPointerEvents() { pointerEvents.clear(); }
     // One client coordinate (horizontal: x) of a client area `extent` pixels long, in touch-screen units (-1 for a
@@ -197,6 +246,28 @@ private:
     void cancelMouseTouch();
     void recordPointer(MenuPointerEvent event);
     void androidKey(int key, bool down);
+    // OG-677
+    struct PlayFinger {
+        long id = 0;
+        long slot = -1;
+    };
+    static constexpr long mouseRightId = 2;
+    bool playMessage(HWND window, UINT type, WPARAM key, LPARAM coordinates);
+    void endRightFinger(HWND window);
+    void claimSlot(long slot, const long* owner);
+    template <class Predicate> void forgetFingers(Predicate predicate)
+    {
+        playFingers.erase(std::remove_if(playFingers.begin(), playFingers.end(), predicate), playFingers.end());
+    }
+    void releaseMouse(HWND window); // ends the mouse capture unless the right button's finger still needs it
+    std::optional<Point2D<short>> clientTouch(HWND window, LPARAM coordinates) const;
+    bool playInput = false;
+    bool keyHoldsTouch = false; // mouseSlot is an Android key's touch (keyTouch)
+    std::vector<PlayKeyEvent> playKeys;
+    std::vector<PlayFinger> playFingers;
+    long rightSlot = -1;
+    std::optional<Point2D<short>> leftMoved, rightMoved; // where the mouse went since the last frame
+    std::array<ULONGLONG, XUSER_MAX_COUNT> gamepadRetryMs{};
     bool androidKeys = false;
     std::array<bool, 2> androidHeld{}; // Back, Menu
     std::vector<AndroidKeyEvent> androidKeyEvents;
