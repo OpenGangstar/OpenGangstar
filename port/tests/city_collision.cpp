@@ -35,6 +35,7 @@ int wmain(int argc, wchar_t** argv)
             verifyThrownOutDriver(retailCar, true);
             verifyThrownOutDriver(retailCar, false, true);
             verifyPlayerPulledOut(retailCar); // OG-595
+            verifySpiedTargetInCarSensor(retailCar); // OG-697
             verifyVehicleCameraAfterOpening(retailCar);
             verifyOverlappingSpawnDepenetration(retailCar); // OG-419
             std::cout << "city_collision vehicle fixtures passed\n";
@@ -116,6 +117,7 @@ int wmain(int argc, wchar_t** argv)
         verifyFightAi();
         verifyFightAllyAndSearchRange();
         verifyPlayerLock();
+        verifySpiedTarget(); // OG-697
         verifyFailureCinematicPlayerCallees(); // OG-495
         verifyCameraTapLock();
         verifyNoLockPunch();

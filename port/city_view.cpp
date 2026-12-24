@@ -7324,7 +7324,13 @@ void CityCharacterBodies::Entry::sync()
     if (!p || !body || !body->alive() || body->collisionsRemoved()) return;
     const std::array<float, 2> xy{p->position[0], p->position[1]};
     if (synced && *synced == xy) return;
-    body->place(p->position);
+    // OG-697: a SpyTarget's step (under a metre) is a walk; anything longer is Character::SetPosition.
+    const auto opponent = player || payphone ? owner->playback->locoOpponents.end() : owner->playback->locoOpponents.find(name);
+    if (synced && opponent != owner->playback->locoOpponents.end() && opponent->second.spied &&
+        std::hypot(xy[0] - (*synced)[0], xy[1] - (*synced)[1]) < 100.f)
+        body->walk(p->position);
+    else
+        body->place(p->position);
     synced = xy;
 }
 
@@ -9795,10 +9801,21 @@ void MeleeNpc::raiseNpcEvent(std::int32_t state, MeleeObject npc)
         scope.manager().raise(RetailAiEvent(16, state, npc));
         return;
     }
+    // OG-697: the target of a SpyTarget has no controller. His receivers are the WantedLevelManager (attached first) and,
+    // while the condition lives (0x337f06, 0x338094), MissionConditionStayBetween::onEvent 0x337d5c: state 9 of the target
+    // sets its +0x14, which fails the mission in the next evaluate.
+    const auto subject = need(npc);
+    const bool spied = subject.opponent && subject.opponent->spied;
+    if (spied && !playback.fightAi) playback.fightAi = std::make_shared<CityFightAi>(playback.aiManager());
     if (!playback.fightAi) return;
     auto& ai = *playback.fightAi;
-    CityFightAi::ScopeGuard guard(ai, playback, opening, terrain);
-    ai.owner->raise(RetailAiEvent(16, state, npc));
+    {
+        CityFightAi::ScopeGuard guard(ai, playback, opening, terrain);
+        ai.owner->raise(RetailAiEvent(16, state, npc));
+    }
+    if (!spied || state != 9) return;
+    ++playback.spiedTargetAttacks;
+    playback.missionConditions.targetRemoved(subject.name);
 }
 
 void MeleeNpc::raiseNpcDeath(MeleeObject npc)
@@ -11113,6 +11130,42 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
     }
 }
 
+void CityPlayback::followSpiedTarget(const CityOpening& opening, const CityTerrain& terrain, std::string_view name,
+                                     const std::array<float, 3>* position)
+{
+    if (!position) {
+        for (auto it = locoOpponents.begin(); it != locoOpponents.end();) {
+            if (!it->second.spied || (!name.empty() && it->first != name)) {
+                ++it;
+                continue;
+            }
+            if (locoLockTarget == it->first) locoLockTarget.reset();
+            it = locoOpponents.erase(it);
+        }
+        return;
+    }
+    auto found = locoOpponents.find(name);
+    if (found != locoOpponents.end() && !found->second.spied)
+        throw std::logic_error("OG-697: the SpyTarget " + std::string(name) + " is a fight NPC already.");
+    if (found == locoOpponents.end()) {
+        const auto* actor = meleeActorNamed(opening, name);
+        if (!actor || !actor->npcHealth || !actor->npcRecord)
+            throw std::logic_error("OG-697: the SpyTarget " + std::string(name) + " has no NPC record.");
+        CityFightOpponent npc{CityPlayerPose{*position, 0}};
+        npc.health = *actor->npcHealth;
+        npc.faction = actor->npcFaction;
+        npc.attacking = false;
+        npc.spied = true;
+        npc.melee.flags4 = actor->npcRecord->flags4; // LevelObject +4: NPC::applyDamage's bit 2
+        npc.listZeroAdded = nextListZeroAdd();
+        found = locoOpponents.emplace(std::string(name), std::move(npc)).first;
+        if (characterBodies) characterBodies->released.erase(found->first);
+    }
+    auto& pose = found->second.pose;
+    pose.position = *position;
+    if (const auto ground = terrain.groundContact(pose.position)) pose.groundTriangle = ground->triangle;
+}
+
 void CityPlayback::setNpcWeapon(const CityOpening& opening, const CityTerrain& terrain, std::string_view name,
                                 int32_t type)
 {
@@ -11302,6 +11355,7 @@ void CityPlayback::updateFightNpcs(const CityOpening& opening, const CityTerrain
     for (const auto& npc : npcs) updateFightNpc(opening, terrain, deltaMs, npc);
 }
 
+// OG-697: without a SpyTarget's target, whom the mission's scene moves.
 void CityPlayback::fightNpcObjects(const CityOpening& opening, std::vector<CityListZeroObject>& objects) const
 {
     if (!player || !opening.payphone) return;
@@ -11317,7 +11371,7 @@ void CityPlayback::fightNpcObjects(const CityOpening& opening, std::vector<CityL
     for (size_t index = 0; index < opening.actors.size(); ++index) {
         const auto& actor = opening.actors[index];
         const auto entry = locoOpponents.find(actor.name);
-        if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled) continue;
+        if (!actor.payphoneOnly || entry == locoOpponents.end() || entry->second.disabled || entry->second.spied) continue;
         objects.push_back({entry->second.listZeroAdded, CityListZeroObject::Kind::fightOpponent, index});
     }
 }
@@ -12972,7 +13026,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             ? cityPayphonePlacement(*opening.payphone, actor.name, *payphoneMs) : nullptr;
         const auto locoEntry = playback.locoOpponents.find(actor.name);
         const auto* loco = actor.payphoneOnly && showLiveOpponents && !missionPlacement && locoEntry != playback.locoOpponents.end() &&
-            !locoEntry->second.disabled ? &locoEntry->second : nullptr;
+            !locoEntry->second.disabled && !locoEntry->second.spied ? &locoEntry->second : nullptr;
         if (actor.payphoneOnly && !loco && opening.vehicleActor != range.actor && (!staging || !staging->visible)) continue;
         if (staging && staging->visible) {
             const auto position = tailing && missionPlacement && terrain

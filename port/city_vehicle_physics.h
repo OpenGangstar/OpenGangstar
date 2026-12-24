@@ -341,6 +341,10 @@ class CityCharacterBody {
     CharacterBodyHost *host() const;
     // Character::SetPosition 0x2f2c61's body part: SetXForm(position / 100, angle) and Refilter of every shape.
     void place(const std::array<float, 3> &positionCm);
+    // OG-697: a step of a Character whose path another owner samples (the target of a SpyTarget). The original moves a
+    // walking NPC's body by its velocity (Character::updateAnimation 0x2f3489), without a Refilter, so its contacts live on:
+    // a car's sensor keeps counting him and _processAIFlags brakes. place() would end them in every frame.
+    void walk(const std::array<float, 3> &positionCm);
     void setLinearVelocity(float x, float y); // m/s (b2Body::SetLinearVelocity: a member store, no wake)
     // NPC::Update 0x2ffe0d's reset of a live NPC's body (0x2ffef4..0x2ffefc): +0x48 (the angular velocity), then
     // +0x44 / +0x40 (the linear velocity) = 0, member stores without a wake.

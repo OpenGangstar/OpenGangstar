@@ -3766,9 +3766,37 @@ from one place, `NPC::notifyAttacked` 0x2fed44, whoever attacks.
   Vehicle, so attacking that pickup does not fail the mission through this event, in the original or here.
 - Script 1's ring is 2005 to 2230 cm and most guns reach 2000 cm: in it, only the weapons 7 (4000 cm) and 8 (13000 cm) can hit
   the target.
-- CityRender differs: `RetailMissionConditions::targetRemoved` is its only route to the byte and only an exploding car
-  calls it (`RetailMissionCarExplosion`). A shot, a punch or a car that hits the target there does not fail the mission.
+- CityRender: OG-697 below.
 - Not modelled: the constructor's LevelObject::showHighlight(0) and the destructors' showHighlight(-1).
 
 `world_host_script_manager_assets` checks the attach, the target and state compares, the failure and the detach on the
 loaded session.
+
+## OG-697: the attacked target of a SpyTarget mission (CityRender)
+
+Which scripts: CityRender reaches script 25 (its tail 98..113, SpyTarget(Loco_00, 2000, 200)). It never reaches script 1: a save
+with script 1 running stops with "restored running script(s) [1], which no production Script VM site runs". Script 37's target
+is a Vehicle, which no EvNPC 9 names (OG-694 above).
+
+Cause: the tail's Locos were positions of the mission scene only. They had no Character, so no shot, punch, car or explosion
+could reach them and nobody raised the event.
+
+- `CityPlayback::followSpiedTarget` gives each target of the tail's conditions a Character (`CityFightOpponent::spied`) at the
+  place where the scene has him, each time Mission::update evaluates his condition. The scene still moves and draws him: he has no
+  NPC::Update and no controller. The tail's end, a retry and a rewind remove him.
+- His body walks (`CityCharacterBody::walk`) and is not placed again: Character::SetPosition's Refilter in every frame would end his
+  contact with a car's sensor, _processAIFlags would not brake, and traffic would run him over and fail the mission.
+- Everything that reaches a fight NPC reaches him: the attack button's lock (PlayerTest::getAttackableTarget), the punch, the
+  shot's ray, a car's contact and an explosion. All end in NPC::applyDamage 0x2fed90 and NPC::notifyAttacked 0x2fed44, the only
+  place that raises EvNPC 9.
+- `MeleeNpc::raiseNpcEvent` passes his event to the WantedLevelManager and then, for the value 9, to
+  `RetailMissionConditions::targetRemoved`, which is MissionConditionStayBetween::onEvent's byte +0x14. The next evaluate fails
+  the mission, without a reason line, as in the retail session.
+- A punch reaches 150 cm and the ring starts at 200 cm. In script 25 the distance has failed the mission before a punch can land,
+  in the original too. The unit test proves the punch with a wider ring.
+
+Deviation: the target shows no hit clip in the frames before the failure screen, because the scene draws him.
+
+Tests: `city_collision` (tests/city_collision_spy_target.cpp: punch and explosion on the target and on somebody else, nobody
+attacked, the end of the tail) and `city_collision_vehicles` (a car's sensor keeps the walking target). Automated runs of checkpoint 25:2 with `OPENGANGSTAR_OG697_SPY=shot|car|blast|none`
+(city_spy_target_smoke.cpp): each attack fails the mission inside the ring and brings the failure screen; "none" plays on.

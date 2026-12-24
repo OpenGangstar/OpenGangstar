@@ -1094,6 +1094,9 @@ struct CityFightOpponent {
     double shotCooldownMs = 0;
     bool disablePending = false;
     bool disabled = false;
+    // OG-697: a target of the tail's mission conditions (script 25's Loco_00 of SpyTarget and Loco_01): the mission's scene moves and draws him, so he takes
+    // no NPC::Update of his own; the player's lock, shots, punches and the cars and explosions reach him as any other.
+    bool spied = false;
     // OG-181: NPC +424 (the actor's NPC::Load faction word; AttackAsGood/Bad store 1 / 2).
     std::optional<int32_t> faction;
     // OG-480: the NPC's place in GameObjectManager list 0: the CityPlayback::listZeroAdds sequence its Enable
@@ -2287,6 +2290,11 @@ struct CityPlayback {
     // The player's PhysicAttributes (a one-slot RetailHeightController over a terrain's heightmap
     // context), created at its first Init; copies of this playback share it.
     std::shared_ptr<CityPlayerPhysicAttributes> playerPhysicAttributes;
+    // OG-697: the scene's place of a tail target this frame (the first call makes his Character); NULL: he is no target
+    // any more (an empty name: nobody is).
+    void followSpiedTarget(const CityOpening& opening, const CityTerrain& terrain, std::string_view name,
+                           const std::array<float, 3>* position);
+    std::uint64_t spiedTargetAttacks = 0; // EvNPC 9 raised for such a target (MissionConditionStayBetween::onEvent)
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
     // OG-422: NPCWeapon (82, 0x33a616) on a named NPC: NPC::SetWeapon 0x2fda11 (+392 = type, a gun gives way to

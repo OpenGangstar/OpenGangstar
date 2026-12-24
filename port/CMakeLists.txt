@@ -130,6 +130,7 @@ add_executable(gangstar-wch
     application_input_smoke.cpp
     error_report.cpp
     city_car_arrest_smoke.cpp
+    city_spy_target_smoke.cpp
     city_combat_draw.cpp
     city_items.cpp
     city_view.cpp
@@ -510,7 +511,7 @@ if(BUILD_TESTING)
     add_executable(city_collision_test tests/city_collision.cpp tests/city_collision_world.cpp
         tests/city_collision_script.cpp tests/city_collision_fight.cpp tests/city_collision_lock.cpp
         tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp
-        tests/city_collision_pull_out.cpp city_view.cpp)
+        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
     # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.

@@ -1792,6 +1792,11 @@ void CityCharacterBody::place(const std::array<float, 3> &positionCm) {
         s.physics->Refilter(shape);
 }
 
+void CityCharacterBody::walk(const std::array<float, 3> &positionCm) {
+    auto &body = state->requireBody("the walk of a SpyTarget");
+    body.SetXForm(b2Vec2(positionCm[0] / 100.0f, positionCm[1] / 100.0f), body.GetAngle());
+}
+
 void CityCharacterBody::setLinearVelocity(float x, float y) {
     state->requireBody("b2Body::SetLinearVelocity").SetLinearVelocity(b2Vec2(x, y));
 }

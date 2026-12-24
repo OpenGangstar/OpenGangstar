@@ -7,6 +7,7 @@
 #include "city_combat_draw.h"
 #include "city_items.h"
 #include "city_particles.h"
+#include "city_spy_target_smoke.h" // OG-697
 #include "city_view.h"
 #include "intro_movie.h"
 #include "menu_font.h"
@@ -5113,7 +5114,9 @@ RetailMissionConditionSlots::Frame cityMissionConditionFrame(CityRender& city)
     city.playback.missionConditionPlayer(frame, city.playback.player->position); // OG-646
     frame.findTarget = [&city, &tail](std::string_view actor) -> std::optional<RetailMissionTargetState> {
         const auto position = cityTailingActorPosition(tail, actor, city.terrain, *city.postLcTailMs);
-        if (position) return RetailMissionTargetState{*position};
+        // OG-697: his Character for this frame's shots, punches, cars and explosions.
+        city.playback.followSpiedTarget(city.opening, city.terrain, actor, position ? &*position : nullptr);
+        if (position) return RetailMissionTargetState{*position, city.playback.locoOpponents.find(actor)->second.health <= 0};
         return std::nullopt;
     };
     return frame;
@@ -10052,6 +10055,29 @@ CityCarArrestSmokeHost cityCarArrestHost(CityRender& render, const std::function
         return true;
     };
     return host;
+}
+
+// OG-697: script 25's tail with an attack on its target (city_spy_target_smoke.h).
+void citySpyTargetSmokeRun(CityRender& render, const std::function<void(double, bool)>& update,
+                           const std::function<void(WPARAM, bool)>& key, std::string_view mode)
+{
+    render.parkDetourUpdate = update;
+    const auto common = cityCarArrestHost(render, key);
+    CitySpyTargetSmokeHost host;
+    host.common = &common;
+    host.terrain = &render.terrain;
+    host.target = "Loco_00";
+    host.tailing = [&render] { return render.postLcTailMs.has_value(); };
+    host.place = [&render](const std::array<float, 3>& position) { placeSmokePlayer(render, position); };
+    host.giveBeretta = [&render] {
+        if (!render.playerWeapons) throw std::runtime_error("OG-697 smoke: no Player WeaponManager.");
+        auto& weapons = render.playerWeapons->manager();
+        if (weapons.getWeaponInList(1)->isLocked()) weapons.unlockWeapon(1);
+        weapons.unlimitedAmmo(true);
+        render.playback.playerArmory->hudSwitchWeapon(1); // CHudManager::switchWeapon
+    };
+    host.failureShown = [&render] { return render.failureStateEntered; };
+    citySpyTargetSmoke(host, render.opening, mode);
 }
 
 // OPENGANGSTAR_OG595_SOAK=<seed>:<frames>[:<interruption>:<phase>]; false without it.
@@ -22412,7 +22438,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.updatePlayerLock(cityRender->opening, cityRender->payphoneTargetLocked,
                                                   cityRender->payphoneLockTarget);
                     if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
-                        cityRender->vanProtectionScript || cityRender->script20RetreatScript)
+                        cityRender->vanProtectionScript || cityRender->script20RetreatScript || cityRender->postLcTailMs) // OG-697
                         playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, framePunchPressed,
                                                    frameLockPressed, framePunchReleased, stickMoved, stickReleased);
                     else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
@@ -25187,6 +25213,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     time = std::min(next, double(tail.durationMs));
                     if (time >= tail.durationMs) {
                         clearCityMissionConditions(*cityRender);
+                        playback.followSpiedTarget(cityRender->opening, cityRender->terrain, {}, nullptr); // OG-697
                         cityRender->postLcTailMs.reset();
                         cityRender->postLcAmbushFinished = false;
                         cityRender->activeMissionCinematic = &route.postLcConfrontation;
@@ -28731,6 +28758,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     throw std::runtime_error("Script 25 player or Mission advanced under its blocking "
                                                              "tutorial.");
                                 continue;
+                            }
+                            // OG-697: OPENGANGSTAR_OG697_SPY=shot|car|blast|none ends the run with an attack on Loco_00.
+                            if (const char* spy = std::getenv("OPENGANGSTAR_OG697_SPY"); spy && tutorialFrames) {
+                                citySpyTargetSmokeRun(render, [&](double ms, bool press) { update(ms, press); },
+                                                      [&](WPARAM key, bool down) {
+                                    touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, key, 0);
+                                }, spy);
+                                throw CitySmokeDone{};
                             }
                             const auto loco = cityTailingActorPosition(tail, "Loco_00", render.terrain, *render.postLcTailMs);
                             if (!loco) throw std::runtime_error("Script 25 lost its tailing actor.");
