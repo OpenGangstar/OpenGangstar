@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 from queue import Empty, Queue
 from shutil import which
@@ -37,6 +38,20 @@ PANEL = "#24221e"
 TEXT = "#e6e6eb"
 MUTED = "#b4b4bf"
 AMBER = "#f5c040"
+
+# What the Windows program can play: label, program arguments, description. The program calls them the retail session
+# (Gangstar2.sav) and CityRender (OpenGangstar.sav); see port/README.md.
+WINDOWS_MODES = {
+    "complete": ("Complete game", ("--retail-session",),
+                 "The whole story, with the pause menu, the map and the shops. Saves in Gangstar2.sav."),
+    "city": ("City game", (),
+             "Only the first part of the story, without a pause menu. "
+             "Saves in OpenGangstar.sav."),
+}
+# The mode of a player who has not chosen one.
+DEFAULT_WINDOWS_MODE = "city"
+WINDOWS_MODE_NOTE = ("Each mode has its own save file, so Continue in one does not know the progress of the other. "
+                     "The options are shared.")
 
 # Each library entry maps to a build command relative to the checkout.
 GAMES = {
@@ -89,6 +104,21 @@ def save_settings(**updates):
         pending.replace(SETTINGS)
 
 
+def windows_mode(settings):
+    """The remembered Windows mode, or the default when there is none or it is unknown."""
+    mode = settings.get("windows_mode")
+    return mode if mode in WINDOWS_MODES else DEFAULT_WINDOWS_MODE
+
+
+def windows_game_command(assets, mode):
+    return [str(WINDOWS_EXE), str(assets), *WINDOWS_MODES[mode][1]]
+
+
+def windows_game_environment():
+    """The environment of the Windows game: the mode chosen here decides, not a variable left in the shell."""
+    return {name: value for name, value in os.environ.items() if name.upper() != "OPENGANGSTAR_RETAIL_SESSION"}
+
+
 class Launcher:
     def __init__(self, window):
         self.window = window
@@ -100,13 +130,15 @@ class Launcher:
         self.assets = tk.StringVar(value=settings.get("assets", ""))
         self.toolchain = tk.StringVar(value=settings.get("toolchain", ""))
         self.windows_assets = tk.StringVar(value=settings.get("windows_assets", settings.get("assets", "")))
+        self.windows_mode = tk.StringVar(value=windows_mode(settings))
+        self.windows_mode_text = tk.StringVar()
         self.status = tk.StringVar()
         self.title = tk.StringVar()
         platforms = (WINDOWS_PLATFORM, "Android") if sys.platform == "win32" else ("Android",)
         self.platform = tk.StringVar(value=platforms[0])
         window.title("OpenGangstar Launcher")
         window.geometry("1050x700")
-        window.minsize(820, 580)
+        window.minsize(820, 640)
         window.configure(bg=PAGE)
         window.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -122,6 +154,8 @@ class Launcher:
                   foreground=[("disabled", MUTED)])
         style.configure("Browse.TButton", background=PANEL, foreground=TEXT, padding=(10, 4))
         style.map("Browse.TButton", background=[("active", "#37342d")])
+        style.configure("Mode.TRadiobutton", background=PAGE, foreground=TEXT, font=("Segoe UI", 10))
+        style.map("Mode.TRadiobutton", background=[("active", PAGE)], foreground=[("disabled", MUTED)])
         style.configure("Path.TEntry", fieldbackground=RAIL, foreground=TEXT,
                         insertcolor=TEXT, padding=6)
 
@@ -193,6 +227,19 @@ class Launcher:
                       lambda: self.pick_data_zip(self.windows_assets), "Browse ZIP…")
         ttk.Button(self.windows_inputs, text="Browse folder…", command=self.pick_windows_folder,
                    style="Browse.TButton").grid(row=0, column=3, padx=(6, 0))
+        self.label(self.windows_inputs, "Game mode", PAGE, 10).grid(row=1, column=0, sticky="nw", padx=(0, 12), pady=(6, 0))
+        modes = tk.Frame(self.windows_inputs, bg=PAGE)
+        modes.grid(row=1, column=1, columnspan=3, sticky="w", pady=(6, 0))
+        self.mode_buttons = []
+        for mode, (title, _arguments, _description) in WINDOWS_MODES.items():
+            button = ttk.Radiobutton(modes, text=title, value=mode, variable=self.windows_mode,
+                                     style="Mode.TRadiobutton", command=self.choose_windows_mode)
+            button.pack(side="left", padx=(0, 18))
+            self.mode_buttons.append(button)
+        description = self.label(self.windows_inputs, "", PAGE, 10, MUTED)
+        description.configure(textvariable=self.windows_mode_text, justify="left", wraplength=520)
+        description.grid(row=2, column=1, columnspan=3, sticky="w")
+        self.describe_windows_mode()
 
         self.label(content, "Output", PAGE, 10, MUTED).pack(
             anchor="w", pady=(0, 5))
@@ -209,6 +256,16 @@ class Launcher:
         self.platform.trace_add("write", self.update_platform)
         self.update_platform()
         window.after(50, self.poll_build)
+
+    def describe_windows_mode(self):
+        self.windows_mode_text.set(f"{WINDOWS_MODES[self.windows_mode.get()][2]}\n{WINDOWS_MODE_NOTE}")
+
+    def choose_windows_mode(self):
+        self.describe_windows_mode()
+        try:
+            save_settings(windows_mode=self.windows_mode.get())
+        except OSError as error:
+            self.events.put(("output", f"Could not remember the game mode: {error}\n"))
 
     def update_platform(self, *_args):
         windows = self.platform.get() == WINDOWS_PLATFORM
@@ -351,7 +408,8 @@ class Launcher:
                 source = self.windows_assets.get().strip()
                 if not source:
                     return
-            self.start_job("Windows launch", "Preparing Windows game…", self.run_windows_play, source)
+            self.start_job("Windows launch", "Preparing Windows game…", self.run_windows_play, source,
+                           self.windows_mode.get())
             return
         self.start_job("Launch", "Connecting to Android…", self.run_play)
 
@@ -364,6 +422,8 @@ class Launcher:
         self.play_button.state(["disabled"])
         self.games.configure(state="disabled")
         self.platform_picker.configure(state="disabled")
+        for button in self.mode_buttons:
+            button.state(["disabled"])
         self.status.set(status)
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
@@ -411,7 +471,7 @@ class Launcher:
         except OSError as error:
             self.events.put(("output", f"Could not remember Windows game data path: {error}\n"))
 
-    def run_windows_play(self, source):
+    def run_windows_play(self, source, mode):
         self.remember_windows_paths(source)
         try:
             if not source:
@@ -424,9 +484,11 @@ class Launcher:
                         self.events.put(("output", "Windows build failed. See CMake output above.\n"))
                         self.events.put(("done", result))
                         return
-                self.events.put(("output", f"Starting {WINDOWS_EXE.name} with data from {source}\n"))
+                self.events.put(("output", f"Starting {WINDOWS_EXE.name} ({WINDOWS_MODES[mode][0]}) "
+                                           f"with data from {source}\n"))
                 self.events.put(("status", "Windows game running"))
-                status = self.run_command([str(WINDOWS_EXE), str(assets)], WINDOWS_EXE.parent)
+                status = self.run_command(windows_game_command(assets, mode), WINDOWS_EXE.parent,
+                                          windows_game_environment())
         except (OSError, ValueError, BadZipFile, RuntimeError) as error:
             self.events.put(("output", f"LAUNCH FAILED: {error}\n"))
             status = 2
@@ -456,8 +518,8 @@ class Launcher:
             self.events.put(("output", f"OK WINDOWS {WINDOWS_EXE}\n"))
         return result
 
-    def run_command(self, command, directory):
-        with subprocess.Popen(command, cwd=directory, stdout=subprocess.PIPE,
+    def run_command(self, command, directory, environment=None):
+        with subprocess.Popen(command, cwd=directory, env=environment, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, errors="replace",
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as build:
             for line in build.stdout:
@@ -488,6 +550,8 @@ class Launcher:
                 self.build_button.state(["!disabled"])
                 self.play_button.state(["!disabled"])
                 self.platform_picker.configure(state="readonly")
+                for button in self.mode_buttons:
+                    button.state(["!disabled"])
         if lines:
             follow = self.log.yview()[1] == 1.0
             self.log.configure(state="normal")

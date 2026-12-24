@@ -7,10 +7,9 @@ from the West Coast Hustle submodule. The executable checks the game data
 header and presents the Gameloft logo, intro video, and retail splash in a
 native Win32 window using a Vulkan swapchain. Click the splash to play the
 retail fade into the menu artwork. The primary button clips respond to the
-mouse. New Game loads the retail city assets and renders the opening Santa
-Monica camera moves and fades in Vulkan. The remaining intro script actions,
-lighting, and gameplay still need porting. See the [port checklist](STATUS.md)
-for coverage across the original code and assets.
+mouse. New Game and Continue then play the game in one of two modes ("The two game
+modes" below). See the [port checklist](STATUS.md) for coverage across the original
+code and assets.
 
 Install Git, CMake 3.24 or newer, Visual Studio with the Desktop development
 with C++ workload, and the Vulkan SDK headers and `glslc`. Running the executable requires a GPU
@@ -20,8 +19,9 @@ at runtime, so it can use headers from an SDK that ships only x64 libraries.
 
 Initialize the game checkout once. In the launcher,
 choose **Windows x86-64 (Vulkan)**, select your retail game data ZIP or extracted
-folder, and click **Play on Windows**. Play builds the executable if needed.
-Use **Build for Windows** to compile separately. The commands below
+folder, choose the game mode, and click **Play on Windows**. Play builds the executable if there is none.
+It does not notice that the sources are newer than the executable: after an update, click
+**Build for Windows** first. The commands below
 show the setup, command-line build, and run from the OpenGangstar repository root.
 
 ```powershell
@@ -30,6 +30,24 @@ cmake -S port -B port/build/x64 -A x64
 cmake --build port/build/x64 --config Release
 & .\port\build\x64\Release\gangstar-wch.exe 'C:\path\to\gameloft\games\gangstar'
 ```
+
+## The two game modes
+
+| | Complete game | City game |
+|---|---|---|
+| Option | `--retail-session` (or `OPENGANGSTAR_RETAIL_SESSION=1`) | none, the program's default |
+| Story | every script of the game data | the first part, which ends after script 36 |
+| Pause menu, map, shops | as the original | no pause menu and no map; only the weapon and repair shops of the story |
+| Save file | `Gangstar2.sav` | `OpenGangstar.sav` |
+
+The Launcher asks for the mode under **Game mode** and remembers the choice in `.launcher-settings.json`
+(`windows_mode`: `complete` or `city`). Without a choice it uses `DEFAULT_WINDOWS_MODE` in
+`launcher/__main__.py`, which is the city game. The Launcher ignores `OPENGANGSTAR_RETAIL_SESSION`, so the choice on
+the screen always holds. **Continue** in one mode does not know the progress of the other. The options
+(`Gangstar2.preferences`) are shared. `python -I launcher/test_launcher.py` tests the Launcher's part without showing
+a window.
+
+## Running the program
 
 Pass the extracted data directory containing `Version_pycst.bin`, `system_pycst.bin`,
 `gameloft_logo_01.bsprite`, `gameloft_logo_01.bmp`, `intro.mp4`, `newmenu.swf`, and
@@ -40,7 +58,7 @@ Use `--opening-smoke-test` to also load New Game, render the startup
 cinematic with muted audio, and check the first dialogue portrait. It then
 submits fixed vehicle objective and explosion scenes to Vulkan and exits without enabling
 player control.
-With a Windows checkpoint in the save directory, the opening smoke test
+With a save of the mode in the save directory, the opening smoke test
 instead selects **Continue** and checks the resumed state and next objective.
 Click Skip or press Esc during the New Game startup cinematic to move to
 the first mission's opening.
@@ -49,10 +67,7 @@ Use `--language english`, `french`, `german`, `italian`, `japanese`, or
 default. Keep `fontall.ttf` in the resource directory for Japanese menu glyphs.
 Windows uses `%LOCALAPPDATA%\OpenGangstar\Saves` for writable save files.
 Use `--save-dir <folder>` to override it with a directory outside the retail
-game data. Completing either of the first two missions writes
-`OpenGangstar.sav` there. **Continue** resumes at the corresponding handoff.
-The next mission after LC currently reaches the Hummer's first drive checkpoint.
-Later checkpoints and resuming arbitrary retail saves are still pending.
+game data. "The two game modes" above names the save file of each mode.
 The port builds without the Android APK or ARM toolchain.
 CMake applies the Win32 compatibility patches to copies of the state-machine
 and touch sources in the build directory.
@@ -128,8 +143,7 @@ their alpha channels.
 The GameSWF adapter rasterizes menu shapes, bitmap fills, and masks on the CPU.
 The SWF's HTML text fields can resolve the GROBOLDpro face from the retail
 `font02.ttf` resource when it is present. With `menu.english` present, the main
-buttons use the original English labels. Continue is disabled until the port
-can apply saved game state. Windows rasterizes the glyphs, and Vulkan uploads and
+buttons use the original English labels. Continue is disabled while the mode has no save. Windows rasterizes the glyphs, and Vulkan uploads and
 presents the resulting frame.
 
 New Game follows the asset references in `cityparts.array` and each
@@ -190,13 +204,10 @@ changes the weapon, and R or D-pad up turns the car radio on and off. With the
 sniper rifle or the camera, F or Y opens the sight, WASD turns it, Q and E
 zoom, and X or LB leaves it. CONTROLS.md "Keyboard and gamepad" has the whole
 table.
-Driving uses simplified handling on the
-retail height mesh. After leaving the parking lot, follow the on-screen
+After leaving the parking lot, follow the on-screen
 arrow to the retail payphone checkpoint. Reaching it clears the marker.
 Movement checks for walls using steep triangles from the retail level
 geometry. The opening script can play and stop its retail Vorbis cues.
-The payphone cutscene, vehicle animations, complete collision and physics,
-decals, and the remaining audio system still need porting.
 
 The Windows resource filesystem implements the recovered `FileSystemBase`
 and `IFileStream` interfaces. Startup reads the version header and textures
