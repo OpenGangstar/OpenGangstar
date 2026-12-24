@@ -609,9 +609,10 @@ void menuHost(const std::filesystem::path& root)
         unknownState = std::string(error.what()).find(hex(original("update getState target"))) != std::string::npos;
     }
     require(unknownState, "an unregistered state is MenuManager::getState's NULL");
-    // Menus::OptionGameSettings::Refresh reads GSLoading::isGameLoaded, which must be bound.
-    requireThrows("refreshOptionSettings (unbound)", [&] { host.refreshOptionSettings(); },
-                  {"GSLoading::isGameLoaded", "bindGameLoaded"});
+    // Menus::OptionGameSettings::Refresh reads GSLoading::isGameLoaded: clear on the main menu, where no world has bound
+    // it (OG-692).
+    host.refreshOptionSettings();
+    require(!host.widgetCharacterVisible(0x12), "Refresh on the main menu before any game: one page, widgetArrows hidden");
     bool gameLoaded = false;
     menu.bindGameLoaded(gameLoaded);
     host.refreshOptionSettings();
@@ -733,6 +734,10 @@ void menuHost(const std::filesystem::path& root)
     // widgets.
     menu.enterGame();
     require(host.depth() == 0 && !host.widgetVisible(0), "GSMainMenu::dtor popAll(true) leaves depth 0");
+    menu.unbindGameLoaded();
+    requireThrows("refreshOptionSettings (in the game, unbound)", [&] { host.refreshOptionSettings(); },
+                  {"GSLoading::isGameLoaded", "bindGameLoaded"});
+    menu.bindGameLoaded(gameLoaded);
     manager.update();
     manager.pop(false);  // depth 0: no state to pop, no sound
     // Menus::Splash overrides nothing: MenuFX::PushMenu / PopMenu run end to end.

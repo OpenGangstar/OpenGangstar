@@ -17,6 +17,7 @@
 // fork in production and over recorded endpoints in tests/retail_menu.cpp.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -55,14 +56,37 @@ struct RetailFxEvent {
     bool handled = false;
 };
 
+class RetailRenderFXHost;
+
+// OG-692: gameswf::smart_ptr<gameswf::character>. RenderFX::Controller +0x10..+0x20 and MenuFX::State +0x48 / +0x4c are
+// counted references (assignment 0x2e77a9; ref_counted::drop_ref 0x3b4c0d in Controller::~Controller 0x3ed6a9 and
+// State::~State 0x2e96f5), so a character that the movie removes (a frame change, removeMovieClip) lives until the last
+// of them lets it go. The host counts (addRef / dropRef) and must outlive every reference.
+class RetailFxHeld {
+public:
+    explicit RetailFxHeld(RetailRenderFXHost& host, RetailFxRef character = nullptr) : host(&host) { *this = character; }
+    ~RetailFxHeld() { *this = nullptr; }
+    RetailFxHeld(const RetailFxHeld&) = delete;
+    RetailFxHeld& operator=(const RetailFxHeld& other) { return *this = other.character; }
+    RetailFxHeld& operator=(RetailFxRef next);
+    RetailFxHeld& operator=(std::nullptr_t) { return *this = static_cast<RetailFxRef>(nullptr); }
+    operator RetailFxRef() const { return character; }
+
+private:
+    RetailRenderFXHost* host;
+    RetailFxRef character = nullptr;
+};
+
 // RenderFX::Controller (0x28 bytes at RenderFX +0x24 + 0x28 * index).
 struct RetailFxController {
+    explicit RetailFxController(RetailRenderFXHost& host)
+        : focus(host), hover(host), cursorSprite(host), pressed(host), drag(host) {}
     RetailFxCursor last;               // +0x00 previous cursor
-    RetailFxRef focus = nullptr;       // +0x10
-    RetailFxRef hover = nullptr;       // +0x14
-    RetailFxRef cursorSprite = nullptr;// +0x18
-    RetailFxRef pressed = nullptr;     // +0x1c (released button waiting for its animation)
-    RetailFxRef drag = nullptr;        // +0x20
+    RetailFxHeld focus;                // +0x10
+    RetailFxHeld hover;                // +0x14
+    RetailFxHeld cursorSprite;         // +0x18
+    RetailFxHeld pressed;              // +0x1c (released button waiting for its animation)
+    RetailFxHeld drag;                 // +0x20
     bool enabled = false;              // +0x24
 };
 
@@ -91,6 +115,9 @@ struct RetailFxTextGlyphs {
 class RetailRenderFXHost {
 public:
     virtual ~RetailRenderFXHost() = default;
+    // OG-692: gameswf::ref_counted::add_ref 0x3b4c05 / drop_ref 0x3b4c0d of a character (RetailFxHeld).
+    virtual void addRef(RetailFxRef character) = 0;
+    virtual void dropRef(RetailFxRef character) = 0;
     // gameswf
     virtual int32_t orientation() = 0;                                    // render_handler vt+0xa4
     virtual RetailFxGeometry geometry() = 0;
@@ -187,7 +214,10 @@ public:
 // 8 focus only on press, 0x10 hold input while a release animation plays.
 class RetailRenderFX {
 public:
-    explicit RetailRenderFX(RetailRenderFXHost& host) : host(host) {}
+    explicit RetailRenderFX(RetailRenderFXHost& host)
+        : controllers{RetailFxController(host), RetailFxController(host), RetailFxController(host),
+                      RetailFxController(host)},
+          host(host) {}
 
     // Load 0x3edde5's work directory: the path up to and including the last '/' or '\'.
     static std::optional<std::string> loadWorkdir(const std::string& path);
@@ -215,7 +245,7 @@ public:
     void clearFonts();                                       // 0x3eee95 (context 0: the default player_context)
     int32_t preloadGlyphs();                                 // 0x3edc7d
 
-    std::array<RetailFxController, 4> controllers{};
+    std::array<RetailFxController, 4> controllers;
     RetailFxRef context = nullptr;                           // +0x20 (SetContext)
     int32_t inputBehavior = 0;                               // +0xc4
     bool listenerPresent = true;                             // +0xc8 != nullptr

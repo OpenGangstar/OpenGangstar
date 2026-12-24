@@ -310,8 +310,8 @@ public:
 
     const Kind& kind;
     std::string name;                   // +0x8
-    RetailFxRef character = nullptr;    // +0x48
-    RetailFxRef savedFocus = nullptr;   // +0x4c
+    RetailFxHeld character;             // +0x48 (OG-692: counted, as +0x4c)
+    RetailFxHeld savedFocus;            // +0x4c
     int32_t animState = 0;              // +0x50: 1 shown, 2 hiding, 3 focus back, 4 focus out
     std::vector<int32_t> widgets;       // +0x54 / +0x58
     int32_t depth = 0;                  // +0x64

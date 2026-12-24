@@ -64,6 +64,17 @@ RetailFxMatrix retailFxCursorMatrix(float x, float y, float rotation)
 
 // ---------------------------------------------------------------- RenderFX
 
+// OG-692: gameswf::smart_ptr<character>::operator=(character*) 0x2e77a9.
+RetailFxHeld& RetailFxHeld::operator=(RetailFxRef next)
+{
+    if (next == character) return *this;
+    if (next) host->addRef(next);
+    const RetailFxRef previous = character;
+    character = next;
+    if (previous) host->dropRef(previous);
+    return *this;
+}
+
 std::optional<std::string> RetailRenderFX::loadWorkdir(const std::string& path)
 {
     // Load 0x3edde5 scans back from the terminating NUL for '/' or '\'; a positive length keeps
@@ -279,9 +290,11 @@ void RetailRenderFX::updateCursor(const RetailFxCursor& cursor, int32_t index) /
         release = controller.last.pressed != 0;
     }
 
-    const RetailFxRef target = (inputBehavior & 4) ? host.rootMovie() : context;
+    // The original counts a reference to each of these for the length of the call (0x3ef6e0 / 0x3ef84c, 0x3ef70c,
+    // 0x3ef7aa): an event below may take the character out of the movie.
+    const RetailFxHeld target(host, (inputBehavior & 4) ? host.rootMovie() : context);
     const float twipsX = x * 20.f, twipsY = y * 20.f;
-    const RetailFxRef hit = host.topmostEntity(target, twipsX, twipsY);
+    const RetailFxHeld hit(host, host.topmostEntity(target, twipsX, twipsY));
     if (!controller.drag && (press || !(inputBehavior & 8))) setFocus(hit, index);
     if (press || release) {
         if (controller.focus != controller.pressed) controller.pressed = nullptr;
@@ -308,7 +321,7 @@ void RetailRenderFX::updateCursor(const RetailFxCursor& cursor, int32_t index) /
     }
     controller.hover = hit;
 
-    const RetailFxRef focus = controller.focus;
+    const RetailFxHeld focus(host, controller.focus);
     if (!focus || !canHandleMouseEvent(focus)) {
         controller.last = cursor;
         return;
@@ -372,7 +385,7 @@ void RetailRenderFX::updateCursor(const RetailFxCursor& cursor, int32_t index) /
 void RetailRenderFX::updateInput(int32_t keys, int32_t index) // 0x3efced
 {
     auto& controller = controllers.at(static_cast<size_t>(index));
-    const RetailFxRef focus = controller.focus;
+    const RetailFxHeld focus(host, controller.focus); // counted for the length of the call (0x3efd26)
     if (!focus || !keys || controller.pressed) return;
     RetailFxEvent key = characterEvent(focus, 3, index);
     key.keys = keys;

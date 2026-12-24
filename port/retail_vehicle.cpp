@@ -1551,8 +1551,19 @@ void RetailVehicle::disableVehicle(RetailVehicleDisableHost &d) {
     cleanTargets(d);   // vt+0xa0
     target140 = nullptr; // +0x8c
     host.vehicleDeactivated(*this); // EventManager::raise(EvVehicleDeactivated(this)) 0x311054
+    forgetRent();
     flags344 = 0x800000u;           // 0x311058: the whole +344 word
     RetailLevelObject::disable();   // LevelObject::disable 0x316e81
+}
+
+// OG-692, a deviation: 0x311058 and 0x310f24 overwrite the rent bit and leave the car among the MiniMap's tracked
+// objects, so the original's next MiniMap::draw2d 0x32a0f9 reads the scene that disable gave back (GetPosition 0x31684d
+// of a NULL +0x10). The port ends the rent the way ~Vehicle 0x311499 and startDriving do.
+void RetailVehicle::forgetRent() {
+    if (!(flags344 & 0x10000u) || !(flags() & 0x20u)) // rented, and tracked by the MiniMap
+        return;
+    showHighlight(-1);
+    host.displayOnMinimap(*this, false, true);
 }
 
 // Vehicle::disable 0x310fa9 as the vt+0x78 slot (OG-336): over the host bound at creation.
@@ -1638,6 +1649,7 @@ void RetailVehicle::despawnVehicle(RetailVehicleDisableHost &d) {
     if (host.playerUnknown312() == this) // p +0x138
         d.playerClearNearVehicle();
     host.vehicleDeactivated(*this); // 0x310f18 EventManager::raise(EvVehicleDeactivated(this))
+    forgetRent();
     flags344 = 0x800000u;           // 0x310f24: the whole +344 word
     if (hasSceneNodePool()) {       // 0x310f2a..0x310f32: s_nodePoolID[+0x24] != 0xff
         dropSceneNode();            // 0x310f3a vt+0x04 Vehicle::dropSceneNode 0x309f0d

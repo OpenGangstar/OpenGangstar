@@ -975,6 +975,7 @@ class RetailVehicle : public RetailLevelObject,
     // 0x309f0d, else sceneNode vt+0x50 setVisible(false). Unlike disable 0x310fa9: no tagForKill, no
     // minimap / exit-car / camera rows, no _cleanupSounds and no LevelObject::disable.
     void despawnVehicle(RetailVehicleDisableHost &);
+    void forgetRent(); // OG-692: the deviation of disable 0x310fa9 / OnDespawn 0x310e75 for a rented car
     // Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1: the +504 byte (Vehicle(int) 0x30ab1e
     // stores 0; setHasBeenStolen stores 1; Vehicle::enable 0x30bbb2 stores 0).
     bool hasBeenStolen() const { return beenStolen; }

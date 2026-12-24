@@ -20757,7 +20757,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
                 },
                 [this] { retailWorldMenuRewindRunningScripts(require("ScriptManager::rewindRunningScripts 0x33ec05")); },
                 [this](bool skip, int32_t script) {
-                    require("ScriptManager::resetGame 0x33ed95").host().resetGame(skip, script);
+                    retailWorldMenuResetGame(require("ScriptManager::resetGame 0x33ed95"), skip, script);
                 },
                 // OG-483: the Menus::ServiceWeaponShop / ServiceCarRental callees over the session's WeaponManager,
                 // CHudManager (K11), Player and rented Vehicle chain (retailWorldMenuRentVehicle), and the

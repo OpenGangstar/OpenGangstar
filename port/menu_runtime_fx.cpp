@@ -2285,7 +2285,8 @@ void RetailMenuWidget::helpUpdateLocalization()
 // ---------------------------------------------------------------- MenuState
 
 RetailMenuState::RetailMenuState(RetailMenuFX& menu, const Kind& kind)
-    : kind(kind), name(kind.name), widgets(kind.widgets), menu(menu), fields(kind.size, 0)
+    : kind(kind), name(kind.name), character(menu.fx), savedFocus(menu.fx), widgets(kind.widgets), menu(menu),
+      fields(kind.size, 0)
 {
     // MenuFX::State::State 0x2e77d1: strcpy(+0x8, name), +0x48 = +0x4c = NULL, +0x50 = 0.
     // MenuState::MenuState 0x2e7d99: an empty +0x54 array, +0x64 = 0. The subclass constructors:

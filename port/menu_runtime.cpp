@@ -534,8 +534,11 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     }
     // GSLoading::isGameLoaded 0x2e2b19: GSLoading::s_bGameLoaded 0x4b6eec, the word bound with
     // MenuRuntime::bindGameLoaded (the world loader's, RetailWorldLoader::gameLoadedWord).
+    // OG-692: on the main menu there is no world to bind it and the word is clear: it starts at 0 (.bss), and
+    // GS3DStuff::unload 0x2de919 clears it (0x2deaba) before GSMainMenu::ctor.
     bool gameLoaded() override
     {
+        if (!gameLoadedWord && !inGame) return false;
         if (!gameLoadedWord)
             throw std::logic_error("RetailMenuFXHost::gameLoaded: GSLoading::isGameLoaded 0x2e2b19 reads "
                                    "GSLoading::s_bGameLoaded 0x4b6eec; bind it with MenuRuntime::bindGameLoaded.");
@@ -884,7 +887,7 @@ bool MenuRuntime::hasPendingRequest() const
 
 std::string MenuRuntime::focusName() const
 {
-    const auto focus = runtime->renderFX.controllers[0].focus;
+    const RetailFxRef focus = runtime->renderFX.controllers[0].focus;
     return focus ? fx(focus)->get_name().c_str() : "";
 }
 

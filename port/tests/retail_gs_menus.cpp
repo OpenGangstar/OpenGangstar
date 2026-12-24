@@ -567,6 +567,14 @@ struct World {
 struct FakeRenderFX final : RetailRenderFXHost {
     World &w;
     explicit FakeRenderFX(World &world) : w(world) {}
+    // OG-692: the references RetailFxHeld counts; a character let go more often than held throws.
+    std::map<RetailFxRef, int> references;
+    void addRef(RetailFxRef c) override { ++references[c]; }
+    void dropRef(RetailFxRef c) override {
+        const auto found = references.find(c);
+        if (found == references.end()) throw std::logic_error("dropRef without addRef");
+        if (!--found->second) references.erase(found);
+    }
     int32_t orientation() override { unexpected("orientation"); }
     RetailFxGeometry geometry() override { unexpected("geometry"); }
     RetailFxRef rootMovie() override { return w.ref(0); }

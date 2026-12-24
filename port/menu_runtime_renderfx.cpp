@@ -15,6 +15,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -33,8 +34,34 @@ gameswf::character &live(RetailFxRef character, const char *read) {
 }
 } // namespace
 
+struct RetailMenuRenderFXHost::Held {
+    struct Entry {
+        gameswf::gc_ptr<gameswf::character> character;
+        int32_t count = 0;
+    };
+    std::unordered_map<RetailFxRef, Entry> characters;
+};
+
 RetailMenuRenderFXHost::RetailMenuRenderFXHost(std::function<gameswf::root *()> root, RetailFxEventListener &listener)
-    : root(std::move(root)), listener(listener) {}
+    : root(std::move(root)), listener(listener), held(std::make_shared<Held>()) {}
+
+void RetailMenuRenderFXHost::addRef(RetailFxRef character) {
+    auto &added = live(character, "addRef");
+    auto &entry = held->characters[character];
+    if (!entry.count++)
+        entry.character = &added;
+}
+
+void RetailMenuRenderFXHost::dropRef(RetailFxRef character) {
+    const auto found = held->characters.find(character);
+    if (found == held->characters.end())
+        throw std::logic_error("RetailRenderFXHost::dropRef of a character without a counted reference.");
+    if (--found->second.count)
+        return;
+    // The last reference may destroy the character and everything below it: the entry goes first.
+    const gameswf::gc_ptr<gameswf::character> last(found->second.character);
+    held->characters.erase(found);
+}
 
 gameswf::root &RetailMenuRenderFXHost::movie(const char *read) {
     if (auto *loaded = root ? root() : nullptr)

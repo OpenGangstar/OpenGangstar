@@ -327,3 +327,14 @@ void retailWorldMenuRewindRunningScripts(RetailWorldSession &session);
 //     vehicle, true, true) 0x33e975); vt+0x18 OnSpawn (Vehicle::OnSpawn 0x30bbbd); vt+0x70 Stop (Vehicle::Stop
 //     0x309ead).
 void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metatype);
+
+// OG-692: the Menus::OptionGameSettings "Jump To" page (Notify 0x2eac65, setting id 7): ScriptManager::resetGame(
+// skipAutomaticScripts, scriptId) 0x33ed95 in a running session. The statements are retailScriptManagerResetGame over
+// the session's K28 world; missionIdle, the WantedLevelManager and the Script loop run on the K33 facade, bound for the
+// loop as the two calls above bind it. RetailSessionHost::resetGame runs the loop on RetailScriptExecution's hook host,
+// which a session leaves without hooks: that is enough while the world loads (no script holds anything yet), but the
+// first Script::rewind 0x3399f1 that gives a weapon limit or a cinematic back stops there. Returns the count the
+// original leaves in ScriptManager +0x5c, which nothing in the original reads (its only accesses are the constructor's,
+// resetGame's and loadScript's own stores and increments), so RetailSessionHost's copy of it is not changed here.
+// No loaded scripts throws. A script id outside the table locks every script and starts none, as in the original.
+std::int32_t retailWorldMenuResetGame(RetailWorldSession &session, bool skipAutomaticScripts, std::int32_t scriptId);

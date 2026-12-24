@@ -435,6 +435,25 @@ void renderFXHost(const std::filesystem::path &dir) {
     }
     require(clicked, "RenderFX delivers btnMain1's click through the host");
 
+    // OG-692: a held character that the movie removes lives until the last reference goes.
+    {
+        auto &gone = clip(*movie, "widgetVolumes");
+        const RetailFxRef volumes = ref(&gone);
+        const int before = gone.ref_count();
+        ::weak_ptr<gameswf::character> watch(&gone);
+        {
+            RetailFxHeld held(host, volumes), again(host, volumes);
+            require(gone.ref_count() == before + 1, "the held character has a counted reference");
+            movieSprite->remove_display_object(&gone);
+            again = nullptr;
+            require(watch.get_ptr() == &gone && gone.ref_count() == before && host.name(volumes) == "widgetVolumes",
+                    "a character the movie removed is alive while it is held: one reference less, the movie's");
+        }
+        // The player's heap may keep it until its next collection.
+        require(!watch.get_ptr() || gone.ref_count() == before - 1, "the last RetailFxHeld lets the removed character go");
+        requireThrows("dropRef without a reference", [&] { host.dropRef(volumes); }, {"without a counted reference"});
+    }
+
     // root::advance(float, bool): the whole-frame flag runs the fork's force_realtime_framerate loop and
     // leaves the player's setting as it was.
     require(!player.get_force_realtime_framerate(), "the player advances in real time by default");

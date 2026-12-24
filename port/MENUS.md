@@ -364,6 +364,20 @@ Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
   rewindRunningScripts, resetGame) are bound to the world owners (vulkan.cpp ApplicationWorld).
   No smoke reaches them (MenuManager +0x19b needs the cheat sequence); tests/menu_runtime_fx.cpp drives every
   cheat page to its owner with +0x19b set directly. s_gameSettings has no id 5, so reachRunningCommand(3) has no page.
+- **Jump To (OG-692).** The chapter page is ScriptManager::resetGame(false, script) 0x33ed95 with the scripts 94, 32,
+  45, 48, 52 and 67. In a running session it is `retailWorldMenuResetGame` (world_host_script_flow.cpp): the same
+  statements as a load's resetGame, with the Script loop on the session's K33 facade, because Script::rewind 0x3399f1
+  reads the weapon limit and gives back what the scripts hold. Automated runs pressed every entry of the pause menu on
+  foot, in a car, in a mission, aiming and dead (port/build/reviews/OG-692/notes.md).
+- **A rented car that despawns, a deviation (OG-692).** Vehicle::disable 0x310fa9 and Vehicle::OnDespawn 0x310e75
+  overwrite the rent bit of +344 and leave the car among the MiniMap's tracked objects, so the original's next
+  MiniMap::draw2d 0x32a0f9 calls GetPosition 0x31684d on a car without a scene node, a read through NULL. The port takes
+  the car off the minimap first, as ~Vehicle 0x311499 and startDriving do (`RetailVehicle::forgetRent`).
+- **Held characters (OG-692).** The five characters of a RenderFX::Controller (+0x10..+0x20) and the two of a
+  MenuFX::State (+0x48 / +0x4c) are counted references (`RetailFxHeld`, over gameswf::gc_ptr in
+  menu_runtime_renderfx.cpp): a character that a frame change takes out of the movie lives until they let it go.
+- **Game Settings on the main menu (OG-692).** Menus::OptionGameSettings reads GSLoading::s_bGameLoaded, which is clear
+  there: MenuRuntime answers so while no game runs. In the game the word must be bound, or the read throws.
 - **Twitter.** launchTwitter 0x2d2715's nativeOpenBrowser 0x2d1869 opens the 0x413498 redirect through
   ShellExecuteW on an explicit click only (MenuRuntime::bindBrowser); smokes and tests bind no browser, and
   an unbound launch throws RetailMenuError.

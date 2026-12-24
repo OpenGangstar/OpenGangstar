@@ -88,11 +88,11 @@ public:
     // timeStamp (the StateMachine argument, StateMachine::getTimeStamp 0x2d6195) throw.
     void bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine);
     // GSLoading::s_bGameLoaded 0x4b6eec (GSLoading::isGameLoaded 0x2e2b19), which
-    // Menus::OptionGameSettings::Refresh 0x2e7989 reads; unbound, that read throws. The word outlives
-    // the runtime.
+    // Menus::OptionGameSettings::Refresh 0x2e7989 reads. Unbound, that read is clear on the main menu (OG-692) and throws
+    // in the game. The word outlives the runtime.
     void bindGameLoaded(const bool& gameLoaded);
     void bindGameLoaded(const bool&& gameLoaded) = delete;
-    // OG-288: the word's owner (the world session's loader) ends before the runtime: unbound, the read throws again.
+    // OG-288: the word's owner (the world session's loader) ends before the runtime.
     void unbindGameLoaded();
     // OG-478: the world's owners of the Menus::Map callees outside the menu (Mission::getState / getLastObjectiveText,
     // MenuManager::initMap / updateMap / updateMarkers / cleanupMap over the HUD's Map and TargetMarker, and the quit

@@ -887,6 +887,7 @@ struct RigMedia final : StrictMediaBackend {
     void pump() override {}
     void stopAll() override {}
     void playBig(unsigned, float, bool) override {}
+    void stopBig(unsigned) override {}
 };
 // MenuManager's K42 host: a stack of pushed state names (no MenuFX, no text fields).
 struct RigMenuHost final : StrictMenuHost {
@@ -1695,6 +1696,60 @@ void failureRetry(Application &app, RetailWorldSession &session) {
     std::cout << "  the failure screen's press starts its cutscene on the loaded session\n";
 }
 
+// OG-692: the "Jump To" page, ScriptManager::resetGame 0x33ed95 while a script holds a weapon limit and a cinematic.
+void menuResetGame(Application &app, RetailWorldSession &session) {
+    auto &vm = session.host().scripts()->vm();
+    auto &weapons = *session.weaponManager();
+    auto *const previous = vm.boundHost();
+    for (const std::int32_t script : {94, 32}) {
+        // The first story script takes both within its first commands, once its mission runs (MissionStart 0x33a89a).
+        retailWorldMenuResetGame(session, false, 17);
+        missionState(session, 4);
+        session.host().setCinematicState(0);
+        vm.bind(&session.scriptHost());
+        for (int i = 0; i < 100 && (weapons.getWeaponLimitedTo(-1) == -1 || !session.host().cinematicState()); ++i) {
+            app.clock.now += 33;
+            vm.executeRunningScripts(33);
+            if (session.host().cinematicState() == 1) // ScriptManager::update ends the bars' slide
+                session.scriptManagerHost().setManagerState(2);
+        }
+        vm.bind(previous);
+        require(weapons.getWeaponLimitedTo(-1) != -1 && session.host().cinematicState() != 0,
+                "script 17 holds a weapon limit and a cinematic (at command " + std::to_string(vm.commandIndex(17)) + ")");
+        retailWorldMenuResetGame(session, false, script);
+        require(vm.state(script) == RetailScriptVm::State::running && vm.state(17) == RetailScriptVm::State::locked,
+                "resetGame runs the chapter's script alone");
+        require(session.host().mission()->getState() == 0, "ScriptManager::missionIdle 0x33d2e1 ends the mission");
+        require(weapons.getWeaponLimitedTo(-1) == -1, "Script::rewind 0x3399f1 ends the weapon limit");
+        require(session.host().cinematicState() == 3, "Script::rewind 0x3399f1 ends the cinematic: ScriptManager::setState(3)");
+        require(vm.boundHost() == previous, "the VM's host is as it was");
+    }
+    require(vm.state(94) != RetailScriptVm::State::running, "the first chapter's script no longer runs");
+    // Script 17's rewind restores the level that the script stored; script 32 stored none, so this is resetGame's own 0.
+    session.scriptHost().setWantedLevel(2);
+    retailWorldMenuResetGame(session, false, 94);
+    require(session.host().wantedInstance().level == 0, "resetGame sets the wanted level to 0 (0x33ee36)");
+    std::cout << "  the menu's resetGame gives back the limit and the cinematic on the loaded session\n";
+}
+
+// OG-692: Vehicle::disable 0x310fa9 and OnDespawn 0x310e75 of the rented car (GSFailure's despawn after a death or an
+// arrest) end its MiniMap tracking.
+void rentEnds(Application &, RetailWorldSession &session) {
+    auto &player = *session.player();
+    session.host().setCinematicState(0);
+    for (const bool despawn : {false, true}) {
+        retailWorldMenuRentVehicle(session, 36);
+        auto &vehicle = dynamic_cast<RetailVehicle &>(player.objectWords().require(player.lastUsedVehicle, "test"));
+        require((vehicle.flags() & 0x20u) != 0, "the rented car is tracked by the MiniMap");
+        if (despawn)
+            vehicle.onDespawn();
+        else
+            vehicle.disable();
+        require((vehicle.flags() & 0x20u) == 0, "a rented car that is gone is not tracked by the MiniMap");
+    }
+    std::cout << "  a rented car leaves the MiniMap with its scene on the loaded session\n";
+}
+
 void run(const std::filesystem::path &directory) {
     // As tests/retail_script_manager_draw.cpp: the session goes first, then the application.
     const auto app = std::make_unique<Application>(directory);
@@ -1709,6 +1764,12 @@ void run(const std::filesystem::path &directory) {
                                      std::pair{"weapon re-equip", &weaponReequip},
                                      std::pair{"mission target without a scene", &missionTargetWithoutScene},
                                      std::pair{"failure retry", &failureRetry}})
+        try {
+            test(*app, *session);
+        } catch (const std::exception &e) {
+            failures += std::string("\n  ") + name + ": " + e.what();
+        }
+    for (const auto &[name, test] : {std::pair{"rented car", &rentEnds}, std::pair{"menu reset", &menuResetGame}}) // OG-692
         try {
             test(*app, *session);
         } catch (const std::exception &e) {

@@ -530,6 +530,15 @@ struct FxChar {
 };
 
 struct FxHost : RetailRenderFXHost {
+    // OG-692: the references RetailFxHeld counts; a character let go more often than held throws.
+    std::map<RetailFxRef, int> references;
+    void addRef(RetailFxRef c) override { ++references[c]; }
+    void dropRef(RetailFxRef c) override
+    {
+        const auto found = references.find(c);
+        if (found == references.end()) throw std::logic_error("dropRef without addRef");
+        if (!--found->second) references.erase(found);
+    }
     std::vector<Event> events;
     std::map<int32_t, FxChar> chars;
     std::vector<int32_t> hitOrder, findResult;
@@ -695,6 +704,80 @@ void testRenderFX()
     check(s.done(), "renderfx stream fully consumed");
 }
 
+// OG-692: the controllers count a reference to each character they hold, and a character that an event takes out of the
+// movie is still there for the rest of the call.
+void testRenderFXReferences()
+{
+    struct Removing final : FxHost {
+        std::set<int32_t> removed; // no longer in the movie: dead once nothing holds it
+        int32_t removeOnFocusIn = 0;
+        bool removeNextOnFocusOut = false; // character 1's focus_out takes character 2, the next focus, out
+        void alive(RetailFxRef c)
+        {
+            if (removed.count(id(c)) && !references.count(c)) throw std::logic_error("read of a destroyed character");
+        }
+        std::string name(RetailFxRef c) override
+        {
+            alive(c);
+            return FxHost::name(c);
+        }
+        bool gotoLabeledFrame(RetailFxRef c, const char* label) override
+        {
+            alive(c);
+            if (id(c) == removeOnFocusIn && std::strcmp(label, "focus_in") == 0) removed.insert(id(c));
+            if (removeNextOnFocusOut && id(c) == 1 && std::strcmp(label, "focus_out") == 0) removed.insert(2);
+            return FxHost::gotoLabeledFrame(c, label);
+        }
+    } host;
+    for (const int32_t id : {1, 2}) {
+        FxChar ch{};
+        ch.id = id; ch.name = id; ch.sprite = 1; ch.enabled = 1; ch.flag = 1; ch.labels = 0x7f;
+        ch.rect[0] = (id - 1) * 2000; ch.rect[1] = id * 2000 - 1; ch.rect[2] = 0; ch.rect[3] = 2000;
+        host.chars[id] = ch;
+        host.hitOrder.push_back(id);
+    }
+    host.geo = {0, 0, 480, 320, 0.f, 9600.f, 0.f, 6400.f};
+    {
+        RetailRenderFX fx(host);
+        fx.context = FxHost::ref(1);
+        fx.controllers[0].enabled = true;
+        fx.setFocus(FxHost::ref(1), 0);
+        check(host.references.count(FxHost::ref(1)) == 1, "the focus holds its character");
+        host.removed.insert(1); // the frame change under the finger
+        fx.setFocus(FxHost::ref(2), 0);
+        check(host.references.count(FxHost::ref(1)) == 0, "the old focus is let go");
+        check(host.references.count(FxHost::ref(2)) == 1, "the new focus is held");
+        fx.setFocus(nullptr, 0);
+        check(host.references.empty(), "no focus holds nothing");
+
+        // The hit's own focus_in takes it out of the movie; updateCursor goes on with it.
+        host.removed.clear();
+        host.removeOnFocusIn = 2;
+        RetailFxCursor cursor;
+        cursor.x = 150; cursor.y = 50; cursor.pressed = 1;
+        fx.updateCursor(cursor, 0);
+        check(fx.controllers[0].focus == FxHost::ref(2) && host.removed.count(2) == 1, "the removed character has the focus");
+        fx.updateInput(1, 0);
+
+        // The old focus's focus_out takes the character under the finger out, and the listener refuses it the focus: only
+        // the call holds it while the hover events read it.
+        cursor.pressed = 0;
+        fx.updateCursor(cursor, 0);
+        host.removeOnFocusIn = 0;
+        fx.setFocus(FxHost::ref(1), 0);
+        fx.controllers[0].hover = nullptr;
+        fx.controllers[0].pressed = nullptr;
+        host.removed.clear();
+        host.removeNextOnFocusOut = true;
+        host.deny.insert({0, 2});
+        cursor.pressed = 1;
+        fx.updateCursor(cursor, 0);
+        check(!fx.controllers[0].focus && fx.controllers[0].hover == FxHost::ref(2) && host.removed.count(2) == 1,
+              "the character under the finger lives for the length of the call");
+    }
+    check(host.references.empty(), "RenderFX::~RenderFX lets every character go");
+}
+
 void testWorkdir()
 {
     check(RetailRenderFX::loadWorkdir("newmenu.swf") == std::nullopt, "workdir without separator");
@@ -749,6 +832,7 @@ int wmain(int argc, wchar_t** argv)
         testMenuStack();
         testMap();
         testRenderFX();
+        testRenderFXReferences();
         testWorkdir();
     } catch (const std::exception& error) {
         std::cerr << "retail_menu: " << error.what() << '\n';

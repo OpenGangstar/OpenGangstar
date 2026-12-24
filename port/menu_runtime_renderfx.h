@@ -52,6 +52,7 @@
 #include "retail_menu.h"
 
 #include <functional>
+#include <memory>
 
 namespace gameswf {
 struct root;
@@ -81,6 +82,9 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     // resolved per call; NULL throws. listener: RenderFX +0xc8.
     RetailMenuRenderFXHost(std::function<gameswf::root *()> root, RetailFxEventListener &listener);
 
+    // OG-692: one gameswf::gc_ptr per held character, so these references count along with the movie's own.
+    void addRef(RetailFxRef character) override;
+    void dropRef(RetailFxRef character) override;
     int32_t orientation() override;
     RetailFxGeometry geometry() override;
     RetailFxRef rootMovie() override;
@@ -118,4 +122,6 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     gameswf::root &movie(const char *read);
     std::function<gameswf::root *()> root;
     RetailFxEventListener &listener;
+    struct Held;
+    std::shared_ptr<Held> held;
 };

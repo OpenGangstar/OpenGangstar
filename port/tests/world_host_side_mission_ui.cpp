@@ -172,6 +172,8 @@ struct MenuHost final : RetailMenuHost {
 // The MenuFX stack's RenderFX endpoints: no K40 path reaches these.
 struct RenderHost final : RetailRenderFXHost {
     [[noreturn]] static void unused(const char *what) { throw std::logic_error(std::string("RetailRenderFXHost::") + what); }
+    void addRef(RetailFxRef) override { unused("addRef"); }
+    void dropRef(RetailFxRef) override { unused("dropRef"); }
     std::int32_t orientation() override { unused("orientation"); }
     RetailFxGeometry geometry() override { unused("geometry"); }
     RetailFxRef rootMovie() override { unused("rootMovie"); }

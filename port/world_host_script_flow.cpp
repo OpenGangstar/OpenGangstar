@@ -593,3 +593,36 @@ void retailWorldMenuRewindRunningScripts(RetailWorldSession &session) {
     MenuVmRebind rebind(vm, session.scriptHost());
     vm.rewindRunningScripts();
 }
+
+namespace {
+// resetGame's ScriptManager / WantedLevelManager callees on the session's K33 facade.
+class MenuScriptGameManager final : public RetailScriptGameManager {
+  public:
+    MenuScriptGameManager(RetailScriptVm &vm, RetailScriptHost &facade) : vm(vm), facade(facade) {}
+    void missionIdle() override { facade.missionIdle(); }                         // 0x33d2e1
+    void setWantedLevel(std::int32_t level) override { facade.setWantedLevel(level); } // 0x33ee36
+    void processWantedLevel() override { facade.processWantedLevel(); }           // 0x342e05
+    std::int32_t resetScripts(bool skipAutomaticScripts, std::int32_t scriptId) override {
+        MenuVmRebind rebind(vm, facade);
+        return vm.resetScripts(skipAutomaticScripts, scriptId); // 0x33ee7a..0x33eef2
+    }
+    // SaveGame::LoadAndApply's callees, whose bodies are RetailSessionHost::ScriptGame's; resetGame calls neither.
+    bool findScript(std::int32_t) override {
+        throw std::logic_error("ScriptManager::findScript 0x33d021: not a callee of the menu's resetGame 0x33ed95.");
+    }
+    void completeScript(std::int32_t, std::int32_t) override {
+        throw std::logic_error("Script::setState 0x33922d of a save: not a callee of the menu's resetGame 0x33ed95.");
+    }
+
+  private:
+    RetailScriptVm &vm;
+    RetailScriptHost &facade;
+};
+} // namespace
+
+std::int32_t retailWorldMenuResetGame(RetailWorldSession &session, bool skipAutomaticScripts, std::int32_t scriptId) {
+    MenuScriptGameManager manager(menuScriptVm(session, "ScriptManager::resetGame 0x33ed95"), session.scriptHost());
+    std::int32_t started = 0; // ScriptManager +0x5c
+    retailScriptManagerResetGame(manager, session.scriptGame(), started, skipAutomaticScripts, scriptId);
+    return started;
+}
