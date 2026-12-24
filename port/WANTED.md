@@ -646,7 +646,9 @@ Open:
   left-button touch through the touch screen (Win32TouchInput::message) at `MenuRuntime::centreOf("btnYes")` /
   `centreOf("btnNo")` and lifts it in the next frame (`CityRender::copBribeKeyTap`). The tap then takes the original
   path (MenuManager::update's cursor, Widgets::Dialog::OnEvent 0xb / 0xd, Menus::Confirm::Notify's +0x6c and pop(true),
-  GSBustedMenu::update). The adaptation never writes +0x6c and never pops a state. `--arrest-refused-smoke-test` drives
+  GSBustedMenu::update). OG-705: MenuKeyNavigation puts the finger there (CONTROLS.md "The menus by keyboard and gamepad"):
+  the first key shows the focus on No, the arrows move it, Enter / Space / A press it for one frame, and Esc / B are No at
+  once; `copBribeKeyTap` is gone. `--menu-keys-smoke-test` answers one bribe by pad and one by keys. The adaptation never writes +0x6c and never pops a state. `--arrest-refused-smoke-test` drives
   it with Esc; `--arrest-smoke-test` taps btnYes with the left button.
 - `_SetTarget(NULL, true)`'s NPC::notifyTargeted(false) of an old category-5 target (0x301302..0x301308) is not called,
   as in Stop's and Respawn's `_SetTarget` on CityPlayback (`clearPlayerTarget` drops the fight lock only).

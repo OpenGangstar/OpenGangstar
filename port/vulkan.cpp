@@ -1,6 +1,7 @@
 #include "vulkan.h"
 #include "application_input.h" // OG-677
 #include "application_input_smoke.h"
+#include "menu_navigation.h" // OG-705
 #include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
 #include "city_car_arrest_smoke.h" // OG-595
@@ -1705,13 +1706,11 @@ struct CityRender : CityMaterialPipelines {
     // over the in-game MenuRuntime (`menu`), so the "CopBribe" state is the MenuFX's Menus::CopBribe (Menus::ConfirmPayment,
     // widget 0x1c Widgets::ConfirmPayment), drawn with the menu text layer and answered by MenuManager::update over the
     // touch screen (cityCopBribeMenuFrame). `copBribeMenuLayer`: the frames that run that MenuManager::update and draw the
-    // layer: GSBustedMenu on top, then until MenuManager::updateWidgetVisibility hid widget 0x1c (+0xc4). `copBribeKeyTap`:
-    // the Windows adaptation's posted touch (Enter / Esc, gamepad A / B on btnYes / btnNo; WANTED.md "OG-532"), lifted in
-    // the next frame. `touchScreen`: Application +0x2c for the ctor's TouchScreenBase::clear (bindCityArrest).
+    // layer: GSBustedMenu on top, then until MenuManager::updateWidgetVisibility hid widget 0x1c (+0xc4). `copBribeKeyTaps`:
+    // the Windows adaptation's fingers on btnYes / btnNo (MenuKeyNavigation, OG-705). `touchScreen`: Application +0x2c for the ctor's TouchScreenBase::clear (bindCityArrest).
     std::unique_ptr<RetailGSBustedMenuHost> bustedMenuHost;
     std::unique_ptr<RetailGSBustedMenu> bustedMenu;
     bool copBribeMenuLayer = false;
-    std::optional<LPARAM> copBribeKeyTap;
     uint64_t copBribeMenuFrames = 0, copBribeKeyTaps = 0; // smoke evidence
     // OPENGANGSTAR_OG562_RASTER_BRIBE=1 (city_view.h) only: the OG-532 stand-in CityRasterBribeHost answers instead. Its
     // "CopBribe" is `shown` until the Enter / Esc answer, with +0x6c `confirmed`, the Dialog::SetMessage and
@@ -9818,7 +9817,8 @@ void citySmokeTakeCarSoak(CityRender& render, const std::function<void(double)>&
         int step = 0;
         for (; step < 9000 && (playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu ||
                                playback.playerHealth <= 0 || playback.playerArrested || playback.rewindPending()); ++step) {
-            // The bribe dialog waits for its own answer: Esc refuses, Enter and Space pay.
+            // The bribe dialog waits for its own answer: Esc refuses; the first Enter or Space shows the focus on No and the
+            // next one presses it (OG-705).
             const bool answer = render.bustedMenu && step % 60 == 0;
             const WPARAM button = std::array<WPARAM, 3>{VK_ESCAPE, VK_RETURN, VK_SPACE}[(answers + seed) % 3];
             if (answer) key(button, true);
@@ -12673,12 +12673,18 @@ void cityCopCarSmoke(CityRender& render, const std::function<void(double)>& upda
 // `refused` (--arrest-refused-smoke-test, OG-563): Esc instead, the Windows adaptation's tap on btnNo, and GSBustedMenu::
 // update's refused path (sound 219, WeaponManager::lockAllWeapons, the context armour 0). Under
 // OPENGANGSTAR_OG562_RASTER_BRIBE=1 the OG-532 raster stand-in takes Enter (Esc when refused), as before OG-596.
+enum class CityBribeDevice { asEver, keys, pad }; // OG-705: a walk over the buttons instead of the tap or Esc
 struct CitySmokeWindowInput {
     std::function<void(UINT, WPARAM, LPARAM)> message; // Win32TouchInput::message of the game window
     std::function<LPARAM(float, float)> at;            // a touch-screen point's client LPARAM (clientPoint)
+    std::function<void(WORD)> pad;                     // OG-705: Win32TouchInput::updateGamepad with these buttons
+    CityBribeDevice device = CityBribeDevice::asEver;
+    std::function<void()> menuPointer;                 // OG-705: Win32TouchInput::startMenuPointer
 };
+void dumpMenuImage(const Image& image, const char* name);
 
-CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch)
+CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch,
+                                          CityBribeDevice device = CityBribeDevice::asEver)
 {
     return {[window, &touch](UINT type, WPARAM wParam, LPARAM lParam) { touch.message(window, type, wParam, lParam); },
             [window, &touch](float x, float y) {
@@ -12687,13 +12693,149 @@ CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch)
                     throw std::runtime_error("OG-596 smoke: the window has no client area.");
                 const POINT at = touch.clientPoint(x, y, client);
                 return LPARAM(MAKELPARAM(int(at.x), int(at.y)));
-            }};
+            },
+            [&touch](WORD buttons) {
+                XINPUT_GAMEPAD state{};
+                state.wButtons = buttons;
+                touch.updateGamepad(state);
+            },
+            device, [&touch] { touch.startMenuPointer(); }};
+}
+
+// OG-705 (--menu-keys-smoke-test, OPENGANGSTAR_OG705_SOAK=<seed>:<frames>): random keys, gamepad and mouse on CityRender, over
+// arrests with their failure screen and bribe, and over the weapon shop's panel; then the way back by keys alone. The arrest
+// is cityArrestSmoke's, with its harness shortcuts; the shop opens where the player stands.
+void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& update, const CitySmokeWindowInput& input,
+                      const std::function<void(const XINPUT_GAMEPAD&)>& gamepad, uint32_t seed, uint32_t frames)
+{
+    auto& playback = render.playback;
+    std::minstd_rand random(seed + 1);
+    const auto roll = [&](int n) { return static_cast<int>(random() % static_cast<uint32_t>(n)); };
+    const auto home = playback.player->position;
+    const auto health = playback.playerHealth;
+    std::map<std::string, int> counts;
+    std::string last = "start";
+    uint32_t frame = 0;
+    std::array<bool, 256> down{};
+    XINPUT_GAMEPAD pad{};
+    std::optional<LPARAM> mouse;
+    constexpr std::array<WPARAM, 14> codes{VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_ESCAPE,
+                                           VK_PRIOR, VK_NEXT, 'W', 'A', 'S', 'D', VK_RETURN};
+    const auto key = [&](WPARAM code, bool now) {
+        if (std::exchange(down[code], now) != now) input.message(now ? WM_KEYDOWN : WM_KEYUP, code, 0);
+    };
+    const auto letGo = [&] {
+        for (size_t code = 0; code < down.size(); ++code) key(code, false);
+        pad = {};
+        gamepad(pad);
+        if (const auto at = std::exchange(mouse, std::nullopt)) input.message(WM_LBUTTONUP, 0, *at);
+    };
+    const auto step = [&] {
+        const uint64_t taps = render.copBribeKeyTaps, paid = render.bribesPaid, refused = render.bribesRefused;
+        update(16);
+        ++frame;
+        counts["bribe pressed by a key"] += int(render.copBribeKeyTaps - taps);
+        counts["bribe paid"] += int(render.bribesPaid - paid);
+        counts["bribe refused"] += int(render.bribesRefused - refused);
+    };
+    const auto busy = [&] {
+        return playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu || render.weaponShopOpen ||
+               playback.playerHealth <= 0 || playback.playerArrested || playback.rewindPending();
+    };
+    const auto play = [&](int count) {
+        while (count-- > 0) {
+            if (roll(3) == 0) {
+                const auto code = codes[size_t(roll(int(codes.size())))];
+                key(code, !down[code]);
+                last = "key " + std::to_string(code);
+            }
+            if (roll(5) == 0) {
+                const auto stick = [&] { return SHORT(roll(3) == 0 ? 0 : roll(65535) - 32767); };
+                if (roll(3) == 0) pad.sThumbLX = stick(), pad.sThumbLY = stick();
+                else pad.wButtons ^= WORD(1u << roll(16));
+                gamepad(pad);
+                last = "pad";
+            }
+            if (mouse ? roll(5) == 0 : roll(80) == 0) {
+                if (mouse) input.message(WM_LBUTTONUP, 0, *std::exchange(mouse, std::nullopt));
+                else {
+                    mouse = input.at(float(roll(560)), float(roll(318)));
+                    input.message(WM_LBUTTONDOWN, MK_LBUTTON, *mouse);
+                }
+                last = "mouse";
+            }
+            if (roll(300) == 0) {
+                pad = {};
+                gamepad(pad);
+                ++counts["pad unplugged"];
+            }
+            if (roll(300) == 0) {
+                input.message(WM_KILLFOCUS, 0, 0);
+                down = {};
+                mouse.reset();
+                ++counts["focus lost"];
+            }
+            step();
+            if (render.bustedMenu && mouse && !render.menu->keys().focus().empty())
+                throw std::runtime_error("a focus under the mouse.");
+        }
+    };
+    try {
+        while (frame < frames) {
+            letGo();
+            if (playback.vehicle && playback.vehicle->occupied) {
+                // Seated for some frames: the exit button comes up a frame after the controls are free.
+                for (int waited = 0, free = 0; waited < 600 && free < 10; ++waited) {
+                    step();
+                    free = playback.controlsLocked() || playback.vehicle->doorAction ? 0 : free + 1;
+                }
+                citySmokeLeaveCar(render, [&](double) { step(); }, key);
+            }
+            placeSmokePlayer(render, home);
+            if (roll(3) == 0) {
+                render.weaponShopOpen = true; // as the press at its entrance, without script 18's trigger
+                input.menuPointer();
+                ++counts["shop"];
+                play(200 + roll(300));
+            } else {
+                cityHitSmokePhaseSetup(render, health, 0, seed + frame, "OG-705 soak");
+                playback.playerCash = std::max(playback.playerCash, 5000);
+                auto& weapons = render.playerWeapons->manager();
+                if (weapons.getWeaponInList(1)->isLocked()) weapons.unlockWeapon(1);
+                (void)placeCitySmokeOfficer(render, 4.f, 180.f, "OG-705 soak");
+                render.wanted.setLevel(1);
+                for (int waited = 0; waited < 2000 && !playback.playerArrested && playback.playerHealth > 0; ++waited) step();
+                ++counts[playback.playerArrested ? "arrested" : "not arrested"];
+                play(300 + roll(1200));
+            }
+            letGo();
+            for (int tries = 0; busy(); ++tries) {
+                if (tries > 9000) throw std::runtime_error("the player never came back.");
+                // The failure and its cutscene by Enter, the bribe and the shop by Esc.
+                if (tries % 40 == 0) key(render.bustedMenu || render.weaponShopOpen ? VK_ESCAPE : VK_RETURN, true);
+                if (tries % 40 == 3) letGo();
+                step();
+            }
+            letGo();
+            ++counts["came back by keys"];
+            for (int rest = 0; rest < 30; ++rest) step();
+            play(100); // the street
+        }
+        letGo();
+    } catch (const std::exception& error) {
+        throw std::runtime_error("OG-705 city soak, seed " + std::to_string(seed) + ", frame " + std::to_string(frame) +
+                                 ", after " + last + ": " + error.what());
+    }
+    std::cout << "OG-705 city soak: seed " << seed << ", " << frame << " frames";
+    for (const auto& [what, count] : counts) std::cout << ", " << what << ' ' << count;
+    std::cout << ".\n" << std::flush;
 }
 
 // OG-595: with `car` the officer pulls the player out of the opening car first (cityCarArrestSeat); the rest is the same.
 void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>& update, const CitySmokeWindowInput& input,
                      bool refused, const CityCarArrestSmokeHost* car = nullptr)
 {
+    const auto device = input.device; // OG-705
     auto& playback = render.playback;
     if (!playback.player || playback.playerHealth <= 0 || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
         playback.missionFailure || render.bustedMenu || !render.achievements)
@@ -12756,8 +12898,16 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
     const bool firstBusted = !render.failureCutscenes.busted;
     const auto respawnTarget = cityNearestRespawnTarget(render.respawnTargets, arrestedAt);
     if (!respawnTarget) throw std::runtime_error("OG-532 smoke: no metatype-125 respawn object.");
+    // OG-705: with a device its Enter or A, down in one frame and up in the next, stands for the press of the screen.
+    const auto screenPress = [&](bool now, bool before) {
+        if (device == CityBribeDevice::asEver) return update(16, now);
+        if (device == CityBribeDevice::pad) input.pad(now ? XINPUT_GAMEPAD_A : 0);
+        else if (now || before) input.message(now ? WM_KEYDOWN : WM_KEYUP, VK_RETURN, 0);
+        update(16, false);
+    };
     int pressFrames = 0;
-    for (; pressFrames < 400 && render.failureStateEntered; ++pressFrames) update(16, pressFrames % 10 == 0);
+    for (; pressFrames < 400 && render.failureStateEntered; ++pressFrames)
+        screenPress(pressFrames % 10 == 0, pressFrames % 10 == 1);
     const auto penalty = std::min((level + 1) * 50, cashBefore);
     std::cout << "OG-532: the press after " << pressFrames * 16 << " ms: Revive(busted) " << render.revive.has_value()
               << " at wanted level " << level << ": cash " << cashBefore << " -> " << playback.playerCash << " (penalty "
@@ -12783,7 +12933,9 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
     const auto pushes = render.bustedMenuPushes;
     int reviveFrames = 0;
     for (; reviveFrames < 6000 && render.revive && render.bustedMenuPushes == pushes; ++reviveFrames)
-        update(16, reviveFrames % 20 == 0);
+        screenPress(reviveFrames % 20 == 0, reviveFrames % 20 == 1);
+    if (device == CityBribeDevice::pad) input.pad(0);
+    if (device == CityBribeDevice::keys) input.message(WM_KEYUP, VK_RETURN, 0);
     if (render.revive) throw std::runtime_error("OG-532 smoke: the busted Revive did not finish.");
     const auto cashAfterRevive = playback.playerCash;
     const bool menu = render.bustedMenuPushes != pushes;
@@ -12854,7 +13006,36 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
                                      "Menus::CopBribe (widget 0x1c: 0x305f, the keep-weapons cost) on the in-game MenuFX.");
         const auto paid = render.bribesPaid, refusals = render.bribesRefused;
         const auto keyTaps = render.copBribeKeyTaps;
-        if (refused) {
+        if (device != CityBribeDevice::asEver) {
+            const auto use = [&](WPARAM which, WORD button) {
+                if (device == CityBribeDevice::pad) input.pad(button);
+                else key(which, true);
+                for (int held = 0; held < 3; ++held) update(16, false);
+                if (device == CityBribeDevice::pad) input.pad(0);
+                else key(which, false);
+                update(16, false);
+            };
+            const auto focusOn = [&](const char* button) {
+                const auto& focus = render.menu->keys().focus();
+                if (focus.size() < std::strlen(button) || focus.compare(focus.size() - std::strlen(button), std::string::npos, button) != 0)
+                    throw std::runtime_error(std::string("OG-705 smoke: the bribe's focus is on '") + focus + "', not " + button + '.');
+            };
+            if (!render.menu->keys().focus().empty()) throw std::runtime_error("OG-705 smoke: the bribe has a focus before any key.");
+            use(VK_RETURN, XINPUT_GAMEPAD_A); // only shows it
+            focusOn("btnNo");
+            if (!render.bustedMenu || render.copBribeKeyTaps != keyTaps)
+                throw std::runtime_error("OG-705 smoke: the first key pressed a button of the bribe.");
+            for (int other = 0; other < 2 && render.menu->keys().focus().find("btnYes") == std::string::npos; ++other)
+                use(other ? VK_RIGHT : VK_LEFT, other ? XINPUT_GAMEPAD_DPAD_RIGHT : XINPUT_GAMEPAD_DPAD_LEFT);
+            focusOn("btnYes");
+            dumpMenuImage(render.menu->drawTexts(), "bribe_keys");
+            if (refused) {
+                for (int other = 0; other < 2 && render.menu->keys().focus().find("btnNo") == std::string::npos; ++other)
+                    use(other ? VK_LEFT : VK_RIGHT, other ? XINPUT_GAMEPAD_DPAD_LEFT : XINPUT_GAMEPAD_DPAD_RIGHT);
+                focusOn("btnNo");
+            }
+            use(VK_RETURN, XINPUT_GAMEPAD_A);
+        } else if (refused) {
             // The Windows adaptation: Esc posts the tap on btnNo (lifted in the next frame).
             key(VK_ESCAPE, true);
             update(16, false);
@@ -12876,7 +13057,9 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
             for (; frames < 120 && render.copBribeMenuLayer; ++frames) update(16, false);
             return frames;
         }();
-        std::cout << "OG-596: " << (refused ? "Esc (the Windows adaptation's tap on btnNo)" : "a tap on btnYes")
+        std::cout << "OG-596: " << (device == CityBribeDevice::keys ? "the arrows and Enter on btnYes"
+                                    : device == CityBribeDevice::pad ? "the D-pad and A on btnNo"
+                                    : refused ? "Esc (the Windows adaptation's tap on btnNo)" : "a tap on btnYes")
                   << ": Widgets::Dialog::OnEvent button 0x" << std::hex << (payment ? payment->word(0x18) : -1)
                   << std::dec << ", Menus::Confirm +0x6c " << (copBribe ? int(copBribe->byte(0x6c)) : -1)
                   << ", MenuFX depth " << host.depth() << "; GSBustedMenu popped " << !render.bustedMenu << " after "
@@ -12889,7 +13072,7 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
         const bool answered = !render.bustedMenu && host.depth() == 0 && payment && copBribe &&
                               payment->word(0x18) == (refused ? 0xd : 0xb) && copBribe->byte(0x6c) == (refused ? 0 : 1) &&
                               !render.copBribeMenuLayer && !host.widgetCharacterVisible(0x1c) &&
-                              render.copBribeKeyTaps - keyTaps == (refused ? 1u : 0u) && cityHudVisible(render) &&
+                              render.copBribeKeyTaps - keyTaps == (refused || device != CityBribeDevice::asEver ? 1u : 0u) && cityHudVisible(render) &&
                               !render.missionManager.isPaused();
         if (refused ? !answered || render.bribesRefused != refusals + 1 || render.bribesPaid != paid ||
                           playback.playerCash != cashAfterRevive || !beretta()->isLocked() || playback.playerArmor != 0
@@ -21476,7 +21659,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
                    bool arriveSeatedTest = false, bool skipAimTest = false,
-                   bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false)
+                   bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false,
+                   bool menuKeysTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -21650,7 +21834,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (loading.completedDraws() != drawn) loading.rasterize(frame, application->driver().orientation.ortho);
             applicationWorld->drawOverlays(frame);
             // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407).
-            if (sessionFrameResult.drawn) dumpMenuImage(frame, "session");
+            // OG-705: and the pause menu's, over which the world does not draw.
+            if (sessionFrameResult.drawn || menuKeysTest) dumpMenuImage(frame, "session");
             draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             return;
         }
@@ -21814,7 +21999,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 touch->keyTouch(window, at, pressed);
             }});
     }
-    bool playTakesBack = false;
+    std::array<bool, 2> playTakesKey{}; // Back, Menu: a press that the screen answers, until it is let go
     std::vector<AndroidKeyEvent> applicationKeyQueue;
     int applicationKeyWait = 0;
     const auto applicationKeyEvents = [&] {
@@ -21829,11 +22014,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto event = applicationKeyQueue.front();
             applicationKeyQueue.erase(applicationKeyQueue.begin());
             pressed |= event.down;
-            // OG-677: a Back press that a button on the screen takes is that button's until it is let go.
-            if (event.key == RetailApplicationKeys::keyBack) {
-                if (event.down) playTakesBack = applicationWorld && applicationWorld->playInputTakesBack();
-                if (playTakesBack) continue;
+            // OG-677: a Back press that a button on the screen takes is that button's until it is let go. OG-705: so is a
+            // Back or Menu press in a menu that Application::ProcessKeyEvent 0x2d40fd has no answer for: it says No there.
+            bool& answered = playTakesKey[event.key == RetailApplicationKeys::keyBack ? 0 : 1];
+            if (event.down) {
+                const bool menuTakes = menu && menu->keys().takesBack();
+                if (menuTakes) menu->keys().back();
+                answered = menuTakes || (event.key == RetailApplicationKeys::keyBack && applicationWorld &&
+                                         applicationWorld->playInputTakesBack());
             }
+            if (answered) continue;
             if (event.down) application->keys().pressed(event.key);
             else {
                 application->keys().released(event.key);
@@ -21841,6 +22031,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
         }
     };
+    const auto stepMainMenu = [&](double milliseconds) {
+        for (const auto& event : touch->menuPointerEvents())
+            menu->pointer(event.x, event.y, event.down, touch->keyTouchDown());
+        touch->clearMenuPointerEvents();
+        if (!smokeTest) touch->pollGamepad(window);
+        feedMenuKeys(*menu, *touch, touch->takeMenuKeys()); // OG-705
+        menu->navigate(touch->takeMenuNavigation(), milliseconds);
+        menu->advance(milliseconds);
+    };
+    bool skipSmokeDraws = false; // OG-705: --menu-keys-smoke-test draws some frames only
     const auto updateWorld = [&](double milliseconds) {
         if (!smokeTest) touch->pollGamepad(window);
         applicationKeyEvents();
@@ -21855,7 +22055,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             retiredWorld.reset();
             return false;
         }
-        if (!switched && retailStateMachineTop(machine) == topBefore) drawState(); // 0x2d5168
+        if (!switched && retailStateMachineTop(machine) == topBefore && !skipSmokeDraws) drawState(); // 0x2d5168
         return false;
     };
     // OG-488: the long blocks of the update lambda and of the smoke tests below run in named [&] lambdas, called
@@ -21896,7 +22096,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->playback.viewFrustum =
                     std::make_shared<const RetailVisibilityFrustum>(retailVisibilityFrustum(camera));
             }
-            const bool pressed = touch->takePress() || scriptedPress;
+            const bool confirmed = touch->takeConfirmPress(); // OG-705
+            const bool pressed = touch->takePress() || confirmed || scriptedPress;
             // OG-449 / OG-454: a camera touch (either button, the stick) that began while the last frame's CameraManager
             // took no touch (a shop menu, a failure, a mission title, a cinematic, a GSBlockingTutorial caption the press
             // dismissed) is not a camera touch.
@@ -21932,34 +22133,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 // OG-596: the Windows adaptation (WANTED.md "OG-532"). Retail reads no key here: MenuManager navigation is
                 // off after enterGame and Menus::Dialog::GotFocus clears the focus, so the dialog answers a touch alone.
-                // Enter / Space / gamepad A and Esc / gamepad B are a finger on its btnYes / btnNo: a left-button touch
-                // posted through the touch screen at the button's centre (MenuRuntime::centreOf), lifted in the next
-                // frame. Every original step stays: MenuManager::update's cursor, Widgets::Dialog::OnEvent 0x2ee061 (0xb /
+                // OG-705: the arrows, Enter / Space / gamepad A and Esc / gamepad B (btnNo) are MenuKeyNavigation's: a finger on
+                // the touch screen at the button, lifted two frames later. Every original step stays: MenuManager::update's cursor, Widgets::Dialog::OnEvent 0x2ee061 (0xb /
                 // 0xd), Menus::Confirm::Notify's +0x6c and pop(true), then GSBustedMenu::update. Nothing here writes +0x6c
                 // or pops a state.
-                if (const auto lifted = std::exchange(cityRender->copBribeKeyTap, std::nullopt))
-                    touch->message(window, WM_LBUTTONUP, 0, *lifted);
-                const auto navigation = touch->takeMenuNavigation();
-                if (navigation.accept != navigation.back) {
-                    auto& host = cityRender->menu->menuHost();
-                    const auto centre = host.depth() > 0 && host.currentStateName() == "CopBribe"
-                                            ? cityRender->menu->centreOf(navigation.accept ? "btnYes" : "btnNo")
-                                            : std::nullopt;
-                    RECT client{};
-                    // A window without a client area takes no left-button touch (Win32TouchInput::message drops it).
-                    if (centre && GetClientRect(window, &client) && client.right > 0 && client.bottom > 0) {
-                        const POINT at = touch->clientPoint(float(centre->first), float(centre->second), client);
-                        cityRender->copBribeKeyTap = MAKELPARAM(int(at.x), int(at.y));
-                        touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, *cityRender->copBribeKeyTap);
-                        ++cityRender->copBribeKeyTaps;
-                    }
-                }
+                feedMenuKeys(*cityRender->menu, *touch, touch->takeMenuKeys());
+                if (touch->takeMenuNavigation().back) cityRender->menu->keys().back();
+                if (stepMenuKeys(*cityRender->menu, *touch, delta, true)) ++cityRender->copBribeKeyTaps;
                 // Application::_Update's order: StateMachine::update (GSBustedMenu::update), then MenuManager::update.
                 cityRender->bustedMenu->update(nullptr);
                 if (cityRender->bustedMenuPops != pops) {
                     cityRender->bustedMenu.reset(); // the deleted GSBustedMenu (~GSBustedMenu)
-                    if (const auto lifted = std::exchange(cityRender->copBribeKeyTap, std::nullopt))
-                        touch->message(window, WM_LBUTTONUP, 0, *lifted);
+                    (void)stepMenuKeys(*cityRender->menu, *touch, delta, false); // a finger still down lifts
+                    cityRender->menu->keys().releaseAll();
                     touch->stopMenuPointer();
                 }
                 cityCopBribeMenuFrame(*cityRender);
@@ -25468,12 +25654,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             return playback.elapsedMs >= cityRender->opening.durationMs && !walking;
         }
         if (menu) {
-            for (const auto& event : touch->menuPointerEvents())
-                menu->pointer(event.x, event.y, event.down);
-            touch->clearMenuPointerEvents();
-            if (!smokeTest) touch->pollGamepad(window);
-            menu->navigate(touch->takeMenuNavigation());
-            menu->advance(milliseconds);
+            stepMainMenu(milliseconds);
             // OG-398: Widgets::Language::OnEvent 0x2efc31 switches the application StringManager's pack (and saves
             // it with the preferences); the game load reads the language from that pack.
             language = retailLanguagePacks.at(static_cast<size_t>(application->strings().currentPack()));
@@ -26441,19 +26622,123 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 continueFallbackSmoke();
                 return;
             }
-            const auto sessionKeysSmoke = [&] { // OG-677
+            const auto sessionKeysSmoke = [&] { // OG-677, OG-705 (menuKeysTest)
+                uint32_t smokeDraws = 0;
                 sessionContinue(readSessionSave());
                 auto& session = applicationWorld->session();
                 runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
                 const SessionInputSmoke game{session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(),
                                              machine, applicationWorld->cameraManager(), [&] {
                                                  smokeClock.advance(33);
+                                                 // OG-705: a menu's frame is slow to draw and tells its smoke nothing new.
+                                                 skipSmokeDraws = menuKeysTest && menu->menuHost().depth() > 0 &&
+                                                                  ++smokeDraws % 8 != 0 && !std::getenv("OPENGANGSTAR_FRAME_DUMP");
                                                  updateWorld(33);
                                                  if (!applicationWorld)
                                                      throw std::runtime_error("Session keys smoke: the run quit to the main menu.");
                                              }};
-                const char* soak = std::getenv("OPENGANGSTAR_OG677_SOAK");
+                const char* soak = std::getenv(menuKeysTest ? "OPENGANGSTAR_OG705_SOAK" : "OPENGANGSTAR_OG677_SOAK");
                 unsigned seed = 0, frames = 0;
+                if (menuKeysTest) {
+                    if (soak && sscanf_s(soak, "%u:%u", &seed, &frames) == 2) {
+                        runSessionMenuSoak(game, seed, frames);
+                        quitApplication();
+                        return;
+                    }
+                    runSessionMenuSmoke(game, std::getenv("OPENGANGSTAR_OG705_EVERY") != nullptr);
+                    // The quit question's Yes, by the gamepad's A, and the main menu by both devices after it.
+                    const auto pad = [&](WORD buttons) {
+                        XINPUT_GAMEPAD state{};
+                        state.wButtons = buttons;
+                        touch->updateGamepad(state);
+                    };
+                    skipSmokeDraws = false;
+                    pad(XINPUT_GAMEPAD_A);
+                    for (int waited = 0; applicationWorld; ++waited) {
+                        if (waited > 600) throw std::runtime_error("Menu keys smoke: Yes did not quit to the main menu.");
+                        smokeClock.advance(33);
+                        updateWorld(33);
+                    }
+                    pad(0);
+                    // Not `update`: in the opening smokes the main menu starts a game by itself.
+                    const auto wait = [&](int count) {
+                        for (int i = 0; i < count; ++i) {
+                            applicationKeyEvents();
+                            stepMainMenu(33);
+                        }
+                    };
+                    const auto leadsTo = [&](const char* what, const char* state) {
+                        for (int waited = 0; menu->menuHost().currentStateName() != state; ++waited) {
+                            if (waited > 300) throw std::runtime_error(std::string("Menu keys smoke: the main menu's ") + what +
+                                                                       " did not lead to " + state + '.');
+                            wait(1);
+                        }
+                        wait(40);
+                    };
+                    for (const bool byPad : {false, true}) {
+                        const auto use = [&](WPARAM key, WORD button) {
+                            if (byPad) pad(button);
+                            else touch->message(window, WM_KEYDOWN, key, 0);
+                            wait(2);
+                            if (byPad) pad(0);
+                            else touch->message(window, WM_KEYUP, key, 0);
+                            wait(3);
+                        };
+                        wait(40);
+                        std::minstd_rand turns(705);
+                        const auto goTo = [&](const std::string& button) {
+                            for (int moves = 0; moves < 60; ++moves) {
+                                const auto focus = menu->keys().focus();
+                                if (focus.size() > button.size() &&
+                                    focus.compare(focus.size() - button.size(), button.size(), button) == 0)
+                                    return;
+                                static const std::array<std::pair<WPARAM, WORD>, 4> ways{
+                                    {{VK_DOWN, WORD(XINPUT_GAMEPAD_DPAD_DOWN)}, {VK_RIGHT, WORD(XINPUT_GAMEPAD_DPAD_RIGHT)},
+                                     {VK_UP, WORD(XINPUT_GAMEPAD_DPAD_UP)}, {VK_LEFT, WORD(XINPUT_GAMEPAD_DPAD_LEFT)}}};
+                                const auto& way = ways[turns() % ways.size()];
+                                use(way.first, way.second);
+                            }
+                            throw std::runtime_error("Menu keys smoke: the main menu's " + button + " is not reached, focus " +
+                                                     menu->keys().focus() + '.');
+                        };
+                        goTo("btnMain2");
+                        use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        leadsTo("options", "OptionVolumes");
+                        use(VK_ESCAPE, XINPUT_GAMEPAD_B);
+                        leadsTo("Back", "MainMenu");
+                        goTo("btnMain3");
+                        use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        leadsTo("exit", "Confirm");
+                        use(VK_ESCAPE, XINPUT_GAMEPAD_B);
+                        leadsTo("Back in the question", "MainMenu");
+                        // New Game over a save asks first, on No.
+                        goTo("btnMain1");
+                        use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        leadsTo("New Game", "Confirm");
+                        use(VK_DOWN, XINPUT_GAMEPAD_DPAD_DOWN);
+                        use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        leadsTo("No in the question", "MainMenu");
+                        if (menu->hasPendingRequest()) throw std::runtime_error("Menu keys smoke: No started a game.");
+                        // Continue by the keyboard, then a New Game by the gamepad: the request that the next frame would load.
+                        goTo(byPad ? "btnMain1" : "btnMain0");
+                        use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        if (byPad) {
+                            leadsTo("New Game", "Confirm");
+                            goTo("btnYes");
+                            use(VK_RETURN, XINPUT_GAMEPAD_A);
+                        }
+                        for (int waited = 0; !menu->hasPendingRequest(); ++waited) {
+                            if (waited > 60) throw std::runtime_error("Menu keys smoke: the main menu started no game.");
+                            wait(1);
+                        }
+                        const bool continues = menu->takeContinueRequest(), starts = menu->takeNewGameRequest();
+                        if (continues == byPad || starts != byPad)
+                            throw std::runtime_error("Menu keys smoke: the main menu started the wrong game.");
+                    }
+                    std::cout << "Menu keys smoke: the keyboard and the gamepad operated the menus of the session and the main "
+                                 "menu.\n" << std::flush;
+                    return;
+                }
                 if (soak && sscanf_s(soak, "%u:%u", &seed, &frames) == 2) runSessionInputSoak(game, seed, frames);
                 else runSessionInputSmoke(game);
                 quitApplication();
@@ -27426,7 +27711,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 sessionStateSmoke();
                 return;
             }
-            if (openingSmokeTest && retailSession && sessionKeysTest) {
+            if (openingSmokeTest && retailSession && (sessionKeysTest || menuKeysTest)) {
                 sessionKeysSmoke();
                 return;
             }
@@ -27879,6 +28164,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        if (menuKeysTest) {
+                            // OG-705: two arrests before script 18's entrance, whose bribes the gamepad refuses and the
+                            // keyboard pays.
+                            unsigned seed = 0, frames = 0;
+                            if (const char* soak = std::getenv("OPENGANGSTAR_OG705_SOAK");
+                                soak && sscanf_s(soak, "%u:%u", &seed, &frames) == 2) {
+                                cityMenuKeysSoak(render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch),
+                                                 [&](const XINPUT_GAMEPAD& state) { touch->updateGamepad(state); }, seed, frames);
+                                throw CitySmokeDone{};
+                            }
+                            for (const auto device : {CityBribeDevice::pad, CityBribeDevice::keys})
+                                cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
+                                                citySmokeWindowInput(window, *touch, device), device == CityBribeDevice::pad);
+                            throw CitySmokeDone{};
+                        }
                         if (arrestTest) {
                             // OG-561 (--arrest-smoke-test on the script 18 checkpoint): before the first mission title of
                             // the Continue (script 18 waits at its entrance WaitCheckpoint, no mission attempt runs), the
@@ -33790,14 +34090,14 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
                     bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
-                    bool prisonTest, bool sessionKeysTest)
+                    bool prisonTest, bool sessionKeysTest, bool menuKeysTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
                   playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                  prisonTest, sessionKeysTest);
+                  prisonTest, sessionKeysTest, menuKeysTest);
 }
 
 bool retailSessionRequested()

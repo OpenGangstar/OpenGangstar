@@ -199,8 +199,19 @@ public:
     NormalizedGamepad normalizedGamepad() const;
     void updateGamepad(const XINPUT_GAMEPAD& state);
     void startMenuPointer();
-    void stopMenuPointer() { menuPointer = false; pointerEvents.clear(); navigation = {}; }
+    void stopMenuPointer() { menuPointer = false; pointerEvents.clear(); navigation = {}; menuKeys.clear(); }
     MenuNavigation takeMenuNavigation();
+    // OG-705: the keys of a menu outside the retail session's play input (MenuKeyNavigation): each press, without Windows'
+    // repeat, each release and the loss of the focus while the menu pointer is on.
+    std::vector<PlayKeyEvent> takeMenuKeys() { return std::exchange(menuKeys, {}); }
+    // A mouse button is down (its own touch, not an Android key's).
+    bool pointerDown() const { return (mouseSlot >= 0 && !keyHoldsTouch) || rightSlot >= 0; }
+    // The same for one frame of the menus: also a click that was over before the frame saw it (a tap on a touchpad).
+    bool takePointer() { return std::exchange(pointerClicked, false) || pointerDown(); }
+    bool keyTouchDown() const { return keyHoldsTouch; }
+    // CityRender: Enter, Space or gamepad A outside its menus, a press of the screen where a caption, a dialog or the
+    // failure screen waits for one.
+    bool takeConfirmPress() { return std::exchange(confirmPressed, false); }
     // OG-479: the Android hardware keys of the retail session (RetailApplicationKeys): with them on, Esc and gamepad B
     // are KEYCODE_BACK (4) and the Applications key and gamepad Start are KEYCODE_MENU (82), each press and release
     // queued for takeAndroidKeys; Esc and B then no longer set the menu back key or the cutscene skip. Only the game
@@ -264,6 +275,9 @@ private:
     bool playInput = false;
     bool keyHoldsTouch = false; // mouseSlot is an Android key's touch (keyTouch)
     std::vector<PlayKeyEvent> playKeys;
+    std::vector<PlayKeyEvent> menuKeys; // OG-705
+    bool confirmPressed = false;
+    bool pointerClicked = false; // a mouse button went down since takePointer
     std::vector<PlayFinger> playFingers;
     long rightSlot = -1;
     std::optional<Point2D<short>> leftMoved, rightMoved; // where the mouse went since the last frame

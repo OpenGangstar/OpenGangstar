@@ -235,7 +235,9 @@ One table for the retail session (OG-677). `Win32TouchInput` queues the window's
 | Applications | Start | everywhere | the Android Menu key (OG-479) | nothing |
 | R | D-pad up | driving | a finger on the radio toggle (type 8) | same |
 | `[` `]` | D-pad left / right | driving | a finger that swipes 20 pixels across the Radio | same |
-| Enter, Space | A | a caption, dialog or failure that waits for a touch | a finger on the caption's btnClose, else at the centre of the screen | mouse only |
+| Enter, Space | A | a caption, dialog or failure that waits for a touch | a finger on the caption's btnClose, else at the centre of the screen | the press of the screen that they wait for |
+| arrows, Enter, Page Up / Down, Esc | D-pad, left stick, A, LB / RB, B | the menus | see "The menus by keyboard and gamepad" | same |
+| Page Up / Down | D-pad up / down | a caption with more text than it shows | a finger that drags the text; the radio keeps R | none |
 | right mouse button drag | right stick | on foot, driving | a second finger, which `CHudManager` hands to `CameraManager` | same effect |
 | double right click | right stick click | on foot, driving | a double tap on the camera (`processTouchRelease` 0x333095) | recentres in a car |
 | left mouse button | none | everywhere | the first finger: buttons, menus, camera, and a tap on a person to lock | same |
@@ -279,11 +281,59 @@ the menu when the depth is back at it. In the original, a caption whose close bu
 pause opens goes away after the depth was read: the menu closes at once, with its Map page still active under the game
 and its Quit button at (66, 240), under the stick. In the port the Android Back and Menu keys wait while a confirm press
 is on its way or a finger is on the caption's close button, so the pause opens after the caption is gone. No key is lost
-by the wait. The smoke test checks it.
+by the wait. The other way round (OG-705), a confirm press does not land on the caption while a Back or Menu key is down:
+the pause opens over the caption, which is still there after it.
+The smoke test checks both.
 
-**Mouse or touch only.** The pages of the in-game menus (pause menu, shop, bribe and side mission dialogs) take a click on
-their buttons, as the original takes a finger. The arrow keys, Enter, the D-pad and A do nothing there. Back, on the Map
-page, opens the quit question, which needs a click too; the Menu key closes the pause menu from the Map page.
+### The menus by keyboard and gamepad
+
+A Windows addition (OG-705). The original's menus take fingers only: its hardware keys are Back and Menu, which post
+touches at fixed places. It has the parts of a focus, but no key moves one: `RenderFX::UpdateInput` 0x3efced, which finds
+the nearest button in a direction, has no caller, and `MenuFX::SetMenu` 0x3ed3e1 gives a new menu a default focus only
+under an input behaviour that the game does not use. What does work is the focus of a finger, `RenderFX::SetFocus`
+0x3ef201, with its pictures in newmenu.swf.
+
+`MenuKeyNavigation` (menu_navigation.h) moves that focus over the buttons that a finger could press at that moment, and a
+press is a finger on the focused button. The animation, the sound, the conditions and the effect are therefore the
+original's. The same class serves the main menu, every menu of the retail session, and the bribe of CityRender, its only
+menu of newmenu.swf. CityRender's repair question and weapon shop are text panels of its own, without buttons or a focus: there
+Enter or A accepts (the repair is paid at once, a purchase asks once more), Up and Down choose the item, Esc or B leaves. No
+mouse works in them.
+
+| Key | Gamepad | Effect |
+| --- | --- | --- |
+| arrows | D-pad, left stick | the nearest button in that direction, by `UpdateInput`'s rule; held: again after about half a second, then every 0.13 s |
+| Left / Right | left / right | on a value or page between two arrows: the next value; on a volume slider: 10 % |
+| Enter, Space | A | presses the button; on a volume slider: its mute button |
+| Esc | B | Back. In a question: No. On the map: the quit question, as the original's Back key |
+| Applications | Start | on the map: back to the game, as the original's Menu key; in a question: No |
+| Page Up / Down | LB / RB | the previous / next page of the pause menu; on the map only the next one, the services |
+| W A S D | right stick | moves the map, or drags a list or a long text |
+| + / - | RT / LT | brings the map closer or takes it away |
+
+- **The first key** only shows where the focus is (a page key and Back act at once). A question starts on No, the main menu
+  on Continue, or on New Game without a save, and every other menu at its top left. The way back to a page finds the button
+  that led away from it.
+- **The picture.** Without a key the menu looks as in the original. A mouse button takes the focus away and the next key
+  brings it back. Where newmenu.swf has no focus picture (the items of the shops, the volume sliders and mute buttons,
+  "More Games!", the cross of a caption, the button of the page that is up) the port draws a green frame. Yes and No have it
+  too: their focus pictures only swap red and green, which does not say which of the two is in focus.
+- **Nothing is pressed by accident.** A key held since before a menu came up counts only after it was let go, also W A S D, the
+  right stick and the triggers. Keys wait
+  for the end of the last press's animation, and what was pressed for one menu is forgotten when another one comes up. A
+  question starts on No, so pressing Enter again and again on the quit button never answers Yes.
+  No page key goes to the quit button or to Twitter. When the focused button goes away the focus moves to the nearest one,
+  and a press made in that moment is dropped.
+- **Captions** over the game leave the game its keys. Enter, Space or A closes them (table above).
+- **The bribe on CityRender** took Enter for Yes at once before OG-705. It is now a question like the others: the first
+  key shows the focus on No, Left goes to Yes, Enter pays. Esc and B still refuse at once.
+
+Checks: `tests/menu_navigation.cpp` (ctest `menu_navigation_assets`) opens the 21 menus over the game's newmenu.swf and
+compares every button's press by keys and by pad with a finger's. `--menu-keys-smoke-test` (ctest `menu_keys_session` with
+`--retail-session`, `menu_keys_city` without) does the same rounds in the running game.
+`OPENGANGSTAR_OG705_EVERY=1` also presses every button there, and `OPENGANGSTAR_OG705_SOAK=<seed>:<frames>` plays random
+keys, pad states and clicks in the menus and comes back to the game by keys; without `--retail-session` it does so over
+CityRender's arrests, bribes and weapon shop panel.
 
 ### Left click lock on the default Play path (OG-449)
 

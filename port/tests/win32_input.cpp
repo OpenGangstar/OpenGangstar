@@ -493,6 +493,60 @@ void verifyCapturedTouch()
 }
 }
 
+// OG-705: what the menus outside the retail session's play input get: the keys, and who has a finger on the screen.
+void verifyMenuKeys()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    Win32TouchInput input(480, 320);
+    input.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    input.message(window, WM_KEYUP, VK_RETURN, 0);
+    require(input.takeMenuKeys().empty(), "Keys outside a menu were queued for it.");
+    require(input.takeConfirmPress() && !input.takeConfirmPress(), "Enter outside a menu is not one press of the screen.");
+    input.message(window, WM_KEYDOWN, VK_SPACE, 0);
+    input.startMenuPointer();
+    require(!input.takeConfirmPress(), "A press from before a menu is one after it.");
+    input.message(window, WM_KEYUP, VK_SPACE, 0);
+    (void)input.takeMenuKeys();
+    input.message(window, WM_KEYDOWN, VK_DOWN, 0);
+    input.message(window, WM_KEYDOWN, VK_DOWN, 0); // Windows' repeat
+    input.message(window, WM_KEYUP, VK_DOWN, 0);
+    input.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    input.message(window, WM_KILLFOCUS, 0, 0);
+    const auto keys = input.takeMenuKeys();
+    require(keys.size() == 4 && keys[0].kind == PlayKeyEvent::down && keys[0].key == VK_DOWN && keys[1].kind == PlayKeyEvent::up &&
+                keys[2].kind == PlayKeyEvent::down && keys[2].key == VK_RETURN && keys[3].kind == PlayKeyEvent::focusLost &&
+                input.takeMenuKeys().empty() && !input.takeConfirmPress(),
+            "A menu's keys were not queued once each, with the loss of the focus.");
+    input.message(window, WM_KEYDOWN, VK_UP, 0);
+    input.stopMenuPointer();
+    require(input.takeMenuKeys().empty(), "Keys of a closed menu were kept for the next one.");
+
+    require(!input.pointerDown() && !input.keyTouchDown(), "A finger before any.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
+    require(input.pointerDown() && !input.keyTouchDown(), "The mouse button is not a finger of the player's.");
+    input.message(window, WM_LBUTTONUP, 0, at(100, 100));
+    require(!input.pointerDown(), "The mouse's finger stayed.");
+    input.startPlayInput();
+    input.message(window, WM_KEYDOWN, VK_DOWN, 0);
+    require(input.takeMenuKeys().empty() && input.takePlayKeys().size() == 1, "The play input's keys went to the menu queue.");
+    input.keyTouch(window, at(66, 66), true);
+    require(!input.pointerDown() && input.keyTouchDown(), "The Android key's touch counts as the mouse.");
+    input.keyTouch(window, at(66, 66), false);
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
+    require(input.pointerDown(), "The right button is not a finger of the player's.");
+    input.message(window, WM_RBUTTONUP, 0, at(200, 100));
+    require(!input.pointerDown() && !input.keyTouchDown(), "A finger stayed.");
+    DestroyWindow(window);
+
+    XINPUT_GAMEPAD pad{};
+    Win32TouchInput game(480, 320);
+    pad.wButtons = XINPUT_GAMEPAD_A;
+    game.updateGamepad(pad);
+    require(game.takeConfirmPress(), "Gamepad A outside a menu is not a press of the screen.");
+}
+
 // OG-677: the retail session's input: queued keys, the right button as a second finger, the fingers of the keys, and the
 // gamepads merged into one.
 void verifyPlayInput()
@@ -722,6 +776,7 @@ int main() try {
     verifySkipButton(); // OG-541
     verifyDrivingButtons();
     verifyDeviceScreenTouch();
+    verifyMenuKeys();
     verifyPlayInput();
     return 0;
 } catch (const std::exception& error) {

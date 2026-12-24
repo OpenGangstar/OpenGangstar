@@ -323,6 +323,9 @@ std::optional<CameraTouchHold> Win32TouchInput::takeCameraTouchHold()
 void Win32TouchInput::startMenuPointer()
 {
     pointerEvents.reserve(16);
+    if (!menuPointer) menuKeys.clear();
+    confirmPressed = false;
+    pointerClicked = false;
     menuPointer = true;
 }
 
@@ -435,7 +438,9 @@ void Win32TouchInput::claimSlot(long slot, const long* owner)
 void Win32TouchInput::keyTouch(HWND window, LPARAM coordinates, bool down)
 {
     keyHoldsTouch = false;
+    const bool clicked = pointerClicked;
     message(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, coordinates);
+    pointerClicked = clicked;
     keyHoldsTouch = down && mouseSlot >= 0;
 }
 
@@ -543,6 +548,7 @@ bool Win32TouchInput::playMessage(HWND window, UINT type, WPARAM key, LPARAM coo
         }
         update(double(GetTickCount64()) / 1000);
         touchBegan(*point, rightSlot);
+        pointerClicked = true;
         return true;
     }
     if (type == WM_RBUTTONUP) {
@@ -617,7 +623,7 @@ void Win32TouchInput::updateGamepad(const XINPUT_GAMEPAD& state)
         if (pressed & XINPUT_GAMEPAD_A) navigation.accept = true;
         if (padBack) navigation.back = true;
     } else {
-        if (pressed & XINPUT_GAMEPAD_A) vehiclePressed = true;
+        if (pressed & XINPUT_GAMEPAD_A) vehiclePressed = confirmPressed = true;
         if (pressed & XINPUT_GAMEPAD_X) targetLockPressed = true;
         if ((pressed & XINPUT_GAMEPAD_Y) && !padAttackFinger) punchPressed = true;
         if (padBack) cutsceneSkip = true;
@@ -653,6 +659,11 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
     if (type == WM_SYSKEYUP && key != VK_MENU && key != VK_F10) type = WM_KEYUP;
     if (type == WM_ENTERMENULOOP) type = WM_KILLFOCUS;
     if (playInput && playMessage(window, type, key, coordinates)) return true; // OG-677
+    if (menuPointer && !playInput) { // OG-705
+        if (type == WM_KILLFOCUS) menuKeys.push_back({PlayKeyEvent::focusLost, 0});
+        if ((type == WM_KEYDOWN || type == WM_KEYUP) && key < keys.size() && keys[key] != (type == WM_KEYDOWN))
+            menuKeys.push_back({type == WM_KEYDOWN ? PlayKeyEvent::down : PlayKeyEvent::up, int(key)});
+    }
     if (keyHoldsTouch && (type == WM_MOUSEMOVE || type == WM_LBUTTONUP)) return true;
     if ((type == WM_KEYDOWN || type == WM_KEYUP) && key < keys.size()) {
         if (androidKeys && (key == VK_ESCAPE || key == VK_APPS)) {
@@ -669,6 +680,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
                 if (key == VK_RETURN || key == VK_SPACE) navigation.accept = true;
                 if (key == VK_ESCAPE) navigation.back = true;
             } else if (key == VK_ESCAPE) cutsceneSkip = true;
+            else if (key == VK_RETURN || key == VK_SPACE) confirmPressed = true;
             if (key == 'E') vehiclePressed = true;
             if (!menuPointer && key == 'Q') targetLockPressed = true;
             // OG-525: F on the visible driving attack button is its finger, not the on-foot attack key.
@@ -702,6 +714,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
         navigation = {};
         cutsceneSkip = false;
         vehiclePressed = false;
+        confirmPressed = false;
         targetLockPressed = false;
         punchPressed = false;
         punchReleased = false;
@@ -818,6 +831,7 @@ bool Win32TouchInput::message(HWND window, UINT type, WPARAM key, LPARAM coordin
             return false;
         }
         touchBegan(point, mouseSlot);
+        pointerClicked = true;
         // OG-541: a touch begun on the shown skip button is the button's: no screen press (ScriptManager::update
         // 0x33f8d6..0x33f8fa skips checkScreenPress) and no camera touch.
         skipTouch = !menuPointer && insideRegion(skipRegion, point);

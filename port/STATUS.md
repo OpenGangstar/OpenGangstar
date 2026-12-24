@@ -198,10 +198,9 @@ mission playthroughs for discovery or verification.
   while the game window has focus. The current Win32 path also supports
   mouse, keyboard movement and vehicle interaction, and touch emulation.
   OG-398: the main menu, OptionVolumes, OptionLanguage and Confirm are the
-  original MenuFX states, driven by mouse touches. Known limitation: the
-  arrow keys, Enter and the D-pad select nothing there (the states' RenderFX
-  context is the original "dummy" character and the original never calls
-  RenderFX::UpdateInput); Esc / pad B is the Android back key (the btnBack
+  original MenuFX states, driven by mouse touches. OG-705: the arrow keys and
+  Enter, or the D-pad and A, move a focus over their buttons and press them,
+  as in every in-game menu (CONTROLS.md); Esc / pad B is the Android back key (the btnBack
   touch above the root, nothing at the root).
   The smoke test touches Options, mutes and saves the effects volume,
   switches the language and back, uses the back key and starts New Game.

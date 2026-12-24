@@ -34,3 +34,9 @@ struct SessionInputSmoke {
 void runSessionInputSmoke(const SessionInputSmoke& game);
 // `frames` frames of random keys and pad states (OPENGANGSTAR_OG677_SOAK=<seed>:<frames>); an exception ends the run.
 void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t frames);
+// OG-705 (--menu-keys-smoke-test): reaches every button of the pause menu's pages, the shops, the repair, the bribe, the
+// questions and the tutorials, first by keys and then by pad states, and leaves each menu by Back and by No. It ends with
+// the quit question open and Yes in focus. `everyButton` (OPENGANGSTAR_OG705_EVERY=1) also presses every one of them.
+void runSessionMenuSmoke(const SessionInputSmoke& game, bool everyButton);
+// Random keys, pad states and clicks in the menus (OPENGANGSTAR_OG705_SOAK=<seed>:<frames>); the way back is by keys.
+void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t frames);

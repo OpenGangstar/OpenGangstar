@@ -152,16 +152,13 @@ centre.
 - **Touch.** `pointer` is MenuManager::update's cursor 0: pressed at the touch position while held;
   on release it keeps its last position, unpressed, for one more `RenderFX::UpdateCursor`. Mouse
   moves without a press are not touches and are ignored.
-- **Keys.** `navigate` maps the Windows keys and pad to `RenderFX::UpdateInput` (1 up, 2 down,
-  4 left, 8 right, 0x10 accept). A key with no focus takes `MenuFX::SetFocusDefault` 0x3ef4b9 (the
-  first `FindCharacters(context, "btn", 3)`), as the touch original never needs. OG-398: every MenuFX
-  state's context is the "dummy" character MenuManager::setup registers it with, so the keys find no
-  button on the original screens; the menus are touch-driven, as on Android. Known limitation
-  (README.md, STATUS.md): Windows keyboard / pad focus navigation of the main menu, which the
-  pre-OG-398 stand-in pages gave, is gone. The original has no such path to map it to: no caller
-  reaches RenderFX::UpdateInput 0x3efced or MenuFX::SetFocusDefault 0x3ef4b9, and
-  Application::appKeyPressed / appKeyReleased only post ProcessKeyEvent touches (type 1 btnBack
-  (20, 313), type 2 (33, 313), type 3 (66, 240)) or type 4's pause.
+- **Keys.** The original has no key path in its menus: no code calls RenderFX::UpdateInput 0x3efced,
+  MenuFX::SetMenu 0x3ed3e1 calls MenuFX::SetFocusDefault 0x3ef4b9 (vt+0x20, 0x3ed4ba) only under input
+  behaviour 1 where MenuManager::setup's is 4, and Application::appKeyPressed / appKeyReleased only post
+  ProcessKeyEvent touches (type 1 btnBack (20, 313), type 2 (33, 33), type 3 (66, 240)) or type 4's
+  pause. OG-705: `MenuKeyNavigation` (menu_navigation.h) is the Windows addition for all menus. It moves
+  RenderFX::SetFocus's focus and presses with a finger; `navigate` steps it on the main menu
+  (CONTROLS.md "The menus by keyboard and gamepad").
 - **Back key (OG-398).** Application::appKeyReleased's back key is ProcessKeyEvent type 1: above
   the root state (MenuManager::getDepth > 1) it posts a touch at btnBack (20, 313), which `navigate`
   presses and the next `advance` releases. At the root (Menus::MainMenu) ProcessKeyEvent type 4
@@ -195,9 +192,10 @@ centre.
   - `sampleAndSavePreferences`: the application's Preferences (RetailApplication::preferences), the
     only Gangstar2.preferences writer. Its CHudManager is the application's RetailHud, its
     ScriptManager +0x4e the application's word and its SoundManager the menu's (SAVES.md).
-  - `notifyPause` (nativeNotifyPause 0x2d1835), `openBrowser` (nativeOpenBrowser 0x2d1869, btnMore)
-    and `missionState` keep their throws: Android JNI calls, and a ScriptManager the main menu does not
-    have.
+  - `notifyPause` (nativeNotifyPause 0x2d1835) and `missionState` keep their throws: an Android JNI call,
+    and a ScriptManager the main menu does not have. `openBrowser` (nativeOpenBrowser 0x2d1869, btnMore)
+    goes to the bound browser owner (`MenuRuntime::bindBrowser`), as launchTwitter does (OG-705: before,
+    "More Games!" ended the program); without one it throws.
   Unported paths throw at their original: Menus::InfoAchievements (btnInfo), OptionControls,
   OptionGameSettings.
 - **Listener.** `OnEvent` / `CanHandleEvent` are MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275

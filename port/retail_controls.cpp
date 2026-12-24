@@ -1755,7 +1755,7 @@ RetailControlInput::Step RetailControlInput::frame(const Frame& frame)
     else keysPress(roleAttack, {'F', padY}, frame.play && (driving || (onFoot && frame.sightWeapon)),
                    button(frame, RetailButtonType::attack));
     keysPress(roleWeapon, {keyTab, padRightShoulder}, frame.play && !sight, button(frame, RetailButtonType::weapon));
-    keysPress(roleRadio, {'R', padUp}, frame.play && driving, button(frame, RetailButtonType::radioToggle));
+    keysPress(roleRadio, {'R', padUp}, frame.play && driving && !(frame.captionScrolls && pressed({padUp})), button(frame, RetailButtonType::radioToggle));
     // Back: the skip button of a cinematic, or the way out of a sight (there X and LB too, as CityRender's). In every
     // other place Esc and gamepad B are the Android Back key (RetailApplicationKeys).
     const auto* back = button(frame, RetailButtonType::skip);

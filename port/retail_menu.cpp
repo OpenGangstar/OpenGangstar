@@ -394,15 +394,37 @@ void RetailRenderFX::updateInput(int32_t keys, int32_t index) // 0x3efced
 
     const auto world = host.worldMatrix(focus);
     const float focusX = world[2], focusY = world[5];
-    const float weightX = (keys & 0xc) ? 1.f : 10.f;
-    const float weightY = (keys & 3) ? 1.f : 10.f;
-    std::array<RetailFxRef, 4> best{};                 // up, down, left, right
-    std::array<float, 4> distance{2147483648.f, 2147483648.f, 2147483648.f, 2147483648.f};
     const auto candidates = host.findCharacters(context, "btn", 3);
+    std::vector<std::array<float, 2>> places;
     for (const auto candidate : candidates) {
         const auto matrix = host.worldMatrix(candidate);
-        const float dx = (matrix[2] - focusX) * weightX;
-        const float dy = (matrix[5] - focusY) * weightY;
+        places.push_back({matrix[2], matrix[5]});
+    }
+    const auto nearest = retailFxNearest(focusX, focusY, keys, places);
+    std::array<RetailFxRef, 4> best{};                 // up, down, left, right
+    for (size_t side = 0; side < best.size(); ++side)
+        if (nearest[side] >= 0) best[side] = candidates[static_cast<size_t>(nearest[side])];
+    if ((keys & 1) && best[0]) setFocus(best[0], index);
+    else if ((keys & 2) && best[1]) setFocus(best[1], index);
+    else if ((keys & 4) && best[2]) setFocus(best[2], index);
+    else if ((keys & 8) && best[3]) setFocus(best[3], index);
+    else if ((keys & 0x10) && listenerPresent) {
+        playAnim(focus, "clicked");
+        controller.pressed = focus;
+    }
+}
+
+// The search of UpdateInput 0x3efced, on its own because MenuKeyNavigation (OG-705) asks it too.
+std::array<int32_t, 4> retailFxNearest(float focusX, float focusY, int32_t keys, const std::vector<std::array<float, 2>>& places)
+{
+    const float weightX = (keys & 0xc) ? 1.f : 10.f;
+    const float weightY = (keys & 3) ? 1.f : 10.f;
+    std::array<int32_t, 4> best{-1, -1, -1, -1};       // up, down, left, right
+    std::array<float, 4> distance{2147483648.f, 2147483648.f, 2147483648.f, 2147483648.f};
+    for (size_t place = 0; place < places.size(); ++place) {
+        const auto candidate = static_cast<int32_t>(place);
+        const float dx = (places[place][0] - focusX) * weightX;
+        const float dy = (places[place][1] - focusY) * weightY;
         const float d2 = dx * dx + dy * dy;
         const auto nonzero = [](float value) {
             const int32_t whole = static_cast<int32_t>(value);
@@ -421,15 +443,7 @@ void RetailRenderFX::updateInput(int32_t keys, int32_t index) // 0x3efced
             if (nonzero(dx) && distance[3] > d2) { distance[3] = d2; best[3] = candidate; }
         }
     }
-    if (candidates.empty()) best = {};
-    if ((keys & 1) && best[0]) setFocus(best[0], index);
-    else if ((keys & 2) && best[1]) setFocus(best[1], index);
-    else if ((keys & 4) && best[2]) setFocus(best[2], index);
-    else if ((keys & 8) && best[3]) setFocus(best[3], index);
-    else if ((keys & 0x10) && listenerPresent) {
-        playAnim(focus, "clicked");
-        controller.pressed = focus;
-    }
+    return best;
 }
 
 // ---------------------------------------------------------------- MenuManager

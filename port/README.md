@@ -175,10 +175,10 @@ or exit a vehicle, B to skip a cutscene, and D-pad left or right to change
 radio stations. Use the right stick to orbit the camera. Click it to
 recenter the camera while stopped in a vehicle. The main menu and its
 Options, Language and confirmation screens are the original touch menus:
-click their buttons with the mouse. Known limitation: the arrow keys, Enter
-and the D-pad do not move a focus or select a button there, because the
-original game has no key focus path for these screens (on Android its
-hardware keys only post touches). B or Esc is the Android back key: on an
+click their buttons with the mouse, or use the arrow keys and Enter, or the
+D-pad or left stick and A. The original has no key focus for its menus (on
+Android its hardware keys only post touches), so this is a Windows addition
+(CONTROLS.md "The menus by keyboard and gamepad"). B or Esc is the Android back key: on an
 Options or confirmation screen it presses the screen's back button, and on
 the main menu itself it does nothing. With `--retail-session`, Esc and B are
 the Android Back key and the Applications key and Start the Android Menu key

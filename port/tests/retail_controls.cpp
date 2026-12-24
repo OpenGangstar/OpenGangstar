@@ -1065,6 +1065,24 @@ void cameraAndRadio()
     require(keys.frame(frame).touches.empty(), "one swipe");
     keys.key('R', true);
     require(keys.frame(frame).touches == ControlOps{{ControlOp::began, radioFinger, 150, 30}}, "R toggles the radio");
+
+    // OG-705: a long caption is up: the D-pad scrolls its text, and only R is still the radio's.
+    RetailControlInput both;
+    auto reading = driveFrame();
+    reading.targets.push_back(testButton(RetailButtonType::radioToggle, 150, 30, hudRadioToggle));
+    reading.captionScrolls = true;
+    RetailControlInput::Gamepad scroll;
+    scroll.buttons = 1; // XINPUT_GAMEPAD_DPAD_UP
+    both.gamepad(scroll);
+    require(both.frame(reading).touches.empty(), "D-pad up scrolls the caption and leaves the radio alone");
+    both.gamepad({});
+    both.frame(reading);
+    both.key('R', true);
+    require(both.frame(reading).touches == ControlOps{{ControlOp::began, radioFinger, 150, 30}}, "R is the radio's all the same");
+    RetailControlInput without;
+    reading.captionScrolls = false;
+    without.gamepad(scroll);
+    require(without.frame(reading).touches == ControlOps{{ControlOp::began, radioFinger, 150, 30}}, "D-pad up is the radio's without it");
 }
 
 void confirmKey()

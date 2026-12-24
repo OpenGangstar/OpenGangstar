@@ -1,7 +1,9 @@
 #include "application_input_smoke.h"
 
 #include "StateMachine.h"
+#include "menu_navigation.h"
 #include "menu_runtime.h"
+#include "menu_runtime_fx.h"
 #include "retail_application.h"
 #include "retail_audio.h"
 #include "retail_camera.h"
@@ -12,8 +14,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
+#include <filesystem>
 #include <iostream>
 #include <map>
+#include <set>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -23,7 +28,10 @@
 namespace {
 constexpr int kindGameplay = 1, kindBlockingTutorial = 2, kindFailure = 7, kindInGameMenu = 16;
 
-enum class Control { forward, left, right, backward, gas, brake, car, attack, weapon, lock, back, menu, confirm, radio, station };
+enum class Control {
+    forward, left, right, backward, gas, brake, car, attack, weapon, lock, back, menu, confirm, radio, station,
+    menuUp, menuDown, menuLeft, menuRight, previousPage, nextPage // OG-705
+};
 
 // One player's hands on one device.
 class Hands {
@@ -48,7 +56,8 @@ public:
             {Control::forward, 'W'}, {Control::left, 'A'}, {Control::right, 'D'}, {Control::backward, 'S'}, {Control::gas, 'W'},
             {Control::brake, 'S'}, {Control::car, 'E'}, {Control::attack, 'F'}, {Control::weapon, VK_TAB}, {Control::lock, 'Q'},
             {Control::back, VK_ESCAPE}, {Control::menu, VK_APPS}, {Control::confirm, VK_RETURN}, {Control::radio, 'R'},
-            {Control::station, VK_OEM_6}};
+            {Control::station, VK_OEM_6}, {Control::menuUp, VK_UP}, {Control::menuDown, VK_DOWN}, {Control::menuLeft, VK_LEFT},
+            {Control::menuRight, VK_RIGHT}, {Control::previousPage, VK_PRIOR}, {Control::nextPage, VK_NEXT}};
         key(codes.at(control), down);
     }
 };
@@ -66,7 +75,10 @@ public:
             {Control::car, WORD(XINPUT_GAMEPAD_A)}, {Control::confirm, WORD(XINPUT_GAMEPAD_A)}, {Control::attack, WORD(XINPUT_GAMEPAD_Y)},
             {Control::weapon, WORD(XINPUT_GAMEPAD_RIGHT_SHOULDER)}, {Control::lock, WORD(XINPUT_GAMEPAD_X)},
             {Control::back, WORD(XINPUT_GAMEPAD_B)}, {Control::menu, WORD(XINPUT_GAMEPAD_START)},
-            {Control::radio, WORD(XINPUT_GAMEPAD_DPAD_UP)}, {Control::station, WORD(XINPUT_GAMEPAD_DPAD_RIGHT)}};
+            {Control::radio, WORD(XINPUT_GAMEPAD_DPAD_UP)}, {Control::station, WORD(XINPUT_GAMEPAD_DPAD_RIGHT)},
+            {Control::menuUp, WORD(XINPUT_GAMEPAD_DPAD_UP)}, {Control::menuDown, WORD(XINPUT_GAMEPAD_DPAD_DOWN)},
+            {Control::menuLeft, WORD(XINPUT_GAMEPAD_DPAD_LEFT)}, {Control::menuRight, WORD(XINPUT_GAMEPAD_DPAD_RIGHT)},
+            {Control::previousPage, WORD(XINPUT_GAMEPAD_LEFT_SHOULDER)}, {Control::nextPage, WORD(XINPUT_GAMEPAD_RIGHT_SHOULDER)}};
         switch (control) {
         case Control::forward: state.sThumbLY = full; break;
         case Control::backward: state.sThumbLY = SHORT(-full); break;
@@ -111,7 +123,8 @@ public:
         if (g.session.host().inCinematic()) text += ", cinematic";
         return text + (seated() ? ", seated" : ", on foot") + ", car state " + std::to_string(player().carState().carState) +
                ", flags " + std::to_string(player().flags240()) + ", handler " + std::to_string(int(controls().active())) +
-               ", menu depth " + std::to_string(g.menu.menuHost().depth());
+               ", menu depth " + std::to_string(g.menu.menuHost().depth()) +
+               (g.menu.menuHost().depth() > 0 ? " " + g.menu.menuHost().currentStateName() : std::string());
     }
     void press(Control control, int frames = 3)
     {
@@ -323,6 +336,7 @@ public:
         run(50);
         if (!g.menu.centreOf("btnClose")) fail("the caption has no close button.");
         hands.hold(Control::confirm, true);
+        run(1);
         hands.hold(Control::back, true);
         hands.hold(Control::back, false);
         for (int i = 0; i < 6; ++i) {
@@ -337,6 +351,35 @@ public:
         press(Control::menu);
         until("end of the pause over a caption", 200, [&] { return playable() && host.depth() == pausedDepth - 1; });
         say("paused over a caption that was being closed");
+    }
+
+    // OG-705: the other way round: the confirm control comes while the Back key is down, and the window loses the focus,
+    // which lifts both. The pause must not close under its menu.
+    void confirmDuringPauseKey(int frames)
+    {
+        auto& host = g.menu.menuHost();
+        g.menu.menuManager().setTutorialIds(12422, 12423);
+        g.menu.menuManager().push("Tutorial", true);
+        run(50);
+        hands.hold(Control::back, true);
+        run(frames);
+        hands.hold(Control::confirm, true);
+        run(frames ? 2 : 1);
+        g.touch.message(g.window, WM_KILLFOCUS, 0, 0);
+        run(2);
+        hands.hold(Control::confirm, false);
+        hands.hold(Control::back, false);
+        run(60);
+        if (!top(kindInGameMenu) || host.depth() == 0 || host.currentStateName() != "Map")
+            fail("a pause with the confirm control during its key is not a pause (" + state() + ").");
+        press(Control::menu);
+        until("end of that pause", 200, [&] { return playable(); });
+        for (int tries = 0; host.depth() > 0; ++tries) {
+            if (tries == 6) fail("the captions under a pause do not close (" + state() + ").");
+            press(Control::confirm);
+            run(40);
+        }
+        say("paused with the confirm control " + std::to_string(frames) + " frames after the key");
     }
 
     void equip(int32_t type)
@@ -561,6 +604,7 @@ public:
         walking();
         pause();
         pauseOverCaption();
+        for (const int frames : {0, 3}) confirmDuringPauseKey(frames);
         fight();
         sight();
         drive();
@@ -571,7 +615,643 @@ private:
     Hands& hands;
     std::array<float, 3> home{};
 };
+
+// ---------------------------------------------------------------- OG-705: the menus
+
+// One device on the menus of the running game. A press counts when the finger it makes presses the focused button of the
+// movie; what the button then does is checked by the page it leads to.
+class MenuHands {
+public:
+    MenuHands(const SessionInputSmoke& game, Hands& hands, Walkthrough& walk) : g(game), hands(hands), w(walk) {}
+
+    std::string page() const
+    {
+        auto& host = g.menu.menuHost();
+        return host.depth() > 0 ? host.currentStateName() : std::string();
+    }
+    MenuKeyNavigation& keys() const { return g.menu.keys(); }
+    static std::string shortName(const std::string& path) { return path.substr(path.rfind('.') + 1); }
+    void use(Control control)
+    {
+        hands.hold(control, true);
+        w.run(1);
+        hands.hold(control, false);
+        w.run(1);
+    }
+    std::string layout() const
+    {
+        auto& host = g.menu.menuHost();
+        std::string text = page() + ' ' + std::to_string(host.sfxVolume()) + ' ' + std::to_string(host.musicVolume());
+        for (const auto& button : keys().buttons())
+            text += ' ' + button.path + ',' + std::to_string(button.x) + ',' + std::to_string(button.y);
+        return text;
+    }
+    const void* pressed() const
+    {
+        const RetailFxRef character = g.menu.menuHost().menuFXStack().renderFX.controllers[0].pressed;
+        return character;
+    }
+    // The menu stands still, with something to press.
+    void settle()
+    {
+        std::string last;
+        int same = 0;
+        w.until("menu that stands still", 240, [&] {
+            const std::string now = layout();
+            same = !pressed() && !keys().fingerDown() && now == last && !keys().buttons().empty() ? same + 1 : 0;
+            last = now;
+            return same >= 4;
+        });
+    }
+    void waitFor(const std::string& name)
+    {
+        w.until(("menu " + name + " (now " + page() + ")").c_str(), 240, [&] { return page() == name; });
+        settle();
+    }
+    void showFocus()
+    {
+        if (keys().focus().empty()) use(Control::menuDown);
+        if (keys().focus().empty()) w.fail(page() + ": a key shows no focus.");
+    }
+    // Over the arrows to a button; without a name, along every direction of every button. Returns the buttons.
+    std::set<std::string> go(const std::string& target)
+    {
+        showFocus();
+        std::set<std::string> seen, been, all;
+        for (int moves = 0; moves < 300; ++moves) {
+            // Turning a list's page changes the buttons, and with them the ways.
+            seen.clear();
+            std::string layout = page();
+            for (const auto& button : keys().buttons()) {
+                seen.insert(button.path);
+                all.insert(button.path);
+                layout += ' ' + button.path;
+            }
+            auto& known = ways[layout];
+            const std::string here = keys().focus();
+            been.insert(here);
+            if (!target.empty() && (here == target || shortName(here) == target)) return {};
+            if (target.empty() && std::includes(been.begin(), been.end(), seen.begin(), seen.end())) return all;
+            const bool shown = std::any_of(seen.begin(), seen.end(), [&](const std::string& path) {
+                return path == target || shortName(path) == target;
+            });
+            std::deque<std::pair<std::string, int>> queue{{here, -1}};
+            std::set<std::string> passed{here};
+            int next = -1;
+            while (!queue.empty() && next < 0) {
+                const auto [at, first] = queue.front();
+                queue.pop_front();
+                for (int side = 0; side < 4 && next < 0; ++side) {
+                    // Left and right on an arrow turn a value or a page, which can take the target away.
+                    const auto turns = [](const std::string& path) {
+                        const auto name = shortName(path);
+                        return name.find("Left") != std::string::npos || name.find("Right") != std::string::npos;
+                    };
+                    if (side >= 2 && shown && turns(at) && !turns(target)) continue;
+                    const auto& to = known[at][size_t(side)];
+                    const bool wanted = target.empty() ? !been.count(to) : to == target || shortName(to) == target;
+                    if (to.empty() || (wanted && seen.count(to))) next = first < 0 ? side : first;
+                    else if (passed.insert(to).second) queue.push_back({to, first < 0 ? side : first});
+                }
+            }
+            if (next < 0) break;
+            const auto top = page();
+            use(std::array<Control, 4>{Control::menuUp, Control::menuDown, Control::menuLeft, Control::menuRight}[size_t(next)]);
+            if (page() != top) w.fail(top + ": a direction left the menu for " + page() + '.');
+            if (keys().fingerDown() || pressed()) settle(); // left and right turn a value
+            known[here][size_t(next)] = keys().focus();
+        }
+        std::string missing;
+        for (const auto& path : seen)
+            if (!been.count(path)) missing += ' ' + path;
+        for (const auto& [layout, known] : ways)
+            if (layout.rfind(page() + ' ', 0) == 0)
+                for (const auto& [from, to] : known)
+                    std::cerr << "  " << from << ": up " << shortName(to[0]) << ", down " << shortName(to[1]) << ", left "
+                              << shortName(to[2]) << ", right " << shortName(to[3]) << "\n";
+        w.fail(page() + ": the directions do not reach " + (target.empty() ? "all of" + missing : target) + '.');
+    }
+    void press(const std::string& name)
+    {
+        go(name);
+        const std::string path = keys().focus(), from = page();
+        const void* character = nullptr;
+        for (const auto& button : keys().buttons())
+            if (button.path == path) character = button.character;
+        hands.hold(Control::confirm, true);
+        // Map's Legend and Objective have no press animation: they fold and unfold.
+        const auto before = layout();
+        bool took = false;
+        for (int i = 0; i < 20 && !took; ++i) {
+            w.run(1);
+            // The button of the page that is up does nothing, for a finger either.
+            const bool here = shortName(path) == "btnMenu" + std::to_string(place(from)[1]);
+            took = pressed() == character || layout() != before || (here && keys().fingerDown());
+        }
+        hands.hold(Control::confirm, false);
+        // A slider's press is its mute button's.
+        if (!took && shortName(path) != "btnVolume") w.fail(from + ": the press did not reach " + path + '.');
+        pressedButtons.insert(from + ' ' + path);
+        w.run(1);
+    }
+    void back(const std::string& to)
+    {
+        const std::string from = page();
+        settle();
+        // On the map the original's Back key is the quit button; its Menu key goes back to the game.
+        const Control way = from == "Map" ? Control::menu : Control::back;
+        hands.hold(way, true);
+        w.run(3);
+        hands.hold(way, false);
+        if (to.empty()) leave(from);
+        else waitFor(to);
+    }
+    void leave(const std::string& from)
+    {
+        // The game can answer with a caption of its own: the confirm control closes it.
+        for (int waited = 0; !(page().empty() && w.playable()); ++waited) {
+            if (waited > 300) w.fail("no way out of " + from + " (" + w.state() + ").");
+            const bool caption = from != page() && (page() == "Tutorial" || page() == "BlockingTutorial");
+            if (caption && waited % 30 == 29) w.press(Control::confirm);
+            else w.run(1);
+        }
+        w.run(5);
+    }
+
+    static constexpr std::array<std::array<const char*, 4>, 3> groups{{
+        {"ServiceMissions", "ServiceWeaponShop", "ServiceCarRental", "ServiceCorruption"},
+        {"OptionVolumes", "OptionControls", "OptionLanguage", "OptionGameSettings"},
+        {"InfoAchievements", "InfoStatistics", "InfoHelp", "InfoAbout"}}};
+    // The group of pages and the page button in it.
+    static std::array<int, 2> place(const std::string& page)
+    {
+        for (int group = 0; group < 3; ++group)
+            for (int tab = 0; tab < 4; ++tab)
+                if (page == groups[size_t(group)][size_t(tab)]) return {group, tab};
+        return {-1, -1};
+    }
+    // Every way into a menu that the game has here.
+    void open(const std::string& name)
+    {
+        const auto goal = place(name);
+        for (int moves = 0; moves < 12; ++moves) {
+            const std::string at = page();
+            if (at == name) return settle();
+            const auto now = place(at);
+            if (at == "Tutorial" || at == "BlockingTutorial") {
+                settle();
+                w.press(Control::confirm);
+                w.run(30);
+            } else if (at.empty()) {
+                if (name == "InGameWeaponShop") g.session.applicationStates().pushWeaponShopMenu();
+                else if (name == "InGameCarRental") g.session.applicationStates().pushCarRentalMenu();
+                else if (name == "CopBribe") g.session.reviveHost().pushBustedMenu();
+                else if (name == "CarRepair") {
+                    g.menu.menuManager().repairCost = 50;
+                    g.session.applicationStates().pushCarRepairMenu();
+                } else {
+                    use(Control::menu);
+                    waitFor("Map");
+                    continue;
+                }
+                waitFor(name);
+            } else if (at == "Map" && goal[0] >= 0) {
+                press("btnMenu" + std::to_string(goal[0]));
+                waitFor(groups[size_t(goal[0])][0]);
+            } else if (goal[0] >= 0 && now[0] == goal[0]) {
+                press("btnMenu" + std::to_string(goal[1]));
+                waitFor(name);
+            } else {
+                const bool inPause = now[0] >= 0;
+                const Control way = at == "Map" ? Control::menu : Control::back;
+                hands.hold(way, true);
+                w.run(3);
+                hands.hold(way, false);
+                if (inPause) waitFor("Map");
+                else if (at == "Confirm") {
+                    w.until("way out of the question", 240, [&] { return page() != "Confirm"; });
+                    settle();
+                } else leave(at);
+            }
+        }
+        w.fail("no way to " + name + " from " + page() + '.');
+    }
+
+    // The frame that the window shows, beside OPENGANGSTAR_FRAME_DUMP's own files (vulkan.cpp dumpMenuImage).
+    void picture(const std::string& name) const
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, "OPENGANGSTAR_FRAME_DUMP") != 0 || !value) return;
+        std::string folder = value;
+        std::free(value);
+        folder = folder.substr(0, folder.find('|'));
+        std::filesystem::copy_file(folder + "/menu_session.bmp", folder + "/keys_" + hands.name() + "_" + name + ".bmp",
+                                   std::filesystem::copy_options::overwrite_existing);
+    }
+
+    void reachAll(const std::string& name)
+    {
+        open(name);
+        const auto all = go("");
+        picture(name);
+        reached[name] = int(all.size());
+    }
+
+    // A question starts on No, and both the press and Back answer No.
+    void question(const std::string& from, const std::string& button, const std::string& name)
+    {
+        for (const bool byBack : {false, true}) {
+            open(from);
+            press(button);
+            waitFor("Confirm");
+            showFocus();
+            if (shortName(keys().focus()) != "btnNo") w.fail(name + " does not start on No but on " + keys().focus() + '.');
+            const auto all = go("");
+            if (all.size() != 2) w.fail(name + " has " + std::to_string(all.size()) + " buttons.");
+            picture(name);
+            if (byBack) back(from);
+            else {
+                press("btnNo");
+                waitFor(from);
+            }
+        }
+        reached[name] = 2;
+    }
+
+    void pages()
+    {
+        const int cash = g.session.reviveHost().playerCash();
+        g.session.reviveHost().setPlayerCash(100000);
+        for (const char* name : {"Map", "ServiceMissions", "ServiceWeaponShop", "ServiceCarRental", "ServiceCorruption",
+                                 "OptionVolumes", "OptionControls", "OptionLanguage", "OptionGameSettings", "InfoAchievements",
+                                 "InfoStatistics", "InfoHelp", "InfoAbout"})
+            reachAll(name);
+        // A step down on a volume slider: the finger lands on it and goes past its end. Too low to hear.
+        open("OptionVolumes");
+        go("btnVolume");
+        g.sound.setBusVolumes(0.03f, 0.03f);
+        use(Control::menuLeft);
+        w.run(6);
+        auto& host = g.menu.menuHost();
+        if (std::min(host.sfxVolume(), host.musicVolume()) != 0) w.fail("Left does not move the volume slider to its end.");
+        g.sound.setBusVolumes(0, 0);
+        // The shoulder buttons and Page Up / Down turn the pages.
+        for (const char* name : {"OptionControls", "OptionLanguage", "OptionGameSettings", "OptionVolumes"}) {
+            use(Control::nextPage);
+            waitFor(name);
+        }
+        use(Control::previousPage);
+        waitFor("OptionGameSettings");
+        // A mouse button takes the focus away, a key brings it back to the same place.
+        showFocus();
+        const std::string place = keys().focus();
+        g.touch.message(g.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        w.run(3);
+        if (!keys().focus().empty()) w.fail("the focus stays in the picture with the mouse.");
+        g.touch.message(g.window, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        w.run(2);
+        use(Control::menuUp);
+        if (keys().focus() != place) w.fail("the focus came back at " + keys().focus() + ", not at " + place + '.');
+        // A click that begins and ends between two frames.
+        g.touch.message(g.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        g.touch.message(g.window, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        w.run(3);
+        if (!keys().focus().empty()) w.fail("the focus stays in the picture after a quick click.");
+        question("Map", "btnMenu3", "Quit");
+        question("ServiceWeaponShop", "btnItem0", "ServiceWeaponShopBuy");
+        back("Map");
+        back("");
+        reachAll("InGameWeaponShop");
+        question("InGameWeaponShop", "btnItem0", "InGameWeaponShopBuy");
+        back("");
+        reachAll("InGameCarRental");
+        question("InGameCarRental", "btnItem0", "InGameCarRentalBuy");
+        back("");
+        for (const char* name : {"CarRepair", "CopBribe"}) {
+            reachAll(name);
+            back("");
+            open(name);
+            showFocus();
+            if (shortName(keys().focus()) != "btnNo") w.fail(std::string(name) + " does not start on No.");
+            press("btnNo");
+            leave(name);
+        }
+        captions();
+        corruption();
+        failure();
+        g.session.reviveHost().setPlayerCash(cash);
+        std::string text;
+        for (const auto& [name, count] : reached) text += (text.empty() ? "" : ", ") + name + ' ' + std::to_string(count);
+        w.say("reached the buttons of " + text);
+    }
+
+    // The wanted level bought away: btnCorrupt is there only with one.
+    void corruption()
+    {
+        auto& host = g.menu.menuHost();
+        host.setWantedLevel(2);
+        open("ServiceCorruption");
+        const int cash = g.session.reviveHost().playerCash(), wanted = host.wantedLevel();
+        press("btnCorrupt");
+        w.run(20);
+        if (host.wantedLevel() >= wanted || g.session.reviveHost().playerCash() >= cash)
+            w.fail("btnCorrupt left the wanted level at " + std::to_string(host.wantedLevel()) + '.');
+        host.setWantedLevel(0);
+        open("Map");
+        back("");
+    }
+
+    // The failure screen has no button: it waits for a press of the screen.
+    void failure()
+    {
+        w.player().damageDisabled = false;
+        w.player().setHealth(0);
+        w.until("failure screen", 600, [&] { return w.top(kindFailure); });
+        w.run(150);
+        if (!w.top(kindFailure)) w.fail("the failure screen went without a press.");
+        picture("Failure");
+        int presses = 0;
+        for (; w.top(kindFailure); ++presses) {
+            if (presses == 10) w.fail("the failure screen does not close (" + w.state() + ").");
+            w.press(Control::confirm);
+            w.run(24);
+        }
+        // The player gets up and the script talks before the game goes on.
+        for (int waited = 0, steady = 0; steady < 100; ++waited) {
+            if (waited > 3000) w.fail("no way back from the failure screen (" + w.state() + ").");
+            steady = w.playable() ? steady + 1 : 0;
+            if (steady || waited % 30) w.run(1);
+            else w.press(g.session.scriptManagerHost().skipButton().isVisible() ? Control::back : Control::confirm);
+        }
+        w.player().damageDisabled = true;
+        w.say("left the failure screen with press " + std::to_string(presses));
+    }
+
+    // The dialogs over the game: their one button is the confirm control's.
+    void captions()
+    {
+        g.session.tutorial().setTutorialIds(12422, 12423);
+        g.session.tutorial().pushBlockingTutorial();
+        w.until("blocking tutorial", 60, [&] { return w.top(kindBlockingTutorial) && page() == "BlockingTutorial"; });
+        settle();
+        w.press(Control::confirm);
+        leave("BlockingTutorial");
+        g.menu.menuManager().setTutorialIds(12422, 12423);
+        g.menu.menuManager().push("Tutorial", true);
+        settle();
+        w.press(Control::confirm);
+        leave("Tutorial");
+        reached["BlockingTutorial"] = reached["Tutorial"] = 1;
+    }
+
+    // Presses every button of every menu; but the mission page's start, which the asset test presses.
+    void everyButton()
+    {
+        g.session.reviveHost().setPlayerCash(1000000);
+        for (const char* name : {"Map", "ServiceMissions", "ServiceWeaponShop", "ServiceCarRental", "ServiceCorruption",
+                                 "OptionVolumes", "OptionControls", "OptionLanguage", "OptionGameSettings", "InfoAchievements",
+                                 "InfoStatistics", "InfoHelp", "InfoAbout", "InGameWeaponShop", "InGameCarRental"}) {
+            open(name);
+            for (const auto& path : go("")) {
+                const auto button = shortName(path);
+                if (button == "btnStartMission") continue;
+                open(name);
+                bool there = false; // a press can take a button away (Map's Objective and Legend, a bought item)
+                for (const auto& now : keys().buttons()) there = there || now.path == path;
+                if (!there) {
+                    gone.insert(std::string(name) + ' ' + path);
+                    continue;
+                }
+                if (button == "btnMute") g.sound.setBusVolumes(0.01f, 0.01f); // something to mute, too low to hear
+                press(path);
+                w.run(12);
+                g.sound.setBusVolumes(0, 0);
+                if (page() == "Confirm") settle();
+                else if (page().empty()) leave(name);
+            }
+            if (page() == "InGameWeaponShop" || page() == "InGameCarRental") back("");
+        }
+        // Yes, where the run goes on after it.
+        open("InGameWeaponShop");
+        press("btnItem0");
+        waitFor("Confirm");
+        press("btnYes");
+        waitFor("InGameWeaponShop");
+        back("");
+        for (const char* name : {"CarRepair", "CopBribe"}) {
+            open(name);
+            press("btnYes");
+            leave(name);
+        }
+        open("InfoHelp");
+        press("btnMenu4");
+        waitFor("Confirm");
+        press("btnYes");
+        w.until("browser request", 60, [&] { return browsers > 0; });
+        browsers = 0;
+        settle();
+        open("Map");
+        back("");
+        w.say("pressed " + std::to_string(pressedButtons.size()) + " different buttons");
+        for (const auto& path : pressedButtons) std::cout << "  " << hands.name() << " pressed " << path << "\n";
+        for (const auto& path : gone) std::cout << "  " << hands.name() << " found no more " << path << "\n";
+        std::cout << std::flush;
+    }
+
+    // Leaves the quit question open with Yes in focus: the caller's press ends the session.
+    void askToQuit()
+    {
+        open("Map");
+        press("btnMenu3");
+        waitFor("Confirm");
+        go("btnYes");
+    }
+    int browsers = 0;
+
+private:
+    const SessionInputSmoke& g;
+    Hands& hands;
+    Walkthrough& w;
+    std::map<std::string, std::map<std::string, std::array<std::string, 4>>> ways;
+    std::map<std::string, int> reached;
+    std::set<std::string> pressedButtons, gone;
+};
 } // namespace
+
+void runSessionMenuSmoke(const SessionInputSmoke& game, bool everyButton)
+{
+    game.sound.setBusVolumes(0, 0);
+    Keys keys(game);
+    Pad pad(game);
+    Walkthrough byKeys(game, keys), byPad(game, pad);
+    MenuHands keyMenus(game, keys, byKeys), padMenus(game, pad, byPad);
+    game.menu.bindBrowser([&](const char*) { ++keyMenus.browsers; ++padMenus.browsers; }); // no smoke opens a browser
+    byKeys.opening();
+    byKeys.player().damageDisabled = true;
+    keyMenus.pages();
+    padMenus.pages();
+    if (everyButton) {
+        keyMenus.everyButton();
+        padMenus.everyButton();
+    }
+    padMenus.askToQuit();
+    game.menu.bindBrowser({});
+}
+
+void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t frames)
+{
+    game.sound.setBusVolumes(0, 0);
+    Keys keys(game);
+    Pad pad(game);
+    Walkthrough helper(game, keys);
+    int browsers = 0;
+    game.menu.bindBrowser([&](const char*) { ++browsers; });
+    std::minstd_rand random(seed + 1);
+    const auto roll = [&](int n) { return static_cast<int>(random() % static_cast<uint32_t>(n)); };
+    constexpr std::array<WPARAM, 18> codes{VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_PRIOR, VK_NEXT, 'W', 'A',
+                                           'S', 'D', VK_OEM_PLUS, VK_OEM_MINUS, VK_ESCAPE, VK_APPS, VK_RETURN, 'E'};
+    std::array<bool, 256> down{};
+    std::map<std::string, int> counts;
+    std::array<int, 2> pointer{400, 240};
+    bool mouse = false;
+    std::string last = "start";
+    uint32_t frame = 0;
+    const auto name = [&] {
+        auto& host = game.menu.menuHost();
+        return host.depth() > 0 ? host.currentStateName() : std::string();
+    };
+    const auto letGo = [&] {
+        for (size_t code = 0; code < down.size(); ++code)
+            if (std::exchange(down[code], false)) keys.key(code, false);
+        pad.state = {};
+        pad.apply();
+        if (std::exchange(mouse, false)) game.touch.message(game.window, WM_LBUTTONUP, 0, MAKELPARAM(pointer[0], pointer[1]));
+    };
+    // The quit question's Yes ends the session, which is no part of this.
+    const auto quitting = [&] {
+        auto& stack = game.menu.menuHost().menuFXStack().stack;
+        return stack.size() >= 2 && stack.back()->name == "Confirm" && stack[stack.size() - 2]->name == "Map";
+    };
+    // Out of whatever is open, by the back and confirm controls alone.
+    const auto comeBack = [&] {
+        letGo();
+        for (int tries = 0; !helper.playable(); ++tries) {
+            if (tries > 200) helper.fail("no way back from " + name() + " (" + helper.state() + ").");
+            const bool confirms = helper.top(kindGameplay) || helper.top(kindBlockingTutorial) || helper.top(kindFailure);
+            helper.press(name() == "Map" ? Control::menu
+                         : confirms && !game.session.scriptManagerHost().skipButton().isVisible() ? Control::confirm
+                                                                                                  : Control::back);
+            helper.run(24);
+            frame += 30;
+        }
+        ++counts["came back by keys"];
+    };
+    helper.opening();
+    helper.player().damageDisabled = true;
+    try {
+        int stay = 0;
+        while (frame < frames) {
+            if (helper.playable() && !helper.seated() && helper.player().carState().carState == 0) {
+                game.session.reviveHost().setPlayerCash(100000);
+                if (roll(2)) keys.key(codes[size_t(roll(14))], true); // held while the menu opens
+                switch (roll(7)) {
+                case 0: game.session.applicationStates().pushWeaponShopMenu(); break;
+                case 1: game.session.applicationStates().pushCarRentalMenu(); break;
+                case 2: game.session.reviveHost().pushBustedMenu(); break;
+                case 3:
+                    game.menu.menuManager().repairCost = 50;
+                    game.session.applicationStates().pushCarRepairMenu();
+                    break;
+                case 4:
+                    game.menu.menuManager().setTutorialIds(12422, 12423);
+                    game.menu.menuManager().push("Tutorial", true);
+                    if (roll(2)) helper.press(Control::back);
+                    break;
+                default: helper.press(roll(2) ? Control::back : Control::menu); break;
+                }
+                stay = 200 + roll(600);
+                ++counts["opened " + (name().empty() ? "a pause" : name())];
+            }
+            for (; stay > 0 && frame < frames; --stay, ++frame) {
+                if (name().empty() && roll(20) == 0) break;
+                const bool ask = quitting();
+                if (ask) {
+                    // Accept only while No has the focus.
+                    keys.key(VK_RETURN, false);
+                    keys.key(VK_SPACE, false);
+                    down[VK_RETURN] = down[VK_SPACE] = false;
+                    pad.state.wButtons &= WORD(~XINPUT_GAMEPAD_A);
+                    pad.apply();
+                    // A finger that was down before the question and lifts over Yes presses it, as in the original.
+                    if (mouse && pointer != std::array<int, 2>{2, 2}) {
+                        pointer = {2, 2};
+                        game.touch.message(game.window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(2, 2));
+                    }
+                }
+                if (roll(3) == 0) {
+                    const auto code = codes[size_t(roll(int(codes.size())))];
+                    const bool accept = code == VK_RETURN || code == VK_SPACE;
+                    if ((!ask || !accept) && ((code != VK_ESCAPE && code != VK_APPS) || down[code] || roll(6) == 0)) {
+                        down[code] = !down[code];
+                        keys.key(code, down[code]);
+                        last = (down[code] ? "key down " : "key up ") + std::to_string(code) + " in " + name();
+                    }
+                }
+                if (roll(4) == 0) {
+                    const auto stick = [&] { return SHORT(roll(3) == 0 ? 0 : roll(65535) - 32767); };
+                    switch (roll(6)) {
+                    case 0: pad.state.sThumbLX = stick(); pad.state.sThumbLY = stick(); break;
+                    case 1: pad.state.sThumbRX = stick(); pad.state.sThumbRY = stick(); break;
+                    case 2: pad.state.bLeftTrigger = BYTE(roll(2) * 255); break;
+                    case 3: pad.state.bRightTrigger = BYTE(roll(2) * 255); break;
+                    default: {
+                        const WORD button = WORD(1u << roll(16));
+                        const bool leaves = button == XINPUT_GAMEPAD_B || button == XINPUT_GAMEPAD_START;
+                        if ((!ask || button != XINPUT_GAMEPAD_A) && (!leaves || (pad.state.wButtons & button) || roll(6) == 0))
+                            pad.state.wButtons ^= button;
+                    }
+                    }
+                    pad.apply();
+                    last = "pad in " + name();
+                }
+                if (roll(300) == 0) { // unplugged
+                    pad.state = {};
+                    pad.apply();
+                    ++counts["pad unplugged"];
+                }
+                if (roll(300) == 0) {
+                    game.touch.message(game.window, WM_KILLFOCUS, 0, 0);
+                    down = {};
+                    mouse = false;
+                    ++counts["focus lost"];
+                }
+                if (mouse ? roll(6) == 0 : !ask && roll(60) == 0) {
+                    if (!mouse) pointer = {roll(854), roll(480)};
+                    mouse = !mouse;
+                    game.touch.message(game.window, mouse ? WM_LBUTTONDOWN : WM_LBUTTONUP, mouse ? MK_LBUTTON : 0,
+                                       MAKELPARAM(pointer[0], pointer[1]));
+                    last = "mouse in " + name();
+                }
+                const auto before = name();
+                game.step();
+                if (name() != before) ++counts["to " + (name().empty() ? "the game" : name())];
+                if (game.touch.pointerDown() && !game.menu.keys().focus().empty()) helper.fail("a focus under the mouse.");
+            }
+            comeBack();
+        }
+        letGo();
+        helper.run(60);
+        if (game.touch.getTouchIDList().count != 0) helper.fail("a finger stayed on the screen with nothing held.");
+    } catch (const std::exception& error) {
+        throw std::runtime_error("OG-705 soak, seed " + std::to_string(seed) + ", frame " + std::to_string(frame) + ", after " +
+                                 last + ": " + error.what());
+    }
+    game.menu.bindBrowser({});
+    std::cout << "OG-705 soak: seed " << seed << ", " << frame << " frames, browser requests " << browsers;
+    for (const auto& [what, count] : counts) std::cout << ", " << what << ' ' << count;
+    std::cout << ".\n" << std::flush;
+}
 
 void runSessionInputSmoke(const SessionInputSmoke& game)
 {

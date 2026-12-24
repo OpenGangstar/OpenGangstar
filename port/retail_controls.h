@@ -617,6 +617,7 @@ public:
         std::array<int16_t, 2> screen{480, 320};           // the touch screen (the device screen, OG-508)
         std::optional<std::array<int16_t, 2>> confirm;     // where a confirm press goes now (nowhere without one)
         bool captionMoves = false; // a caption slides in or out, its button off the screen: gamepad A is not the car button
+        bool captionScrolls = false; // a caption is up, whose text the D-pad's up and down scroll (OG-705)
         std::function<bool(int32_t)> fingerDown;           // the touch screen still has this finger (none: yes)
     };
     struct Gamepad {

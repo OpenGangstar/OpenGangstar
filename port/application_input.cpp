@@ -1,6 +1,7 @@
 #include "application_input.h"
 
 #include "StateMachine.h"
+#include "menu_navigation.h"
 #include "menu_runtime.h"
 #include "retail_application.h"
 #include "retail_game_object_manager.h"
@@ -17,6 +18,9 @@
 namespace {
 // StateBase::isKindOf (vt+0x30): GS3DStuff, GSBlockingTutorial and GSFailure.
 constexpr int kindGameplay = 1, kindBlockingTutorial = 2, kindFailure = 7;
+// GSBustedMenu, GSCarRentalMenu, GSCarRepairMenu, GSInGameMenu, GSSideMissionMenu (which nothing in the game opens, as in
+// the original) and GSWeaponShopMenu: a menu is all there is to operate.
+constexpr std::array<int, 6> kindMenus{3, 4, 5, 16, 20, 23};
 
 RetailControlTarget withSlot(RetailControlTarget target, uint16_t slot)
 {
@@ -36,9 +40,41 @@ std::optional<RetailControlTarget> controlTarget(const RetailHudElement* element
 }
 } // namespace
 
+void feedMenuKeys(MenuRuntime& menu, const Win32TouchInput& touch, const std::vector<PlayKeyEvent>& keys)
+{
+    for (const auto& event : keys) {
+        if (event.kind == PlayKeyEvent::focusLost) menu.keys().releaseAll();
+        else menu.keys().key(uint32_t(event.key), event.kind == PlayKeyEvent::down);
+    }
+    const auto pad = touch.normalizedGamepad();
+    menu.keys().gamepad({pad.left[0], pad.left[1], pad.right[0], pad.right[1], pad.leftTrigger, pad.rightTrigger, pad.buttons});
+}
+
+bool stepMenuKeys(MenuRuntime& menu, Win32TouchInput& touch, double elapsedMs, bool active, bool scrollOnly)
+{
+    constexpr long fingerBase = 0x2000; // outside RetailControlInput's ids
+    MenuKeyNavigation::Frame frame;
+    frame.elapsedMs = elapsedMs;
+    frame.active = active;
+    frame.scrollOnly = scrollOnly;
+    frame.pointer = touch.takePointer();
+    frame.wait = touch.keyTouchDown();
+    bool landed = false;
+    for (const auto& finger : menu.keys().step(frame)) {
+        const Point2D<short> at(finger.x, finger.y);
+        switch (finger.kind) {
+        case MenuKeyNavigation::Finger::down: landed |= touch.fingerBegan(fingerBase + finger.id, at); break;
+        case MenuKeyNavigation::Finger::move: touch.fingerMoved(fingerBase + finger.id, at); break;
+        case MenuKeyNavigation::Finger::up: touch.fingerEnded(fingerBase + finger.id); break;
+        }
+    }
+    return landed;
+}
+
 ApplicationPlayInput::ApplicationPlayInput(const Owners& owners) : o(owners), cameraReceiver(owners.camera, owners.touch)
 {
     o.touch.startPlayInput();
+    o.menu.keys().releaseAll();
     o.hud.setDefaultReceiver(&cameraReceiver);
 }
 
@@ -91,7 +127,10 @@ std::optional<std::array<int16_t, 2>> ApplicationPlayInput::confirmPoint() const
     if (!top || !(top->isKindOf(kindGameplay) || top->isKindOf(kindBlockingTutorial) || top->isKindOf(kindFailure)))
         return std::nullopt;
     const auto size = o.screen();
-    if (const auto close = o.menu.centreOf("btnClose")) {
+    // OG-705: Menus::Tutorial's cross, or the button of Menus::BlockingTutorial.
+    auto close = o.menu.centreOf("btnClose");
+    if (!close && top->isKindOf(kindBlockingTutorial)) close = o.menu.centreOf("btnOk");
+    if (close) {
         // A caption that still slides in has its button outside the screen, where no finger reaches it.
         if (close->first < 0 || close->second < 0 || close->first >= size[0] || close->second >= size[1]) return std::nullopt;
         return std::array<int16_t, 2>{int16_t(close->first), int16_t(close->second)};
@@ -119,25 +158,40 @@ RetailControlInput::Frame ApplicationPlayInput::frame(double elapsedMs) const
     // The skip button is ScriptManager +0x48, outside CHudManager's components.
     frame.targets.push_back(retailControlTarget(o.session.scriptManagerHost().skipButton()));
     if (input.confirming()) {
-        frame.confirm = confirmPoint();
+        // OG-705: not while the Back or Menu key's touch is on its way to the pause: a caption that closes then would let
+        // the pause close under its menu (CONTROLS.md "The pause over a caption").
+        if (!keyTouch && !o.touch.keyTouchDown()) frame.confirm = confirmPoint();
         frame.captionMoves = !frame.confirm && gameplayOnTop() && o.menu.centreOf("btnClose").has_value();
     }
+    frame.captionScrolls = o.menu.menuHost().depth() > 0 && !o.menu.keys().buttons(true).empty();
     frame.fingerDown = [this](int32_t id) { return o.touch.fingerDown(id); };
     return frame;
 }
 
+void ApplicationPlayInput::menuKeys(double elapsedMs)
+{
+    StateBase* const top = retailStateMachineTop(o.states);
+    const bool active = top && std::any_of(kindMenus.begin(), kindMenus.end(), [&](int kind) { return top->isKindOf(kind); });
+    const bool caption = top && !active && (top->isKindOf(kindGameplay) || top->isKindOf(kindBlockingTutorial));
+    (void)stepMenuKeys(o.menu, o.touch, elapsedMs, active, caption);
+}
+
 void ApplicationPlayInput::beforeHud(double elapsedMs)
 {
-    for (const auto& event : o.touch.takePlayKeys()) {
+    const auto keys = o.touch.takePlayKeys();
+    feedMenuKeys(o.menu, o.touch, keys);
+    for (const auto& event : keys) {
         if (event.kind == PlayKeyEvent::focusLost) input.releaseAll();
         else input.key(uint32_t(event.key), event.kind == PlayKeyEvent::down);
     }
     const auto pad = o.touch.normalizedGamepad();
     input.gamepad({pad.left[0], pad.left[1], pad.right[0], pad.right[1], pad.leftTrigger, pad.rightTrigger, pad.buttons});
     o.touch.stepPlayMouse();
+    menuKeys(elapsedMs);
 
     auto& host = o.session.host();
     const auto step = input.frame(frame(elapsedMs));
+    keyTouch = o.touch.keyTouchDown();
     if (step.clearMovement && o.session.player()) host.controlManager().onFoot().releaseKeyboardKeys();
     for (const auto& event : step.keyboard) host.events().raise(event);
     for (const auto& event : step.buttons) host.events().raise(event);

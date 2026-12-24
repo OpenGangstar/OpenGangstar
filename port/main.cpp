@@ -404,6 +404,7 @@ int wmain(int argc, wchar_t** argv)
     bool arriveSeatedTest = false; // OG-671: --arrive-seated-smoke-test (any mission checkpoint, script 18 to 36)
     bool parkCarTest = false;      // OG-579: --park-car-smoke-test (any mission checkpoint with a script car)
     bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test (with --retail-session)
+    bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test (both city modes)
     bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
@@ -503,6 +504,13 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 sessionKeysTest = true;
+            } else if (std::wcscmp(argv[i], L"--menu-keys-smoke-test") == 0) {
+                // OG-705: the menus by the window's key messages and by pad states: with --retail-session every menu of the
+                // running game (application_input_smoke.cpp), otherwise the bribe of two arrests on CityRender, over its own
+                // script 18 checkpoint. OPENGANGSTAR_OG705_SOAK=<seed>:<frames> gives the session random input instead.
+                smokeTest = true;
+                openingSmokeTest = true;
+                menuKeysTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue in either city mode over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -630,7 +638,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
                                          "--prison-smoke-test, "
-                                         "--session-keys-smoke-test, "
+                                         "--session-keys-smoke-test, --menu-keys-smoke-test, "
                                          "--retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
@@ -708,6 +716,13 @@ int wmain(int argc, wchar_t** argv)
                                 skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
                                 continueFallbackEmpty))
             throw std::runtime_error("--session-keys-smoke-test runs the retail session's Continue alone (with --retail-session).");
+        if (menuKeysTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+                             savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
+                             prisonTest || sessionKeysTest || leaveCarTest || drivingControlsTest || arrestTest ||
+                             playerGunTest || playerSniperTest || pedestrianHitTest || explosionVictimsTest ||
+                             arriveSeatedTest || parkCarTest || takeCarTest))
+            throw std::runtime_error("--menu-keys-smoke-test runs the Continue of either city mode alone.");
+        if (menuKeysTest && !saves.empty()) requireFreshSaveDirectory(saves, "--menu-keys-smoke-test");
         if (savedOptionsTest &&
             (quitToMenuTest || pauseResumeTest || missionStartTest || openingRetryTest || lostRaceTest ||
              continueTest || continueFallbackEmpty || leaveCarTest || drivingControlsTest || arrestTest || playerGunTest ||
@@ -722,7 +737,8 @@ int wmain(int argc, wchar_t** argv)
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
-                                         !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest;
+                                         !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest &&
+                                         !menuKeysTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -755,7 +771,8 @@ int wmain(int argc, wchar_t** argv)
             for (size_t i = 0; i < values.size(); ++i) writeRetailBlock(options, int32_t(i) - 1, values[i]);
             assets.replaceSaveFile(retailPreferencesFilename, options);
         }
-        if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || sessionKeysTest || (savedOptionsTest && retailSession)) {
+        if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || sessionKeysTest ||
+            ((savedOptionsTest || menuKeysTest) && retailSession)) {
             // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
             // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
             const auto bytes = readShippedRetailSave(assets);
@@ -765,7 +782,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (missionStartTest) writeMissionStartSave(assets, saves);
         if (prisonTest) writePrisonSave(assets, saves);
-        if (continueTest && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
+        if ((continueTest || menuKeysTest) && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
         if (continueFallbackEmpty && !retailSession)
@@ -809,7 +826,7 @@ int wmain(int argc, wchar_t** argv)
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                 driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
-                                takeCarTest || prisonTest || sessionKeysTest;
+                                takeCarTest || prisonTest || sessionKeysTest || menuKeysTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -824,7 +841,7 @@ int wmain(int argc, wchar_t** argv)
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
                            driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                           prisonTest, sessionKeysTest);
+                           prisonTest, sessionKeysTest, menuKeysTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

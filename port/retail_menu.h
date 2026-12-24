@@ -260,6 +260,9 @@ private:
 RetailFxMatrix retailFxInverse(const RetailFxMatrix& m);
 std::array<float, 2> retailFxTransform(const RetailFxMatrix& m, float x, float y);
 RetailFxMatrix retailFxCursorMatrix(float x, float y, float rotation);
+// UpdateInput 0x3efced's search: for up, down, left and right the index of the nearest place in that direction, or -1. The
+// distance counts ten times on the axis that `keys` (1 up, 2 down, 4 left, 8 right) does not name.
+std::array<int32_t, 4> retailFxNearest(float focusX, float focusY, int32_t keys, const std::vector<std::array<float, 2>>& places);
 
 // ---------------------------------------------------------------- MenuManager
 

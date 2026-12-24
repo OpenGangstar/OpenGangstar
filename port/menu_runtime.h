@@ -15,6 +15,7 @@ class RetailAudio;
 class RetailMaterialRenderer;
 class RetailMaterialRendererRegistry;
 struct MenuNavigation;
+class MenuKeyNavigation;
 struct RetailHudText;
 class RetailMenuHost;
 class RetailMenuInGameHost;
@@ -42,10 +43,11 @@ public:
     void advance(double milliseconds);
     // A touch (MenuManager::update's cursor 0): down while pressed. Moves without a press are not
     // touches and are ignored.
-    void pointer(int x, int y, bool down);
-    // RenderFX::UpdateInput keys: up 1, down 2, left 4, right 8, accept 0x10. The back key is
-    // ProcessKeyEvent's btnBack touch above the root state (menu_runtime.cpp).
-    void navigate(const MenuNavigation& navigation);
+    // OG-705: `keyTouch`: the touch of an Android key, which does not take the focus from the keys.
+    void pointer(int x, int y, bool down, bool keyTouch = false);
+    // One frame of the main menu's keys (keys()), before advance. The back key is ProcessKeyEvent's btnBack touch above
+    // the root state (menu_runtime.cpp), or No in a question.
+    void navigate(const MenuNavigation& navigation, double milliseconds = 1000.0 / 30);
     // StateMachine::switchState<GSLoading> 0x2e7479 requested by Menus::MainMenu (Notify / Update), split by
     // its +0x68 GameContinue byte: Continue (1) or New Game (0). Each take clears the request.
     bool takeNewGameRequest();
@@ -79,6 +81,9 @@ public:
     bool dialogArrowVisible() const;
     bool textVisible(int32_t slot) const;
     int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
+    // OG-705: this menu by keyboard and gamepad. The owner gives it the keys and, in the game, puts its fingers on the
+    // touch screen; navigate does the latter on the main menu. draw and drawTexts paint its frame.
+    MenuKeyNavigation& keys();
     // The in-game texts over a transparent layer the size of the device screen (OG-508).
     Image drawTexts();
 
@@ -128,7 +133,7 @@ public:
     // OG-481: launchTwitter 0x2d2715 (Menus::Infos::Notify 0x2ea7f5 button 4 / Menus::Infos::Update 0x2eab21 after the
     // Confirm's yes): nativeOpenBrowser 0x2d1869, the Android JNI browser intent, of the URL 0x413498. The interactive
     // application binds the Windows owner (ShellExecuteW "open"); an empty function unbinds. Unbound (smokes and tests),
-    // launchTwitter throws: nothing ever opens a browser there.
+    // launchTwitter throws: nothing ever opens a browser there. OG-705: "More Games!" of the main menu goes there too.
     void bindBrowser(std::function<void(const char* url)> open);
     static constexpr const char* twitterUrl =
         "http://ingameads.gameloft.com/redir/?from=GAN2&op=ANMP&game=GAN2&t=twitter"; // 0x413498

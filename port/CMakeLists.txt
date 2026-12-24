@@ -1064,6 +1064,8 @@ endif()
 # OG-285a: the MenuFX state stack and the MenuManager widgets over RetailRenderFX (menu_runtime_fx.h),
 # against original execution (tests/menu_runtime_fx_original.inc, port/build/reviews/OG-285/og285_oracle.py).
 target_sources(opengangstar_assets PRIVATE menu_runtime_fx.cpp)
+# OG-705: the menus by keyboard and gamepad.
+target_sources(opengangstar_assets PRIVATE menu_navigation.cpp)
 if(MSVC)
     set_source_files_properties(menu_runtime_fx.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
 endif()
@@ -1264,6 +1266,15 @@ if(BUILD_TESTING)
     add_test(NAME world_host_menu COMMAND world_host_menu_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_menu_assets COMMAND world_host_menu_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+    # OG-705: every menu of newmenu.swf by the keys and the gamepad.
+    add_executable(menu_navigation_test tests/menu_navigation.cpp menu_runtime.cpp menu_runtime_renderfx.cpp
+        menu_font.cpp menu_raster.cpp menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
+    target_include_directories(menu_navigation_test PRIVATE "${WIN32_GAME_SOURCE}/ai" "${WCH_SOURCE}/persistence")
+    target_link_libraries(menu_navigation_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME menu_navigation_assets COMMAND menu_navigation_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 
@@ -2794,6 +2805,21 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_keys PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-705: the menus by keyboard and gamepad, in the retail session and on CityRender's bribe (CONTROLS.md "The menus by
+    # keyboard and gamepad").
+    foreach(mode session city)
+        set(mode_options "--menu-keys-smoke-test")
+        if(mode STREQUAL "session")
+            string(APPEND mode_options " --retail-session")
+        endif()
+        add_test(NAME menu_keys_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/menu-keys-smoke-test-${mode}"
+            "-DMODE=${mode_options}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(menu_keys_${mode} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
     # OG-686: a Continue at script 18, then the player takes traffic cars by both doors and a police car (MISSIONS.md
     # "OG-686"). The smoke's own checks decide the exit code; it makes its checkpoint save itself.
     add_test(NAME take_traffic_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"

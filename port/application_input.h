@@ -10,11 +10,19 @@
 #include <functional>
 #include <optional>
 #include <utility>
+#include <vector>
 
 class MenuRuntime;
 class RetailWorldSession;
 class StateMachine;
 class Win32TouchInput;
+struct PlayKeyEvent;
+
+// OG-705: one frame of MenuRuntime::keys over a menu of the game: a button's finger goes to the touch screen before
+// MenuManager::update reads it. Both city modes; true when a finger came down.
+bool stepMenuKeys(MenuRuntime& menu, Win32TouchInput& touch, double elapsedMs, bool active, bool scrollOnly = false);
+// The keys and the gamepad for it, as the window has them.
+void feedMenuKeys(MenuRuntime& menu, const Win32TouchInput& touch, const std::vector<PlayKeyEvent>& keys);
 
 class ApplicationPlayInput {
 public:
@@ -23,7 +31,7 @@ public:
         Win32TouchInput& touch;
         RetailHud& hud;
         RetailCameraManager& camera;
-        const MenuRuntime& menu;
+        MenuRuntime& menu;
         StateMachine& states;
         std::function<std::array<int32_t, 2>()> screen; // Application::GetScreenDimensions 0x2d483c
     };
@@ -48,6 +56,8 @@ public:
     bool closesCaption() const;
 
 private:
+    bool keyTouch = false; // Win32TouchInput::keyTouchDown in the last frame
+    void menuKeys(double elapsedMs);
     RetailControlInput::Frame frame(double elapsedMs) const;
     bool gameplayOnTop() const;
     bool takesInput() const;

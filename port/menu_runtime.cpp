@@ -1,6 +1,7 @@
 #include "menu_runtime.h"
 #include "menu_runtime_fx.h"
 #include "menu_runtime_renderfx.h"
+#include "menu_navigation.h"
 #include "menu_font.h"
 #include "retail_device_screen.h"
 #include "menu_raster.h"
@@ -162,7 +163,9 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // MenuManager +0xbc MyMenuFX's state stack and MenuManager +0x1a4 widgets (MenuManager::setup
     // 0x2e574d, run by the constructor).
     RetailMenuFX menuFX{renderFX, fxHost, *static_cast<RetailMenuFXHost*>(this), menuManager};
+    MenuKeyNavigation keys{menuFX}; // OG-705
     const bool* gameLoadedWord = nullptr;   // GSLoading::s_bGameLoaded (bindGameLoaded)
+    bool pointerSeen = false; // OG-705: a mouse button since the last navigate
     RetailMenuInGameHost* inGameHost = nullptr; // OG-478 bindInGame: the world's Menus::Map callees
     // OG-398: Application +0x44 StringManager, borrowed (RetailApplication::strings): MenuManager's getString and
     // Widgets::Language's loadPack / switchPack run on the application's one StringManager.
@@ -612,6 +615,13 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
                                   "(MenuRuntime::bindBrowser); smokes and tests never open a browser.");
         browser(MenuRuntime::twitterUrl);
     }
+    // OG-705: the main menu's "More Games!" (Menus::MainMenu::Notify 0x2ea479, message 4): the same browser owner. Without
+    // it the button ended the program.
+    void openBrowser(const char* url) override
+    {
+        if (!browser) return RetailMenuHost::openBrowser(url);
+        browser(url);
+    }
     // OG-481: Menus::ServiceCorruption's WantedLevelManager and PlayerTest cash: the bound world's.
     int32_t wantedLevel() override { return inGameOwner("wantedLevel").wantedLevel(); }
     void setWantedLevel(int32_t level) override { inGameOwner("setWantedLevel").setWantedLevel(level); }
@@ -797,9 +807,10 @@ void MenuRuntime::advance(double milliseconds)
     if (!runtime->inGame && !runtime->soundManager) runtime->menuSound.update();
 }
 
-void MenuRuntime::pointer(int x, int y, bool down)
+void MenuRuntime::pointer(int x, int y, bool down, bool keyTouch)
 {
     if (runtime->inGame) return;
+    if (down && !keyTouch) runtime->pointerSeen = true;
     const bool release = !down && runtime->held;
     if (!down && !release) return;
     // MenuManager::update 0x2e4e7d: a held touch is cursor 0 at its position, pressed; when it ends
@@ -817,38 +828,30 @@ void MenuRuntime::pointer(int x, int y, bool down)
     runtime->renderFX.updateCursor(cursor, 0);
 }
 
-void MenuRuntime::navigate(const MenuNavigation& navigation)
+MenuKeyNavigation& MenuRuntime::keys() { return runtime->keys; }
+
+void MenuRuntime::navigate(const MenuNavigation& navigation, double milliseconds)
 {
-    if (runtime->inGame || runtime->held) return;
-    if (navigation.back) {
+    if (runtime->inGame) return;
+    if (navigation.back && !runtime->held) {
         // Application::appKeyReleased (the Android back key) -> ProcessKeyEvent type 1: with MenuManager::getDepth
         // above 1 it posts a touch at btnBack (20, 313), released by the next advance. At the root
         // (depth 1, Menus::MainMenu) ProcessKeyEvent type 4 runs Menus::MainMenu::SetPause 0x2e7395, whose Update
         // calls nativeNotifyPause 0x2d1835 (Android: the activity goes to the background); Windows has no such
-        // activity, so the root back key is not posted (MENUS.md).
-        if (runtime->menuFX.depth() > 1) {
-            pointer(backTouchX, backTouchY, true);
+        // activity, so the root back key is not posted (MENUS.md). A question has no btnBack (OG-705).
+        if (runtime->keys.takesBack()) {
+            runtime->keys.back();
+        } else if (runtime->menuFX.depth() > 1) {
+            pointer(backTouchX, backTouchY, true, true);
             runtime->backTouchHeld = true;
         }
-        return;
     }
-    int32_t keys = 0;
-    if (navigation.step < 0) keys |= 1;
-    if (navigation.step > 0) keys |= 2;
-    if (navigation.horizontal < 0) keys |= 4;
-    if (navigation.horizontal > 0) keys |= 8;
-    if (navigation.accept) keys |= 0x10;
-    if (!keys) return;
-    auto& controller = runtime->renderFX.controllers[0];
-    if (!controller.focus) {
-        // A key without a focus takes MenuFX::SetFocusDefault 0x3ef4b9: the first "btn" of the
-        // context (RenderFX::FindCharacters(context, "btn", 3)), or none.
-        const auto buttons = runtime->fxHost.findCharacters(runtime->renderFX.context, "btn", 3);
-        if (buttons.empty()) runtime->renderFX.resetFocus(0);
-        else runtime->renderFX.setFocus(buttons.front(), 0);
-        return;
-    }
-    runtime->renderFX.updateInput(keys, 0);
+    MenuKeyNavigation::Frame frame;
+    frame.elapsedMs = milliseconds;
+    frame.wait = runtime->held && !runtime->keys.fingerDown();
+    frame.pointer = std::exchange(runtime->pointerSeen, false);
+    for (const auto& finger : runtime->keys.step(frame))
+        if (finger.id == 0) pointer(finger.x, finger.y, finger.kind != MenuKeyNavigation::Finger::up, true);
 }
 
 bool MenuRuntime::takeNewGameRequest()
@@ -875,9 +878,36 @@ bool MenuRuntime::takeExitRequest()
     return std::exchange(runtime->exitRequested, false);
 }
 
+namespace {
+// OG-705: three pixels in the green of the menu's money text between two black ones, which stands out from every button.
+void drawFocusFrame(Image& image, const MenuKeyNavigation& keys)
+{
+    const auto area = keys.frame();
+    if (!area) return;
+    auto frame = *area; // on the device screen, which the picture may be larger than
+    for (size_t side = 0; side < frame.size(); ++side)
+        frame[side] *= side % 2 ? static_cast<float>(image.height) / static_cast<float>(screenHeight)
+                                : static_cast<float>(image.width) / static_cast<float>(screenWidth);
+    const int width = static_cast<int>(image.width), height = static_cast<int>(image.height);
+    const int left = static_cast<int>(frame[0]), top = static_cast<int>(frame[1]);
+    const int right = static_cast<int>(frame[2]), bottom = static_cast<int>(frame[3]);
+    for (int ring = 0; ring < 5; ++ring) {
+        // From three pixels outside the button to one inside it.
+        const int l = left - 3 + ring, t = top - 3 + ring, r = right + 3 - ring, b = bottom + 3 - ring;
+        const uint32_t color = ring == 0 || ring == 4 ? 0xff000000u : 0xffc0ff00u;
+        for (int y = std::max(t, 0); y <= std::min(b, height - 1); ++y)
+            for (int x = std::max(l, 0); x <= std::min(r, width - 1); ++x)
+                if (x == l || x == r || y == t || y == b)
+                    image.bgra[static_cast<size_t>(y) * image.width + static_cast<size_t>(x)] = color;
+    }
+}
+}
+
 Image MenuRuntime::draw(const Image& background)
 {
-    return runtime->renderer.draw(*runtime->root.get_ptr(), background);
+    auto image = runtime->renderer.draw(*runtime->root.get_ptr(), background);
+    drawFocusFrame(image, runtime->keys);
+    return image;
 }
 
 bool MenuRuntime::hasPendingRequest() const
@@ -931,6 +961,11 @@ void MenuRuntime::enterGame()
     // OG-398: GSMainMenu::dtor 0x2e2fc9: MenuManager::popAll(true) 0x2e6461 (each state's silent hide), then
     // stopSoundThread. The Texts clip keeps the MenuManager text fields.
     runtime->menuManager.popAll(true);
+    MenuKeyNavigation::Frame over; // OG-705: whatever was pressed was for the main menu
+    over.active = false;
+    (void)runtime->keys.step(over);
+    runtime->keys.releaseAll();
+    runtime->pointerSeen = false;
     runtime->inGame = true;
     runtime->held.reset();
     runtime->backTouchHeld = false;
@@ -956,6 +991,7 @@ void MenuRuntime::enterMainMenu()
                                "leaves the MenuFX stack empty before GSMainMenu::ctor.");
     runtime->loadSavedGame();
     runtime->inGame = false;
+    runtime->keys.releaseAll();
     runtime->loadRequested = false;
     runtime->held.reset();
     runtime->backTouchHeld = false;
@@ -998,7 +1034,9 @@ int MenuRuntime::textGlyphs(int32_t slot) const
 
 Image MenuRuntime::drawTexts()
 {
-    return runtime->renderer.drawOverlay(*runtime->root.get_ptr(), screenWidth, screenHeight);
+    auto image = runtime->renderer.drawOverlay(*runtime->root.get_ptr(), screenWidth, screenHeight);
+    drawFocusFrame(image, runtime->keys);
+    return image;
 }
 
 void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine)
