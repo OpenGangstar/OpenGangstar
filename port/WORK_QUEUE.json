@@ -10975,9 +10975,9 @@
     },
     {
       "id": "OG-547",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Crew exit clip root motion (clips 13 / 15) not applied (OG-537 review FU-4).",
-      "notes": ""
+      "notes": " Done by OG-696 (CityNpcAnimationHost). From the ticket check (port/build/reviews/TRIAGE/triage.md)."
     },
     {
       "id": "OG-548",
@@ -11173,9 +11173,9 @@
     },
     {
       "id": "OG-580",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Route scriptInCinematic / hudMessageDisplayed through RetailMenuInGameBinding (menu_runtime_map.h) for the achievement widget update.",
-      "notes": "From the OG-401 review."
+      "notes": "From the OG-401 review. Closed as obsolete: the original only looks the state \"Achievement\" up and never pushes it. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
     },
     {
       "id": "OG-581",
@@ -11281,7 +11281,7 @@
     },
     {
       "id": "OG-598",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Release BRES-loaded texture names at GS3DStuff::unload so a second in-process session numbers its textures in its own load order, as retail frees them (OG-585 FU-1). Release only names whose CResFile dies with no live SMaterial store holding the texture (car_texture_damage too); check session 2 reports its BRES loads again through registerCityImageOwners. Add a quit-to-menu smoke check.",
       "notes": "From OG-585 notes.md FU-1 and review/review.md. OG-582 added cityBresTextureLoads / releaseCityBresTextureLoads(kept) / releaseCityTextureLoad in city_assets; remaining: wire into ApplicationWorld::quitToMainMenu after session.beginUnload(); quit(); plus minimap_map.bmp and prison_map.bmp releases; check whether a stored car_texture outlives its CResFile (pass in kept); world_host_boundary session-2 test; compare quit smoke (OG-582 notes.md FU-1)."
     },
@@ -11581,9 +11581,9 @@
     },
     {
       "id": "OG-648",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "A lost Vulkan device or an out-of-date swapchain ends the program; recreate instead.",
-      "notes": "From OG-640's review (read in code, not run). Needs vulkan.cpp. Delivered (port/build/reviews/OG-648/), in review."
+      "notes": "From OG-640's review (read in code, not run). Needs vulkan.cpp. Delivered (port/build/reviews/OG-648/), in review. Accepted in review (port/build/reviews/OG-648/review/), waiting for BATCH257. Evidence rows needed for RetailGSMenusHost, RetailMenuInGameHost, RetailShopHost. Landed in BATCH257."
     },
     {
       "id": "OG-649",
@@ -11743,9 +11743,9 @@
     },
     {
       "id": "OG-675",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Car fire looks different in the two city modes: the session submits vertex colour (4,0,0) and it is invisible; CityRender uses the static material colour, bright, with dark squares around the quads in one frame. Prove from the ARM which colour reaches the GPU, and make both right. Also correct the wrong address 0x2a2f5d in vulkan.cpp's incomplete particle record error.",
-      "notes": "From OG-663 review (port/build/reviews/OG-663/review/review.md, screenshots). See SKY.md on base word 4. Delivered (port/build/reviews/OG-675/), in review."
+      "notes": "From OG-663 review (port/build/reviews/OG-663/review/review.md, screenshots). See SKY.md on base word 4. Delivered (port/build/reviews/OG-675/), in review. Accepted in review (port/build/reviews/OG-675/review/), waiting for BATCH257. Landed in BATCH257."
     },
     {
       "id": "OG-676",
@@ -11761,9 +11761,9 @@
     },
     {
       "id": "OG-678",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Destructors that can end the process, from OG-665's audit: (1) BodyUpdate in updateFightNpc (city_view.cpp:10548) does work that can throw in a destructor and so replaces the real error; (2) the AI controller destructors (retail_ai.cpp:133, 187, 238, 391, 476, 601) throw once 200 detaches are pending, which AIManager::clean may reach with 50 to 100 live controllers: check what the original does at 200; (3) ~RetailWorldSession (world_session.cpp:1695) has teardown steps without an error report.",
-      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Parts 2 and 3 landed in BATCH254; part 1 (BodyUpdate, city_view.cpp) is open."
+      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Parts 2 and 3 landed in BATCH254; part 1 (BodyUpdate, city_view.cpp) is open. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
     },
     {
       "id": "OG-679",
@@ -11773,9 +11773,9 @@
     },
     {
       "id": "OG-680",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: scripts 19 and 31 show a blurred wall for many frames in their closing scenes. Find whether the camera is where the original puts it.",
-      "notes": "From OG-671 review (port/build/reviews/OG-671/review/review.md, screenshots). Not caused by OG-671: script 19 without a car shows the same. Delivered (port/build/reviews/OG-675/), in review."
+      "notes": "From OG-671 review (port/build/reviews/OG-671/review/review.md, screenshots). Not caused by OG-671: script 19 without a car shows the same. Delivered (port/build/reviews/OG-675/), in review. Accepted in review (port/build/reviews/OG-675/review/), waiting for BATCH257. Landed in BATCH257."
     },
     {
       "id": "OG-681",
@@ -11949,7 +11949,7 @@
       "id": "OG-709",
       "status": "IN_PROGRESS",
       "description": "CityRender: when the player uses the doors of a level car, they move with CityRender's own clip instead of the shared RetailVehicle door functions that SpawnPoint cars use since OG-546.",
-      "notes": "From the OG-546 notes (port/build/reviews/OG-546/notes.md)."
+      "notes": "From the OG-546 notes (port/build/reviews/OG-546/notes.md). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
     },
     {
       "id": "OG-710",
@@ -11971,9 +11971,9 @@
     },
     {
       "id": "OG-713",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: when the player enters a car whose door is already open and whose driver is inside, the port goes from +372 2 to 12, the original skips from 1 to 3. The fix belongs in retail_player.* or its host.",
-      "notes": "From the OG-546 review (port/build/reviews/OG-546/review/review.md). Never happened in 10 open-door entries of the soaks. Delivered (port/build/reviews/OG-720/), in review."
+      "notes": "From the OG-546 review (port/build/reviews/OG-546/review/review.md). Never happened in 10 open-door entries of the soaks. Delivered (port/build/reviews/OG-720/), in review. Accepted in review (port/build/reviews/OG-720/review/), in BATCH257. Landed in BATCH257."
     },
     {
       "id": "OG-714",
@@ -11995,15 +11995,15 @@
     },
     {
       "id": "OG-717",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: the car repair question and the weapon shop are the port's own raster panels with their own key path, not the original's swf menus; one Enter or gamepad A pays a repair at once. Use the shared menus of the retail session (GSCarRepair, ServiceWeaponShop and what belongs to them) and MenuKeyNavigation.",
-      "notes": "From the OG-705 review (port/build/reviews/OG-705/review/review.md). Delivered (port/build/reviews/OG-648/), in review."
+      "notes": "From the OG-705 review (port/build/reviews/OG-705/review/review.md). Delivered (port/build/reviews/OG-648/), in review. Accepted in review (port/build/reviews/OG-648/review/), waiting for BATCH257. Evidence rows needed for RetailGSMenusHost, RetailMenuInGameHost, RetailShopHost. Landed in BATCH257."
     },
     {
       "id": "OG-718",
       "status": "IN_PROGRESS",
       "description": "CityRender: in the Player's car enter, exit and pull-out clips the body waits at the door while the picture moves, up to 1.1 m. Cause: the door action's own placement, not the root motion of OG-696.",
-      "notes": "From OG-668 notes. Belongs with OG-709 (shared RetailVehicle door functions)."
+      "notes": "From OG-668 notes. Belongs with OG-709 (shared RetailVehicle door functions). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
     },
     {
       "id": "OG-719",
@@ -12013,31 +12013,31 @@
     },
     {
       "id": "OG-720",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: a second failure during a failure scene (arrest, death, mission failure) hangs both scenes, in both orders, if the player does not tap before the second caption. OG-711 fixed only the retail session.",
-      "notes": "From the OG-710 review (port/build/reviews/OG-710/review/review.md). Where failureFlags is cleared, rewind the scripts and lock the older scene. Needs vulkan.cpp and retail_mission_production.*. Delivered (port/build/reviews/OG-720/), in review."
+      "notes": "From the OG-710 review (port/build/reviews/OG-710/review/review.md). Where failureFlags is cleared, rewind the scripts and lock the older scene. Needs vulkan.cpp and retail_mission_production.*. Delivered (port/build/reviews/OG-720/), in review. Accepted in review (port/build/reviews/OG-720/review/), in BATCH257. Landed in BATCH257."
     },
     {
       "id": "OG-721",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session, script 65 command 17 (WaitForStop 'Player') never ends when a turn is still running as ActorWalkTo starts: the turn ends with clip 165 and overwrites the walk clip (0x305460 to 0x30547c), the walking flag stays set (flags240 = 0x8002).",
-      "notes": "From the OG-710 review, soak seed 7111. The original has the same code; find out whether ordinary play reaches it. Delivered (port/build/reviews/OG-720/), in review."
+      "notes": "From the OG-710 review, soak seed 7111. The original has the same code; find out whether ordinary play reaches it. Delivered (port/build/reviews/OG-720/), in review. Accepted in review (port/build/reviews/OG-720/review/), in BATCH257. Landed in BATCH257."
     },
     {
       "id": "OG-722",
       "status": "IN_PROGRESS",
       "description": "CityRender: explosion damage still takes the player at the ground instead of about 95 cm above it (57 health lost at 650 cm, the original gives 49). One line in appendExplosionWorldVictims and one in the script 36 smoke in vulkan.cpp, to land together.",
-      "notes": "From the OG-668 review (port/build/reviews/OG-668/review/review.md), open point 1."
+      "notes": "From the OG-668 review (port/build/reviews/OG-668/review/review.md), open point 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
     },
     {
       "id": "OG-723",
       "status": "IN_PROGRESS",
       "description": "CityRender: RetailVehicle's wreck fade timer starts at 0 on every spawn (city_vehicle_physics.cpp), so a new wreck's fire shows as black squares for up to a second. The original stores -5000 on repair and despawn; its first-life value is undefined.",
-      "notes": "From OG-675 (port/build/reviews/OG-675/notes.md), open item 1."
+      "notes": "From OG-675 (port/build/reviews/OG-675/notes.md), open item 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
     },
     {
       "id": "OG-724",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Application::Pause is not ported: when the original loses focus or is hidden it pauses the game and saves; the port plays on. Port Pause and Resume (sound, menu, save, timers) for a window that loses focus or is minimised. Automated background runs must not be paused by it.",
       "notes": "From OG-648 (port/build/reviews/OG-648/notes.md)."
     },
@@ -12049,9 +12049,123 @@
     },
     {
       "id": "OG-726",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: null read of target140 in RetailVehicle::pursuitDestination (retail_vehicle.cpp:2806) ends the game; soak seed 9002, frame 69. Likely a controller clears the target while processAIFlags raises event 18.",
-      "notes": "From OG-720 (port/build/reviews/OG-720/notes.md); the base before it fails the same way."
+      "notes": "From OG-720 (port/build/reviews/OG-720/notes.md); the base before it fails the same way. Accepted in review (port/build/reviews/OG-720/review/), in BATCH257. Landed in BATCH257."
+    },
+    {
+      "id": "OG-727",
+      "status": "TODO",
+      "description": "Clean-up after OG-675 and OG-680: remove the dead switches OPENGANGSTAR_OG502_STORE_ONLY and OPENGANGSTAR_OG539_NO_BARS_SPAN with their pins, cityVehiclePoolNodeTime and the test-only particle helpers; add a test for the follow camera's height; the OG-537 crew smoke counts every crew's exitVehicle calls.",
+      "notes": "From the OG-675 review (port/build/reviews/OG-675/review/review.md)."
+    },
+    {
+      "id": "OG-728",
+      "status": "DONE",
+      "description": "The launcher starts CityRender, whose story ends after script 36 and which has no pause menu; the complete game, the retail session, is reachable only with --retail-session. Let the launcher offer both, and check whether the session is ready to be the normal game.",
+      "notes": "Finding N2. Which one is the default is the user's decision. From the ticket check (port/build/reviews/TRIAGE/triage.md). Launcher choice delivered and checked, in BATCH257; default still the city game (DEFAULT_WINDOWS_MODE). Blocking before a switch: OG-738 to OG-741. User decision, 2026-12-25: the complete game (retail session) becomes the launcher default once it is ready. Landed in BATCH257."
+    },
+    {
+      "id": "OG-729",
+      "status": "TODO",
+      "description": "CityRender: the story ends after script 36; the scripts after it and script 43 do not run (city_assets.cpp, vulkan.cpp, retail_save.cpp).",
+      "notes": "Finding N1. Worth doing only if CityRender stays the main mode. From the ticket check (port/build/reviews/TRIAGE/triage.md). Put behind the retail session work: the user chose the session as the default on 2026-12-25."
+    },
+    {
+      "id": "OG-730",
+      "status": "TODO",
+      "description": "CityRender: no pause menu (pushInGameMenu and pauseAllSounds are unbound), so no map, options, help or quit during play.",
+      "notes": "Finding N3. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+    },
+    {
+      "id": "OG-731",
+      "status": "TODO",
+      "description": "CityRender: only the weapon shop of script 18 and the repair shop of the script work; no other shops, no car rental.",
+      "notes": "Finding N4. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+    },
+    {
+      "id": "OG-732",
+      "status": "IN_PROGRESS",
+      "description": "Check: does play reach the stop \"OG-477 despawned the SpawnPoint car the player is seated in\" (CityRender), or the throw of RetailActorParticleSystem::animate with a bound force (retail session)?",
+      "notes": "Findings N5 and N10. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+    },
+    {
+      "id": "OG-733",
+      "status": "IN_PROGRESS",
+      "description": "Small differences: CLightSceneNode is not ported (both modes), CityRender's route arrow has no original counterpart, no back-face culling for shared scene actors, saves CityRender cannot continue.",
+      "notes": "Findings N6 to N9. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+    },
+    {
+      "id": "OG-734",
+      "status": "IN_PROGRESS",
+      "description": "CityRender, script 26 (checkpoint 25:2): an arrest just before a scene starts leaves the cinematic state at 3; the next scene stops the program with an OG-502 error.",
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+    },
+    {
+      "id": "OG-735",
+      "status": "IN_PROGRESS",
+      "description": "CityRender, checkpoint 27:4: an arrest during the mission title stops the program with an OG-482 error. The probe forced the arrest; whether an officer can make it there is open.",
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+    },
+    {
+      "id": "OG-736",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: after a death during a mission title with a wanted level, the level is still there after the respawn. Not compared with the original yet.",
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+    },
+    {
+      "id": "OG-737",
+      "status": "IN_PROGRESS",
+      "description": "Evidence rows for the 26 or so undecided throws of the hosts that OG-717 added (RetailGSMenusHost, RetailMenuInGameHost, RetailShopHost on the CityRender path).",
+      "notes": "From BATCH257."
+    },
+    {
+      "id": "OG-738",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: \"Could not allocate retail cliff body\" ends the game when a car hits a player who has just fired the rocket launcher near an edge of the ground (reloadRocket creates a body during b2World::Step; the original uses the NULL body unchecked). Blocking.",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+    },
+    {
+      "id": "OG-739",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: closing the window during a game does not save; the original saves in Application::Quit unless the mission state is 4. Blocking. Tested patch: OG-728-followup-quit-save.patch.",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Done with OG-724."
+    },
+    {
+      "id": "OG-740",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: the 3D picture is drawn at 569x320 and enlarged to 854x480; the original draws on the whole surface. Blocking.",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+    },
+    {
+      "id": "OG-741",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: the death and arrest screen shows only its texts; tint and animation of GSFailure::draw2d are recorded but not drawn. Blocking. Tested patch: OG-728-followup-failure-screen.patch. CityRender draws grey boxes and blue instead of red (see OG-725).",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+    },
+    {
+      "id": "OG-742",
+      "status": "IN_PROGRESS",
+      "description": "Retail session, script 57: a guard blocks the scripted walk of a cutscene (57@71) in 4 of 8 runs; only Skip gets out. Find out what the original does.",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+    },
+    {
+      "id": "OG-743",
+      "status": "IN_PROGRESS",
+      "description": "Launcher: notice a program that is older than the source. Session: script 52 waits for ever after a quick tap (the original's own); memory grows by about 0.35 MB per minute; saves of the city game are not carried over.",
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+    },
+    {
+      "id": "OG-744",
+      "status": "TODO",
+      "description": "CityRender: cityItemFrame uses occupied for +0xf0 bit 0x400 during the entry clip, and three places in city_view.cpp treat the player as seated while he still gets in; script 27's fight smoke moves the downed player as script 28's did; SCRIPT_VM.md names the removed vehicleCharacterFrame.",
+      "notes": "From the OG-709 review (port/build/reviews/OG-709/review/review.md, \"Open\")."
+    },
+    {
+      "id": "OG-745",
+      "status": "TODO",
+      "description": "Make the complete game (retail session) the launcher default: DEFAULT_WINDOWS_MODE = \"complete\", with the test and README.md. Only after OG-738 to OG-741 and OG-726 have landed and the session passes a final check.",
+      "notes": "User decision, 2026-12-25. An explicit choice a player saved in the launcher stays."
     }
   ],
   "orchestrator_resources": [
