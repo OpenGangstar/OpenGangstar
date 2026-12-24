@@ -1754,6 +1754,27 @@ bool cinematicActive(RetailScriptManagerHost& world)
 }
 }
 
+namespace {
+// OG-711, a deliberate deviation (SCRIPT_VM.md "OG-711"): the failure scenes, script 90 (arrest) and 91 (death), are
+// cinematics with one Dialog (56). When the player dies while 90 still runs, GSFailure::update 0x2e2168 starts 91, and
+// rewindRunningScripts 0x33ec05 starts 90 over. Both Dialogs then store their own text in text slot 2 on every update,
+// see the other's text and store theirs again (0x33ad44), so neither ends, and Revive::update 0x338c41 hides the skip
+// button. The scene of the failure that has just happened stays; the older one ends. Before the rewind the older one is the
+// scene that has run a command: GSFailure picks the new one from the Player (Character::isDead 0x2f1f1d, also while he is
+// dying, 0x2000), not from s_failure, so a mission that fails while he is dying starts 91 with s_failure 1. When neither has
+// run a command yet, s_failure decides.
+std::optional<uint32_t> olderFailureScene(const RetailScriptVm& vm, int32_t failureFlags)
+{
+    constexpr uint32_t arrest = 90, death = 91;
+    if (vm.scriptCount() <= death || vm.state(arrest) != RetailScriptVm::State::running ||
+        vm.state(death) != RetailScriptVm::State::running)
+        return std::nullopt;
+    const bool arrestBegun = vm.commandIndex(arrest) > 0, deathBegun = vm.commandIndex(death) > 0;
+    const bool arrestIsOlder = arrestBegun != deathBegun ? arrestBegun : (failureFlags & 4) != 0;
+    return arrestIsOlder ? arrest : death;
+}
+}
+
 void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& world, int32_t elapsed)
 {
     if (paused) return;
@@ -1788,7 +1809,9 @@ void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& wo
         else if (world.playerUnknown424()) failureFlags |= 2;
         if (failureFlags) world.enterFailure();
     } else {
-        vm.rewindRunningScripts();
+        const auto older = olderFailureScene(vm, failureFlags);
+        vm.rewindRunningScripts(); // it undoes the cinematic of the older scene, too
+        if (older) vm.setState(*older, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
         failureFlags = 0;
     }
 

@@ -942,6 +942,9 @@ void rows(Rig &rig, RetailWorldNpcCombat &host) {
     require(host.vehicleDriver(&vehicle) == nullptr, "Vehicle +696 NULL");
     vehicle.setDriver(&npc, nullptr);
     require(host.vehicleDriver(&vehicle) == &npc, "Vehicle +696 is the driver");
+    npc.seat(nullptr);
+    require(host.vehicleDriver(&vehicle) == &npc, "OG-710: Vehicle::getDriver is the word, wherever its driver is (0x2ff996)");
+    npc.seat(rig.seats.seat(vehicle));
     require(contains(rejection([&] { host.vehicleDriver(&plain); }), "not a Vehicle"), "getDriver of a non-Vehicle");
 
     // EvNPCDeath (17, npc at +8).
@@ -1243,6 +1246,18 @@ void bindings(Rig &rig) {
     host.getInVehicle(npc, false);
     require(npc.movementState().movementFlags == seated && host.seatVehicle(npc).object() == &vehicle,
             "getInVehicle with +236 bit 0x10000 set returns");
+    // OG-710: throwOutDriver in a car whose +696 names an NPC who has left it (his +188 is NULL) finds nobody. The original
+    // goes on to positionInVehicle 0x2f4a79 for him.
+    {
+        auto *seated = dynamic_cast<RetailNpcVehicle *>(npc.getVehicle().get());
+        auto *car = seated ? dynamic_cast<RetailVehicle *>(&seated->levelObject()) : nullptr;
+        require(car && !walker.getVehicle(), "OG-710: the NPC sits in a car, the walker in none");
+        const auto *before = car->driverObject();
+        car->setDriver(&walker, nullptr);
+        const auto failure = rejection([&] { host.throwOutDriver(npc, true); });
+        require(failure.empty() && car->driverObject() == &walker, "OG-710: an absent driver is not thrown out: " + failure);
+        car->setDriver(before, nullptr);
+    }
     // A seated NPC through the production Transition rows. This rig binds none of the OG-350 owners and its Vehicle
     // host is strict, so each body runs its stores up to the first owned callee, which throws naming it.
     // getOutOfVehicle 0x2f4ead: +289 = 1, showHighlight(-1), flags240 |= 0x10000, then Vehicle::immobilize (the

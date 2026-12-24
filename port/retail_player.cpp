@@ -285,6 +285,10 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     if (host.switchCombatAnimation()) return;
     switch (currentAnimation) {
     case 1: case 2: case 3: case 4:
+        // OG-710, a deliberate deviation (VEHICLE.md "OG-710"): a driver who was despawned while the Player climbed in from
+        // the right (case 12) is no longer in Vehicle +696, and nobody is left to push out. The Player sits down.
+        if ((flags240 & driverEjectFlag) && nearVehicle() && !host.vehicleFields(nearVehicle()).driver)
+            flags240 &= ~driverEjectFlag;
         if (flags240 & driverEjectFlag) {
             playDriverSound(host);
             const auto car = require(nearVehicle(), "PlayerTest::switchAnim case 1..4 (+312)");

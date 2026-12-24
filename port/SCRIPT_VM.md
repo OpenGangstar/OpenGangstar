@@ -1594,3 +1594,80 @@ session, which also measured StayBetween from the Player himself, is corrected w
 Tests: tests/retail_mission_wait_escape.cpp (verifyPlayerMoveTo), tests/city_collision_vehicles.cpp
 (verifyPlayerScriptPosition), tests/city_collision_assets.cpp (verifyRetailScriptTransformations) and
 tests/retail_mission_stay_within.cpp (verifyStayBetweenPlayer).
+
+# OG-711: a death in the arrest scene, or an arrest in the death scene (deviation)
+
+Script 90 is the scene after the first arrest, 91 the one after the first death: CinematicStart (15), one Dialog (56), CinematicEnd
+(16), and in 90 Wait 0 (57). `GSFailure::update` 0x2e2168 starts one of them, once in a game. 92, the first failed mission, is Wait 0
+alone.
+
+`ScriptManager::update` reads the failures in one order (dead 0x4000, then the Mission's state 6, then arrested +424) and pushes one
+GSFailure. A death and an arrest in the same frame therefore play the death scene only, and Respawn 0x3049e5 clears +424. The
+trouble needs a second failure while the first one's script runs. That begins with the Player's respawn, some frames before
+CinematicStart, when the traffic is still around him (an OG-706 soak, seed 8023, had an injected death there):
+
+1. 90 runs, before its cinematic or in its Dialog, and the Player dies. GSFailure starts 91.
+2. The next ScriptManager::update calls `rewindRunningScripts` 0x33ec05. 90 is running, so it starts over, next to 91.
+3. Both reach their Dialog. A Dialog whose text is not in text slot 2 stores it (0x33ad44) and waits for the next update. Each finds
+   the other's text on every update, so none of them takes the player's tap. The cinematic never ends.
+
+The original does the same: ScriptManager::update under unicorn, with both Dialogs and a screen press on every update, stores
+12384 and 12380 forever, whichever of them came first, while one Dialog alone ends on the third update. It has no rescue. `PlayerTest::applyDamage` 0x30142d tests
++382 only, the cheat option, so the Player can be hurt in the scene. `Revive::update` 0x338c41 hides the Skip button while 90 or 91
+runs. What makes the case rare is CinematicStart: it despawns the cars and the police around the Player, locks the wanted level and
+clears his target. He stands there with full health until the tap; a car that comes by later can still hit him.
+
+The port ends the older scene in the update that rewinds the scripts (`olderFailureScene`, retail_mission.cpp): the one that has
+run a command already, or, when neither has, 90 for a death and 91 otherwise. `s_failure` alone does not tell: GSFailure asks
+`Character::isDead` 0x2f1f1d, which is also true for a dying Player (0x2000), so a mission that fails in that time starts 91 with
+`s_failure` 1. The new failure's scene plays once. With only one of the scenes running nothing changes: it starts
+over, as in the original, for example after a death whose own scene was seen before, or a failed mission.
+
+This covers the retail session. CityRender runs the failure scripts through its own `RetailMissionManager` and
+`runCityFailureCutsceneScripts`, which have neither the rewind nor this rule, so there a death in the arrest scene, or an arrest in
+the death scene, still leaves both Dialogs open for ever (shown in both orders by a probe of the OG-711 review).
+
+Tests: tests/retail_script_scene_end.cpp (`testFailureInAFailureScene`: both orders, one scene alone, a failed mission).
+
+# OG-712: ActorGetOut (39) 'Player' on foot, and MoveTo (24) into a car on the way out (deviation)
+
+The scripts 5 (@152), 53 (@97), 59 (@72), 62 (@151) and 64 (@146) let the Player get out of his car in a scene. In each of them a
+WaitCheckpointCar (105) comes first, which ends only while the Player sits in the named car. CinematicStart (15), which sends the
+police away, follows half a second to a second later (59: 0.5 s, 53: 1 s). FadeOut (42) locks the controls at once, except in 59, where
+the player can still press the car button in that time. A police officer who stands at the door pulls the Player out in it
+(`Character::throwOutDriver` 0x2f4d6e). None of the checkpoints asks for a wanted level of 0.
+
+- **On foot at 39.** `PlayerTest::stopDriving` 0x304701 dereferences his NULL Character +188 (`positionInVehicle` 0x2f4a8c; unicorn
+  agrees). The scripts 5, 53, 62 and 64 reach it. 59 does not: its MoveTo @66 seats him in 'aVan_00' again. The Skip button's branch
+  has the same call. In the port the command does nothing for a Player who is at rest on foot (`playerStopDriving`,
+  world_host_script_player.cpp), which is what `Character::getOutOfVehicle` 0x2f4ebc does for any other actor. The scene goes on:
+  its next commands place the Player. With another car state (+372) and no vehicle his
+  interaction with the car ends (OG-708).
+- **On the way out at 24.** In 59 the exit clip can still run when MoveTo @66 comes. `ScriptManager::moveObject` 0x33f0f9 ends the
+  driving of a seated Player only. It stores +188, +312 and +372 = 5, but +376 stays cleared (`stopDriving` 0x30471a), so
+  `PlayerTest::getVehicle` 0x301231 answers NULL in the cutscene and `CControlManager::enterCar` dereferences it (0x32d3be). The port
+  ends the exit first (finishedStopDriving), as the original does for the seated Player.
+
+A continued game and a retried mission start the script at its first command, so they do not reach a command 39 without its checkpoint.
+A car that explodes in that time kills the Player, and the failure takes over.
+
+The other commands that need a vehicle, or an actor in one:
+
+| Command | Uses | Without the vehicle |
+| --- | --- | --- |
+| 39 with an NPC | 1, 4, 37, 62, 66 | `Character::getOutOfVehicle` 0x2f4ebc returns |
+| 38 ActorGetIn 'Player' | 31 (@142) | walks to the named car; a mission car is a named object, which is disabled and never destroyed |
+| 37 VehicleChasePlayer | 4, 26, 57, 58, 60, 74, 76 | names actor and car; both are mission objects |
+| 36 ActorLoopPath | 3, 53, 61, 73 | tests the category |
+| 15, 16, 18, camera commands | all | test the Player's vehicle |
+| 72 DriveWell | 2 (@71), 45 (@101, @174) | tests the vehicle |
+| 86 drive badly | 0 (@113), 55 (@142) | waits (returns false) until the Player sits in a car |
+| 89 WaitStolen | 27 scripts | tests the vehicle |
+| 100 SpyTarget | 1, 25, 37 | reads the target only |
+| 101 WaitEscape | 17, 20, 25, 26, 29, 42, 57, 72, 74, 76 | see below |
+
+WaitEscape reads the car of an NPC who is disabled (he sits hidden in it) and dereferences NULL when he has none. Only an NPC with a
+despawn flag (+4 & 0x490, `GS3DStuff::checkForDespawn` 0x2dd0c1) is disabled by distance. The scripts release (23) and disable (22)
+their NPCs only behind the WaitEscape that names them (checked for all of them), so no retail script gets there. The strict error stays.
+
+Tests: tests/world_host_script_player.cpp (`stopDrivingRows`) and tests/world_host_script_flow.cpp (moveObject in every +372).

@@ -165,6 +165,7 @@ class FakeWorld final : public RetailScriptFlowWorld {
     std::int32_t checkpointRadius(RetailScriptObject checkpoint) override { return at(checkpoint).radius; }
     std::uint32_t playerFlags() override { return flags240; }
     void setPlayerPendingVehicle(RetailScriptObject vehicle) override { pending = vehicle; }
+    std::int32_t playerCarState() override { return carState; }
     void setPlayerCarState(std::int32_t state) override { carState = state; }
     void playerStopDriving(std::int32_t state, bool instant) override {
         log.push_back("stopDriving " + std::to_string(state) + " " + std::to_string(instant ? 1 : 0));
@@ -864,6 +865,27 @@ void boundaries() {
     flow.race().currentWaypoint = 0;
     w.playerHandle = 0;
     requireThrows([&] { flow.raceEvaluate(); }, "GetPlayer", "evaluate without a Player");
+    // OG-712: moveObject of a Player on his way out of a car: his exit ends before he sits in the target. The states of
+    // getting in (1 to 5, 12, 13) and a Player on foot (0) go through the original's statements alone.
+    {
+        const auto car = w.add("og712 car");
+        w.at(car).category = 3;
+        w.playerHandle = w.add("og712 player");
+        w.at(w.playerHandle).category = 255;
+        w.playerCar = car;
+        w.flags240 = 0;
+        for (std::int32_t state = 0; state <= 16; ++state) {
+            w.log.clear();
+            w.carState = state;
+            flow.moveObject(w.playerHandle, car);
+            const auto ended = std::count(w.log.begin(), w.log.end(), "finishedStopDriving");
+            const bool leaving = state >= 6 && state != 12 && state != 13;
+            require(ended == (leaving ? 1 : 0) && (!leaving || w.log.front() == "finishedStopDriving") &&
+                        w.carState == 5 && w.pending == car,
+                    "OG-712: moveObject with +372 = " + std::to_string(state));
+        }
+        w.playerHandle = 0;
+    }
     // moveObject on NULL.
     requireThrows([&] { flow.moveObject(0, w["o1"]); }, "NULL", "moveObject(NULL, target)");
     requireThrows([&] { flow.moveObject(w["o1"], 0); }, "NULL", "moveObject(object, NULL)");

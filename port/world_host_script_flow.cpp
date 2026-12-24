@@ -108,6 +108,7 @@ std::uint32_t RetailScriptFlowFacadeWorld::playerFlags() { return h.playerFlags(
 void RetailScriptFlowFacadeWorld::setPlayerPendingVehicle(RetailScriptObject vehicle) {
     h.setPlayerPendingVehicle(vehicle);
 }
+std::int32_t RetailScriptFlowFacadeWorld::playerCarState() { return h.playerCarState(); }
 void RetailScriptFlowFacadeWorld::setPlayerCarState(std::int32_t state) { h.setPlayerCarState(state); }
 void RetailScriptFlowFacadeWorld::playerStopDriving(std::int32_t carState, bool instant) {
     h.playerStopDriving(carState, instant);
@@ -450,6 +451,12 @@ void RetailWorldScriptFlow::moveObject(RetailScriptObject object, RetailScriptOb
         if (w.objectCategory(target) == categoryVehicle) {
             if ((w.playerFlags() & 0x400u) && w.vehicle(player)) { // flags240 bit 10, +4 vt+0xbc getVehicle
                 w.playerStopDriving(7, true);
+                w.playerFinishedStopDriving();
+            } else if (const auto state = w.playerCarState(); state >= 6 && state != 12 && state != 13) {
+                // OG-712, a deliberate deviation (SCRIPT_VM.md "OG-712"): the Player is still on his way out of a car (+372
+                // 6 to 11, 14 to 16). The original seats him in the target and leaves +376 cleared, as stopDriving 0x30471a
+                // stored it, so PlayerTest::getVehicle 0x301231 answers NULL in the cutscene and CControlManager::enterCar
+                // dereferences it (0x32d3be). His exit is over first, as it is for a Player who still sits.
                 w.playerFinishedStopDriving();
             }
             w.playerSetVehicle(target);     // vt+0x10 PlayerTest::setVehicle

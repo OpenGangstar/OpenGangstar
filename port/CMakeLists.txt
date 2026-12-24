@@ -2324,9 +2324,9 @@ endif()
 # OG-194 (HOST_INVENTORY.md K17): RetailWorldNpcHost, the production RetailNpcHost / RetailCharacterHost
 # facade and its K17 bodies (world_host_npc.h) over the world session's owners (the session library),
 # against original execution (tests/world_host_npc_original.inc, port/build/og194/og194_oracle.py).
-target_sources(opengangstar_session PRIVATE world_host_npc.cpp)
+target_sources(opengangstar_session PRIVATE world_host_npc.cpp world_host_vehicle_driver.cpp) # OG-710: the driver word
 if(MSVC)
-    set_source_files_properties(world_host_npc.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+    set_source_files_properties(world_host_npc.cpp world_host_vehicle_driver.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
 endif()
 if(BUILD_TESTING)
     add_executable(world_host_npc_test tests/world_host_npc.cpp)

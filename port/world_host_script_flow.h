@@ -94,6 +94,7 @@ class RetailScriptFlowWorld {
     virtual std::int32_t checkpointRadius(RetailScriptObject checkpoint) = 0; // Checkpoint +0x54
     virtual std::uint32_t playerFlags() = 0;                                 // PlayerTest +0xf0 flags240
     virtual void setPlayerPendingVehicle(RetailScriptObject vehicle) = 0;    // PlayerTest +312
+    virtual std::int32_t playerCarState() = 0;                               // PlayerTest +372
     virtual void setPlayerCarState(std::int32_t state) = 0;                  // PlayerTest +372
     virtual void playerStopDriving(std::int32_t carState, bool instant) = 0; // PlayerTest::stopDriving 0x304701
     virtual void playerFinishedStopDriving() = 0;                            // PlayerTest::finishedStopDriving 0x301df9
@@ -150,6 +151,7 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
     std::int32_t checkpointRadius(RetailScriptObject checkpoint) override;
     std::uint32_t playerFlags() override;
     void setPlayerPendingVehicle(RetailScriptObject vehicle) override;
+    std::int32_t playerCarState() override;
     void setPlayerCarState(std::int32_t state) override;
     void playerStopDriving(std::int32_t carState, bool instant) override;
     void playerFinishedStopDriving() override;

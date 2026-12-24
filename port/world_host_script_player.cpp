@@ -85,8 +85,16 @@ void RetailWorldScriptPlayer::playerInitDriving(bool flag) {
 }
 
 // PlayerTest::stopDriving 0x304701.
+// OG-712, a deliberate deviation (SCRIPT_VM.md "OG-712"): ActorGetOut (39) 'Player' reaches a Player who stands on foot when
+// an officer pulled him out, or his car was taken away, between the checkpoint of a drive and the scene behind it. The
+// original then reads a NULL Character +188 (positionInVehicle 0x2f4a8c). A Player at rest without a vehicle has nothing to
+// get out of, so the command has nothing to do, as Character::getOutOfVehicle (its own test, 0x2f4ebc) has for every other
+// actor. In any other car state (+372) RetailPlayer::stopDriving ends the interaction (OG-708).
 void RetailWorldScriptPlayer::playerStopDriving(std::int32_t carState, bool instant) {
-    player("PlayerTest::stopDriving 0x304701").stopDriving(carState, instant);
+    auto &p = player("PlayerTest::stopDriving 0x304701");
+    if (!p.carState().vehicle && p.carState().carState == RetailPlayerCarState::none)
+        return;
+    p.stopDriving(carState, instant);
 }
 
 // PlayerTest::finishedStopDriving 0x301df9 (RetailPlayer::finishedStopDriving over the Player's CarHost).

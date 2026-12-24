@@ -42,6 +42,7 @@
 #include "world_host_npc_combat_binding.h"
 #include "world_host_npc_strict_hosts.h"
 #include "world_host_player_parts.h"
+#include "world_host_vehicle_driver.h"
 #include "world_host_vehicle_physics.h"
 #include "world_host_wanted.h"
 #include "world_session.h"
@@ -794,16 +795,17 @@ void initializeDriver(Application &app, RetailWorldSession &session) {
                 label + "a named Vehicle keeps its driver");
         shown(*driver, "kept driver");
 
-        // positionInVehicle runs before show, which would store the same seat point: only a driver whose +188 is NULL
-        // tells them apart. The original loads NULL +0x10 at 0x2f4a8c; show skips a NULL +188 (0x2f46a2).
+        // OG-710: a driver whose +188 is NULL has left the car. The original loads NULL +0x10 at 0x2f4a8c; here he goes
+        // out of +696, and nobody is seated or shown.
         const auto kept188 = driver->getVehicle();
         driver->hide();
         driver->setVehicle(nullptr);
-        const auto seatless = rejection([&] { gs3d.initializeDriver(word); });
-        require(seatless.find("Character::positionInVehicle 0x2f4a79: Character +188 is NULL") != std::string::npos &&
-                    !(driver->flags() & 2u),
-                label + "positionInVehicle reads the driver's +188 before show: " + seatless);
+        gs3d.initializeDriver(word);
+        require(!vehicle.driverObject() && !vehicle.contactState().driver && !(driver->flags() & 2u) &&
+                    manager.ownedCount() == owned + 2,
+                label + "a driver without a +188 leaves +696, and nobody takes his place in a car without an AI");
         driver->setVehicle(kept188);
+        retailVehicleSetDriver(vehicle, driver);
         gs3d.initializeDriver(word);
         shown(*driver, "driver seated again");
 
@@ -1019,6 +1021,107 @@ void stalePlayerDriver(Application &app, RetailWorldSession &session) {
     releasedCarStopBig = nullptr;
     player->carState().vehicle = kept;
     std::cout << "stale Player driver: Respawn and despawn release the car, an NPC driver stays\n";
+}
+
+// OG-710: an NPC driver who is despawned (3000 units away) while his car stays, the car's own despawn, and its next use as
+// a parked car. The original keeps him in +696 through all of it (Vehicle::OnDespawn 0x310e75, Vehicle::init 0x30fedd and
+// SpawnPoint::spawn 0x3067d5 do not write the word), and the car door then dereferences his NULL +188 (0x2f4a8c).
+void absentDriver(Application &app, RetailWorldSession &session) {
+    auto &manager = *session.loader().manager();
+    auto *player = session.player().get();
+    std::int32_t metatype = 0;
+    while (metatype < 255 && (session.tables().category[metatype] != 3 ||
+                              session.tables().poolId[metatype] == RetailLevelObjectTables::noPool))
+        ++metatype;
+    require(metatype < 255, "OG-710: a retail Vehicle metatype");
+    app.aiPlayerBound = true; // the K21 owner asks for the Player on this path
+    std::size_t filtered = 0;
+    app.vehicleSceneFiltering.filtered = &filtered;
+    const auto open = [&](RetailVehicle &car) { session.gs3d().initializeDriver(player->objectWords().word(car)); };
+    const auto driven = [&]() -> RetailVehicle & { // a traffic car whose door the Player opened: the driver is in list 0
+        auto &car = dynamic_cast<RetailVehicle &>(manager.spawnGameObject(metatype));
+        car.onSpawn();
+        car.aiFlags() |= 0x800u;
+        car.setDriverRecord(108, 1);
+        open(car);
+        return car;
+    };
+    const auto driverOf = [](RetailVehicle &car) -> RetailNpc & {
+        auto *npc = dynamic_cast<RetailNpc *>(const_cast<RetailLevelObject *>(car.driverObject()));
+        require(npc != nullptr, "OG-710: the car has an NPC driver");
+        return *npc;
+    };
+    const auto despawn = [&](RetailLevelObject &object) {
+        retailGameObjectDespawn(object, RetailDespawnOwners{session.lock(), session.host().events(), session.tables(),
+                                                            manager.lists(), session.spawnPoints()});
+    };
+    // SpawnPoint::spawn's parked car: no AI, no 0x800. It leaves the pool first (getSpawnObject 0x306735 takes the first of
+    // its metatype), because a spawned car holds pooled scene nodes, which the teardown frees before the pool's objects.
+    const auto reused = [&](RetailVehicle &car, const std::string &when) {
+        RetailLevelObject *taken = nullptr;
+        do
+            taken = session.spawnPoints()->getSpawnObject(metatype);
+        while (taken && taken != &car);
+        require(taken == &car && car.linked(), "OG-710: " + when + ": the car comes out of the pool");
+        car.onSpawn();
+        car.aiFlags() &= ~0x800u;
+        const auto owned = manager.ownedCount();
+        open(car);
+        require(!car.driverObject() && manager.ownedCount() == owned, "OG-710: " + when + ": the parked car has no driver");
+    };
+
+    // The driver goes, the car stays, goes later and is used again.
+    auto &first = driven();
+    auto &gone = driverOf(first);
+    require(retailVehicleSeatedDriver(first) == &gone, "OG-710: the spawned driver sits in the car");
+    auto &other = driven(); // a second car: only the driver's own car is touched
+    auto &stays = driverOf(other);
+    despawn(gone);
+    require(!first.driverObject() && !first.contactState().driver, "OG-710: a despawned driver leaves +696 at once");
+    require(other.driverObject() == &stays, "OG-710: the driver of another car stays");
+    first.aiFlags() |= 0x800u; // while the AI still drives it, resetDriver 0x30a1fd puts a new driver in, as before
+    open(first);
+    despawn(driverOf(first));
+    despawn(first);
+    reused(first, "after both despawns");
+
+    // The car goes to the pool first, with a hidden driver whom Vehicle::cleanTargets (list 0 only) does not reach; he is
+    // despawned while it is in no list.
+    auto &second = driven();
+    auto &hidden = driverOf(second);
+    hidden.hide();
+    despawn(second);
+    require(second.driverObject() == &hidden && !second.linked(), "OG-710: a hidden driver stays in his pooled car");
+    despawn(hidden);
+    require(!second.driverObject(), "OG-710: his despawn reaches the car in the pool");
+
+    // A driver in list 0 loses his +188 in Vehicle::cleanTargets 0x30a491: the car lets him go in its own despawn.
+    auto &third = driven();
+    auto &shown = driverOf(third);
+    despawn(third);
+    require(!shown.getVehicle() && !third.driverObject(), "OG-710: the car's despawn releases the driver it unseats");
+    reused(third, "after its own despawn");
+
+    // A disabled driver (Character::clean 0x2f3039 stores NULL into +188) keeps the word, which VehicleController's state 11
+    // needs to enable him again (0x3427dc). He is nobody's driver for a reader that wants a man in the car; those that only
+    // test the word (NPC::Update 0x3004d0, NPC::attackTarget 0x2ff996) find it set, as in the original.
+    stays.disable();
+    require(other.driverObject() == &stays && !retailVehicleSeatedDriver(other), "OG-710: a disabled driver keeps the word");
+    require(session.npcHost().targetVehicleHasDriver(other), "OG-710: the word of an NPC's target car");
+    require(session.npcCombat().vehicleDriver(&other) == &stays, "OG-710: Vehicle::getDriver for the combat code");
+    // The same man in the word of one car and the seat of another.
+    auto &fourth = driven();
+    retailVehicleSetDriver(other, &driverOf(fourth));
+    require(!retailVehicleSeatedDriver(other) && retailVehicleSeatedDriver(fourth), "OG-710: +188 names the other car");
+    require(retailVehicleReleaseAbsentDriver(other) && !other.driverObject() && !retailVehicleReleaseAbsentDriver(fourth) &&
+                fourth.driverObject(),
+            "OG-710: only the absent driver is released");
+    retailVehicleSetDriver(other, player);
+    require(retailVehicleSeatedDriver(other) == static_cast<RetailLevelObject *>(player), "OG-710: the Player's word is his own");
+    retailVehicleSetDriver(other, nullptr);
+    app.vehicleSceneFiltering.filtered = nullptr;
+    app.aiPlayerBound = false;
+    std::cout << "absent driver: despawned, pooled, unseated and disabled drivers\n";
 }
 
 void retail(const std::filesystem::path &directory) {
@@ -1543,6 +1646,7 @@ void retail(const std::filesystem::path &directory) {
     initializeDriver(*app, *session);
     driveBadly(*app, *session);
     stalePlayerDriver(*app, *session);
+    absentDriver(*app, *session);
     std::cout << "K17 assets checks passed\n";
     // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
     // then GS3DStuff::tearDown 0x2df419's steps), then the application (its K17 / K21 owners), then the AI's

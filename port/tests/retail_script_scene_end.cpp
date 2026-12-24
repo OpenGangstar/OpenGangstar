@@ -42,7 +42,7 @@ void require(bool condition, const std::string& message)
     if (!condition) throw std::runtime_error(message);
 }
 
-class SceneHost final : public RetailScriptHost {
+class SceneHost : public RetailScriptHost {
     // Only the VM paths the cinematic end (16) and Wait (57) reach are answered; anything else fails the test.
 #define OG297_NO(...) __VA_ARGS__ override { throw std::runtime_error("unexpected VM host call " #__VA_ARGS__); }
 public:
@@ -235,7 +235,7 @@ public:
 
 // RetailScriptManagerHost over the same ScriptManager +0x10 the VM host reads; only the rows this test compares
 // are logged.
-class SceneWorld final : public RetailScriptManagerHost {
+class SceneWorld : public RetailScriptManagerHost {
 public:
     std::vector<std::string>* log = nullptr;
     int32_t state = 0;
@@ -370,12 +370,136 @@ void testSceneEndContinuesInTheSameUpdate()
     vm.bind(nullptr);
 }
 
+// OG-711: the failure scenes 90 (arrest) and 91 (death), CinematicStart (15), Dialog (56), CinematicEnd (16) and, in 90,
+// Wait 0 (57), as the retail scripts have them.
+class DialogHost final : public SceneHost {
+public:
+    int32_t text = -1;
+    bool pressed = false;
+    std::vector<int32_t> shown;
+    RetailScriptObject player() override { return 1; }
+    RetailScriptObject vehicle(RetailScriptObject) override { return 0; }
+    int32_t raceState() override { return 0; }
+    void saveGame() override {}
+    void missionIdle() override {}
+    uint32_t playerFlags() override { return 0; }
+    void setPlayerFlags(uint32_t) override {}
+    void setSceneCamera(RetailScriptObject) override {}
+    void cameraEnterMode(int32_t, RetailScriptObject, float, int32_t) override {}
+    void setTouchScreenInputs(bool) override {}
+    void menuPopTo(const std::string&, bool, bool) override {}
+    void setTextId(int32_t slot, int32_t id, int32_t* layout) override
+    {
+        require(slot == 2, "Dialog's text slot");
+        if (layout) *layout = 0;
+        if (id != -1) shown.push_back(id);
+        text = id;
+    }
+    int32_t textId(int32_t) override { return text; }
+    void screenDimensions(int32_t& width, int32_t& height) override { width = 480, height = 320; }
+    int32_t dialogBottomLimit() override { return 0; }
+    void setDialogCharacterAnimation(int32_t) override {}
+    void showDialogArrow() override {}
+    void hideDialogArrow() override {}
+    bool screenPressed() override { return pressed; }
+};
+
+class FailureWorld final : public SceneWorld {
+public:
+    uint32_t flags = 0;
+    bool arrested = false;
+    int32_t mission = 0, failures = 0;
+    uint32_t playerFlags() override { return flags; }
+    bool playerUnknown424() override { return arrested; }
+    int32_t missionState() override { return mission; }
+    void enterFailure() override { ++failures; }
+};
+
+std::vector<std::vector<RetailScriptCommand>> failureScripts()
+{
+    std::vector<std::vector<RetailScriptCommand>> scripts(92, std::vector<RetailScriptCommand>(1));
+    for (const uint32_t id : {90u, 91u}) {
+        auto& commands = scripts[id];
+        commands.resize(id == 90 ? 4 : 3);
+        commands[0].opcode = 15;
+        commands[1].opcode = 56;
+        commands[1].integers[2] = 2;
+        commands[1].integers[3] = id == 90 ? 12384 : 12380;
+        commands[2].opcode = 16;
+        if (id == 90) commands[3].opcode = 57;
+    }
+    return scripts;
+}
+
+// `first` runs with its Dialog open when the Player dies (`dead`), is arrested or fails the mission; `next` is the scene
+// that GSFailure::update starts at the press (0: none, it was seen before). Returns the texts of the Dialogs after it.
+// `early`: the second failure comes before the first scene has run a command (OG-706 review, seed 8023).
+std::vector<int32_t> failureInScene(uint32_t first, uint32_t next, int32_t cause, bool early = false)
+{
+    using State = RetailScriptVm::State;
+    RetailScriptVm vm(failureScripts());
+    DialogHost host;
+    FailureWorld world;
+    std::vector<std::string> log;
+    host.log = world.log = &log;
+    host.state = &world.state;
+    world.barsOver = true;
+    vm.bind(&host);
+    RetailScriptManager manager;
+    vm.setState(first, State::running, RetailScriptVm::anyContext);
+    if (!early) {
+        for (int32_t i = 0; i < 6; ++i) manager.update(vm, world, 16);
+        require(vm.commandIndex(first) == 1 && host.text != -1 && world.state == 2,
+                "OG-711: the first scene's Dialog is open");
+    }
+    if (cause == 5) world.flags = 0x4000;
+    else if (cause == 2) world.arrested = true;
+    else world.mission = 6;
+    manager.update(vm, world, 16);
+    require(world.failures == 1 && manager.failure() == cause, "OG-711: GSFailure is pushed");
+    if (next) vm.setState(next, State::running, RetailScriptVm::anyContext); // GSFailure::update 0x2e22c4
+    world.flags = 0, world.arrested = false, world.mission = 0;               // PlayerTest::Respawn, Mission::idle
+    host.shown.clear();
+    manager.update(vm, world, 16); // rewindRunningScripts
+    require(vm.commandIndex(first) == 0 && (vm.state(first) == State::running) == !next,
+            "OG-711: the first scene starts over, or ends when another scene follows it");
+    for (int32_t i = 0; i < 40; ++i) {
+        host.pressed = i % 10 == 9; // the player taps the screen
+        manager.update(vm, world, 16);
+    }
+    require(world.state == 0 && vm.state(90) == State::locked && vm.state(91) == State::locked && host.text == -1,
+            "OG-711: the scenes end after the taps (" + std::to_string(first) + ", " + std::to_string(next) + ", cause " +
+                std::to_string(cause) + "): cinematic state " + std::to_string(world.state) + ", " +
+                std::to_string(host.shown.size()) + " Dialog texts");
+    vm.bind(nullptr);
+    return host.shown;
+}
+
+void testFailureInAFailureScene()
+{
+    using Texts = std::vector<int32_t>;
+    require(failureInScene(90, 91, 5) == Texts{12380}, "OG-711: a death in the arrest scene plays the death scene once");
+    require(failureInScene(91, 90, 2) == Texts{12384}, "OG-711: an arrest in the death scene plays the arrest scene once");
+    require(failureInScene(90, 91, 5, true) == Texts{12380} && failureInScene(91, 90, 2, true) == Texts{12384},
+            "OG-711: the same before the first scene has begun");
+    // GSFailure::update tests Character::isDead (0x4000 or 0x2000) before +424, whatever s_failure is: a mission that fails, or
+    // an arrest, while the Player is dying starts the death scene.
+    require(failureInScene(90, 91, 1) == Texts{12380} && failureInScene(90, 91, 2) == Texts{12380},
+            "OG-711: the scene that GSFailure started stays, with s_failure 1 or 2 as well");
+    // One scene alone starts over, as in the original; its text is still in the slot, so the Dialog stores none.
+    require(failureInScene(90, 0, 5) == Texts{}, "OG-711: a death with its scene seen starts the arrest scene over");
+    require(failureInScene(91, 0, 2) == Texts{}, "OG-711: an arrest with its scene seen starts the death scene over");
+    require(failureInScene(90, 0, 1) == Texts{} && failureInScene(91, 0, 1) == Texts{},
+            "OG-711: a failed mission starts a running scene over");
+}
+
 }
 
 int main()
 {
     try {
         testSceneEndContinuesInTheSameUpdate();
+        testFailureInAFailureScene();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

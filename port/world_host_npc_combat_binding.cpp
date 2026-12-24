@@ -21,6 +21,7 @@
 #include "world_host_npc.h"
 #include "world_host_npc_vehicle.h"
 #include "world_host_spawn.h"
+#include "world_host_vehicle_driver.h"
 
 #include <cmath>
 #include <optional>
@@ -622,7 +623,7 @@ class RetailWorldNpcCombatBindings::Transition final : public RetailCharacterVeh
         auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(object, "Character::exitVehicle Vehicle +696"));
         if (!vehicle)
             refuse("Character::exitVehicle 0x2f6184 reads Vehicle +696 of a category-3 target that is not a Vehicle.");
-        return const_cast<RetailLevelObject *>(vehicle->driverObject());
+        return retailVehicleSeatedDriver(*vehicle); // OG-710
     }
     void removeAi() override { owner(bindings.o.npcHost, "K17 RetailNpcHost (AIManager::removeAI)").removeAI(npc); }
     void addAi(std::int32_t state) override { combat().addNpcAi(&npc, state); } // AIManager::addAI(NPC*) 0x340455
@@ -681,7 +682,12 @@ class RetailWorldNpcCombatBindings::Transition final : public RetailCharacterVeh
     void mobilize() override { requireVehicle("Vehicle::mobilize 0x30a3e5").mobilize(); }
     bool immobilized() override { return seatView("Vehicle +1006").immobilized(); }
     std::uint32_t &flags344() override { return seatView("Vehicle +344").flags344(); }
-    Object driver() override { return seatView("Vehicle +696").driver(); }
+    // OG-710: `self` as the raw word (0x2f4f4a, 0x2f6030 compare it), any other driver only while he sits in the car
+    // (getInVehicle 0x2f3954, throwOutDriver 0x2f4d16 and openVehicleDoor 0x2f5038 use him as the man in the seat).
+    Object driver() override {
+        const auto word = seatView("Vehicle +696").driver();
+        return word == self() ? word : retailVehicleSeatedDriver(requireVehicle("Vehicle +696"));
+    }
     void setDriver(Object who) override {
         RetailCharacter *character = who ? &requireCharacter(who, "Vehicle::setDriver 0x308e49") : nullptr;
         retailVehicleSetDriver(requireVehicle("Vehicle::setDriver 0x308e49"), character);

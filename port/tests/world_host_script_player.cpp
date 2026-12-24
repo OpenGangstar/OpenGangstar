@@ -427,12 +427,26 @@ void playerWordRows() {
 }
 
 // PlayerTest::stopDriving 0x304701 (RetailPlayer::stopDriving over the Player's CarHost): its first callees in order,
-// then the Character vehicle (+188) NULL dereference of the fixture's on-foot Player.
+// then the Character vehicle (+188) NULL dereference of a Player without one. OG-712: at rest on foot (+372 = 0) he has
+// nothing to get out of, and nothing is called or stored; in any other car state the interaction ends (OG-708).
 void stopDrivingRows() {
     auto r = rig();
     auto &p = r->playerTest();
     r->playerHost.log.clear();
-    const auto error = rejection([&] { r->part.playerStopDriving(RetailPlayerCarState::movingOut, true); });
+    for (const std::int32_t state : {RetailPlayerCarState::exitDoor, RetailPlayerCarState::movingOut}) {
+        r->part.playerStopDriving(state, true); // ActorGetOut 39, and its branch in a skipped scene
+        require(r->playerHost.log.empty() && p.carState().carState == RetailPlayerCarState::none &&
+                    p.carState().vehicleVisibleInCinematic && !p.carState().unknown260,
+                "OG-712: stopDriving of a Player at rest on foot does nothing");
+    }
+    r->part.setPlayerCarState(RetailPlayerCarState::enter);
+    // The rig has no Character animation owner, so the call stops at the clip that OG-708 sets (tests/retail_player_update.cpp
+    // runs it to its end); the interaction is over by then.
+    const auto ended = rejection([&] { r->part.playerStopDriving(RetailPlayerCarState::movingOut, true); });
+    require(contains(ended, "RetailCharacterHost::inCinematic") && p.carState().carState == RetailPlayerCarState::none,
+            "OG-708: stopDriving during a car interaction without a vehicle ends it: " + ended);
+    r->playerHost.log.clear();
+    const auto error = rejection([&] { p.stopDriving(RetailPlayerCarState::movingOut, true); }); // the Player's own body
     compare("stopDriving reach", {"playSound 101 1", "areBlockingCommandsSkipped", "positionInVehicle 1"},
             r->playerHost.log);
     require(contains(error, "PlayerTest::stopDriving"), "stopDriving: the NULL Character vehicle throws: " + error);

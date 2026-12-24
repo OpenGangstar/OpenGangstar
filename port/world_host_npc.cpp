@@ -19,6 +19,7 @@
 #include "world_host_achievements.h"
 #include "world_host_ai.h"
 #include "world_host_player.h"
+#include "world_host_vehicle_driver.h"
 #include "world_session.h"
 
 #include "Box2D.h"
@@ -69,7 +70,9 @@ RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, c
     // the pooled object (world_host_ai.h retailVehicleReleasePlayer).
     if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
         retailVehicleReleasePlayer(*vehicle);
-    object.onDespawn(); // vt+0x1c
+    auto *seat = retailCharacterSeatVehicle(object); // OG-710: OnDespawn clears a Character's +188
+    object.onDespawn();                              // vt+0x1c
+    retailDespawnReleaseDrivers(object, seat, o.gom);
     if (despawnCategory(o.tables.category[object.cachedMetatype()])) {
         if (!o.spawnPoints)
             throw std::logic_error("SpawnPoint::releaseSpawnObject 0x306569 before GameObjectManager::Setup.");

@@ -27,6 +27,7 @@
 #include "world_host_npc.h"
 #include "world_host_player.h"
 #include "world_host_vehicle_attributes.h"
+#include "world_host_vehicle_driver.h"
 
 #include "Common/b2BlockAllocator.h"
 
@@ -400,7 +401,11 @@ struct VehicleDriver final : RetailVehicleDriverCallees {
         : vehicle(v), gom(g), o(owners) {}
     std::uint32_t flags344() override { return vehicle.vehicleFlags(); }
     bool hasName() override { return vehicle.name() != nullptr; }
-    RetailGs3dObject driver() override { return const_cast<RetailLevelObject *>(vehicle.driverObject()); }
+    // OG-710: read after resetDriver's step only (0x30a8d6, 0x30a8e4); an NPC who left the car is released first.
+    RetailGs3dObject driver() override {
+        retailVehicleReleaseAbsentDriver(vehicle);
+        return const_cast<RetailLevelObject *>(vehicle.driverObject());
+    }
     std::int32_t driverMetatype() override { return vehicle.tuning().driverMetatype; }
     std::int32_t driverBehavior() override { return vehicle.tuning().driverBehavior; }
     RetailGs3dObject spawnNpcInVehicle(std::int32_t metatype, std::int32_t behavior) override {

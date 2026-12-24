@@ -3857,9 +3857,32 @@ void testCityDyingWhenSeated()
     require(flagsAfter(0x2c00u, 10, true) == 0x2c00u && flagsAfter(0x4c00u, 0, true) == 0x4c00u, "OG-700: nothing else changes");
 }
 
+// OG-710: the entry clip from the right door ends, and the driver whom the Player was to push out was despawned meanwhile.
+void testEjectWithoutDriver()
+{
+    for (const int32_t clip : {1, 2, 3, 4}) {
+        RetailPlayerScriptState script;
+        RetailPlayer player;
+        player.script = &script;
+        script.nearVehicle = testWord("car");
+        player.door = RetailPlayerDoor::right;
+        player.carState = RetailPlayerCarState::entering;
+        player.currentAnimation = clip;
+        player.flags240 = RetailPlayer::driverEjectFlag;
+        RecordingHost host(parse("driver=none;near312=car;enterAnim=low"));
+        player.switchAnim(host);
+        require(player.carState == RetailPlayerCarState::entered && !(player.flags240 & RetailPlayer::driverEjectFlag),
+                "OG-710: without a driver to push out the Player sits down");
+        for (const auto& call : host.log)
+            require(call.find("driver") == std::string::npos && call.find("openDoorFromInside") == std::string::npos,
+                    "OG-710: nobody is pushed out: " + call);
+    }
+}
+
 int main()
 {
     try {
+        testEjectWithoutDriver();
         testEnterAnimIsLow();
         testPlaybackCar();
         testProductionGetSpeed();

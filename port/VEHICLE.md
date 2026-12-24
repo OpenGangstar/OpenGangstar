@@ -5008,3 +5008,49 @@ Traffic, parked and police cars were drawn with their doors shut while people go
 CityRender gave the controls back at the end of the exit clip. PlayerTest still had +372 7 (movingOut) and its driving handler for
 that frame, so a press ran stopDriving without a seated car (the OG-604 error). The original unlocks in finishedStopDriving 0x301e9a,
 after CControlManager::exitCar. `endDoorAction(keepLock)` leaves the lock to it (`CityPlayerCarHost::unlockControls`).
+
+# OG-710: a driver who has left the car (deviation)
+
+Opening the door of a car could end the retail session with "Character::positionInVehicle 0x2f4a79: Character +188 is NULL".
+
+Vehicle +696 (the driver) and Character +188 (the car) name each other from `Vehicle::setDriver` 0x308e49 and `setVehicle` on.
+The original writes +696 in the constructor and in setDriver only, and the two part like this:
+
+1. The Player starts to open the door of a traffic car. `Vehicle::initializeDriver` 0x30a8bd shows its driver, so that he stands
+   in list 0 as an object of his own, and the opening is broken off (the Player is hit, or walks away).
+2. The driver is despawned by distance on his own (`GameObjectManager::despawn` 0x316579). `NPC::OnDespawn` clears his +188.
+   Nobody touches the car's +696.
+3. The car is despawned later. `Vehicle::OnDespawn` 0x310e75 stores 0x800000 in +344, so bit 0x800 ("an AI drives it") goes, and
+   leaves +696 as it is.
+4. `SpawnPoint::spawn` 0x3067d5 takes the car from the pool as a parked one. Without 0x800, initializeDriver does not call
+   `resetDriver` 0x30a1fd, which would have made a new driver. It reads +696 and calls `positionInVehicle` 0x2f4a79 for a man
+   whose +188 is NULL: a NULL dereference at 0x2f4a8c.
+
+The original has no rescue: under unicorn, initializeDriver with that state faults at 0x2f4a8c, and with 0x800 it does not.
+
+The port lets the word go when the seat ends for good. `retailGameObjectDespawn` releases a despawned Character from every Vehicle
+that names him, and a despawned Vehicle from a driver who does not sit in it (`retailDespawnReleaseDrivers`,
+world_host_vehicle_driver.h). The readers that dereference the driver as a man in the car read `retailVehicleSeatedDriver`: the
+Player, or an NPC whose +188 is this car. A driver who stays in the word without his seat (disabled, or thrown out by a Player who
+does not sit yet) is therefore nobody to them, where the original dereferences his NULL +188. The readers that only test the word
+keep the original's answer for him. A car whose AI goes on after its driver's despawn then has no driver, like a traffic car whose
+door nobody opened: initializeDriver makes one when it needs him.
+
+| Reader of +696 | Original | Port |
+| --- | --- | --- |
+| `Vehicle::initializeDriver` | 0x30a8d6, 0x30a8e4 | releases an absent driver first, after resetDriver's step |
+| `Character::getInVehicle`, `throwOutDriver`, `openVehicleDoor`, `exitVehicle` | 0x2f3954, 0x2f4d16, 0x2f5038, 0x2f6184 | the seated driver; the tests "is it I" (0x2f4f4a, 0x2f6030) read the word |
+| `NPC::Update`, `NPC::attackTarget` (is the target car driven?) | 0x3004d0, 0x2ff996 | the word |
+| `ScriptManager` relocating the last used car | 0x33f2d6 | the word |
+| `Character::show`, `switchMoveAnimation`, `LevelObject::canSeeLevelObject` | 0x2f473c, 0x2f66a0, 0x2f6968, 0x317760 | the word: they compare it |
+| `PlayerTest::updateCarInteraction` 12, `switchAnim` 1 to 4 and 22 / 23 | 0x3040a8, 0x303c7e, 0x303cee | the word; the door's step has run initializeDriver just before, and a despawn in between clears it |
+| `VehicleController` state 11, `CopVehicleController::onEvent` | 0x3426f2, 0x341bde | the word: they compare it, or remove the man |
+| `Vehicle::disable`, `~Vehicle`, contacts | 0x311082, 0x3114e0, 0x320922, 0x320940 | the word, for the Player only (OG-661, OG-693) |
+| `Vehicle` sounds, stopDriving, applyDamage, UpdatePhysic, stepPhysic, shoot | 0x3090f4, 0x309194, 0x30a2fc, 0x30f19a, 0x30f5b8, 0x311bd6, 0x310936, 0x310bd8 | the word, for the Player only |
+| `COnFootControlHandler::onKeyboardEvent` (debug keys) | 0x32eb5a to 0x32ec78 | not ported |
+
+CityRender needs none of this. It clears the word of every car when the driver's slot is released (`despawnCitySpawnSlot`, OG-686),
+and a despawned car's Vehicle is not used again.
+
+Tests: tests/world_host_npc.cpp (`absentDriver`, the driver despawned before and after the car, a pooled car, and the door of a car
+whose driver is absent) and tests/world_host_npc_combat_binding.cpp (an absent driver is nobody to throw out).
