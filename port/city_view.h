@@ -622,9 +622,14 @@ struct CityVehiclePose {
         size_t side;
         bool exiting;
         double elapsedMs;
+        // OG-546 review: the door is the Vehicle's (ownsDoors, or a level car's that an NPC left open): its Vehicle moves,
+        // draws and sounds it, the action is the player's clips alone.
+        bool vehicleDoor = false;
     };
     std::optional<DoorAction> doorAction;
     size_t entrySide = 0;
+    // OG-703: the seated player's scene yaw: his entry's, while the car turns. None: placed in the car, not entered.
+    std::optional<float> seatedYaw;
     // OG-604: the door the car button's PlayerTest::stopDriving(6, left) 0x304701 seated the player beside
     // (Character::positionInVehicle(left)): 0 left, 1 right. Vehicle::getNearestDoorDummy 0x30b22d answers it to
     // updateCarInteraction case 6 (CityPlayerCarHost::nearestDoor), and the exit animation drive() starts for case 6's
@@ -651,9 +656,11 @@ struct CityVehiclePose {
         bool finished() const { return elapsedMs >= durationMs; }
     };
     std::optional<DriverThrow> driverThrow;
-    // OG-686: a SpawnPoint car: PlayerTest::startDriving's hideMesh (0x303b26) hides the seated player in it. In a level car
-    // CityRender still draws him (OG-504).
+    // OG-686: a SpawnPoint car.
     bool spawnPointCar = false;
+    // OG-546: whether the car's doors are its Vehicle's own (a SpawnPoint car with door animators). A level car's doors
+    // move with doorAction / jumpOutDoor when the player uses them.
+    bool ownsDoors() const;
     double seatedMs = 0;
     double wheelTravel = 0;
     bool airborne = false;
@@ -2134,8 +2141,13 @@ struct CityPlayback {
     // OG-465: the car door action and its CControlManager lock, the word (Character::openVehicleDoor 0x2f508c /
     // 0x2f50be, PlayerTest::updateCarInteraction 0x3041a2 and PlayerTest::stopDriving 0x3047c6 lock at its start;
     // PlayerTest::updateCarInteraction 0x304288 and finishedStopDriving 0x301e9a unlock at its end).
-    void beginDoorAction(size_t side, bool exiting);
-    void endDoorAction();
+    void beginDoorAction(size_t side, bool exiting, bool alreadyOpen = false);
+    // OG-546: Vehicle::closeDoor 0x30a58d of PlayerTest::switchAnim 0x303bb9 (cases 9..12) on the CityPlayback car: a
+    // SpawnPoint car's door, or a level car's that an NPC left open (its own moves with doorAction).
+    void closePlayerCarDoor(bool left);
+    // Vehicle::isDoorClosed 0x307e79 (left, right) of a car with door animators.
+    std::array<bool, 2> playerCarDoorsClosed() const;
+    void endDoorAction(bool keepLock = false); // OG-707: keepLock: PlayerTest::finishedStopDriving unlocks
     // OG-686: Character::setAnimation 0x2f1d91 of the player's clip `id` (26 / 28) in updateCarInteraction case 12.
     void beginDriverThrow(const CityOpening& opening, int32_t id);
     // The door action goes back to the open clip's end: +372 12 / 13 and 3 have not started the enter clip yet.
@@ -2839,9 +2851,17 @@ struct CitySpawnCarScene {
     std::vector<std::optional<std::array<float, 16>>> relative;
     std::vector<bool> visible;
     bool wheelsHidden = false;
+    bool skinning = true; // OG-546: Vehicle::enableSkinning's word: the body and interior skins follow the live joints
 };
 // None while the car's explosion animation does not run and its wheels are shown (the authored mesh is drawn).
+// OG-546: nor a door is open.
 std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, const CityVehiclePhysics& body);
+// OG-546: whether a SpawnPoint car's interior surfaces (CitySurface::vehicleInterior) are drawn: Vehicle::toggleInterior
+// 0x307e2d's word, true from a door's opening (or explode 0x3130a1) until onDoorClosed 0x3138d5 finds both doors closed.
+// `body`: the car's Vehicle, NULL for a car without one (closed); `exploded`: the CityPlayback car's own explosion.
+bool citySpawnCarDoorsShown(const CityVehiclePhysics* body, bool exploded);
+// OG-546: whether a surface of its car_body-node is drawn with backface culling (Vehicle::enableBackfaceCulling 0x308045).
+bool citySpawnCarSurfaceCulled(const CitySurface& surface, const CityVehiclePhysics* body, bool exploded);
 // OG-511: Vehicle::grabSceneNode 0x310499's anchor of the p_smoke_00 / p_fire_00 pool nodes (dummy_p_smoke_00-node, their
 // parent: RetailVehicle attaches both there) on the posed SpawnPoint car; none for a model without the dummy.
 std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, const std::array<float, 3>& position,

@@ -73,6 +73,7 @@ struct Fixture {
         route.handConeDegrees = 25;
         route.handDamage = 12;
         terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+        cityBindExplosionAnimators(*terrain, &vehicleFixtureAnimators()); // OG-546: the cars' door animators
         playback->itemDrops = &drops;
         playback->random48 = random48.get();
         playback->player = CityPlayerPose{{100, 0, 0}, 0};
@@ -186,7 +187,8 @@ void arrest(const CityActor& retailCar)
             "OG-595: NPC::goToVehicle did not send the officer to the car (+356 0x2000, +188).");
     f->run(900, [&] { return f->doorClip(0); });
     const auto door = f->car().seatFrame(true).door;
-    require(f->doorClip(0) && m.clock.animation == 22 && f->car().npcDoor(true).state == CityVehiclePhysics::NpcDoor::open &&
+    require(f->doorClip(0) && m.clock.animation == 22 && f->car().vehicle().isDoorOpened(true) &&
+                f->car().movedDoor(true)->name == "car_open_door" && !f->car().movedDoor(false) &&
                 std::hypot(s.pose.position[0] - door[12], s.pose.position[1] - door[13]) < 200,
             "OG-595: Character::openVehicleDoor did not open the left door at the arrival (clip 22, +236 0x100000).");
     require(f->playback->controlsLocked() && f->car().vehicle().state().immobilized && f->playback->vehicle->driverShown &&
@@ -367,7 +369,191 @@ void interrupted(const CityActor& retailCar, During during)
     require(!f->playback->controlsLocked() && !f->car().vehicle().state().immobilized,
             "OG-595: the player stays locked in a held car after the officer is gone.");
 }
+// OG-546: the car's own doors: Vehicle::Load's animators, openDoor 0x313a7d, openDoorFromInside 0x3139f9, closeDoor 0x30a58d
+// and onDoorClosed 0x3138d5, with the words the renderer reads.
+void vehicleDoorWords(const CityActor& retailCar)
+{
+    auto f = std::make_unique<Fixture>(retailCar);
+    auto& body = f->car();
+    auto& v = body.vehicle();
+    const auto& e = body.effects();
+    const auto shut = [&] { return !e.skinning && !e.interiorShown && e.backfaceCulling; };
+    const auto shown = [&] { return e.skinning && e.interiorShown && !e.backfaceCulling; };
+    require(body.hasDoorAnimators() && !body.movedDoor(true) && !body.movedDoor(false) && shut() && !body.inWorldFrame(),
+            "OG-546: a loaded car has no door animators, or a door of it is open.");
+    require(!body.explosionSceneNode("root-node") && !body.explosionSceneNode("interior-node"),
+            "OG-546: a car with its doors shut answers its scene nodes.");
+    v.openDoor(true);
+    require(shown() && !v.isDoorClosed(true) && v.isDoorOpened(true) && v.isDoorClosed(false) && body.movedDoor(true) &&
+                body.movedDoor(true)->name == "car_open_door" && body.movedDoor(true)->timeMs == 0,
+            "OG-546: openDoor 0x313a7d: the closed word, the interior, the skinning, the culling and the open clip.");
+    f->frame();
+    const auto early = body.movedDoor(true)->timeMs;
+    f->run(100, [&] { return false; });
+    const auto held = body.movedDoor(true)->timeMs;
+    require(early > 0 && early < held, "OG-546: the world's frames do not advance the open door's clip.");
+    f->run(20, [&] { return false; });
+    require(body.movedDoor(true) && body.movedDoor(true)->timeMs == held && shown(),
+            "OG-546: the open door of a standing car is not held at its clip's end.");
+    v.openDoorFromInside(false);
+    require(body.movedDoor(false)->name == "car_exit_car", "OG-546: openDoorFromInside 0x3139f9 does not play car_exit_car.");
+    v.closeDoor(true);
+    require(v.doorInTransition(true) && v.isDoorOpened(true) && body.movedDoor(true)->name == "car_close_door",
+            "OG-546: closeDoor 0x30a58d: the transition word and the close clip.");
+    f->run(300, [&] { return v.isDoorClosed(true); });
+    require(v.isDoorClosed(true) && !body.movedDoor(true) && !v.isDoorClosed(false) && shown(),
+            "OG-546: onDoorClosed 0x3138d5 hides the interior while the other door is open.");
+    f->run(300, [&] { return v.isDoorClosed(false); });
+    require(v.isDoorClosed(false) && shut(), "OG-546: the exit clip's end does not shut the car.");
+    // Vehicle::Update: an open door closes above 10 km/h.
+    v.openDoor(false);
+    for (int i = 0; i < 400 && !v.isDoorClosed(false); ++i) f->playback->drive(*f->world, *f->terrain, {0, 1}, 16, false);
+    require(v.isDoorClosed(false) && shut(), "OG-546: the open door of a driven car does not close.");
+}
+
+// OG-546: the player at a SpawnPoint car: his sequence opens and closes the car's own doors.
+void playerAtSpawnCar(const CityActor& retailCar)
+{
+    auto f = std::make_unique<Fixture>(retailCar);
+    auto& p = *f->playback;
+    auto& car = *p.vehicle;
+    auto& body = f->car();
+    auto& v = body.vehicle();
+    for (auto& side : f->world->actors[0].doorClips)
+        side = {{"car_open_door", 500, {}}, {"car_close_door", 750, {}}, {"car_exit_car", 1000, {}}};
+    f->world->vehicleCharacterClips.emplace();
+    for (auto& side : *f->world->vehicleCharacterClips) {
+        side.open.durationMs = 500;
+        side.enter.durationMs = 500;
+        side.close.durationMs = 750;
+        side.exit.durationMs = 1000;
+    }
+    require(!car.ownsDoors(), "OG-546: a level car's doors are not the player's doorAction.");
+    car.spawnPointCar = true;
+    require(car.ownsDoors() && p.playerCarDoorsClosed() == std::array{true, true}, "OG-546: the SpawnPoint car's door words.");
+    CitySurface interior{}, exterior{};
+    interior.vehicleInterior = true;
+    exterior.vehicleExterior = true;
+    const auto drawnOpen = [&] {
+        return citySpawnCarDoorsShown(&body, false) && !citySpawnCarSurfaceCulled(exterior, &body, false);
+    };
+    require(!drawnOpen() && citySpawnCarSurfaceCulled(exterior, &body, false) && !citySpawnCarSurfaceCulled(interior, &body, false) &&
+                !citySpawnCarDoorsShown(nullptr, false) && citySpawnCarDoorsShown(&body, true) &&
+                !citySpawnCarSurfaceCulled(exterior, &body, true),
+            "OG-546: the drawn interior and culling of a shut and of an exploded car.");
+
+    car.occupied = false;
+    require(p.beginPlayerCarEntry(*f->world, 1), "OG-546: the entry did not open the door with its sound.");
+    require(car.doorAction && p.playerCarDoorsClosed() == std::array{true, false} && drawnOpen() &&
+                body.movedDoor(false)->name == "car_open_door",
+            "OG-546: the entry did not run Vehicle::openDoor on the player's side.");
+    p.closePlayerCarDoor(false);
+    require(v.doorInTransition(false), "OG-546: PlayerTest::switchAnim's closeDoor did not reach the car.");
+    // The door an NPC left open is taken as it is: no second openDoor, no sound, behind the open clip.
+    car.doorAction.reset();
+    p.controlUnlock();
+    v.openDoor(true);
+    f->run(60, [&] { return false; });
+    const auto held = body.movedDoor(true)->timeMs;
+    require(held > 0 && !p.beginPlayerCarEntry(*f->world, 0), "OG-546: an open door is opened again.");
+    require(body.movedDoor(true)->timeMs == held && car.doorAction && car.doorAction->elapsedMs >= 500,
+            "OG-546: the entry through an open door does not start behind the open clip.");
+    car.doorAction.reset();
+    p.controlUnlock();
+    // A door still closing: isDoorOpened 0x307e59 reads the closed word alone, so case 1 does not open it again.
+    v.closeDoor(true);
+    f->run(5, [&] { return false; });
+    require(v.doorInTransition(true) && !p.beginPlayerCarEntry(*f->world, 0) && v.doorInTransition(true) &&
+                body.movedDoor(true)->name == "car_close_door" && car.doorAction->vehicleDoor,
+            "OG-546: the entry through a closing door opens it again.");
+    f->run(300, [&] { return v.isDoorClosed(true); });
+    require(v.isDoorClosed(true), "OG-546: the closing door the player entered through does not shut.");
+    car.doorAction.reset();
+    p.controlUnlock();
+    // A level car: its own door moves with doorAction, a door an NPC left open is the Vehicle's (its words, no sound).
+    car.spawnPointCar = false;
+    require(p.beginPlayerCarEntry(*f->world, 0) && !car.doorAction->vehicleDoor && v.isDoorClosed(true),
+            "OG-546: a level car's entry does not move the door with doorAction.");
+    car.doorAction.reset();
+    p.controlUnlock();
+    v.openDoor(true);
+    f->run(60, [&] { return false; });
+    require(!p.beginPlayerCarEntry(*f->world, 0) && car.doorAction->vehicleDoor && car.doorAction->elapsedMs >= 500 &&
+                p.playerCarDoorsClosed() == std::array{false, true} && body.movedDoor(true)->name == "car_open_door",
+            "OG-546: the open door of a level car is opened again.");
+    p.closePlayerCarDoor(true);
+    require(v.doorInTransition(true), "OG-546: the level car's open door is not closed behind the player.");
+    car.doorAction.reset();
+    p.controlUnlock();
+    car.spawnPointCar = true;
+    // PlayerTest::jumpOutOfCar: the Vehicle's own exit clip, with no doorAction.
+    require(p.beginJumpOutDoor(*f->world, 1, 1.f) && !car.jumpOutDoor && body.movedDoor(false)->name == "car_exit_car",
+            "OG-546: the jump-out does not open the SpawnPoint car's own door.");
+}
+
+// OG-707: the exit clip's end leaves the CControlManager lock to PlayerTest::finishedStopDriving 0x301e9a.
+void exitKeepsLock(const CityActor& retailCar)
+{
+    for (const bool playerTest : {true, false}) {
+        auto f = std::make_unique<Fixture>(retailCar);
+        auto& p = *f->playback;
+        for (auto& side : f->world->actors[0].doorClips) side = {{"car_exit_car", 100, {}}};
+        f->world->vehicleCharacterClips.emplace();
+        for (auto& side : *f->world->vehicleCharacterClips) side.exit.durationMs = 100;
+        if (!playerTest) p.playerStopDriving = {};
+        p.vehicle->occupied = false;
+        p.vehicle->doorAction = CityVehiclePose::DoorAction{0, true, 0};
+        p.controlLock();
+        for (int i = 0; i < 10; ++i) p.drive(*f->world, *f->terrain, {0, 0}, 16, false);
+        require(!p.vehicle->doorAction && p.controlsLocked() == playerTest && p.carButtonAccepted() != playerTest,
+                "OG-707: the car button is accepted between the exit clip's end and finishedStopDriving.");
+    }
+}
+
+// OG-703: PlayerTest::startDriving 0x303b26's hideMesh hides the seated player in a level car as in any other.
+void seatedPlayerHidden(const CityActor& retailCar)
+{
+    auto f = std::make_unique<Fixture>(retailCar);
+    auto& p = *f->playback;
+    const CitySurface player{0, 3, "", {1, 1, 1, 0}, 0, UINT32_MAX, true};
+    f->world->vehicleSeated = meleeTestClip(36, "seated");
+    const auto visible = [&] { return citySurfaceVisible(player, *f->world, p); };
+    p.playerCombat.movementFlags &= ~0x800u;
+    require(visible(), "OG-703: the fixture's player is not drawn.");
+    p.playerCombat.movementFlags |= 0x800u;
+    for (const bool spawnPointCar : {false, true}) {
+        p.vehicle->spawnPointCar = spawnPointCar;
+        p.vehicle->driverShown = false;
+        require(!visible(), "OG-703: the player hidden by startDriving is drawn in the car.");
+        p.vehicle->driverShown = true;
+        require(visible(), "OG-703: the player an NPC pulls out (openVehicleDoor 0x2f5046) is not drawn.");
+    }
+}
+
+// The drawn doors of every SpawnPoint car model: city_collision_assets.cpp (retailSpawnCarDoors).
+void vehicleDoors(const CityActor& retailCar)
+{
+    vehicleDoorWords(retailCar);
+    playerAtSpawnCar(retailCar);
+    exitKeepsLock(retailCar);
+    seatedPlayerHidden(retailCar);
+}
 } // namespace
+
+RetailColladaAnimatorDatabase& vehicleFixtureAnimators(RetailColladaAnimatorDatabase* set)
+{
+    static RetailColladaAnimatorDatabase* database = nullptr;
+    if (set) database = set;
+    if (!database) throw std::logic_error("OG-546: no animator database for the vehicle fixtures.");
+    return *database;
+}
+
+void verifyVehicleDoors(const CityActor& retailCar)
+{
+    vehicleDoors(retailCar);
+    std::cout << "OG-546: the car's own doors (open, held, closed, from the inside, above 10 km/h), the player's entry and "
+                 "jump-out through them; OG-707: the exit's lock; OG-703: the hidden seated player.\n";
+}
 
 void verifyPlayerPulledOut(const CityActor& retailCar)
 {

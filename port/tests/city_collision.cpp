@@ -1,6 +1,7 @@
 // city_collision_test's driver: the suites (city_collision_fixture.h) in their original order, the --vehicles
 // fixtures, and with a data directory the retail-data checks.
 #include "city_collision_fixture.h"
+#include "retail_collada_animator.h"
 
 using namespace city_collision;
 
@@ -18,6 +19,8 @@ int wmain(int argc, wchar_t** argv)
                 heapOpening([&] { return loadCityOpening(files, city, RetailLanguage::english, libraries); });
             const auto& opening = *openingOwner;
             const auto& retailCar = cityRetailVehicleActor(opening);
+            RetailColladaAnimatorDatabase animators(files);
+            vehicleFixtureAnimators(&animators);
             verifyDoorSounds(retailCar);
             verifyScriptRetailVehicle(retailCar);
             verifyUnreleasedDriveWellVehicle(retailCar);
@@ -35,6 +38,7 @@ int wmain(int argc, wchar_t** argv)
             verifyThrownOutDriver(retailCar, true);
             verifyThrownOutDriver(retailCar, false, true);
             verifyPlayerPulledOut(retailCar); // OG-595
+            verifyVehicleDoors(retailCar);    // OG-546
             verifySpiedTargetInCarSensor(retailCar); // OG-697
             verifyVehicleCameraAfterOpening(retailCar);
             verifyOverlappingSpawnDepenetration(retailCar); // OG-419

@@ -587,18 +587,19 @@ class CityVehiclePhysics : public std::enable_shared_from_this<CityVehiclePhysic
     // OG-595: the Vehicle as an owner that a seat view (RetailWorldNpcVehicle, Character +188) can watch.
     std::weak_ptr<RetailVehicle> vehicleIdentity() const;
 
-    // ---- OG-595: a door an NPC opened (Character::openVehicleDoor 0x2f4fed's Vehicle::openDoor 0x313a7d). A CityRender
-    // car loads no door animators, so the Vehicle's own closed words cannot take the call; these are its left / right
-    // words and the time of the door's clip. isDoorOpened 0x307e59 / isDoorClosed 0x307e79 read them, and Vehicle::Update's
-    // closeDoor 0x30a58d above 10 km/h (or the player's next use of the doors, resetNpcDoors) closes the door.
-    enum class NpcDoor { closed, open, closing };
-    struct NpcDoorState {
-        NpcDoor state = NpcDoor::closed;
-        std::uint32_t elapsedMs = 0; // since the open or close began (the world's clock)
+    // ---- OG-546: the doors (VEHICLE.md "OG-546"). They are RetailVehicle's own: openDoor 0x313a7d, openDoorFromInside
+    // 0x3139f9, closeDoor 0x30a58d and doorTransitionCallback 0x313955 over the two animators Vehicle::Load adds to the
+    // scene root; the world's frame advances their timelines. The Vehicle's sounds reach the SoundManager of the world
+    // frame's callees: a caller that opens a door outside one (inWorldFrame false) plays sound 122 itself.
+    bool inWorldFrame() const;
+    // False without the world's animator database (setExplosionAnimators): opening a door then throws.
+    bool hasDoorAnimators() const;
+    // The clip a door that is not closed (+1002 / +1003) stands in, and the time in it; none for a closed door.
+    struct DoorClip {
+        std::string name;
+        std::uint32_t timeMs = 0;
     };
-    NpcDoorState npcDoor(bool left) const;
-    void openNpcDoor(bool left);
-    void resetNpcDoors();
+    std::optional<DoorClip> movedDoor(bool left) const;
 
     // ---- OG-509: the car's own dead timer and explode (VEHICLE.md "OG-509"). A CityRender car that is not the
     // CityPlayback car (a SpawnPoint traffic or parked car, the race rival, the Cooper's car) runs Vehicle::Update
@@ -640,7 +641,7 @@ class CityVehiclePhysics : public std::enable_shared_from_this<CityVehiclePhysic
         std::int32_t sceneMaterialType = 0; // Update's fade: SetMaterialType(scene, 25)
         std::optional<std::uint8_t> sceneAlpha; // Update's fade: GS3DStuff::SetAlpha(scene, alpha, 0)
         bool wheelsHidden = false;         // Vehicle::hideWheels 0x3090b0 (postExplosion)
-        bool skinning = false, interiorShown = false, backfaceCulling = true; // explode / repair's scene toggles
+        bool skinning = false, interiorShown = false, backfaceCulling = true; // explode's, repair's and the doors' toggles
         bool explosionAnimation = false;   // the +952 animator added to the scene (explode's 0x31312a)
         std::uint32_t fireSounds = 0;      // SoundManager::playEx(119, loop) calls (the dead branch's fire sound)
     };
@@ -650,6 +651,7 @@ class CityVehiclePhysics : public std::enable_shared_from_this<CityVehiclePhysic
     // (getRelativeTransformation 0x2738b1: the animator's position / rotation tracks), and its own visible flag (the
     // CVisibility tracks; Vehicle::hideWheels 0x3090b0's GS3DStuff::SetVisibility 0x2dc038 reaches the wheel mesh nodes
     // through the renderer's wheel ranges instead). None while no explosion animation runs or the scene has no such node.
+    // OG-546: also, while a door is open (Effects::skinning), a node that a door animator's track names.
     struct SceneNodeWords {
         std::array<float, 16> relative{}; // a RetailSceneMatrix
         bool visible = true;

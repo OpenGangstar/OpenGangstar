@@ -506,6 +506,10 @@ void verifyPedestrianCrew(const CityActor& retailCar, bool carDespawns); // OG-5
 void verifyThrownOutDriver(const CityActor& retailCar, bool aggressive, bool noGround = false); // OG-686, OG-672
 // city_collision_pull_out.cpp
 void verifyPlayerPulledOut(const CityActor& retailCar); // OG-595
+void verifyVehicleDoors(const CityActor& retailCar);    // OG-546, OG-703, OG-707
+// OG-546: the retail animator database of the --vehicles run (city_collision.cpp), which gives a fixture's cars their door
+// animators (cityBindExplosionAnimators before the first car).
+RetailColladaAnimatorDatabase& vehicleFixtureAnimators(RetailColladaAnimatorDatabase* set = nullptr);
 
 // city_collision_spy_target.cpp
 void verifySpiedTarget(); // OG-697

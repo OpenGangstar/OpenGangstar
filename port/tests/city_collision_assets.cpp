@@ -1,5 +1,6 @@
 // city_collision_test (OG-448 split): the retail-data checks of the asset mode (scripts, opening, payphone, retry).
 #include "city_collision_fixture.h"
+#include "retail_collada_animator.h" // OG-546: the door animators
 #include "retail_vehicle.h" // OG-419: the parked car's chassis
 
 #include <tuple> // OG-496
@@ -2179,6 +2180,16 @@ void retailDoorVehicle(RetailDoorContext& context)
         sampleChangesPose(false, clips.open.durationMs + clips.enter.durationMs / 2.0);
         sampleChangesPose(false, clips.open.durationMs + clips.enter.durationMs + clips.close.durationMs / 2.0);
         sampleChangesPose(true, clips.exit.durationMs / 2.0);
+        // OG-703: the entry clip's end is the close-door clip's start: the player neither turns nor moves between them.
+        const auto entered = double(clips.open.durationMs) + clips.enter.durationMs;
+        const auto before = samplePlayer(false, entered - 0.01), after = samplePlayer(false, entered + 0.01);
+        float jump = 0;
+        for (size_t i = 0; i < before.size(); ++i)
+            jump = std::max(jump, std::hypot(before[i].position[0] - after[i].position[0], before[i].position[1] - after[i].position[1],
+                                             before[i].position[2] - after[i].position[2]));
+        std::cout << (side == 0 ? "Left" : "Right") << " entry to close-door clip: " << jump << " cm at most.\n";
+        // The retail right clips themselves lean the other way there (Bip01 y / w signs): 30.6 cm; the left ones join at 0.9.
+        require(jump < (side == 0 ? 5.f : 35.f), "OG-703: the player jumps between the entry and the close-door clip.");
         std::cout << (side == 0 ? "Left" : "Right") << " player door, entry, close, and exit poses passed.\n";
     }
     auto& vehicle = *playback.vehicle;
@@ -2585,6 +2596,91 @@ void retailDoorJumpRamps(RetailDoorContext& context)
               << " crossed by the player, " << walked << " by a pedestrian, " << blocked << " runs stopped; up to " << top
               << " cm above the ground\n";
 }
+
+// OG-546: every SpawnPoint car model: its door libraries (Vehicle::Load's animators), the interior-node and the drawn
+// mesh of each door through open, held and closed, over the car's own Vehicle.
+void retailSpawnCarDoors(RetailDoorContext& context)
+{
+    std::map<uint8_t, size_t> slots;
+    std::map<uint8_t, const CityActor*> spawnActors;
+    for (size_t slot = 0; slot < context.ambientMeshes.size(); ++slot) {
+        slots.emplace(context.retailPool.metatype(slot), slot);
+        spawnActors.emplace(context.retailPool.metatype(slot), context.ambientMeshes[slot].actor.get());
+    }
+    const auto cars = loadCitySpawnCars(context.assets, context.city, spawnActors,
+                                        loadCityScene(context.assets, "./char_pthug.bdae"), context.libraries);
+    RetailColladaAnimatorDatabase animators(context.assets);
+    auto random48 = std::make_unique<RetailRandom48>();
+    RetailIrrlichtRandomizer randomizer;
+    CityVehicleCallees callees;
+    callees.random48 = random48.get();
+    callees.randomizer = &randomizer;
+    CityVehicleStatistics statistics;
+    std::cout << "OG-546: SpawnPoint car doors (left / right displaced vertices, interior and body surfaces):\n";
+    for (const auto& [id, car] : cars) {
+        const auto& mesh = context.ambientMeshes.at(slots.at(id));
+        const auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000));
+        cityBindExplosionAnimators(*terrain, &animators);
+        CityVehicleBody body;
+        body.attach(car.actor, *terrain, {0, 0, 0}, 0, std::nullopt, false);
+        auto& physics = *body.physics;
+        auto& v = physics.vehicle();
+        size_t interior = 0, exterior = 0;
+        for (size_t i = mesh.firstSurface; i < mesh.firstSurface + mesh.surfaceCount; ++i) {
+            const auto& surface = context.ambientGeometry.surfaces.at(i);
+            require(!(surface.vehicleInterior && surface.vehicleExterior), "OG-546: a surface in the interior and the body.");
+            interior += surface.vehicleInterior;
+            exterior += surface.vehicleExterior;
+        }
+        const auto check = [&](bool good, const char* what) { require(good, (car.actor.name + ": " + what).c_str()); };
+        check(interior > 0 && exterior > 0 && !mesh.skins.empty(), "no interior-node, car_body-node or body skin.");
+        check(physics.hasDoorAnimators() && !citySpawnCarScene(mesh, physics), "a loaded car is not shut.");
+        const auto posed = [&] {
+            std::vector<CityVertex> out(mesh.source.size());
+            const auto scene = citySpawnCarScene(mesh, physics);
+            poseCitySpawnMesh(mesh, {0, 0, 0}, {0, 0, 0}, 0, out.data(), false, {}, scene ? &*scene : nullptr);
+            return out;
+        };
+        const auto shut = posed();
+        // The interior (hidden while the car is shut) re-skins too: only the other vertices are the doors.
+        const auto interiorRange = *std::find_if(mesh.nodeRanges.begin(), mesh.nodeRanges.end(), [&](const auto& range) {
+            return mesh.actor->model.nodes.at(range.node).name == "interior-node";
+        });
+        // Vertices displaced, and the sum of their x: a left door's vertices are on the other side of the car from a right's.
+        const auto displaced = [&](const std::vector<CityVertex>& now) {
+            std::pair<size_t, double> result{0, 0};
+            for (size_t i = 0; i < now.size(); ++i) {
+                const auto &a = now[i].position, &b = shut[i].position;
+                if (i >= interiorRange.firstVertex && i < interiorRange.firstVertex + interiorRange.vertexCount) continue;
+                const auto distance = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+                check(std::isfinite(distance) && distance < 400, "a door displaces a vertex off the car.");
+                if (distance <= 1) continue;
+                ++result.first;
+                result.second += b[0];
+            }
+            return result;
+        };
+        std::array<std::pair<size_t, double>, 2> open;
+        for (const bool left : {true, false}) {
+            v.openDoor(left);
+            check(citySpawnCarScene(mesh, physics).has_value(), "an open door has no scene.");
+            for (int i = 0; i < 60; ++i) physics.advance(20, 0, 0, callees, statistics);
+            open[left ? 0 : 1] = displaced(posed());
+            check(citySpawnCarDoorsShown(&physics, false), "the interior is hidden behind an open door.");
+            v.closeDoor(left);
+            for (int i = 0; i < 300 && !v.isDoorClosed(left); ++i) physics.advance(20, 0, 0, callees, statistics);
+            check(v.isDoorClosed(left) && !citySpawnCarScene(mesh, physics) && displaced(posed()).first == 0 &&
+                        !citySpawnCarDoorsShown(&physics, false),
+                    "a closed door does not draw the authored car.");
+        }
+        std::cout << "  " << int(id) << " " << car.actor.name << ' ' << v.tuning().leftDoorAnimation << " / "
+                  << v.tuning().rightDoorAnimation << ": " << open[0].first << " / " << open[1].first << " of "
+                  << shut.size() << ", " << interior << " + " << exterior << " of " << mesh.surfaceCount << " surfaces\n";
+        check(open[0].first && open[1].first && open[0].first < shut.size() / 2 && open[1].first < shut.size() / 2 &&
+                    open[0].second * open[1].second < 0,
+                "the two doors do not move two sides of the car.");
+    }
+}
 } // namespace
 
 void poseRetailDoor(const std::filesystem::path& root)
@@ -2611,6 +2707,7 @@ void poseRetailDoor(const std::filesystem::path& root)
     retailDoorPayphone(context);
     retailDoorVehicle(context);
     retailDoorParkedSpawnDepenetration(context); // OG-419
+    retailSpawnCarDoors(context); // OG-546
     // OG-622's stick clips, which the application loads (vulkan.cpp cityLoadPlayerJumpOutClips).
     for (auto& actor : openingOwner->actors)
         if (actor.name == "Player") {

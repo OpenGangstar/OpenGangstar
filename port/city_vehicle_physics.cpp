@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -139,8 +140,6 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     // reaches ContactListener::Remove for the sensor contacts after `car` is already reset).
     RetailVehicle *self = nullptr;
     CityVehiclePhysics *owner = nullptr; // OG-595: the object this Impl belongs to (CityVehicleWorld::physicsOf)
-    std::array<CityVehiclePhysics::NpcDoor, 2> npcDoors{}; // OG-595: left, right
-    std::array<std::uint32_t, 2> npcDoorSince{};           // the world's clock at the last change
     bool driving = false;
     // OG-435: the follower adapter (CityVehiclePhysics::follow): a car a CityRender mover drives, whether the world's
     // last frame held it (hit, dead or blocked) or ended its hold (resync), and the pose and velocity follow last gave.
@@ -165,6 +164,7 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     CityVehiclePhysics::Effects effects;
     std::shared_ptr<RetailColladaAnimator> explosion;
     bool explosionAttached = false;
+    std::set<std::string> doorTargets; // OG-546: the nodes the two door animators' tracks name
 
     Impl(CityVehicleWorld &c, b2World &w, RetailHeightTerrain &t)
         : contacts(c), world(w), terrain(t),
@@ -254,7 +254,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         // wheels, +692 exterior. OG-610: the door statements run at their Load position, after the door animators
         // (0x31017e..0x3101d4, not built here) and before +324 (0x3101fe): getSceneNodeFromUID of the left / right
         // door dummy (0x3101de / 0x3101ee) stored at +316 / +320 (0x3101e8 / 0x3101f8), NULL for a missing dummy.
+        // OG-546: the door animators (0x31017e..0x3101d4) are built here when the world has an animator database.
         // The other statements of the block this stand-in skips are WORLD_LOAD.md "OG-610" tracked gaps.
+        loadDoorAnimators(v, scene);
         v.loadDoorNodes(scene);
         auto &root = scene.root();
         v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
@@ -278,9 +280,17 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         }
     }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
-        // enableSkinning(false) / enableBackfaceCulling / toggleInterior(false) / the shadow addChild: the
-        // CityRender car draws from its own actor (vehicleTransform), not this scene.
+        // OG-546: enableSkinning(false) 0x31039a, enableBackfaceCulling(true) 0x3103a2, toggleInterior(false) 0x3103aa:
+        // the words the renderer reads. The shadow addChild: the CityRender car draws its shadow with its actor.
+        effects.skinning = false;
+        effects.backfaceCulling = true;
+        effects.interiorShown = false;
     }
+    // OG-546: Vehicle::Load 0x31017e..0x3101d4: constructAnimator of the Car record's two door libraries (+768 / +772),
+    // stored at +760 / +764, each added to the scene root, whose animator list retains it. Without an animator database
+    // (CityVehicleWorld::setExplosionAnimators; the renderer always binds one) the car has none and Vehicle::openDoor
+    // throws, as the original's NULL virtual call would stop.
+    void loadDoorAnimators(RetailVehicle &v, RetailActorScene &scene);
     // OG-509: CColladaDatabase::constructAnimator 0x298068 through the world's animator database
     // (CityVehicleWorld::setExplosionAnimators; none: NULL, as for a missing resource). The CityPlayback car's explosion
     // stays CityRender's (CityVehiclePose::updateExplosion, updateCityMissionCarExplosion): its explode never runs here.
@@ -367,8 +377,8 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     void setTimelineScale(RetailVehicle &, RetailVehicleNode node, float scale) override {
         effectNode(node, "ITimelineController::setScale").timelineScale = scale;
     }
-    // OG-509: explode's and repair's scene toggles (with the explosion timeline +956): their words (the CityRender car is
-    // drawn from its actor, which keeps its skinning, interior and culling: VEHICLE.md "OG-509").
+    // OG-509: explode's and repair's scene toggles (with the explosion timeline +956), OG-546: and the doors' (openDoor /
+    // onDoorClosed): their words, which the renderer reads for a SpawnPoint car (VEHICLE.md "OG-546").
     void enableSkinning(RetailVehicle &, bool value) override { effects.skinning = value; }
     void toggleInterior(RetailVehicle &, bool value) override { effects.interiorShown = value; }
     void enableBackfaceCulling(RetailVehicle &, bool value) override { effects.backfaceCulling = value; }
@@ -389,22 +399,11 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
         effects.wheelsHidden = !visible; // OG-509: Vehicle::hideWheels 0x3090b0 (postExplosion) / showWheels
     }
     void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override { unreachable("Vehicle door sound suppression"); }
-    // The doors: CityPlayback::drive's door animation (CityVehiclePose::doorAction) plays the door clips and
-    // closes them; the Vehicle's own door words stay closed (no door animators), as isDoorOpened reads them. OG-595: a
-    // door an NPC opened is open in npcDoors, and Vehicle::Update's closeDoor 0x30a58d above 10 km/h closes it there.
-    bool isDoorOpened(RetailVehicle &v, bool left) override {
-        return v.isDoorOpened(left) || npcDoors[left ? 0 : 1] == CityVehiclePhysics::NpcDoor::open;
-    }
+    // OG-546: the doors are the Vehicle's own (+1002..+1005 and the animators +760 / +764). Only a level car the player
+    // uses keeps CityPlayback::drive's door animation (CityVehiclePose::doorAction), which leaves these words alone.
+    bool isDoorOpened(RetailVehicle &v, bool left) override { return v.isDoorOpened(left); }
     bool doorInTransition(RetailVehicle &v, bool left) override { return v.doorInTransition(left); }
-    void closeDoor(RetailVehicle &, bool left) override {
-        const auto side = left ? 0 : 1;
-        if (npcDoors[side] != CityVehiclePhysics::NpcDoor::open)
-            unreachable("Vehicle::closeDoor 0x30a58d (an open Vehicle door)");
-        npcDoors[side] = CityVehiclePhysics::NpcDoor::closing;
-        npcDoorSince[side] = realTime();
-        // The close clip's end runs Vehicle::onDoorClosed 0x3138d5 (sound 113). Without a door timeline it plays here.
-        playSound(113, false, true);
-    }
+    void closeDoor(RetailVehicle &v, bool left) override { v.closeDoor(left); }
     // SoundManager (playEx / isSoundPlaying / stop) and the application lrand48 stream.
     bool isSoundPlaying(std::int32_t id) override {
         auto *audio = callees ? callees->audio : nullptr;
@@ -1431,6 +1430,26 @@ std::shared_ptr<RetailActorSceneAnimator> CityVehiclePhysics::Impl::constructAni
     return explosion;
 }
 
+void CityVehiclePhysics::Impl::loadDoorAnimators(RetailVehicle &v, RetailActorScene &scene) {
+    auto *database = contacts.impl().explosionAnimators;
+    if (!database)
+        return;
+    std::array<std::shared_ptr<RetailColladaAnimator>, 2> doors;
+    const std::array<const std::string *, 2> names{&v.tuning().leftDoorAnimation, &v.tuning().rightDoorAnimation};
+    for (std::size_t side = 0; side < doors.size(); ++side) {
+        doors[side] = database->constructAnimator(*names[side]);
+        if (!doors[side])
+            throw std::runtime_error("Vehicle::Load 0x3101aa: no door animator in \"" + *names[side] +
+                                     "\" (original NULL drop).");
+    }
+    v.bindDoorAnimators(doors[0].get(), doors[1].get());
+    for (auto &door : doors) {
+        scene.root().addAnimator(door);
+        for (const auto &track : door->source().tracks)
+            doorTargets.insert(track.target);
+    }
+}
+
 std::optional<RetailVehicleTimeline> CityVehiclePhysics::Impl::timeline(RetailVehicle &, RetailVehicleNode node) {
     auto &effect = effectNode(node, "(*getAnimators().begin())->getTimelineCtrl() of a Vehicle node");
     auto &part = contacts.impl();
@@ -2238,16 +2257,21 @@ CityVehiclePhysics::~CityVehiclePhysics() {
 RetailVehicle &CityVehiclePhysics::vehicle() { return *state->car; }
 std::weak_ptr<RetailVehicle> CityVehiclePhysics::vehicleIdentity() const { return state->car; }
 
-CityVehiclePhysics::NpcDoorState CityVehiclePhysics::npcDoor(bool left) const {
-    const auto side = left ? 0 : 1;
-    return {state->npcDoors[side], state->npcDoors[side] == NpcDoor::closed ? 0u : state->realTime() - state->npcDoorSince[side]};
+bool CityVehiclePhysics::inWorldFrame() const { return state->callees != nullptr; }
+bool CityVehiclePhysics::hasDoorAnimators() const {
+    const auto &scene = state->car->pooledScene();
+    return scene.leftDoorAnimator && scene.rightDoorAnimator;
 }
-void CityVehiclePhysics::openNpcDoor(bool left) {
-    const auto side = left ? 0 : 1;
-    state->npcDoors[side] = NpcDoor::open;
-    state->npcDoorSince[side] = state->realTime();
+std::optional<CityVehiclePhysics::DoorClip> CityVehiclePhysics::movedDoor(bool left) const {
+    const auto &v = *state->car;
+    if (v.isDoorClosed(left))
+        return std::nullopt;
+    const auto &scene = v.pooledScene();
+    auto *animator = static_cast<RetailActorSceneAnimator *>(left ? scene.leftDoorAnimator : scene.rightDoorAnimator);
+    const auto *timeline = static_cast<const RetailTimeline *>(retailColladaAnimatorTimeline(*animator));
+    return DoorClip{timeline->clipName(timeline->currentClipIndex()),
+                    static_cast<std::uint32_t>(timeline->timeMs() - timeline->currentClipStart())};
 }
-void CityVehiclePhysics::resetNpcDoors() { state->npcDoors = {}; }
 
 void CityVehiclePhysics::setOwnsExplosion(bool value) { state->ownsExplosion = value; }
 bool CityVehiclePhysics::ownsExplosion() const { return state->ownsExplosion; }
@@ -2256,7 +2280,8 @@ const CityVehiclePhysics::Effects &CityVehiclePhysics::effects() const { return 
 
 std::optional<CityVehiclePhysics::SceneNodeWords> CityVehiclePhysics::explosionSceneNode(const std::string &uid) const {
     auto &s = *state;
-    if (!s.effects.explosionAnimation || !s.car)
+    // OG-546: with a door open (skinning on) the nodes the door animators move; the others keep their authored place.
+    if (!s.car || !(s.effects.explosionAnimation || (s.effects.skinning && s.doorTargets.count(uid))))
         return std::nullopt;
     auto *scene = s.car->sceneNode();
     if (!scene)

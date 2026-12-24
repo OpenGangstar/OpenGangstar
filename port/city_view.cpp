@@ -215,6 +215,11 @@ std::vector<Transform> restSkeleton(const CityScene& model)
     return transforms;
 }
 
+bool finitePosition(const Vec3& position)
+{
+    return std::isfinite(position[0]) && std::isfinite(position[1]) && std::isfinite(position[2]);
+}
+
 const CityMesh& skinSourceMesh(const CityScene& model, const CitySkin& skin)
 {
     const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
@@ -771,7 +776,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                  size_t actorIndex = 0, CityVehicleGeometry* vehicle = nullptr,
                  std::vector<CityCheckpointMesh>* markerMeshes = nullptr,
                  bool district = false, bool staticCollision = false, bool levelObject = false,
-                 std::vector<CitySpawnNodeRange>* nodeRanges = nullptr)
+                 std::vector<CitySpawnNodeRange>* nodeRanges = nullptr, bool restSkinning = true)
 {
     std::vector<Transform> transforms;
     transforms.reserve(scene.nodes.size());
@@ -839,7 +844,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
             if (actor && geometry.sourcePath.empty()) {
                 for (size_t i = 0; i < actor->skins.size() && !skinIndex; ++i)
                     if (actor->skins[i].meshName == mesh->name) skinIndex = i;
-                if (skinIndex) {
+                if (skinIndex && restSkinning) { // OG-546: false: a car whose skinning is off until a door opens
                     if (&scene != &actor->model) throw std::runtime_error("City actor skin outside its model.");
                     restSkin = skinModelVertices(scene, actor->skins[*skinIndex], restSkeleton(scene), nullptr);
                 }
@@ -1033,28 +1038,31 @@ const CityAnimationClip* doorClip(const CityActor& actor, size_t side, const cha
     return clip == sideClips.end() ? nullptr : &*clip;
 }
 
+// OG-595 / OG-546: a level car's door that an NPC opened: the clip the Vehicle's door timeline stands in.
+std::pair<const CityAnimationClip*, double> vehicleOwnDoorFrame(const CityActor& actor, const CityVehiclePose& car)
+{
+    if (!car.physics) return {};
+    for (const size_t side : {size_t(0), size_t(1)}) {
+        const auto door = car.physics->movedDoor(side == 0);
+        if (!door) continue;
+        if (const auto* clip = doorClip(actor, side, door->name.c_str())) return {clip, double(door->timeMs)};
+    }
+    return {};
+}
+
 std::pair<const CityAnimationClip*, double> vehicleDoorFrame(const CityActor& actor, const CityVehiclePose& car,
                                                            const CityOpening& opening)
 {
     if (!car.doorAction) {
-        // OG-595: a door an NPC opened: the open clip, held at its end until the car closes it.
-        if (!car.jumpOutDoor && car.physics) {
-            for (const size_t side : {size_t(0), size_t(1)}) {
-                const auto door = car.physics->npcDoor(side == 0);
-                if (door.state == CityVehiclePhysics::NpcDoor::closed) continue;
-                const bool open = door.state == CityVehiclePhysics::NpcDoor::open;
-                const auto* clip = doorClip(actor, side, open ? "car_open_door" : "car_close_door");
-                if (!clip || (!open && door.elapsedMs >= clip->durationMs)) continue;
-                return {clip, std::min<double>(door.elapsedMs, clip->durationMs)};
-            }
-        }
+        if (!car.jumpOutDoor)
+            if (const auto own = vehicleOwnDoorFrame(actor, car); own.first) return own;
         // OG-608: the jump-out's door clip on the Vehicle's door timeline (elapsedMs is the scaled clip time).
         if (!car.jumpOutDoor) return {};
         const auto* clip = doorClip(actor, car.jumpOutDoor->side, "car_exit_car");
         if (!clip || car.jumpOutDoor->elapsedMs >= clip->durationMs) return {};
         return {clip, car.jumpOutDoor->elapsedMs};
     }
-    const auto [side, exiting, elapsedMs] = *car.doorAction;
+    const auto [side, exiting, elapsedMs, vehicleDoor] = *car.doorAction;
     const auto* first = doorClip(actor, side, exiting ? "car_exit_car" : "car_open_door");
     if (opening.vehicleCharacterClips) {
         const auto& player = (*opening.vehicleCharacterClips)[side];
@@ -1139,7 +1147,7 @@ std::pair<const CityAnimationClip*, double> vehicleCharacterFrame(const CityOpen
         const auto& seated = *opening.vehicleSeated;
         return {&seated, std::fmod(vehicle.seatedMs, seated.durationMs)};
     }
-    const auto [side, exiting, ms] = *vehicle.doorAction;
+    const auto [side, exiting, ms, vehicleDoor] = *vehicle.doorAction;
     const auto& clips = (*opening.vehicleCharacterClips)[side];
     if (exiting) return {&clips.exit, ms};
     if (vehicle.driverThrow) { // OG-686: the player's own clip 26 / 28
@@ -1156,7 +1164,9 @@ Transform vehicleCharacterTransform(const CityActor& player, const CityActor& ca
                                     const CityVehiclePose& vehicle, const CityVehicleCharacterClips& clips,
                                     const CityAnimationClip& clip)
 {
-    const auto side = vehicle.doorAction ? vehicle.doorAction->side : vehicle.entrySide;
+    // OG-703: seated, the player is drawn only when an NPC opens the door (driverShown): positionInVehicle(driver, true)
+    // 0x2f5040 puts him in the left seat.
+    const auto side = vehicle.doorAction ? vehicle.doorAction->side : 0;
     // OG-610: the door dummy's UID, Vehicle::Load's +316 / +320 string (retailVehicleDoorNodeUid; side 0 is the left).
     const auto* doorName = retailVehicleDoorNodeUid(side == 0);
     const auto door = std::find_if(car.model.nodes.begin(), car.model.nodes.end(),
@@ -1185,8 +1195,14 @@ Transform vehicleCharacterTransform(const CityActor& player, const CityActor& ca
         const auto orientation = placementTransform({}, {}, player.scale, enterYaw);
         doorPosition = add(doorPosition, direction(orientation, {last[0] - first[0], last[1] - first[1], 0}));
     }
-    return placementTransform(point(carWorld, doorPosition), {}, player.scale,
-                              vehicle.yaw + (&clip == &clips.exit ? -90.f : 0.f));
+    // OG-703: the close-door clip goes on from the entry clip's end: PlayerTest::switchAnim 0x303bb9 (9..12) turns nobody,
+    // and the clips' Bip01 rotations join there. Seated, the scene node keeps that rotation (UpdateSceneNode 0x302685:
+    // updatePosition(GetRotation())), a player placed in the car has Character::initInVehicle's (the car's and 90 degrees,
+    // as the exit's rotateSceneToVehicle 0x3047b4).
+    auto yaw = vehicle.yaw - 90.f;
+    if (&clip == &clips.close) yaw = vehicle.yaw + enterYaw;
+    else if (&clip != &clips.exit && vehicle.seatedYaw) yaw = *vehicle.seatedYaw;
+    return placementTransform(point(carWorld, doorPosition), {}, player.scale, yaw);
 }
 }
 
@@ -1483,9 +1499,48 @@ CitySpawnMesh appendCitySpawnMesh(CityDrawData& draw, const CityAssets& city, co
     // OG-238: an ambient NPC; NPC::grabSceneNode 0x2fd949 runs LevelObject::grabSceneNode.
     std::vector<CitySpawnNodeRange> nodeRanges;
     appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true,
-                actor->fightIdle ? nullptr : &nodeRanges);
+                actor->fightIdle ? nullptr : &nodeRanges, actor->fightIdle.has_value());
     if (draw.surfaces.size() == firstSurface)
         throw std::runtime_error("Missing spawn geometry for " + actor->name);
+    if (!actor->fightIdle) {
+        // OG-546: a body skin's vertex without influences (the Limo's 96) is nonfinite once the skinning is on, and its
+        // triangles are not drawn (cityAppendDrawnTriangles' rule); poseCitySpawnMesh collapses them, so none may
+        // share a triangle with a finite vertex.
+        for (auto skin = draw.skins.begin() + firstSkin; skin != draw.skins.end(); ++skin) {
+            const auto rest = skinModelVertices(actor->model, actor->skins[skin->skin], restSkeleton(actor->model), nullptr);
+            const auto end = skin->firstVertex + rest.positions.size();
+            for (size_t i = firstSurface; i < draw.surfaces.size(); ++i) {
+                const auto& surface = draw.surfaces[i];
+                for (size_t k = surface.firstIndex; k < surface.firstIndex + surface.indexCount; k += 3) {
+                    int inRange = 0, finite = 0;
+                    for (size_t corner = 0; corner < 3; ++corner) {
+                        const auto vertex = draw.indices.at(k + corner);
+                        if (vertex < skin->firstVertex || vertex >= end) continue;
+                        ++inRange;
+                        finite += finitePosition(rest.positions[vertex - skin->firstVertex]);
+                    }
+                    if (inRange && finite && finite != inRange)
+                        throw std::runtime_error("OG-546: a door skin triangle of " + actor->name +
+                                                 " joins vertices with and without influences.");
+                }
+            }
+        }
+        // OG-546: the surfaces of the Vehicle's +328 interior-node and +692 car_body-node (appendScene's level car parts).
+        const auto& nodes = actor->model.nodes;
+        for (const auto& range : nodeRanges) {
+            auto index = static_cast<int32_t>(range.node);
+            while (index >= 0 && nodes[index].name != "interior-node" && nodes[index].name != "car_body-node")
+                index = nodes[index].parent;
+            if (index < 0) continue;
+            for (size_t i = firstSurface; i < draw.surfaces.size(); ++i) {
+                auto& surface = draw.surfaces[i];
+                if (!surface.indexCount) continue;
+                const auto vertex = draw.indices.at(surface.firstIndex);
+                if (vertex < range.firstVertex || vertex >= range.firstVertex + range.vertexCount) continue;
+                (nodes[index].name == "interior-node" ? surface.vehicleInterior : surface.vehicleExterior) = true;
+            }
+        }
+    }
     CitySpawnMesh mesh{firstVertex, firstSurface,
         draw.surfaces.size() - firstSurface, actor,
         {draw.vertices.begin() + firstVertex, draw.vertices.end()},
@@ -1567,6 +1622,8 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
         auto [entry, inserted] = actors.try_emplace(id);
         if (inserted) {
             addCityDriverClips(definitions.at(id), libraries); // OG-686
+            // OG-546: a car's body skin (+324), which its open doors re-skin (Vehicle::enableSkinning 0x309171).
+            if (auto& car = definitions.at(id); !car.fightIdle) car.skins = loadCityActorSkins(car.model);
             entry->second = std::make_shared<CityActor>(std::move(definitions.at(id)));
         }
         meshes.push_back(appendCitySpawnMesh(draw, city, entry->second));
@@ -1663,7 +1720,7 @@ CitySpawnCarNodes citySpawnCarNodes(const CityScene& model, const CitySpawnCarSc
 std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, const CityVehiclePhysics& body)
 {
     const auto& effects = body.effects();
-    if (!effects.explosionAnimation && !effects.wheelsHidden) return std::nullopt;
+    if (!effects.explosionAnimation && !effects.wheelsHidden && !effects.skinning) return std::nullopt;
     const auto& model = mesh.actor->model;
     CitySpawnCarScene car;
     car.relative.reserve(model.nodes.size());
@@ -1674,7 +1731,18 @@ std::optional<CitySpawnCarScene> citySpawnCarScene(const CitySpawnMesh& mesh, co
         car.visible.push_back(!words || words->visible);
     }
     car.wheelsHidden = effects.wheelsHidden;
+    car.skinning = effects.skinning;
     return car;
+}
+
+bool citySpawnCarDoorsShown(const CityVehiclePhysics* body, bool exploded)
+{
+    return exploded || (body && body->effects().interiorShown);
+}
+
+bool citySpawnCarSurfaceCulled(const CitySurface& surface, const CityVehiclePhysics* body, bool exploded)
+{
+    return surface.vehicleExterior && !exploded && (!body || body->effects().backfaceCulling);
 }
 
 std::optional<CityParticleFrame> citySpawnSmokeFrame(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
@@ -1842,8 +1910,17 @@ void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& po
             }
         }
         for (const auto& range : mesh.skins) {
+            if (!car->skinning) break; // OG-546: Vehicle::enableSkinning 0x309171 off: the rigid mesh above
             if (range.node) range.node->origin = point(transform, nodes.live.at(range.nodeIndex)[3]);
             poseSkinnedMesh(actor.model, actor.skins[range.skin], nodes.live, transform, nullptr, target + range.firstVertex);
+            // OG-546: a vertex without influences draws nothing (appendCitySpawnMesh checked its triangles).
+            const auto* const first = target + range.firstVertex;
+            for (size_t i = 0; i < skinSourceMesh(actor.model, actor.skins[range.skin]).positions.size(); ++i)
+                if (auto& vertex = target[range.firstVertex + i]; !finitePosition(vertex.position)) {
+                    vertex.position = transform[3];
+                    vertex.normal = {0, 0, 1};
+                    setReflectionNormal(vertex, {0, 0, 1}, first->reflectionNormal[3]);
+                }
         }
         for (const auto& range : mesh.nodeRanges)
             if (nodes.hidden.at(range.node)) cityCollapseVertexRange(target + range.firstVertex, range.vertexCount);
@@ -2155,6 +2232,13 @@ static const CityCinematicPlacement* cinematicPlacement(const std::vector<CityCi
     return found == placements.rend() ? nullptr : &*found;
 }
 
+// OG-546: whether the CityPlayback car's interior is shown and its body drawn from both sides: Vehicle::openDoor 0x313a7d /
+// openDoorFromInside 0x3139f9 until onDoorClosed 0x3138d5 finds both doors closed.
+static bool cityLevelCarDoorShown(const CityVehiclePose& car)
+{
+    return car.doorAction || car.jumpOutDoor || (car.physics && car.physics->effects().interiorShown);
+}
+
 bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, const CityPlayback& playback,
                         std::optional<double> payphoneMs, std::optional<double> missionMs,
                         const CityMissionCinematic* missionScene)
@@ -2163,7 +2247,7 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
         if (!payphoneMs || !opening.payphone) return false;
         if (surface.vehicleInterior)
             return playback.nextMissionVehicleActive && opening.vehicleActor == surface.payphoneActor &&
-                playback.vehicle && playback.vehicle->doorAction;
+                playback.vehicle && cityLevelCarDoorShown(*playback.vehicle);
         const auto& actor = opening.actors.at(*surface.payphoneActor);
         const auto loco = playback.locoOpponents.find(actor.name);
         if (playback.payphoneOpponentDisabled && playback.payphoneAttack &&
@@ -2203,10 +2287,11 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
         if (left) return !surface.vehicleInterior;
         if ((playback.openingCarLeft || playback.nextMissionVehicleActive) && !(bound && vehicle)) return false;
     }
-    if (surface.vehicleInterior) return doorMoving && !playback.nextMissionVehicleActive;
-    // OG-504: PlayerTest::hideMesh 0x300d85 on foot (FPSCamera::enter): the Player's scene node setVisible(false).
-    if (surface.player && playback.playerMeshHidden() &&
-        !(vehicle && vehicle->occupied && (!vehicle->spawnPointCar || vehicle->driverShown)))
+    if (surface.vehicleInterior) return vehicle && cityLevelCarDoorShown(*vehicle) && !playback.nextMissionVehicleActive;
+    // OG-504: PlayerTest::hideMesh 0x300d85: the Player's scene node setVisible(false), on foot (FPSCamera::enter
+    // 0x333fa6) and, OG-703, in every car he drives (PlayerTest::startDriving 0x303b26, which tests nothing), until an
+    // NPC that opens the door shows him (Character::openVehicleDoor 0x2f5046).
+    if (surface.player && playback.playerMeshHidden() && !(vehicle && vehicle->occupied && vehicle->driverShown))
         return false;
     return !surface.player || !vehicle || !vehicle->occupied || doorMoving || opening.vehicleSeated.has_value();
 }
@@ -2214,7 +2299,7 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
 bool citySurfaceCullBackfaces(const CitySurface& surface, const CityPlayback& playback)
 {
     const bool active = surface.payphoneActor.has_value() == playback.nextMissionVehicleActive;
-    return surface.vehicleExterior && (!active || !playback.vehicle || !playback.vehicle->doorAction);
+    return surface.vehicleExterior && (!active || !playback.vehicle || !cityLevelCarDoorShown(*playback.vehicle));
 }
 
 static void poseCityMarker(const CityScene& model, const CityAnimationClip& clip, const Transform& world,
@@ -3252,8 +3337,12 @@ bool CityPlayback::advancePlayerDoorAction(const CityActor& actor, const CityOpe
     car.doorAction->elapsedMs += deltaMs;
     if (!vehicleDoorFrame(actor, car, opening).first) {
         const auto& door = *car.doorAction;
-        sounds.closed = door.exiting || doorClip(actor, door.side, "car_close_door");
-        endDoorAction();
+        // OG-546: a Vehicle's own door plays sound 113 itself, where its close or exit clip ends.
+        const bool vehicleDoor = car.physics && car.physics->vehicle().isDoorOpened(door.side == 0);
+        sounds.closed = !door.vehicleDoor && !vehicleDoor && (door.exiting || doorClip(actor, door.side, "car_close_door"));
+        // OG-707: with a PlayerTest the exit stays locked until its finishedStopDriving 0x301df9, which unlocks (0x301e9a)
+        // after CControlManager::exitCar has put the on-foot handler back: no button reaches the driving handler between.
+        endDoorAction(door.exiting && opening.vehicleCharacterClips && playerStopDriving);
     }
     return car.doorAction && opening.vehicleCharacterClips;
 }
@@ -9281,14 +9370,15 @@ public:
     void openDoor(bool) override { meleeUnported("Vehicle::openDoor 0x313a7d (a crew pedestrian)"); }
     // Vehicle::openDoorFromInside 0x3139f9 (the door's closed word, toggleInterior, enableSkinning, backface culling,
     // setDoorAnim("car_exit_car") on the door animator +760 / +764 and door sound 122; the clip's end closes the door
-    // again with sound 113). A CityRender spawn car's loadScene builds no door animators (its doors are drawn with the
-    // body: OG-425), and setDoorAnim dereferences the animator's timeline, so none of it runs: counted
-    // (crewDoorsUnanimated), WANTED.md "OG-537" open item 4.
+    // again with sound 113). OG-546: the car's own doors; a world without door animators counts the call instead.
     void openDoorFromInside(bool left) override
     {
-        auto& v = vehicle().vehicle();
-        if (left ? v.pooledScene().leftDoorAnimator : v.pooledScene().rightDoorAnimator) v.openDoorFromInside(left);
-        else ++playback().crewDoorsUnanimated;
+        if (!vehicle().hasDoorAnimators()) {
+            ++playback().crewDoorsUnanimated;
+            return;
+        }
+        vehicle().vehicle().openDoorFromInside(left);
+        if (!vehicle().inWorldFrame()) n.combatPlaySound(122);
     }
     void closeDoor(bool) override { meleeUnported("Vehicle::closeDoor 0x30a58d (a crew pedestrian)"); }
     void immobilize() override { vehicle().vehicle().immobilize(); }
@@ -9572,16 +9662,19 @@ public:
         playback.controlLock();
     }
     bool hasVehicle() override { return bool(car); }
-    bool isDoorClosed(bool left) override { return vehicle().npcDoor(left).state != CityVehiclePhysics::NpcDoor::open; }
-    bool isDoorOpened(bool left) override { return !isDoorClosed(left); }
-    // Vehicle::openDoor 0x313a7d: the closed word, the clip car_open_door and sound 122.
+    bool isDoorClosed(bool left) override { return vehicle().vehicle().isDoorClosed(left); }
+    bool isDoorOpened(bool left) override { return vehicle().vehicle().isDoorOpened(left); }
+    // OG-546: Vehicle::openDoor 0x313a7d / openDoorFromInside 0x3139f9 themselves.
     void openDoor(bool left) override
     {
-        vehicle().openNpcDoor(left);
-        n.combatPlaySound(122);
-        ++playback.vehicleDoorsOpened;
+        vehicle().vehicle().openDoor(left);
+        doorOpened();
     }
-    void openDoorFromInside(bool left) override { openDoor(left); } // the clip car_exit_car in the original
+    void openDoorFromInside(bool left) override
+    {
+        vehicle().vehicle().openDoorFromInside(left);
+        doorOpened();
+    }
     void immobilize() override
     {
         vehicle().vehicle().immobilize();
@@ -9643,6 +9736,11 @@ public:
     void hideHighlight() override { unreached("showHighlight"); }
 
 private:
+    void doorOpened()
+    {
+        if (!vehicle().inWorldFrame()) n.combatPlaySound(122);
+        ++playback.vehicleDoorsOpened;
+    }
     [[noreturn]] static void unreached(const char* row)
     {
         throw std::logic_error(std::string("OG-595: ") + row + " of an NPC that pulls a driver out.");
@@ -10108,8 +10206,14 @@ bool CityPlayback::beginPlayerCarEntry(const CityOpening& opening, size_t side)
     car.entrySide = side;
     car.seatedMs = 0;
     if (!doorClip(opening.actors[*opening.vehicleActor], side, "car_open_door")) return false;
-    beginDoorAction(side, false);
-    return true;
+    // OG-546: a door that already stands open (an NPC left it so): PlayerTest::updateCarInteraction case 1 goes on to
+    // +372 3 without Vehicle::openDoor, so the player's sequence starts behind his open clip and no sound plays. Its
+    // isDoorOpened 0x307e59 reads +1002 / +1003 alone: a door still closing (+1004 / +1005) counts as open too.
+    const bool open = opening.vehicleCharacterClips && car.physics && car.physics->hasDoorAnimators() &&
+                      car.physics->vehicle().isDoorOpened(side == 0);
+    beginDoorAction(side, false, open);
+    if (open) holdDoorOpen(opening);
+    return !open;
 }
 
 void CityPlayback::playerRunReplacesClip() { cityPlayerRunReplacesClip(*this); }
@@ -10183,19 +10287,44 @@ void CityPlayback::raiseNpcVehicleEvent(const CityOpening& opening, const CityTe
     scope.manager().raise(RetailAiEvent(19, id, car)); // EvNPCVehicle {19, +8 = id, +12 = car}
 }
 
-void CityPlayback::beginDoorAction(size_t side, bool exiting)
+bool CityVehiclePose::ownsDoors() const { return spawnPointCar && physics && physics->hasDoorAnimators(); }
+
+void CityPlayback::beginDoorAction(size_t side, bool exiting, bool alreadyOpen)
 {
-    if (vehicle->physics) vehicle->physics->resetNpcDoors(); // OG-595: the player's own door clips from here on
-    vehicle->doorAction = CityVehiclePose::DoorAction{side, exiting, 0};
+    // OG-546: a SpawnPoint car's doors are its Vehicle's: openDoor 0x313a7d of the entry, openDoorFromInside 0x3139f9 of the
+    // exit. The caller plays sound 122 (CityDoorSounds::opening); the player's clips alone run on doorAction.
+    if (vehicle->ownsDoors() && !alreadyOpen) {
+        auto& car = vehicle->physics->vehicle();
+        if (exiting) car.openDoorFromInside(side == 0);
+        else car.openDoor(side == 0);
+    }
+    vehicle->doorAction = CityVehiclePose::DoorAction{side, exiting, 0, vehicle->ownsDoors() || alreadyOpen};
     vehicle->driverThrow.reset();
     controlLock(); // Character::openVehicleDoor 0x2f508c / 0x2f50be, updateCarInteraction 0x3041a2, stopDriving 0x3047c6
 }
 
-void CityPlayback::endDoorAction()
+void CityPlayback::closePlayerCarDoor(bool left)
 {
+    if (!vehicle || !vehicle->physics || !vehicle->physics->hasDoorAnimators()) return;
+    auto& car = vehicle->physics->vehicle();
+    if (vehicle->ownsDoors() || car.isDoorOpened(left)) car.closeDoor(left);
+}
+
+std::array<bool, 2> CityPlayback::playerCarDoorsClosed() const
+{
+    if (!vehicle || !vehicle->physics || !vehicle->physics->hasDoorAnimators())
+        throw std::logic_error("OG-546: the door words of a car without door animators.");
+    const auto& car = vehicle->physics->vehicle();
+    return {car.isDoorClosed(true), car.isDoorClosed(false)};
+}
+
+void CityPlayback::endDoorAction(bool keepLock)
+{
+    const auto& door = *vehicle->doorAction;
+    vehicle->seatedYaw = door.exiting ? std::nullopt : std::optional<float>(vehicle->yaw + (door.side == 0 ? -90.f : 90.f));
     vehicle->doorAction.reset();
     vehicle->driverThrow.reset();
-    controlUnlock(); // PlayerTest::updateCarInteraction 0x304288, PlayerTest::finishedStopDriving 0x301e9a
+    if (!keepLock) controlUnlock(); // PlayerTest::updateCarInteraction 0x304288, PlayerTest::finishedStopDriving 0x301e9a
 }
 
 void CityPlayback::beginDriverThrow(const CityOpening& opening, int32_t id)
@@ -10221,7 +10350,11 @@ bool CityPlayback::beginJumpOutDoor(const CityOpening& opening, size_t side, flo
 {
     if (!vehicle || !opening.vehicleActor) return false;
     // Vehicle::openDoorFromInside 0x3139f9: the door flag (+0x3ea left / +0x3eb right) = 0 and setDoorAnim("car_exit_car")
-    // restart the door's timeline at its clip start.
+    // restart the door's timeline at its clip start. OG-546: on a SpawnPoint car the Vehicle's own.
+    if (vehicle->ownsDoors()) {
+        vehicle->physics->vehicle().openDoorFromInside(side == 0);
+        return true;
+    }
     vehicle->jumpOutDoor = CityVehiclePose::InsideDoor{side, 0., rate};
     return true;
 }
@@ -13076,7 +13209,8 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
         if (opening.vehicleActor == range.actor) {
             if (!playback.vehicle) continue;
             const auto& vehicle = *playback.vehicle;
-            const auto frame = vehicleDoorFrame(actor, vehicle, opening);
+            const auto frame = vehicle.doorAction && vehicle.doorAction->vehicleDoor ? vehicleOwnDoorFrame(actor, vehicle)
+                                                                                      : vehicleDoorFrame(actor, vehicle, opening);
             clip = frame.first;
             clipTime = frame.second;
             if (!clip) continue;
@@ -13087,7 +13221,7 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
             const auto frame = vehicleCharacterFrame(opening, vehicle);
             clip = frame.first;
             clipTime = frame.second;
-            const auto side = vehicle.doorAction ? vehicle.doorAction->side : vehicle.entrySide;
+            const auto side = vehicle.doorAction ? vehicle.doorAction->side : 0;
             world = vehicleCharacterTransform(actor, opening.actors[*opening.vehicleActor], vehicle,
                                               (*opening.vehicleCharacterClips)[side], *clip);
         } else if (motion && !skippedWalk && travelMs < double(motion->travel.startMs) + motion->travel.durationMs) {

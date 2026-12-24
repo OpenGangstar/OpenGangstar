@@ -1794,7 +1794,7 @@ void verifyPedestrianCop(const CityActor& retailCar)
 // initInVehicle 0x2f48b1 (CityPlayback::pedestrianInitInVehicle: hidden, +188, the car's driver words, +236 0x400,
 // collisions removed, the seat point and the seated clip), Character::getOutOfVehicle 0x2f4ead(true, false) through the
 // returned AIManager NPC (+236 0x10000, Vehicle::immobilize, +256, the exit clip, the driver cleared; the CityRender car
-// has no door animators: counted), then the exit clip's end (Character::switchAnimation's 13 / 15 -> Character::
+// opens its left door from the inside: OG-546), then the exit clip's end (Character::switchAnimation's 13 / 15 -> Character::
 // exitVehicle 0x2f6001: Vehicle::mobilize, +236 &= ~0x30400, the door placement, collisions back, +188 / +256 cleared,
 // AIManager::removeAI then addAI(npc, 8): the CopController's switchState(8)) and the despawn (its controller goes).
 // OG-621 (`carDespawns`): the police car despawns during the exit clip. Its OnDespawn's Vehicle::cleanTargets 0x30a491
@@ -1829,6 +1829,7 @@ static void pedestrianCrewCase(const CityActor& retailCar, bool carDespawns, Cre
         route.weaponMetatypes[50].object.objectFields[0] = 0x3;
     }
     auto terrain = std::make_unique<CityTerrain>(cityVehicleFlatTerrain(15000, {1, 0, 2, 3, 4, 5, 6, 7}));
+    cityBindExplosionAnimators(*terrain, &vehicleFixtureAnimators()); // OG-546: the police car's door animators
     auto playback = std::make_unique<CityPlayback>();
     CityItemDropRecorder drops;
     playback->itemDrops = &drops;
@@ -1904,7 +1905,8 @@ static void pedestrianCrewCase(const CityActor& retailCar, bool carDespawns, Cre
     require(!s.npc.hidden && s.npc.inVehicle && (m.movementFlags & 0x10000u) && !(m.movementFlags & 0x400u) &&
                 s.npc.word256 && !s.npc.exitMark289 && v.state().immobilized && !v.driverObject() &&
                 m.clock.animation == (frame.low ? 15 : 13) && playback->crewGetOuts == 1 &&
-                playback->crewDoorsUnanimated == 1,
+                playback->crewDoorsUnanimated == 0 && !v.isDoorClosed(true) && v.isDoorClosed(false) &&
+                police->physics->movedDoor(true)->name == "car_exit_car" && police->physics->effects().interiorShown,
             "Character::getOutOfVehicle(true, false): shown, +236 0x10000, immobilize, +256, the exit clip, no driver.");
     require(std::abs(s.pose.position[0] - seat[0]) < 1 && std::abs(s.pose.position[1] - seat[1]) < 1,
             "Character::getOutOfVehicle's positionInVehicle(true): the body is not at the left door's seat point.");
@@ -2179,15 +2181,15 @@ void verifyThrownOutDriver(const CityActor& retailCar, bool aggressive, bool noG
     require(!other.spawnVehicle(world->actors[0], *terrain, away, 0) &&
                 other.spawnVehicle(world->actors[0], *terrain, away, 0, true),
             "OG-686: CityPlayback::spawnVehicle over an existing Vehicle needs ground, or a new car needs none.");
-    // PlayerTest::startDriving's hideMesh 0x300d85: the player in a SpawnPoint car is not drawn, in a level car he is (OG-504).
+    // PlayerTest::startDriving's hideMesh 0x300d85: the seated player is drawn in no car (OG-703: a level car neither).
     CitySurface body{0, 3, "", {1, 1, 1, 0}, 0, UINT32_MAX, true};
     other.vehicle->occupied = true;
     world->vehicleSeated = meleeTestClip(36, "seated");
     other.playerTestHideMesh(true);
     const bool levelCar = citySurfaceVisible(body, *world, other);
     other.vehicle->spawnPointCar = true;
-    require(levelCar && !citySurfaceVisible(body, *world, other),
-            "OG-686: the player seated in a SpawnPoint car is drawn, or the one in a level car is not.");
+    require(!levelCar && !citySurfaceVisible(body, *world, other),
+            "OG-686 / OG-703: the seated player is drawn in a SpawnPoint car or in a level car.");
     playback->releasePedestrianBody(0);
     playback.reset();
     std::cout << "OG-686: a pulled out " << (aggressive ? "aggressive" : "passive") << " driver (the seat, clip 32's root motion, "

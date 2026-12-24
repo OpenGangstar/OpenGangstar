@@ -4505,9 +4505,9 @@ The car's part:
   rate and the door clip rate.
 - GetRotation (LevelObject 0x316899) and GetRight (0x317855) come from the car's RetailVehicle scene: its root rotation and
   its cached absolute matrix.
-- Partial: the door clip is not RetailVehicle::openDoorFromInside on the Vehicle's door animators (+760 / +764).
-  CityRender draws the player car's doors from the actor's door clips. Vehicle::toggleInterior, enableSkinning and
-  enableBackfaceCulling have no counterpart.
+- Partial, level cars only (a SpawnPoint car's jump-out opens its Vehicle's own door: "OG-546"): the door clip is not
+  RetailVehicle::openDoorFromInside on the Vehicle's door animators (+760 / +764). CityRender draws the player car's doors
+  from the actor's door clips.
 
 # OG-614 (CityRender part): the player's root motion moves the body (the car's side)
 
@@ -4950,3 +4950,61 @@ A car that exploded within reach of him in that time ended the game: `retailCity
 
 `--pedestrian-hit-smoke-test` with OPENGANGSTAR_OG689_CREW_BLAST=survive / =dead: a civilian car explodes 650 / 400 cm from the
 officer during his exit clip. Before the change both runs ended with the preflight's error.
+
+# OG-546: the doors of SpawnPoint cars
+
+Traffic, parked and police cars were drawn with their doors shut while people got in and out.
+
+## Original (`build/reviews/OG-546/arm`)
+
+- Vehicle::Load 0x31017e..0x3101d4 constructs the animators of the Car record's two door libraries (+768 / +772), stores them at
+  +760 / +764 and adds them to the scene root. A NULL one is dereferenced by its drop.
+- openDoor 0x313a7d ("car_open_door") and openDoorFromInside 0x3139f9 ("car_exit_car"): the closed word (+1002 / +1003) = 0,
+  toggleInterior(true), enableSkinning(true), enableBackfaceCulling(false), setDoorAnim 0x30a52d (clip, scale = the record's
+  doorAnimationScale, callback) and sound 122.
+- closeDoor 0x30a58d: the transition word and "car_close_door". doorTransitionCallback 0x313955 at the end of a close or exit
+  clip: the closed word = 1 and onDoorClosed 0x3138d5: with both doors closed the interior and the skinning go off and the
+  culling on; sound 113. An open clip is held at its end.
+- Vehicle::Update closes an open door above 10 km/h; OnDespawn 0x310e75 (repair 0x30b9a5) closes both without a sound.
+
+## Port
+
+- One body: `RetailVehicle`'s. `CityVehiclePhysics` builds the two animators when the car loads (`loadDoorAnimators`); the world's
+  frame advances them. `movedDoor` answers the clip and its time, `effects()` the interior, skinning and culling words. This
+  replaces OG-595's door stand-in (`NpcDoor`). The database is the one of `cityBindExplosionAnimators`; without it a car has no
+  animators, and opening a door throws.
+- The player at a SpawnPoint car (`CityVehiclePose::ownsDoors`): `beginDoorAction`, `beginJumpOutDoor` and `closePlayerCarDoor`
+  (PlayerTest::switchAnim's closeDoor) call the Vehicle; his own clips stay on `doorAction`. A door that already stands open is
+  not opened again, and neither is one that is still closing: updateCarInteraction case 1 (0x3041d0) reads only the closed word. NPCs, the police crew and the officer who pulls the player out use the
+  same calls (`CityPullerTransition`, `CityCrewTransition`).
+- A level car keeps `doorAction` / `jumpOutDoor` for the player's own use of its doors; a door an NPC opens is its Vehicle's.
+  When the player enters through a door that an NPC left open, the Vehicle goes on moving, drawing and sounding it
+  (`DoorAction::vehicleDoor`), and switchAnim's closeDoor closes it.
+- Drawing: `appendCitySpawnMesh` marks the interior-node and car_body-node surfaces. A shut car draws the authored, unskinned
+  mesh, without its interior, its body culled. While the skinning word is on, `citySpawnCarScene` / `poseCitySpawnMesh` re-skin the
+  body over the nodes the door animators move. The explosion turns the same word on, so its doors fly off.
+- The Limo's body skin has 96 vertices without influences. They are nonfinite once skinned (SKINNING.md), so their triangles are
+  not drawn while a door is open; the shut car draws them.
+
+## Limits
+
+- No draw slot is added: a car has its 7 surfaces in every state, 6 while it is shut (the interior is not queued).
+- A SpawnPoint car's drawn mesh has no damage morph and its wheels do not turn, as before.
+- Despawn: a pooled car gets a new Vehicle, with both doors closed.
+
+# OG-703: the seated player
+
+- PlayerTest::startDriving 0x303ab9 calls hideMesh 0x300d85 at 0x303b26 without a test, so the player is drawn in no car he drives.
+  CityRender drew him in a level car (OG-504's exception). `citySurfaceVisible` now shows him only when an NPC opens the door
+  (Character::openVehicleDoor 0x2f5046).
+- He sat turned by 90 degrees in the close-door and seated clips, with his legs through the door. switchAnim 0x303bb9 turns nobody
+  between the entry clip and the close-door clip, and the retail Bip01 rotations join there (0.9 cm at the left door).
+  `vehicleCharacterTransform` keeps the entry's yaw; `CityVehiclePose::seatedYaw` keeps it while he drives
+  (UpdateSceneNode 0x302685: updatePosition(GetRotation())). It is therefore fixed in the world: when an NPC opens the door of a car
+  that has turned since the entry, the player is shown out of line with the seat until stopDriving 0x304701 turns him to the car.
+
+# OG-707: the car button between the exit clip and finishedStopDriving
+
+CityRender gave the controls back at the end of the exit clip. PlayerTest still had +372 7 (movingOut) and its driving handler for
+that frame, so a press ran stopDriving without a seated car (the OG-604 error). The original unlocks in finishedStopDriving 0x301e9a,
+after CControlManager::exitCar. `endDoorAction(keepLock)` leaves the lock to it (`CityPlayerCarHost::unlockControls`).

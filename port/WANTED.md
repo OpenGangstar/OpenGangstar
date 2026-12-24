@@ -491,10 +491,8 @@ Deviations (checked):
   idle FatCop slot answers the held crew (`CityAiManager::crewHeld`, `CityRender::crewNoSlot`), and a pooled FatCop
   with no idle slot to draw it is not spawned (`CitySpawnPool::meshShortfalls`); both need more FatCops alive at once
   than the pool's three cops plus three crews.
-- `Vehicle::openDoorFromInside`: a CityRender spawn car has no door animators (its loadScene builds none; the doors are
-  drawn with the body) and setDoorAnim dereferences the animator's timeline, so none of it runs (counted:
-  `crewDoorsUnanimated`): the door's closed word, toggleInterior / enableSkinning / backface culling, the drawn door,
-  door sound 122 and, at the door clip's end, the door closing again with sound 113. The door dummy for the seat is
+- `Vehicle::openDoorFromInside` runs on the car's own door animators since OG-546 (VEHICLE.md); `crewDoorsUnanimated` counts a
+  car without them (no animator database). The door dummy for the seat is
   read by its uid ("dummy_door_front_left-node"): the CityRender loadScene leaves +316 / +320 NULL.
 - The exit clip's root motion is not applied (CityRender's pedestrians pose a yaw and a position only); the
   positionAtDoor placement at its end is.

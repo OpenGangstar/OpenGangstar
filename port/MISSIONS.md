@@ -3732,9 +3732,8 @@ on every player car's own Vehicle; `OPENGANGSTAR_OG686_LEGACY_CAR_HOST=1` (diagn
 - Only a traffic car uses the original's range box; every other car keeps 350 cm and 180 cm in height (OG-332).
 - An unarmed attacker of the seated player holds where he is: NPC::goToVehicle, his own carjacking, is OG-595. That includes an
   aggressive driver without a gun and the police driver.
-- The player is no longer drawn while he sits in a SpawnPoint car (hideMesh 0x300d85). In a level car he still is (OG-504).
-- SpawnPoint cars have no door animation, so their doors stay shut in the picture (gap row of
-  `CityCrewTransition::openDoorFromInside`).
+- The player is no longer drawn while he sits in a SpawnPoint car (hideMesh 0x300d85), nor in a level car since OG-703.
+- SpawnPoint cars open and close their own doors since OG-546 (VEHICLE.md).
 - A driver, a police crew or the player who leaves a car high above the ground is on the ground at once, as PhysicAttributes::
   GetHeight 0x31ff49 puts him there (OG-662). The player's exit first tries the two sides with ground in reach and no wall between;
   with neither it takes the nearest ground, because PlayerTest would otherwise wait in +372 8 with the controls locked.

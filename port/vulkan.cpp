@@ -7240,6 +7240,16 @@ public:
         if (const auto& car = city.playback.vehicle; car && car->doorAction && !car->doorAction->exiting &&
                                                      car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs)
             (car->doorAction->side == 0 ? fields.leftDoorClosed : fields.rightDoorClosed) = false;
+        // OG-546: behind the open clip the Vehicle's words (switchAnim closes the other door too when it is open), but for
+        // the door that a level car moves with doorAction. Before it, updateCarInteraction case 1 always calls openDoor
+        // (beginPlayerCarEntry tests the words there).
+        if (const auto& car = city.playback.vehicle; car && car->doorAction && !car->doorAction->exiting && car->physics &&
+                                                     car->physics->hasDoorAnimators() &&
+                                                     car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs) {
+            const auto closed = city.playback.playerCarDoorsClosed();
+            if (car->doorAction->vehicleDoor || car->doorAction->side != 0) fields.leftDoorClosed = closed[0];
+            if (car->doorAction->vehicleDoor || car->doorAction->side == 0) fields.rightDoorClosed = closed[1];
+        }
         // OG-686: Vehicle +0x2b8 getDriver: the driver initializeCityDoorVehicleDriver made (none in a parked or level car).
         // entry/doorAnimationScale (+308/+312): OG-608: Vehicle::Load's words of the car's Vehicle (the Car record +112 /
         // +120, RetailVehicle::Tuning) once CityRender made it; the native door / seat / exit clips play at their authored
@@ -7277,12 +7287,13 @@ public:
     // input while the door animation (doorAction) plays.
     void lockControls() override { playbackPlayer("CControlManager::lock 0x0032d1bd"); }
     // OG-608: the jump-out's finishedStopDriving 0x301df9 (+372 11) unlocks the playback's control word the car button
-    // locked (0x3047c6): no CityRender door action ends it (the other exits unlock at endDoorAction).
+    // locked (0x3047c6): no CityRender door action ends it.
     void unlockControls() override
     {
         playbackPlayer("CControlManager::unlock 0x0032d445");
-        // OG-595: and the thrown-out player's (+372 16).
+        // OG-595: and the thrown-out player's (+372 16). OG-707: and the exit animation's (+372 7).
         if (city.scriptPlayerCar.carState == RetailPlayerCarState::jumpedOut ||
+            city.scriptPlayerCar.carState == RetailPlayerCarState::movingOut ||
             city.scriptPlayerCar.carState == RetailPlayerCarState::thrownDone)
             city.playback.controlUnlock();
     }
@@ -7598,8 +7609,13 @@ public:
         }
         if (car.occupied && !car.doorAction) city.playback.scriptedVehicleExit = true;
     }
-    // Vehicle::closeDoor 0x30a58d: the door animation's close-door clip (doorAction) and its closed sound.
-    void closeDoor(RetailPlayerObjectWord vehicle, bool) override { playbackCar(vehicle, "Vehicle::closeDoor 0x0030a58d"); }
+    // Vehicle::closeDoor 0x30a58d: OG-546: a SpawnPoint car's own; a level car's is the door animation's close-door clip
+    // (doorAction) and its closed sound.
+    void closeDoor(RetailPlayerObjectWord vehicle, bool left) override
+    {
+        playbackCar(vehicle, "Vehicle::closeDoor 0x0030a58d");
+        city.playback.closePlayerCarDoor(left);
+    }
     RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override
     {
         const auto& car = playbackCar(vehicle, "Vehicle::getNearestDoorDummy 0x0030b22d");
@@ -8155,6 +8171,10 @@ CityVehiclePhysics* cityAiTrafficVehicle(CityRender& city)
 {
     for (auto& pose : city.spawnPoses)
         if (pose && pose->aiDriven && pose->body.physics) return pose->body.physics.get();
+    // OG-546: without one, the car whose own door the player uses: drive() does not step the world while its clips play.
+    if (const auto& car = city.playback.vehicle;
+        car && (car->ownsDoors() || (car->physics && car->doorAction && car->doorAction->vehicleDoor)))
+        return car->physics.get();
     return nullptr;
 }
 
@@ -9790,14 +9810,24 @@ void citySmokeTakeCarSoak(CityRender& render, const std::function<void(double)>&
     std::map<std::string, int> counts;
     const auto seated = [&] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
     const auto run = [&](int count) { for (int step = 0; step < count; ++step) update(16); };
+    uint32_t answers = 0;
     const auto recover = [&] { // a death or an arrest: the failure caption, Revive and its cutscene, pressed through
         if (!playback.missionFailure && !render.failureStateEntered && !render.revive && !render.bustedMenu &&
             playback.playerHealth > 0 && !playback.playerArrested) return;
         ++counts[render.playerDeathFailure || playback.playerHealth <= 0 ? "died" : "arrested"];
         int step = 0;
         for (; step < 9000 && (playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu ||
-                               playback.playerHealth <= 0 || playback.playerArrested || playback.rewindPending()); ++step)
-            render.parkDetourUpdate(16, step % 20 == 0);
+                               playback.playerHealth <= 0 || playback.playerArrested || playback.rewindPending()); ++step) {
+            // The bribe dialog waits for its own answer: Esc refuses, Enter and Space pay.
+            const bool answer = render.bustedMenu && step % 60 == 0;
+            const WPARAM button = std::array<WPARAM, 3>{VK_ESCAPE, VK_RETURN, VK_SPACE}[(answers + seed) % 3];
+            if (answer) key(button, true);
+            render.parkDetourUpdate(16, !render.bustedMenu && step % 20 == 0);
+            if (answer) {
+                key(button, false);
+                ++answers;
+            }
+        }
         if (step == 9000) throw std::runtime_error("OG-686 soak: the player never came back.");
         run(120);
     };
@@ -18223,8 +18253,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 auto rotation = pose->rotation;
                 rotation[2] = pose->motion.yaw;
                 // OG-511: a car's Vehicle scene (explode's animator, its CVisibility tracks and hideWheels) over its mesh.
-                const auto carScene = !cityOg511Legacy() && !pose->npc && pose->body.physics
-                    ? citySpawnCarScene(mesh, *pose->body.physics) : std::nullopt;
+                // OG-546: and its open doors, also of the car the player uses (its Vehicle is the CityPlayback car's).
+                const auto carBody = citySpawnCarPhysics(city, slot);
+                const auto carScene = !cityOg511Legacy() && carBody ? citySpawnCarScene(mesh, *carBody) : std::nullopt;
                 poseCitySpawnMesh(mesh, pose->motion.position, rotation, pose->motion.clipTimeMs,
                                   vertices, pose->motion.walking,
                                   pose->npc ? cityPedestrianClip(*pose->npc) : std::pair<const CityAnimationClip*, double>{},
@@ -19026,9 +19057,15 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 playbackWreck.sceneColor = 0xff231919;
                 wreck = &playbackWreck;
             }
+            // OG-546: the interior and the body's culling follow the doors (Vehicle::toggleInterior / enableBackfaceCulling).
+            const auto doorBody = citySpawnCarPhysics(city, slot);
+            const bool playbackExploded = citySpawnSlotIsPlaybackCar(city, slot) && city.playback.vehicle->exploded;
+            const bool interiorShown = citySpawnCarDoorsShown(doorBody.get(), playbackExploded);
             std::set<const CitySurfaceNode*> alphaNodes;
             for (size_t index = mesh.firstSurface; index < mesh.firstSurface + mesh.surfaceCount; ++index) {
                 const auto& surface = city.surfaces[index];
+                if (surface.vehicleInterior && !interiorShown) continue;
+                const bool culled = citySpawnCarSurfaceCulled(surface, doorBody.get(), playbackExploded);
                 if (wreck) {
                     // Vehicle::explode's flag 2 / burned colour; Vehicle::Update 0x3149e6..0x3149f4's fade of an unnamed
                     // car: SetMaterialType(scene, 25) (every material a transparent pass) and SetAlpha(scene, alpha, 0)
@@ -19040,7 +19077,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                         drawn.materialMode = CityMaterialMode::textureVertexAlpha;
                         if (alphaNodes.insert(surface.node.get()).second) drawn.material->setAlpha(*wreck->sceneAlpha, 0);
                     }
-                    queueSurface(drawn, cityFragment(drawn, brightness));
+                    queueSurface(drawn, cityFragment(drawn, brightness), culled);
                     continue;
                 }
                 if (npc && npc->fadeAlpha) {
@@ -19054,7 +19091,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     queueSurface(faded, cityFragment(faded, brightness));
                     continue;
                 }
-                queueSurface(surface, cityFragment(surface, brightness));
+                queueSurface(surface, cityFragment(surface, brightness), culled);
             }
             // OG-531: the car's +884 cop_lights node while UpdatePhysic's siren(on) tail shows it, with that tail's
             // SetMaterialFlag(0x200 / 2, false) and SetMaterialType(13) (CityVehiclePhysics::Effects::siren).

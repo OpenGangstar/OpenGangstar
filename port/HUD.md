@@ -1614,7 +1614,7 @@ Partial (documented stand-ins):
   filtered then).
 - CityRender's seat is left at case 9's placement, in the press's own frame after drive(). The original's
   Vehicle::stopDriving setDriver(0) 0x3047ba runs at the press, so drive() applies the frame's input once more.
-- The door clip is CityRender's CityVehiclePose clip, not RetailVehicle::openDoorFromInside on the car's door animators
+- In a level car (a SpawnPoint car opens its own door since OG-546) the door clip is CityRender's CityVehiclePose clip, not RetailVehicle::openDoorFromInside on the car's door animators
   (CityRender's player car draws its doors from the actor's door clips). toggleInterior, enableSkinning and
   enableBackfaceCulling have no CityRender counterpart.
 - Without the player car clips there is no native PlayerTest: a press above 18 km/h is refused and counted
