@@ -1,9 +1,11 @@
 #include "win32_touch.h"
 #include "../core/Rect.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -119,6 +121,22 @@ void verifyDeviceScreenTouch()
         while (point.x + right + 1 < extent && input->touchCoordinate(point.x + right + 1, true, extent) == x) ++right;
         require(input->touchCoordinate(point.x, true, extent) == x && std::abs(left - right) <= 1,
                 "clientPoint is not the middle of its run at ten times the surface.");
+    }
+    // OG-648: a window smaller than the device screen has no pixel for some points; the nearest one answers.
+    for (const LONG extent : {320L, 200L, 1L}) {
+        const LONG high = std::max(1L, extent * 9 / 16);
+        int skipped = 0;
+        for (int x = 0; x <= 568; ++x) {
+            const auto point = input->clientPoint(float(x), float(x % 320), RECT{0, 0, extent, high});
+            require(point.x >= 0 && point.x < extent && point.y >= 0 && point.y < high, "clientPoint left a small window.");
+            const int off = std::abs(input->touchCoordinate(point.x, true, extent) - x);
+            skipped += off != 0;
+            for (const LONG other : {point.x - 1, point.x + 1})
+                if (other >= 0 && other < extent)
+                    require(std::abs(input->touchCoordinate(other, true, extent) - x) >= off,
+                            "clientPoint is not the nearest pixel of a small window.");
+        }
+        require(skipped > 0, "The small window has a pixel for every point.");
     }
     bool refused = false;
     try {

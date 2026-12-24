@@ -4691,14 +4691,6 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 route.weaponShopTutorialCommand = shopTutorial.remainingBytes();
                 const auto shopHelp = readScriptTutorial(shopTutorial);
                 route.weaponShopTutorial = {0, 0, label(shopHelp.title), label(shopHelp.text)};
-                // MenuManager::s_WeaponShopData 0x47b074 in the supported retail library (OG-483: the one table,
-                // retail_weapon_manager.h retailWeaponShopData, which Menus::ServiceWeaponShop reads too).
-                route.weaponShopInventory.clear();
-                for (const auto& entry : retailWeaponShopData)
-                    route.weaponShopInventory.push_back(
-                        {static_cast<uint32_t>(entry.price), entry.code & 0xffffu, entry.code >> 16,
-                         static_cast<uint32_t>(entry.textId), entry.frame, static_cast<uint32_t>(entry.restricted),
-                         label(static_cast<uint32_t>(entry.textId))});
                 auto unlockShop = next.record();
                 auto blink = next.record();
                 auto enterShop = next.record();
@@ -5311,7 +5303,6 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     readCheckpointCommand(repairEnter, 64).object != "Me")
                     throw std::runtime_error("Retail repair checkpoint commands target different shops.");
                 repairHide.finish();
-                route.repairPaymentPrompt = label(0x302b);
                 const auto repairVehicle = findObject(route.postBasketballVehicle).vehicle;
                 if (!repairVehicle) throw std::runtime_error("Missing retail repair vehicle definition.");
                 // Vehicle::Load copies serialized offset 92 to the repair price field used by Shop::trigger.

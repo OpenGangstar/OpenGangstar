@@ -442,8 +442,8 @@ The weapon shop and the car rental, from the pause menu's Services page and in t
 - **DemoBuy is unreachable.** Only GSUpsell::GSUpsell 0x2e3b05 and its dtors (0x2e3bc0, 0x2e3be4) read the GSUpsell
   vtable; nothing calls the ctor, no pushState / switchState<GSUpsell> exists and MenuManager::setup registers no
   "DemoBuy" state. Its overrides stay unported (they would throw).
-- **CityRender.** city_assets.cpp's weaponShopInventory now reads `retailWeaponShopData` instead of a copy of the
-  table. The CityRender two-service stand-in panel (OG-404) is unchanged.
+- **CityRender.** OG-717: its weapon shop and its repair question are Menus::InGameWeaponShop, Menus::Confirm and
+  Menus::CarRepair under the shared GSWeaponShopMenu and GSCarRepairMenu (vulkan.cpp `CityGSMenusHost`).
 
 The pause smoke opens ServiceWeaponShop with btnMenu1 (cash 10000), buys the beretta (btnItem2, Confirm btnYes:
 weapon 1 unlocked, ammo up, cash -250), opens ServiceCarRental with btnMenu2 and rents the first CarRentals car
@@ -550,8 +550,8 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
   Every call then stops the player (HUD unlocked only), clears the touches, wakes the state machine and opens the
   in-game menu when the minimap is visible and the HUD unlocked (0x2d4ea0..0x2d4fa6).
 - The Windows port has no event for that reload: the window keeps its Vulkan device and textures while it is in the
-  background, and it has no minimize button (`WS_CAPTION | WS_SYSMENU`). A lost device or an out-of-date swapchain is not
-  recovered: vulkan.cpp's `check` ends the program with the VkResult. On `WM_KILLFOCUS`, win32_touch.cpp releases the
+  background, and it has no minimize button (`WS_CAPTION | WS_SYSMENU`). A lost device, a lost surface and an out-of-date
+  swapchain are recovered, and the game stands still while the window is minimised (VULKAN_RECOVERY.md). On `WM_KILLFOCUS`, win32_touch.cpp releases the
   held keys, gamepad and touches; nothing runs when the focus returns, and the game does not pause or save.
 
 ## Limitations
@@ -586,7 +586,7 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
   MenuManager::update after GSBustedMenu::update (Application::_Update's order) and rasterises the in-game MenuFX into
   the menu text layer, while GSBustedMenu is up and then until widget 0x1c's hide animation ended. No
   MenuRuntime::advance runs in game: MenuManager::update's own MenuFX::Update (0x2e501e) is the frame's, as on the
-  ApplicationWorld. CityRender runs MenuManager::update in those frames only; elsewhere its Texts layer is still
+  ApplicationWorld. CityRender runs MenuManager::update in those frames and under its shop menus (OG-717) only; elsewhere its Texts layer is still
   rasterised on a text change (syncCityMenuTexts). MenuManager::push's sound plays on CityRender's SoundManager. Enter /
   Esc and gamepad A / B post a tap on btnYes / btnNo (a labelled Windows adaptation, WANTED.md "OG-532").
   `OPENGANGSTAR_OG562_RASTER_BRIBE=1` keeps the OG-532 raster stand-in.

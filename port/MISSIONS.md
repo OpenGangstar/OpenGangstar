@@ -703,12 +703,10 @@ deformation. Mission 1's damage is therefore gone in the original too, and
 the port's reset and placement at the handoff matches it. The cp18 step
 damages the car before the marker and asserts the repaired state.
 
-Open: the CityRender weapon shop menu is the earlier two-service (health,
-vest) approximation, not GSWeaponShopMenu 0x2e3c49 /
-Menus::InGameWeaponShop (0x2ea1b5, menu_runtime_fx). It does not call
-AchievementManager::recordShopWeapon 0x345925 (Shop::trigger's weapon case),
-because CityRender has no Shop +0x64 id. Both belong to the switch-on world
-menus (OG-288 / OG-290).
+OG-717: the CityRender weapon shop menu is GSWeaponShopMenu 0x2e3c49 /
+Menus::InGameWeaponShop (0x2ea1b5, menu_runtime_fx), opened by Shop::trigger,
+which records the shop (AchievementManager::recordShopWeapon 0x345925). The
+ScriptManager is paused under it, so script 18 goes on when it has closed.
 
 OG-404 review: the payphone fight's HudHighlight(3) (script 17 103) now
 runs first in the payphone lock program and blinks the attack button

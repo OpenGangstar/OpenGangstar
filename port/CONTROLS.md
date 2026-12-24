@@ -295,10 +295,8 @@ under an input behaviour that the game does not use. What does work is the focus
 
 `MenuKeyNavigation` (menu_navigation.h) moves that focus over the buttons that a finger could press at that moment, and a
 press is a finger on the focused button. The animation, the sound, the conditions and the effect are therefore the
-original's. The same class serves the main menu, every menu of the retail session, and the bribe of CityRender, its only
-menu of newmenu.swf. CityRender's repair question and weapon shop are text panels of its own, without buttons or a focus: there
-Enter or A accepts (the repair is paid at once, a purchase asks once more), Up and Down choose the item, Esc or B leaves. No
-mouse works in them.
+original's. The same class serves the main menu, every menu of the retail session, and CityRender's bribe, weapon shop and
+car repair question (OG-717, below).
 
 | Key | Gamepad | Effect |
 | --- | --- | --- |
@@ -327,13 +325,22 @@ mouse works in them.
 - **Captions** over the game leave the game its keys. Enter, Space or A closes them (table above).
 - **The bribe on CityRender** took Enter for Yes at once before OG-705. It is now a question like the others: the first
   key shows the focus on No, Left goes to Yes, Enter pays. Esc and B still refuse at once.
+- **The weapon shop and the car repair on CityRender** were text panels of the port's own before OG-717: a single Enter or
+  A paid the repair, and no mouse or finger worked in them. They are now the original's menus, `InGameWeaponShop` with its
+  question `Confirm`, and `CarRepair`, run by the same `GSWeaponShopMenu` and `GSCarRepairMenu` as the retail session's.
+  Mouse, finger, keys and pad work as in the table. Both questions start on No, so Enter pressed again and again never
+  pays. Esc, B or "Back" leaves the shop, and Esc or B refuses the repair. The scripts wait and the HUD is hidden until
+  the menu has gone. The shop sells the weapons as well, at the original's in-game prices (three quarters of the table's);
+  what the player has already or cannot pay is grey. An intact car, or too little money, gives the original's message
+  instead of the question.
 
 Checks: `tests/menu_navigation.cpp` (ctest `menu_navigation_assets`) opens the 21 menus over the game's newmenu.swf and
 compares every button's press by keys and by pad with a finger's. `--menu-keys-smoke-test` (ctest `menu_keys_session` with
 `--retail-session`, `menu_keys_city` without) does the same rounds in the running game.
 `OPENGANGSTAR_OG705_EVERY=1` also presses every button there, and `OPENGANGSTAR_OG705_SOAK=<seed>:<frames>` plays random
 keys, pad states and clicks in the menus and comes back to the game by keys; without `--retail-session` it does so over
-CityRender's arrests, bribes and weapon shop panel.
+CityRender's arrests, bribes, weapon shop and repair question. `menu_keys_city` also buys in the weapon shop and refuses and
+pays a repair, each by mouse, finger, keyboard and gamepad, and checks that Enter alone never pays (OG-717).
 
 ### Left click lock on the default Play path (OG-449)
 

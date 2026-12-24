@@ -1404,26 +1404,8 @@ void retailDoorPayphone(RetailDoorContext& context)
     shopVisitor.vehicle.reset();
     shopVisitor.player->position[0] += 2 * entrance.radius;
     require(!shopVisitor.canEnterShop(entrance), "Shop opened from outside the marker.");
-    const auto& shopInventory = hummerRoute.weaponShopInventory;
-    require(shopInventory.size() == 8, "Weapon shop inventory lost retail rows.");
-    const std::array<uint32_t, 8> shopPrices{100, 200, 250, 750, 1000, 1500, 2500, 5000};
-    for (size_t i = 0; i < shopInventory.size(); ++i) {
-        require(shopInventory[i].price == shopPrices[i] && !shopInventory[i].label.empty(),
-                "Weapon shop item lost its retail price or localized label.");
-    }
     shopVisitor.playerHealth = 35;
-    const auto healthPrice = shopInventory.front().price;
-    require(shopVisitor.buyShopService(CityShopService::health, healthPrice) &&
-            shopVisitor.playerHealth == CityPlayback::playerMaxHealth &&
-            shopVisitor.playerCash == 150, "Retail health purchase did not restore health and charge $100.");
-    shopVisitor.playerCash = 99;
-    shopVisitor.playerHealth = 35;
-    require(!shopVisitor.buyShopService(CityShopService::health, healthPrice) && shopVisitor.playerCash == 99 &&
-            shopVisitor.playerHealth == 35, "An unaffordable purchase changed player state.");
-    const auto vestPrice = shopInventory[1].price;
-    shopVisitor.playerCash = 250;
-    require(shopVisitor.buyShopService(CityShopService::vest, vestPrice) && shopVisitor.playerArmor == 200 &&
-            shopVisitor.playerCash == 50 && shopVisitor.playerHealth == 35, "Vest purchase did not equip armor.");
+    shopVisitor.playerArmor = CityPlayback::playerMaxArmor;
     shopVisitor.damagePlayer(180);
     require(shopVisitor.playerArmor == 20 && shopVisitor.playerHealth == 35, "Armor did not absorb the hit.");
     shopVisitor.damagePlayer(5, true);

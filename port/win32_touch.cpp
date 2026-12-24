@@ -138,20 +138,24 @@ POINT Win32TouchInput::clientPoint(float x, float y, const RECT& client) const
     const auto inverse = [&](short value, bool horizontal, LONG extent) {
         // The client pixels mapping onto `value` form one run (the mapping is monotonic); its middle.
         const short bound = horizontal ? width : height;
-        LONG first = -1, last = -1;
+        LONG first = -1, last = -1, nearest = 0;
+        int distance = std::numeric_limits<int>::max();
         const LONG guess = LONG(LONGLONG(value) * extent / std::max<short>(bound, 1));
         // One touch unit spans about 1.5 surface pixels, extent / surface client pixels each: search past the run.
         const short surface = horizontal ? surfaceWidth : surfaceHeight;
         const LONG radius = 4 + LONG(3 * LONGLONG(extent) / surface);
         for (LONG c = std::max(0L, guess - radius); c <= std::min<LONG>(extent - 1, guess + radius); ++c) {
-            if (touchCoordinate(c, horizontal, extent) != value) continue;
+            const int off = std::abs(touchCoordinate(c, horizontal, extent) - value);
+            if (off < distance) {
+                distance = off;
+                nearest = c;
+            }
+            if (off) continue;
             if (first < 0) first = c;
             last = c;
         }
-        if (first < 0)
-            throw std::runtime_error("Win32TouchInput::clientPoint: no client pixel maps onto touch coordinate " +
-                                     std::to_string(value) + ".");
-        return (first + last) / 2;
+        // OG-648: a client area with fewer pixels than the screen has points skips some: the nearest pixel.
+        return first < 0 ? nearest : (first + last) / 2;
     };
     return {inverse(static_cast<short>(std::floor(x + 0.5f)), true, client.right),
             inverse(static_cast<short>(std::floor(y + 0.5f)), false, client.bottom)};

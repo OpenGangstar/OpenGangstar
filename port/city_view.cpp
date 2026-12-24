@@ -3294,17 +3294,6 @@ bool CityPlayback::creditOpeningMission(size_t mission, int32_t reward)
     return true;
 }
 
-bool CityPlayback::buyShopService(CityShopService service, uint32_t price)
-{
-    if (playerHealth <= 0 || playerCash < 0 || price > static_cast<uint32_t>(playerCash)) return false;
-    if (service == CityShopService::vest)
-        playerArmor = playerMaxArmor;
-    else
-        playerHealth = playerMaxHealth;
-    playerCash -= static_cast<int32_t>(price);
-    return true;
-}
-
 void CityPlayback::damagePlayer(int32_t amount, bool bypassArmor)
 {
     if (amount <= 0) return;

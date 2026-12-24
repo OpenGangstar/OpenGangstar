@@ -496,9 +496,8 @@ Not replaced: the status gauges, the cash and the tutorial captions. Each of tho
 approximation whose comparison is not exact:
 
 - The gauges skip the fill at 0 instead of painting it fully clipped.
-- The tutorials, the failure title and prompt, the skip button and the shop and repair panels are
-  still raster captions (`rasterCaption`). The original BlockingTutorial, GSFailure and shop
-  widgets are not ported. Their texts are StringManager output (TEXT.md).
+- The tutorials, the failure title and prompt and the skip button are still raster captions
+  (`rasterCaption`). The original BlockingTutorial and GSFailure widgets are not ported. Their texts are StringManager output (TEXT.md).
 
 OG-288 (switch on, `--retail-session`): `ApplicationWorld` runs the CHudManager components (`RetailHud::update` over
 `hudFrame`, the session's Player / Vehicle / WantedLevelManager / MiniMap followed object / CameraManager), then
@@ -649,8 +648,8 @@ CHudManager show / hide / walking / driving calls follow the original:
   end, before the commands after it (script 31's SetWantedLevel then survives WantedLevelManager::restore).
 - **Mission::start 0x3363d1 / Mission::update / Mission::end 0x336961** reach the same HUD through `CityMissionHost`.
 - **GSWeaponShopMenu** ctor 0x2e3c49 (hide at 0x2e3c6e) / dtor 0x2e3c1d (show at 0x2e3c2e) and **GSCarRepairMenu**
-  ctor 0x2e1639 (hide at 0x2e1654) / dtor 0x2e1615 (show at 0x2e1626): `cityHudFrameSync` hides once when a shop menu
-  opens and shows once when it closes. The weapon shop still draws its own Cash.
+  ctor 0x2e1639 (hide at 0x2e1654) / dtor 0x2e1615 (show at 0x2e1626): OG-717: the shared states of retail_gs_menus.h make
+  the calls themselves. Weapon::unlock shows the weapon button again under the shop, as in the original.
 - **CHudManager::walking 0x323b01 / driving 0x323b35**: OG-506 moved them to CControlManager::enterCar / exitCar
   ("OG-506" below); before, they followed the seat each frame. Radio::show 0x32a661 reads CityRender's RetailAudio
   through `CityHudInput`.
@@ -845,7 +844,7 @@ scriptManagerFade (alpha 1 - their brightness), Mission::draw's rectangle its ow
 (before the intro title); the scene and every overlay draw at brightness 1 under them. Filing: the HUD components,
 MiniMap, Cash (CHudManager's), message172 and Reward under hudDrawables; GSFailure::draw2d under stateMachine; the
 static BARS frame, the +0x2c bar AnimObject and the Dialog / failure portraits before the fade; the mission intro AFrame
-and the startup's skip button after it; the tutorials, the shop / repair panels (and the shop's own cash) and the Texts
+and the startup's skip button after it; the tutorials and the Texts
 layer under menuManager. The port's route arrow (payphoneBearing, no original counterpart) stays with the HUD drawables.
 The 1x1 white `rectangle2D` texture (was failureRectangle, loaded only with the vehicle-protection failure) is now
 loaded for every city.

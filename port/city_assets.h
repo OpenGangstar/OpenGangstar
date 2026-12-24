@@ -1030,12 +1030,6 @@ struct CityMissionCinematic {
 };
 
 struct CityPostFightScene : CityMissionCinematic {
-    struct WeaponShopItem {
-        uint32_t price, category, index, labelId;
-        std::string_view key;
-        uint32_t flags;
-        std::string label;
-    };
     std::optional<uint32_t> unlockedScript;
     struct MissionCheckpoint {
         CityCheckpoint marker;
@@ -1066,7 +1060,6 @@ struct CityPostFightScene : CityMissionCinematic {
         std::vector<uint8_t> weaponShopTutorialCommand;
         std::vector<uint8_t> weaponShopEntranceWait;
         CityDialogue weaponShopTutorial{};
-        std::vector<WeaponShopItem> weaponShopInventory;
         std::string returnToHummerObjective, returnToLcObjective;
         std::vector<uint8_t> returnToHummerWait, returnToLcWait;
         std::optional<CityCheckpoint> returnToLcCheckpoint;
@@ -1148,7 +1141,6 @@ struct CityPostFightScene : CityMissionCinematic {
         CityMissionCinematic repairArrival;
         CityDialogue repairTutorial;
         std::optional<CityCheckpoint> repairShopApproach, repairShopEntrance;
-        std::string repairPaymentPrompt;
         int32_t repairPriceAtZeroHealth = 0;
         std::string deliveryObjective;
         std::optional<CityCheckpoint> deliveryCheckpoint;

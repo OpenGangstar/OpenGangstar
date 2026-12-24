@@ -39,6 +39,7 @@
 #include "retail_radio.h"
 #include "retail_save.h"
 #include "startup_logo.h"
+#include "vulkan_recovery.h" // OG-648
 #include "win32_touch.h"
 #include "StateMachine.h"
 #include "retail_application.h" // OG-319
@@ -100,11 +101,18 @@
 #include <tuple>
 
 namespace {
-void check(VkResult result, const char* operation)
-{
-    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
-        throw std::runtime_error(std::string(operation) + " failed with VkResult " + std::to_string(result));
-}
+void check(VkResult result, const char* operation) { checkVulkan(result, operation); }
+
+// OG-648: a holder of Vulkan objects that a new swapchain or a new device takes away (recoverVulkan).
+struct VulkanOwner {
+    virtual void releaseTargets() = 0; // what refers to the swapchain's images
+    virtual void buildTargets() = 0;
+    virtual void releaseDevice() = 0;  // everything, targets included
+    virtual void rebuildDevice() = 0;
+
+protected:
+    ~VulkanOwner() = default;
+};
 
 struct Vulkan {
     CityMaterialStageState materialStages;
@@ -117,7 +125,6 @@ struct Vulkan {
     uint32_t family = 0;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkBuffer upload = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -126,10 +133,29 @@ struct Vulkan {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
     std::vector<VkImage> images;
-    std::vector<VkSemaphore> rendered;
     // OG-138 validation: swapchain format and whether its images can be read back.
     VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
     bool swapchainReadable = false;
+
+    // OG-648 (VULKAN_RECOVERY.md).
+    HWND window = nullptr;
+    bool renderScene = false;             // the swapchain images are color attachments too
+    VkSwapchainCreateInfoKHR info{};      // the swapchain's, oldSwapchain NULL
+    VkRect2D area{};                      // its whole image
+    VkExtent2D uploadSize{};              // prepareUpload's
+    VkFormat uploadFormat = VK_FORMAT_UNDEFINED;
+    VulkanRecovery loss = VulkanRecovery::none; // what the last calls lost, until recoverVulkan has it back
+    bool suboptimal = false;              // VK_SUBOPTIMAL_KHR since the swapchain was made
+    bool started = false;                 // the first swapchain was made
+    bool released = false;                // the owners have no targets (or no device) now, or the images of a retired swapchain
+    std::optional<std::chrono::steady_clock::time_point> lostSince;
+    std::chrono::steady_clock::time_point nextTry{}; // of a surface or device that is away
+    std::chrono::steady_clock::duration waited{};    // for what was lost: no time of the game (the message loop)
+    uint64_t frame = 1;                   // the frame a presenting path makes next
+    bool imageAcquired = false, frameDrawn = false; // of the last beginFrame / finishFrame
+    SwapchainHistory swapchains;
+    std::vector<VulkanOwner*> owners;
+    VulkanFaults faults;
 
     template<class Function> Function load(const char* name) const
     {
@@ -143,28 +169,112 @@ struct Vulkan {
 
 #define VK_CALL(name) vk.load<PFN_##name>(#name)
 
+// OG-648: `run`'s result, or the one that OPENGANGSTAR_VULKAN_FAULTS puts in its place. A presentation, a wait and a
+// call that succeeds with VK_SUBOPTIMAL_KHR do their work all the same, as the specification has it. So does a creation of
+// a swapchain, which retires the old one also when it fails (createSwapchain destroys what the call made).
+template<class Run> VkResult recoverable(Vulkan& vk, VulkanCall call, Run run)
+{
+    const auto* fault = vk.faults.take(call, vk.frame);
+    if (!fault) return run();
+    const auto result = fault->result;
+    std::cerr << "Injected " << vulkanResultText(result) << " in frame " << vk.frame << ".\n";
+    if (call == VulkanCall::present || call == VulkanCall::waitIdle || call == VulkanCall::createSwapchain ||
+        result == VK_SUBOPTIMAL_KHR) {
+        const auto real = run();
+        return real == VK_SUCCESS || real == VK_SUBOPTIMAL_KHR ? result : real;
+    }
+    return result;
+}
+
+// OG-648: true when the call did its work. Else its loss is kept for recoverVulkan; a fatal result throws.
+bool keepLoss(Vulkan& vk, VkResult result, const char* operation)
+{
+    const auto loss = vulkanRecovery(result);
+    if (loss == VulkanRecovery::none) {
+        vk.suboptimal |= result == VK_SUBOPTIMAL_KHR;
+        return true;
+    }
+    if (loss == VulkanRecovery::fatal) throw VulkanFailure(operation, result);
+    if (loss > vk.loss) {
+        vk.loss = loss;
+        std::cerr << operation << " returned " << vulkanResultText(result) << " in frame " << vk.frame << ".\n";
+    }
+    return false;
+}
+
+void destroySwapchains(Vulkan& vk, const std::vector<SwapchainHistory::Old>& swapchains)
+{
+    for (const auto& old : swapchains) {
+        for (auto semaphore : old.rendered)
+            if (semaphore) VK_CALL(vkDestroySemaphore)(vk.device, semaphore, nullptr);
+        VK_CALL(vkDestroySwapchainKHR)(vk.device, old.swapchain, nullptr);
+    }
+}
+
+void destroySwapchains(Vulkan& vk)
+{
+    // Without VK_EXT_swapchain_maintenance1 no call tells when the last presentation ended; the queue is idle.
+    destroySwapchains(vk, vk.swapchains.takeAll());
+    vk.images.clear();
+}
+
+void destroyUpload(Vulkan& vk)
+{
+    if (vk.upload) VK_CALL(vkDestroyBuffer)(vk.device, vk.upload, nullptr);
+    if (vk.memory) VK_CALL(vkFreeMemory)(vk.device, vk.memory, nullptr);
+    if (vk.texture) VK_CALL(vkDestroyImage)(vk.device, vk.texture, nullptr);
+    if (vk.textureMemory) VK_CALL(vkFreeMemory)(vk.device, vk.textureMemory, nullptr);
+    vk.upload = VK_NULL_HANDLE;
+    vk.memory = vk.textureMemory = VK_NULL_HANDLE;
+    vk.texture = VK_NULL_HANDLE;
+    vk.uploadFormat = VK_FORMAT_UNDEFINED;
+}
+
+// Everything of openDevice, prepareCommands, createSwapchain and prepareUpload, however far they came.
+void closeDevice(Vulkan& vk)
+{
+    if (vk.device) {
+        VK_CALL(vkDeviceWaitIdle)(vk.device);
+        if (vk.acquired) VK_CALL(vkDestroySemaphore)(vk.device, vk.acquired, nullptr);
+        if (vk.pool) VK_CALL(vkDestroyCommandPool)(vk.device, vk.pool, nullptr);
+        destroyUpload(vk);
+        destroySwapchains(vk);
+        VK_CALL(vkDestroyDevice)(vk.device, nullptr);
+    }
+    if (vk.surface) VK_CALL(vkDestroySurfaceKHR)(vk.instance, vk.surface, nullptr);
+    if (vk.instance) VK_CALL(vkDestroyInstance)(vk.instance, nullptr);
+    vk.acquired = VK_NULL_HANDLE;
+    vk.pool = VK_NULL_HANDLE;
+    vk.command = VK_NULL_HANDLE;
+    vk.device = VK_NULL_HANDLE;
+    vk.queue = VK_NULL_HANDLE;
+    vk.gpu = VK_NULL_HANDLE;
+    vk.surface = VK_NULL_HANDLE;
+    vk.instance = VK_NULL_HANDLE;
+}
+
 Vulkan::~Vulkan()
 {
-    const auto& vk = *this;
-    if (device) {
-        VK_CALL(vkDeviceWaitIdle)(device);
-        if (acquired) VK_CALL(vkDestroySemaphore)(device, acquired, nullptr);
-        for (auto semaphore : rendered)
-            if (semaphore) VK_CALL(vkDestroySemaphore)(device, semaphore, nullptr);
-        if (pool) VK_CALL(vkDestroyCommandPool)(device, pool, nullptr);
-        if (upload) VK_CALL(vkDestroyBuffer)(device, upload, nullptr);
-        if (memory) VK_CALL(vkFreeMemory)(device, memory, nullptr);
-        if (texture) VK_CALL(vkDestroyImage)(device, texture, nullptr);
-        if (textureMemory) VK_CALL(vkFreeMemory)(device, textureMemory, nullptr);
-        if (swapchain) VK_CALL(vkDestroySwapchainKHR)(device, swapchain, nullptr);
-        VK_CALL(vkDestroyDevice)(device, nullptr);
-    }
-    if (surface) VK_CALL(vkDestroySurfaceKHR)(instance, surface, nullptr);
-    if (instance) VK_CALL(vkDestroyInstance)(instance, nullptr);
+    closeDevice(*this);
     if (loader) FreeLibrary(loader);
 }
 
-void openDevice(Vulkan& vk, HWND window)
+void createSurface(Vulkan& vk)
+{
+    VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+    surfaceInfo.hinstance = GetModuleHandleW(nullptr);
+    surfaceInfo.hwnd = vk.window;
+    check(recoverable(vk, VulkanCall::createSurface, [&] {
+        return VK_CALL(vkCreateWin32SurfaceKHR)(vk.instance, &surfaceInfo, nullptr, &vk.surface);
+    }), "vkCreateWin32SurfaceKHR");
+}
+
+// No graphics device that can show the game: while a driver restarts, one may be back later.
+struct NoVulkanDevice : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+void openDevice(Vulkan& vk)
 {
     if (!vk.get)
         throw std::runtime_error("The 64-bit Vulkan loader is unavailable. Install a Vulkan-capable GPU driver.");
@@ -178,11 +288,7 @@ void openDevice(Vulkan& vk, HWND window)
     instanceInfo.ppEnabledExtensionNames = extensions;
     check(VK_CALL(vkCreateInstance)(&instanceInfo, nullptr, &vk.instance), "vkCreateInstance");
 
-    VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
-    surfaceInfo.hinstance = GetModuleHandleW(nullptr);
-    surfaceInfo.hwnd = window;
-    check(VK_CALL(vkCreateWin32SurfaceKHR)(vk.instance, &surfaceInfo, nullptr, &vk.surface),
-          "vkCreateWin32SurfaceKHR");
+    createSurface(vk);
 
     uint32_t gpuCount = 0;
     check(VK_CALL(vkEnumeratePhysicalDevices)(vk.instance, &gpuCount, nullptr), "vkEnumeratePhysicalDevices");
@@ -205,7 +311,7 @@ void openDevice(Vulkan& vk, HWND window)
         }
         if (vk.gpu) break;
     }
-    if (!vk.gpu) throw std::runtime_error("No 64-bit Vulkan graphics queue can present to the window.");
+    if (!vk.gpu) throw NoVulkanDevice("No 64-bit Vulkan graphics queue can present to the window.");
 
     float priority = 1;
     VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -218,15 +324,32 @@ void openDevice(Vulkan& vk, HWND window)
     deviceInfo.pQueueCreateInfos = &queueInfo;
     deviceInfo.enabledExtensionCount = 1;
     deviceInfo.ppEnabledExtensionNames = &swapchainExtension;
-    check(VK_CALL(vkCreateDevice)(vk.gpu, &deviceInfo, nullptr, &vk.device), "vkCreateDevice");
+    check(recoverable(vk, VulkanCall::createDevice, [&] {
+        return VK_CALL(vkCreateDevice)(vk.gpu, &deviceInfo, nullptr, &vk.device);
+    }), "vkCreateDevice");
     VK_CALL(vkGetDeviceQueue)(vk.device, vk.family, 0, &vk.queue);
 }
 
-VkSwapchainCreateInfoKHR swapchainInfo(const Vulkan& vk, HWND window, bool renderScene)
+VkSurfaceCapabilitiesKHR surfaceCapabilities(Vulkan& vk)
 {
     VkSurfaceCapabilitiesKHR caps{};
+    if (const auto* fault = vk.faults.take(VulkanCall::capabilities, vk.frame)) {
+        std::cerr << "Injected " << (fault->noExtent ? "no extent" : vulkanResultText(fault->result))
+                  << " in frame " << vk.frame << ".\n";
+        check(fault->result, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        if (fault->noExtent) return caps;
+    }
     check(VK_CALL(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(vk.gpu, vk.surface, &caps),
           "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    return caps;
+}
+
+// The extent is 0 x 0 while the surface has none (a minimised window): there is no swapchain to make then.
+VkSwapchainCreateInfoKHR swapchainInfo(Vulkan& vk, HWND window, bool renderScene)
+{
+    const auto caps = surfaceCapabilities(vk);
+    if (!caps.currentExtent.width || !caps.currentExtent.height)
+        return {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (renderScene) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if ((caps.supportedUsageFlags & usage) != usage)
@@ -258,7 +381,6 @@ VkSwapchainCreateInfoKHR swapchainInfo(const Vulkan& vk, HWND window, bool rende
         extent.width = std::clamp(static_cast<uint32_t>(rect.right), caps.minImageExtent.width, caps.maxImageExtent.width);
         extent.height = std::clamp(static_cast<uint32_t>(rect.bottom), caps.minImageExtent.height, caps.maxImageExtent.height);
     }
-    if (!extent.width || !extent.height) throw std::runtime_error("The Vulkan surface has no drawable extent.");
     const auto alpha = caps.supportedCompositeAlpha;
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = vk.surface;
@@ -317,6 +439,7 @@ void prepareUpload(Vulkan& vk, VkFormat format, VkExtent2D size)
     VK_CALL(vkGetImageMemoryRequirements)(vk.device, vk.texture, &requirements);
     vk.textureMemory = allocate(vk, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     check(VK_CALL(vkBindImageMemory)(vk.device, vk.texture, vk.textureMemory, 0), "vkBindImageMemory");
+    vk.uploadFormat = format;
 }
 
 void uploadImage(Vulkan& vk, const VkSwapchainCreateInfoKHR& info, const Image& image)
@@ -334,19 +457,48 @@ void uploadImage(Vulkan& vk, const VkSwapchainCreateInfoKHR& info, const Image& 
     VK_CALL(vkUnmapMemory)(vk.device, vk.memory);
 }
 
-void prepareFrames(Vulkan& vk)
+// OG-648: a swapchain for the surface as it is now; false while that has no extent. The old one is handed over and kept
+// until an image of the new one comes back from a presentation (beginFrame).
+bool createSwapchain(Vulkan& vk)
 {
+    auto info = swapchainInfo(vk, vk.window, vk.renderScene);
+    if (!info.imageExtent.width || !info.imageExtent.height) return false;
+    info.oldSwapchain = vk.swapchains.handOver();
+    // The implementation may free the images of a retired swapchain, also when the call fails: until there is a new one, no
+    // frame may be recorded for the old targets (prepareFrame waits).
+    if (vk.swapchains.current()) vk.released = true;
+    VkSwapchainKHR next = VK_NULL_HANDLE;
+    VkResult made = VK_NOT_READY;
+    const auto result = recoverable(vk, VulkanCall::createSwapchain, [&] {
+        return made = VK_CALL(vkCreateSwapchainKHR)(vk.device, &info, nullptr, &next);
+    });
+    if (made == VK_SUCCESS && vulkanRecovery(result) != VulkanRecovery::none) // an injected failure
+        VK_CALL(vkDestroySwapchainKHR)(vk.device, next, nullptr);
+    check(result, "vkCreateSwapchainKHR");
+    info.oldSwapchain = VK_NULL_HANDLE;
+    vk.suboptimal = false;
+    vk.info = info;
+    vk.area = {{0, 0}, info.imageExtent};
+    vk.swapchainFormat = info.imageFormat;
+    vk.swapchainReadable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    destroySwapchains(vk, vk.swapchains.replace(next)); // before anything below can fail
     uint32_t count = 0;
-    check(VK_CALL(vkGetSwapchainImagesKHR)(vk.device, vk.swapchain, &count, nullptr), "vkGetSwapchainImagesKHR");
+    check(VK_CALL(vkGetSwapchainImagesKHR)(vk.device, next, &count, nullptr), "vkGetSwapchainImagesKHR");
     vk.images.resize(count);
-    check(VK_CALL(vkGetSwapchainImagesKHR)(vk.device, vk.swapchain, &count, vk.images.data()), "vkGetSwapchainImagesKHR");
-    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    check(VK_CALL(vkCreateSemaphore)(vk.device, &semaphore, nullptr, &vk.acquired), "vkCreateSemaphore");
+    check(VK_CALL(vkGetSwapchainImagesKHR)(vk.device, next, &count, vk.images.data()), "vkGetSwapchainImagesKHR");
+    vk.swapchains.setImages(count);
     // Presentation consumes a semaphore separately from command execution.
     // Reacquiring its image proves that semaphore is safe to use again.
-    vk.rendered.resize(count);
-    for (auto& complete : vk.rendered)
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (auto& complete : vk.swapchains.rendered())
         check(VK_CALL(vkCreateSemaphore)(vk.device, &semaphore, nullptr, &complete), "vkCreateSemaphore");
+    return true;
+}
+
+void prepareCommands(Vulkan& vk)
+{
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    check(VK_CALL(vkCreateSemaphore)(vk.device, &semaphore, nullptr, &vk.acquired), "vkCreateSemaphore");
     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     poolInfo.queueFamilyIndex = vk.family;
     check(VK_CALL(vkCreateCommandPool)(vk.device, &poolInfo, nullptr, &vk.pool), "vkCreateCommandPool");
@@ -356,11 +508,176 @@ void prepareFrames(Vulkan& vk)
     check(VK_CALL(vkAllocateCommandBuffers)(vk.device, &allocation, &vk.command), "vkAllocateCommandBuffers");
 }
 
+bool windowHasArea(HWND window)
+{
+    RECT client{};
+    return !IsIconic(window) && GetClientRect(window, &client) && client.right > 0 && client.bottom > 0;
+}
+
+// OG-648 (VULKAN_RECOVERY.md): brings back what the last calls lost: a swapchain, the surface with it, or the device with
+// everything on it. False while that is not possible yet: the window has no area, or the driver is not back.
+bool recoverVulkan(Vulkan& vk)
+{
+    if (vk.loss == VulkanRecovery::none && !vk.suboptimal) return true;
+    if (!windowHasArea(vk.window)) {
+        vk.lostSince.reset(); // not the driver's delay
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (vk.released && now < vk.nextTry) return false;
+    struct Spent {
+        Vulkan& vk;
+        std::chrono::steady_clock::time_point since;
+        ~Spent() { vk.waited += std::chrono::steady_clock::now() - since; }
+    } spent{vk, now};
+    if (!vk.lostSince) vk.lostSince = now;
+    std::string reason;
+    try {
+        if (vk.loss == VulkanRecovery::none) {
+            // VK_SUBOPTIMAL_KHR: a new swapchain only when it would be another one.
+            vk.suboptimal = false;
+            const auto caps = surfaceCapabilities(vk);
+            if (caps.currentExtent.width == vk.info.imageExtent.width &&
+                caps.currentExtent.height == vk.info.imageExtent.height && caps.currentTransform == vk.info.preTransform) {
+                vk.lostSince.reset();
+                return true;
+            }
+            vk.loss = VulkanRecovery::swapchain;
+        }
+        const auto loss = vk.loss;
+        if (loss == VulkanRecovery::device) {
+            vk.released = true;
+            for (auto* owner : vk.owners) owner->releaseDevice();
+            closeDevice(vk);
+            openDevice(vk);
+            prepareCommands(vk);
+        } else if (loss == VulkanRecovery::surface) {
+            vk.released = true;
+            VK_CALL(vkDeviceWaitIdle)(vk.device);
+            for (auto* owner : vk.owners) owner->releaseTargets();
+            destroySwapchains(vk);
+            if (vk.surface) VK_CALL(vkDestroySurfaceKHR)(vk.instance, vk.surface, nullptr);
+            vk.surface = VK_NULL_HANDLE;
+            createSurface(vk);
+            VkBool32 present = false;
+            check(VK_CALL(vkGetPhysicalDeviceSurfaceSupportKHR)(vk.gpu, vk.family, vk.surface, &present),
+                  "vkGetPhysicalDeviceSurfaceSupportKHR");
+            if (!present) throw VulkanFailure("Presenting to the new window surface", VK_ERROR_DEVICE_LOST);
+        }
+        if (!createSwapchain(vk)) {
+            vk.lostSince.reset();
+            return false;
+        }
+        if (vk.uploadFormat != vk.info.imageFormat) {
+            destroyUpload(vk);
+            prepareUpload(vk, vk.info.imageFormat, vk.uploadSize);
+        }
+        vk.loss = VulkanRecovery::none;
+        for (auto* owner : vk.owners) {
+            if (loss == VulkanRecovery::device) owner->rebuildDevice();
+            else owner->buildTargets();
+        }
+        if (vk.loss == VulkanRecovery::none) {
+            if (vk.started)
+                std::cerr << "Made a new Vulkan "
+                          << (loss == VulkanRecovery::device ? "device, surface and swapchain"
+                              : loss == VulkanRecovery::surface ? "surface and swapchain" : "swapchain")
+                          << " of " << vk.info.imageExtent.width << " x " << vk.info.imageExtent.height << " for frame "
+                          << vk.frame << ".\n";
+            vk.started = true;
+            vk.released = false;
+            vk.lostSince.reset();
+            return true;
+        }
+        reason = "the device was lost again";
+    } catch (const VulkanFailure& failure) {
+        reason = failure.what();
+        const auto loss = vulkanRecovery(failure.result);
+        // vkCreateSwapchainKHR too can answer VK_ERROR_INITIALIZATION_FAILED: then the next try has a new surface.
+        const bool driverAway = vk.started && (failure.result == VK_ERROR_INITIALIZATION_FAILED ||
+            (vk.loss == VulkanRecovery::device && (failure.result == VK_ERROR_INCOMPATIBLE_DRIVER ||
+                                                   failure.result == VK_ERROR_EXTENSION_NOT_PRESENT)));
+        if (loss == VulkanRecovery::fatal && !driverAway) throw;
+        vk.loss = std::max(vk.loss, loss == VulkanRecovery::fatal ? VulkanRecovery::surface : loss);
+    } catch (const NoVulkanDevice& failure) {
+        if (!vk.started) throw;
+        reason = failure.what();
+    }
+    if (now - *vk.lostSince > std::chrono::seconds(30))
+        throw std::runtime_error("The graphics device was lost and did not come back within 30 seconds (" + reason +
+                                 "). Start the game again; it continues from its last save.");
+    vk.nextTry = std::chrono::steady_clock::now() + std::chrono::milliseconds(250); // a new instance each time is work
+    return false;
+}
+
+void changeWindow(Vulkan& vk)
+{
+    WindowChange change;
+    while (vk.faults.takeWindow(vk.frame, change)) {
+        std::cerr << "Changed the window before frame " << vk.frame << ".\n";
+        if (change.kind == WindowChange::size) {
+            RECT area{0, 0, change.width, change.height};
+            AdjustWindowRect(&area, DWORD(GetWindowLongPtrW(vk.window, GWL_STYLE)), FALSE);
+            SetWindowPos(vk.window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        } else {
+            ShowWindow(vk.window, change.kind == WindowChange::minimize ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+// Waits for recoverVulkan; the window's messages are handled meanwhile. False when the program is to end (WM_QUIT, which
+// stays in the queue).
+bool waitForVulkan(Vulkan& vk)
+{
+    struct Waited {
+        Vulkan& vk;
+        std::chrono::steady_clock::duration before;
+        std::chrono::steady_clock::time_point since;
+        ~Waited() { vk.waited = before + (std::chrono::steady_clock::now() - since); }
+    } waited{vk, vk.waited, std::chrono::steady_clock::now()};
+    while (!recoverVulkan(vk)) {
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 16, QS_ALLINPUT);
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_QUIT) {
+                PostQuitMessage(int(message.wParam));
+                return false;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    return true;
+}
+
+// OG-648: WM_QUIT while a frame waited for the graphics device. No std::exception: it is no error, and nothing on the way
+// to the message loop may take it for one.
+struct WindowClosed {};
+
+// OG-648: the start of every frame. What was lost is back when it returns, or the frame has the old targets to be recorded
+// into and is not shown: the game never waits in the middle of its own update for a window to come back.
+void prepareFrame(Vulkan& vk)
+{
+    changeWindow(vk);
+    if (recoverVulkan(vk) || !vk.released) return;
+    if (!waitForVulkan(vk)) throw WindowClosed{};
+}
+
 uint32_t beginFrame(Vulkan& vk)
 {
     uint32_t index = 0;
-    check(VK_CALL(vkAcquireNextImageKHR)(vk.device, vk.swapchain, UINT64_MAX, vk.acquired, VK_NULL_HANDLE, &index),
-          "vkAcquireNextImageKHR");
+    vk.imageAcquired = false;
+    if (vk.loss == VulkanRecovery::none) {
+        // After a second without an image this frame is not shown and the next one asks again.
+        constexpr uint64_t timeout = 1000000000;
+        const auto result = recoverable(vk, VulkanCall::acquire, [&] {
+            return VK_CALL(vkAcquireNextImageKHR)(vk.device, vk.swapchains.current(), timeout, vk.acquired,
+                                                  VK_NULL_HANDLE, &index);
+        });
+        vk.imageAcquired = keepLoss(vk, result, "vkAcquireNextImageKHR") && result != VK_TIMEOUT && result != VK_NOT_READY;
+    }
+    if (!vk.imageAcquired) index = 0;
     check(VK_CALL(vkResetCommandPool)(vk.device, vk.pool, 0), "vkResetCommandPool");
     const auto command = vk.command;
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -369,9 +686,16 @@ uint32_t beginFrame(Vulkan& vk)
     return index;
 }
 
+// OG-648: vk.frameDrawn: the frame was submitted and has been drawn. Without an image it is neither.
 void finishFrame(Vulkan& vk, uint32_t index, VkPipelineStageFlags waitStage)
 {
     check(VK_CALL(vkEndCommandBuffer)(vk.command), "vkEndCommandBuffer");
+    vk.frameDrawn = false;
+    struct FrameEnd {
+        uint64_t& frame;
+        ~FrameEnd() { ++frame; }
+    } frameEnd{vk.frame};
+    if (!vk.imageAcquired) return;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.waitSemaphoreCount = 1;
     submit.pWaitSemaphores = &vk.acquired;
@@ -379,22 +703,50 @@ void finishFrame(Vulkan& vk, uint32_t index, VkPipelineStageFlags waitStage)
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &vk.command;
     submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores = &vk.rendered.at(index);
-    check(VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit");
+    const auto rendered = vk.swapchains.rendered().at(index);
+    const auto swapchain = vk.swapchains.current();
+    submit.pSignalSemaphores = &rendered;
+    if (!keepLoss(vk, recoverable(vk, VulkanCall::submit, [&] {
+            return VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE);
+        }), "vkQueueSubmit"))
+        return;
     VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = &vk.rendered.at(index);
+    presentInfo.pWaitSemaphores = &rendered;
     presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = &vk.swapchain;
+    presentInfo.pSwapchains = &swapchain;
     presentInfo.pImageIndices = &index;
-    check(VK_CALL(vkQueuePresentKHR)(vk.queue, &presentInfo), "vkQueuePresentKHR");
-    check(VK_CALL(vkQueueWaitIdle)(vk.queue), "vkQueueWaitIdle");
+    // An out-of-date or lost surface still waits for the semaphore, so it is free again as after a presentation.
+    keepLoss(vk, recoverable(vk, VulkanCall::present, [&] {
+        return VK_CALL(vkQueuePresentKHR)(vk.queue, &presentInfo);
+    }), "vkQueuePresentKHR");
+    vk.frameDrawn = keepLoss(vk, recoverable(vk, VulkanCall::waitIdle, [&] {
+        return VK_CALL(vkQueueWaitIdle)(vk.queue);
+    }), "vkQueueWaitIdle");
+    // The submission has waited for vk.acquired: the presentation engine is done with what this image showed before. The
+    // return of vkAcquireNextImageKHR alone does not say so.
+    destroySwapchains(vk, vk.swapchains.presented(index, vk.frameDrawn));
+}
+
+// OG-648: a submission outside the presented frame, waited for. False when the device was lost: what it draws or copies is
+// made again with the next device (recoverVulkan).
+bool submitAndWait(Vulkan& vk, const VkSubmitInfo& submit, const char* operation)
+{
+    return keepLoss(vk, recoverable(vk, VulkanCall::submit, [&] {
+        return VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE);
+    }), operation) && keepLoss(vk, recoverable(vk, VulkanCall::waitIdle, [&] {
+        return VK_CALL(vkQueueWaitIdle)(vk.queue);
+    }), operation);
 }
 
 void present(Vulkan& vk, VkExtent2D source, VkExtent2D canvas, VkRect2D viewport,
              const std::vector<SpriteRegion>& regions, const VkClearColorValue* clear)
 {
     const auto index = beginFrame(vk);
+    if (!vk.imageAcquired) { // OG-648
+        finishFrame(vk, index, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        return;
+    }
     const auto command = vk.command;
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -476,6 +828,10 @@ struct CityTexture {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     TextureBaseFormat baseFormat = TextureBaseFormat::rgba;
     bool enabled = true;
+    // OG-648: what a new device uploads again (CityRender::rebuildDevice). None for a CityMaterialPipelines::textures
+    // entry: that one is read from the game data again.
+    std::shared_ptr<const Image> source;
+    bool minimapSampler = false;
 };
 
 // OG-168: the glBlendFunc factor an original material renderer sets (retail_material_renderer.h).
@@ -583,39 +939,83 @@ struct CityMaterialPipelines {
     VkDeviceMemory uvMemory = VK_NULL_HANDLE;
     std::vector<VkImageView> colorViews;
     std::vector<VkFramebuffer> frames;
+    // OG-648: prepareCityMaterialTextures' arguments and prepareCityTargets', for the next device or swapchain.
+    FileSystemBase* textureAssets = nullptr;
+    uint32_t extraTextureSets = 0;
+    VkFormat targetFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D targetSize{};
 };
+
+// OG-648: the three parts a new swapchain or device replaces. Each leaves null handles and may run again; the device is
+// idle. None has anything to do once recoverVulkan has closed the device (every handle is null then).
+void releaseCityTargets(CityMaterialPipelines& city)
+{
+    auto& vk = city.context;
+    for (auto frame : city.frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
+    for (auto view : city.colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
+    if (city.renderPass) VK_CALL(vkDestroyRenderPass)(vk.device, city.renderPass, nullptr);
+    if (city.depthView) VK_CALL(vkDestroyImageView)(vk.device, city.depthView, nullptr);
+    if (city.depth) VK_CALL(vkDestroyImage)(vk.device, city.depth, nullptr);
+    if (city.depthMemory) VK_CALL(vkFreeMemory)(vk.device, city.depthMemory, nullptr);
+    city.frames.clear();
+    city.colorViews.clear();
+    city.renderPass = VK_NULL_HANDLE;
+    city.depthView = VK_NULL_HANDLE;
+    city.depth = VK_NULL_HANDLE;
+    city.depthMemory = VK_NULL_HANDLE;
+}
+
+void releaseCityPipelines(CityMaterialPipelines& city)
+{
+    auto& vk = city.context;
+    // Mode 0 is `pipeline` and `vehicleExteriorPipeline`.
+    for (size_t mode = 1; mode < city.materialPipelines.size(); ++mode)
+        for (auto handle : city.materialPipelines[mode])
+            if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
+    city.materialPipelines = {};
+    for (auto* handle : {&city.captionPipeline, &city.skyPipeline, &city.sunGlowPipeline, &city.vehicleExteriorPipeline,
+                         &city.pipeline}) {
+        if (*handle) VK_CALL(vkDestroyPipeline)(vk.device, *handle, nullptr);
+        *handle = VK_NULL_HANDLE;
+    }
+    if (city.layout) VK_CALL(vkDestroyPipelineLayout)(vk.device, city.layout, nullptr);
+    city.layout = VK_NULL_HANDLE;
+}
+
+void releaseCityTexture(Vulkan& vk, CityTexture& texture)
+{
+    if (texture.view) VK_CALL(vkDestroyImageView)(vk.device, texture.view, nullptr);
+    if (texture.image) VK_CALL(vkDestroyImage)(vk.device, texture.image, nullptr);
+    if (texture.memory) VK_CALL(vkFreeMemory)(vk.device, texture.memory, nullptr);
+    texture.view = VK_NULL_HANDLE;
+    texture.image = VK_NULL_HANDLE;
+    texture.memory = VK_NULL_HANDLE;
+}
+
+void releaseCityMaterialTextures(CityMaterialPipelines& city)
+{
+    auto& vk = city.context;
+    if (city.uvBuffer) VK_CALL(vkDestroyBuffer)(vk.device, city.uvBuffer, nullptr);
+    if (city.uvMemory) VK_CALL(vkFreeMemory)(vk.device, city.uvMemory, nullptr);
+    if (city.texturePool) VK_CALL(vkDestroyDescriptorPool)(vk.device, city.texturePool, nullptr);
+    if (city.textureLayout) VK_CALL(vkDestroyDescriptorSetLayout)(vk.device, city.textureLayout, nullptr);
+    if (city.sampler) VK_CALL(vkDestroySampler)(vk.device, city.sampler, nullptr);
+    if (city.districtSampler) VK_CALL(vkDestroySampler)(vk.device, city.districtSampler, nullptr);
+    for (auto& entry : city.textures) releaseCityTexture(vk, entry.second);
+    city.uvBuffer = VK_NULL_HANDLE;
+    city.uvMemory = VK_NULL_HANDLE;
+    city.texturePool = VK_NULL_HANDLE;
+    city.textureLayout = VK_NULL_HANDLE;
+    city.sampler = city.districtSampler = VK_NULL_HANDLE;
+}
 
 CityMaterialPipelines::~CityMaterialPipelines()
 {
     auto& vk = context;
-    VK_CALL(vkDeviceWaitIdle)(vk.device);
-    for (size_t mode = 1; mode < materialPipelines.size(); ++mode)
-        for (auto handle : materialPipelines[mode])
-            if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
-    if (captionPipeline) VK_CALL(vkDestroyPipeline)(vk.device, captionPipeline, nullptr);
-    if (skyPipeline) VK_CALL(vkDestroyPipeline)(vk.device, skyPipeline, nullptr);
-    if (sunGlowPipeline) VK_CALL(vkDestroyPipeline)(vk.device, sunGlowPipeline, nullptr);
-    if (vehicleExteriorPipeline) VK_CALL(vkDestroyPipeline)(vk.device, vehicleExteriorPipeline, nullptr);
-    if (pipeline) VK_CALL(vkDestroyPipeline)(vk.device, pipeline, nullptr);
-    if (layout) VK_CALL(vkDestroyPipelineLayout)(vk.device, layout, nullptr);
-    if (uvBuffer) VK_CALL(vkDestroyBuffer)(vk.device, uvBuffer, nullptr);
-    if (uvMemory) VK_CALL(vkFreeMemory)(vk.device, uvMemory, nullptr);
-    if (texturePool) VK_CALL(vkDestroyDescriptorPool)(vk.device, texturePool, nullptr);
-    if (textureLayout) VK_CALL(vkDestroyDescriptorSetLayout)(vk.device, textureLayout, nullptr);
-    if (sampler) VK_CALL(vkDestroySampler)(vk.device, sampler, nullptr);
-    if (districtSampler) VK_CALL(vkDestroySampler)(vk.device, districtSampler, nullptr);
-    for (const auto& entry : textures) {
-        const auto& texture = entry.second;
-        if (texture.view) VK_CALL(vkDestroyImageView)(vk.device, texture.view, nullptr);
-        if (texture.image) VK_CALL(vkDestroyImage)(vk.device, texture.image, nullptr);
-        if (texture.memory) VK_CALL(vkFreeMemory)(vk.device, texture.memory, nullptr);
-    }
-    for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
-    for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
-    if (renderPass) VK_CALL(vkDestroyRenderPass)(vk.device, renderPass, nullptr);
-    if (depthView) VK_CALL(vkDestroyImageView)(vk.device, depthView, nullptr);
-    if (depth) VK_CALL(vkDestroyImage)(vk.device, depth, nullptr);
-    if (depthMemory) VK_CALL(vkFreeMemory)(vk.device, depthMemory, nullptr);
+    if (vk.device) VK_CALL(vkDeviceWaitIdle)(vk.device);
+    releaseCityPipelines(*this);
+    releaseCityMaterialTextures(*this);
+    releaseCityTargets(*this);
 }
 
 // OG-286b: a surface's texture descriptor (its texture-matrix binding when it has one) and the city.frag stage bits
@@ -833,8 +1233,8 @@ struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host, Retail
     std::uint32_t flags344 = retailVehicleCtorFlags344;
 };
 
-struct CityRender : CityMaterialPipelines {
-    explicit CityRender(Vulkan& context) : CityMaterialPipelines(context) {}
+struct CityRender : CityMaterialPipelines, VulkanOwner {
+    explicit CityRender(Vulkan& context) : CityMaterialPipelines(context) { context.owners.push_back(this); }
     CityRender(const CityRender&) = delete;
     CityRender& operator=(const CityRender&) = delete;
     ~CityRender()
@@ -852,70 +1252,86 @@ struct CityRender : CityMaterialPipelines {
         playback.playerArmory = nullptr; // OG-496
         playerWeapons.reset();
         playerWeaponsHost.reset();
-        auto& vk = context;
-        VK_CALL(vkDeviceWaitIdle)(vk.device);
-        if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
-        if (probe.readback) VK_CALL(vkDestroyBuffer)(vk.device, probe.readback, nullptr);
-        if (probe.readbackMemory) VK_CALL(vkFreeMemory)(vk.device, probe.readbackMemory, nullptr);
-        // OG-286b: the pipelines, material textures, targets and samplers are CityMaterialPipelines'.
-        if (minimapSampler) VK_CALL(vkDestroySampler)(vk.device, minimapSampler, nullptr);
-        const auto destroyTexture = [&](const CityTexture& texture) {
-            if (texture.view) VK_CALL(vkDestroyImageView)(vk.device, texture.view, nullptr);
-            if (texture.image) VK_CALL(vkDestroyImage)(vk.device, texture.image, nullptr);
-            if (texture.memory) VK_CALL(vkFreeMemory)(vk.device, texture.memory, nullptr);
-        };
-        for (const auto& caption : captions) destroyTexture(caption);
-        for (const auto& entry : portraits) destroyTexture(entry.second);
-        for (const auto& caption : failureCaptions)
-            for (const auto& frame : caption.textures) destroyTexture(frame);
-        for (const auto& bars : failureBars) // OG-491
-            for (const auto& frame : bars.textures) destroyTexture(frame);
-        for (const auto& title : missionTitles) {
-            for (const auto& frame : title.textures) destroyTexture(frame);
-        }
-        destroyTexture(hummerTutorial);
-        destroyTexture(repairTutorial);
-        destroyTexture(repairPaymentPrompt);
-        destroyTexture(rasterBribe.prompt);
-        destroyTexture(basketballTutorial);
-        destroyTexture(weaponShopTutorial);
-        destroyTexture(sniperTutorial); // OG-504
-        for (const auto& texture : postLcTailTutorialCaptions) destroyTexture(texture);
-        for (const auto& texture : weaponShopInventory) destroyTexture(texture);
-        for (const auto& texture : weaponShopConfirmation) destroyTexture(texture);
-        destroyTexture(weaponShopInsufficientCash);
-        for (const auto& gauge : statusGauges)
-            for (const auto& texture : gauge.layers) destroyTexture(texture);
-        for (const auto& texture : wantedStars) destroyTexture(texture);
-        for (const auto& texture : cashGlyphs) destroyTexture(texture);
-        for (const auto& title : failureTitles) destroyTexture(title);
-        destroyTexture(rectangle2D);
-        destroyTexture(menuTextLayer);
-        for (const auto& texture : missionRewardCash) destroyTexture(texture);
-        for (const auto& frame : missionRewardFrames) destroyTexture(frame);
-        for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
-        for (const auto& frame : spyGaugeFrames) destroyTexture(frame.texture);
-        for (const auto& frame : hitWarningFrames) destroyTexture(frame.texture);
-        for (const auto& frame : weaponHudFrames) destroyTexture(frame.texture); // OG-497
-        destroyTexture(failurePrompt);
-        destroyTexture(cinematicBars);
-        destroyTexture(cinematicSkip);
-        for (const auto& layer : minimapTextures) destroyTexture(layer);
-        for (const auto& layer : minimapCheckpointTextures) destroyTexture(layer);
-        if (geometry) VK_CALL(vkDestroyBuffer)(vk.device, geometry, nullptr);
-        if (geometryMemory) VK_CALL(vkFreeMemory)(vk.device, geometryMemory, nullptr);
-        if (batchIndexBuffer) VK_CALL(vkDestroyBuffer)(vk.device, batchIndexBuffer, nullptr);
-        if (batchIndexMemory) VK_CALL(vkFreeMemory)(vk.device, batchIndexMemory, nullptr);
-        if (actorBuffer) VK_CALL(vkDestroyBuffer)(vk.device, actorBuffer, nullptr);
-        if (actorMemory) VK_CALL(vkFreeMemory)(vk.device, actorMemory, nullptr);
+        releaseCityObjects(); // OG-286b: the pipelines, material textures, targets and samplers are CityMaterialPipelines'.
+        auto& owners = context.owners;
+        owners.erase(std::remove(owners.begin(), owners.end(), static_cast<VulkanOwner*>(this)), owners.end());
     }
+
+    // OG-648: VulkanOwner. The host state and the texture pixels stay, so the next frame draws what the last one would.
+    void releaseTargets() override { releaseCityTargets(*this); }
+    void buildTargets() override;
+    void releaseDevice() override;
+    void rebuildDevice() override;
+
+    // Every texture of its own, outside CityMaterialPipelines::textures.
+    template<class Visit> void eachTexture(Visit visit)
+    {
+        for (auto& caption : captions) visit(caption);
+        for (auto& entry : portraits) visit(entry.second);
+        for (auto& caption : failureCaptions)
+            for (auto& frame : caption.textures) visit(frame);
+        for (auto& bars : failureBars) // OG-491
+            for (auto& frame : bars.textures) visit(frame);
+        for (auto& title : missionTitles) {
+            for (auto& frame : title.textures) visit(frame);
+        }
+        visit(hummerTutorial);
+        visit(repairTutorial);
+        visit(rasterBribe.prompt);
+        visit(basketballTutorial);
+        visit(weaponShopTutorial);
+        visit(sniperTutorial); // OG-504
+        for (auto& texture : postLcTailTutorialCaptions) visit(texture);
+        for (auto& gauge : statusGauges)
+            for (auto& texture : gauge.layers) visit(texture);
+        for (auto& texture : wantedStars) visit(texture);
+        for (auto& texture : cashGlyphs) visit(texture);
+        for (auto& title : failureTitles) visit(title);
+        visit(rectangle2D);
+        visit(menuTextLayer);
+        for (auto& texture : missionRewardCash) visit(texture);
+        for (auto& frame : missionRewardFrames) visit(frame);
+        for (auto& frame : hudMessageFrames) visit(frame.texture);
+        for (auto& frame : spyGaugeFrames) visit(frame.texture);
+        for (auto& frame : hitWarningFrames) visit(frame.texture);
+        for (auto& frame : weaponHudFrames) visit(frame.texture); // OG-497
+        visit(failurePrompt);
+        visit(cinematicBars);
+        visit(cinematicSkip);
+        for (auto& layer : minimapTextures) visit(layer);
+        for (auto& layer : minimapCheckpointTextures) visit(layer);
+    }
+
+    void releaseCityObjects()
+    {
+        auto& vk = context;
+        if (vk.device) VK_CALL(vkDeviceWaitIdle)(vk.device);
+        if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
+        probe.timestamps = VK_NULL_HANDLE;
+        if (minimapSampler) VK_CALL(vkDestroySampler)(vk.device, minimapSampler, nullptr);
+        minimapSampler = VK_NULL_HANDLE;
+        eachTexture([&](CityTexture& texture) { releaseCityTexture(vk, texture); });
+        for (auto [buffer, memory] : {std::pair{&probe.readback, &probe.readbackMemory}, std::pair{&geometry, &geometryMemory},
+                                      std::pair{&batchIndexBuffer, &batchIndexMemory},
+                                      std::pair{&actorBuffer, &actorMemory}}) {
+            if (*buffer) VK_CALL(vkDestroyBuffer)(vk.device, *buffer, nullptr);
+            if (*memory) VK_CALL(vkFreeMemory)(vk.device, *memory, nullptr);
+            *buffer = VK_NULL_HANDLE;
+            *memory = VK_NULL_HANDLE;
+        }
+        probe.readbackSize = 0;
+        actorCapacity = 0;
+        batchIndices = nullptr;
+    }
+
+    std::vector<uint32_t> indices; // OG-648: `geometry`'s, behind `vertices`
 
     VkBuffer geometry = VK_NULL_HANDLE;
     VkDeviceMemory geometryMemory = VK_NULL_HANDLE;
     VkDeviceSize indexOffset = 0;
     uint32_t indexCount = 0;
     uint32_t captionVertex = 0;
-    uint32_t weaponShopInventoryVertex = 0;
+    uint32_t rasterBribeVertex = 0;
     uint32_t cinematicBarsVertex = 0;
     uint32_t cinematicSkipVertex = 0;
     uint32_t failureTitleVertex = 0;
@@ -1098,11 +1514,10 @@ struct CityRender : CityMaterialPipelines {
     unsigned vanDriveLeg = 0;
     std::optional<double> elToroDestinationMarker, elToroDriveMarker;
     bool repairTutorialVisible = false;
-    enum class RepairShop { inactive, approach, entrance, confirm, repairing };
+    // Script 29's repair shop: WaitCheckpoint at its approach, then at its entrance. OG-717: `passed`: the entrance's
+    // Shop +0x68 is set (retailShopUpdate), and the script goes on once no GSCarRepairMenu pauses it.
+    enum class RepairShop { inactive, approach, entrance, passed };
     RepairShop repairShop = RepairShop::inactive;
-    CityTexture repairPaymentPrompt;
-    int32_t repairQuote = 0;
-    double repairElapsedMs = 0;
     CityTexture basketballTutorial;
     std::optional<RetailScriptExecution> basketballRouteScript, postBasketballRouteScript, postBasketballVehicleScript;
     std::optional<double> basketballMarker, postBasketballMarker, repairDriveMarker, repairShopMarker, deliveryMarker;
@@ -1183,9 +1598,6 @@ struct CityRender : CityMaterialPipelines {
     uint64_t sniperTutorialPops = 0;
     uint64_t sniperHudFrames = 0;      // frames the sniper IHud's sight was drawn
     uint64_t sniperWeaponDropped = 0;  // weapon button Released events the SniperControlHandler dropped
-    std::array<CityTexture, 2> weaponShopInventory;
-    std::array<CityTexture, 2> weaponShopConfirmation;
-    CityTexture weaponShopInsufficientCash;
     struct StatusGauge {
         std::array<CityTexture, 3> layers;
         std::array<uint32_t, 3> vertices{};
@@ -1477,10 +1889,9 @@ struct CityRender : CityMaterialPipelines {
     // are cityHudShow / cityHudHide over it. ScriptManager +16 of the mission cinematics (the startup's CinematicStart ..
     // CinematicEnd states and the timeline cinematics', cityTimelineCinematicStates; setCityScriptManagerState, the one
     // ScriptManager::setState body with the failure cutscene scripts' failureCinematicState) and the timeline scene it
-    // was last set for, with whether its CinematicStart / CinematicEnd ran (OG-505). `shopMenuHidHud`: GSWeaponShopMenu / GSCarRepairMenu's ctor hid the HUD (cityHudFrameSync).
+    // was last set for, with whether its CinematicStart / CinematicEnd ran (OG-505).
     int32_t missionCinematicState = 0;
     CityTimelineCinematicPhase missionCinematicPhase;
-    bool shopMenuHidHud = false;
     // OG-502 smoke evidence: setState's CHudManager calls, and per HUD pass (presentCity) the frames that drew the
     // HealthBar, the WantedMeter's stars (and their PaintFrames; those in a cinematic frame), the MiniMap and the Cash.
     uint64_t cinematicHudShows = 0, cinematicHudHides = 0;
@@ -1708,6 +2119,15 @@ struct CityRender : CityMaterialPipelines {
     std::unique_ptr<RetailGSBustedMenu> bustedMenu;
     bool copBribeMenuLayer = false;
     uint64_t copBribeMenuFrames = 0, copBribeKeyTaps = 0; // smoke evidence
+    // OG-717: GSWeaponShopMenu / GSCarRepairMenu on top of GS3DStuff (retail_gs_menus.h, the retail session's bodies), pushed
+    // by Shop::trigger 0x305e29 (retailShopTrigger) and popped by Menus::InGameWeaponShop::Hide / GSCarRepairMenu::update.
+    // `gsMenuPopped`: its dtor ran and the frame loop deletes it. `gsMenuFade`: its draw2d's rectangle in this frame.
+    std::unique_ptr<RetailGSMenusHost> gsMenusHost;
+    std::unique_ptr<RetailMenuInGameHost> inGameMenuHost;
+    std::unique_ptr<RetailGSMenuState> gsMenu;
+    bool gsMenuPopped = false;
+    std::optional<uint32_t> gsMenuFade;
+    uint64_t gsMenuKeyTaps = 0, weaponShopsOpened = 0, carRepairsOpened = 0, carRepairsPaid = 0, gsMenuFadeDraws = 0; // smoke evidence
     // OPENGANGSTAR_OG562_RASTER_BRIBE=1 (city_view.h) only: the OG-532 stand-in CityRasterBribeHost answers instead. Its
     // "CopBribe" is `shown` until the Enter / Esc answer, with +0x6c `confirmed`, the Dialog::SetMessage and
     // ConfirmPayment::SetPrice values, and its raster `prompt` (string 0x305f; the price drawn as the repair prompt's).
@@ -1826,16 +2246,12 @@ struct CityRender : CityMaterialPipelines {
     // failure and Script::finalize at script 18's end. The entrance press reads it (Shop::Update needs the enabled Shop).
     RetailShopLock weaponShopLock;
     bool weaponShopTutorialVisible = false;
-    bool weaponShopOpen = false;
     // OG-404: the weapon shop entrance's Shop +0x68 (Shop::triggered 0x305ccd). Shop::trigger 0x305e29
     // stores it while the shop is active (+4 bit 2): true from the enter press (COnFootControlHandler::
     // handleEnterShopPressed 0x32e5bd, which also pushes GSWeaponShopMenu), false from WaitCheckpoint's
     // first run on the shop (addAi(source, true)). Closing the menu does not clear it.
     bool weaponShopTriggered = false;
-    bool weaponShopConfirmPurchase = false;
-    bool weaponShopPurchaseDenied = false;
-    std::array<uint32_t, 2> weaponShopServicePrices{};
-    size_t weaponShopSelection = 0;
+    int32_t weaponShopId = 0; // OG-717: Shop +0x64, the shop's bit in AchievementManager's statistic 37
     std::optional<double> nextMissionMarker;
     std::optional<double> payphoneGameplayMs;
     std::optional<double> payphoneRevealMs;
@@ -1958,8 +2374,7 @@ void uploadCityTexture(Vulkan& vk, CityTexture& texture, const Image& pixels)
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &vk.command;
-    check(VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit (city texture)");
-    check(VK_CALL(vkQueueWaitIdle)(vk.queue), "vkQueueWaitIdle (city texture)");
+    submitAndWait(vk, submit, "vkQueueSubmit (city texture)");
 }
 
 void drawHighlightedCaption(HDC dc, const std::wstring& text, const std::vector<bool>& highlighted,
@@ -2050,7 +2465,7 @@ void writeCityTextureDescriptor(CityMaterialPipelines& city, const CityTexture& 
 }
 
 // The port's raster for the captions no ported widget lays out (the tutorials, the failure screen,
-// the skip button and the shop and repair panels; the dialogue, objective and title texts are
+// and the skip button (the shop and repair menus are newmenu.swf's, OG-717); the dialogue, objective and title texts are
 // MenuManager slots). Its text is StringManager output (retailStringSheetText): the colour tags
 // <font color="#FFFF33"> and </font> select yellow, "&nbsp;" is U+00A0 and the auto line feed
 // (byte 17, a zero-width break opportunity) is dropped. A newline character comes only from the
@@ -2767,6 +3182,8 @@ VkDescriptorPool createCityTexturePool(Vulkan& vk, uint32_t count)
 void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& assets, uint32_t extraSets)
 {
     auto& vk = city.context;
+    city.textureAssets = &assets; // OG-648
+    city.extraTextureSets = extraSets;
     const VkDescriptorSetLayoutBinding bindings[]{
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -2817,6 +3234,18 @@ void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& as
           "vkCreateSampler (district)");
     for (auto& [path, texture] : city.textures) loadCityMaterialTexture(city, assets, path, texture);
     for (auto& [key, binding] : city.materialBindings) writeCityMaterialBinding(city, key, binding, city.uvBuffer);
+}
+
+void createCityMinimapSampler(CityRender& city)
+{
+    auto& vk = city.context;
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    sampler.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.minimapSampler), "vkCreateSampler (minimap)");
 }
 
 void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDrawData& draw,
@@ -3333,7 +3762,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                                       cityScreen().height, true);
     }
     const auto extraSets = static_cast<uint32_t>(tutorialCount +
-                                             (next ? 10 + nextMission->postLcTail.blockingTutorials.size() : 0) +
+                                             (next ? 4 + nextMission->postLcTail.blockingTutorials.size() : 0) +
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
                                                           statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
@@ -3356,17 +3785,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             districtTexture(draw.surfaces[i]);
     // OG-286b: the material textures, their descriptors and the texture-matrix buffer (the shared owner).
     prepareCityMaterialTextures(city, assets, extraSets);
-    if (minimap) {
-        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
-        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-        sampler.maxLod = VK_LOD_CLAMP_NONE;
-        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-        sampler.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
-        check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.minimapSampler), "vkCreateSampler (minimap)");
-    }
+    if (minimap) createCityMinimapSampler(city);
     const auto upload = [&](CityTexture& texture, const Image& pixels, VkSampler textureSampler = VK_NULL_HANDLE) {
         uploadCityTexture(vk, texture, pixels);
+        texture.source = std::make_shared<const Image>(pixels); // OG-648
+        texture.minimapSampler = textureSampler != VK_NULL_HANDLE;
         allocateCityTextureDescriptor(city, texture, city.texturePool, textureSampler ? textureSampler : city.sampler);
     };
     if (statusHud) {
@@ -3503,8 +3926,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             upload(city.hummerTutorial, rasterCaption(route->postFight.nextCheckpoint->vehicleTutorial, false, 432, 68, font.family()));
             const auto& next = *route->postFight.nextCheckpoint;
             upload(city.repairTutorial, rasterCaption(next.repairTutorial, false, 432, 68, font.family()));
-            upload(city.repairPaymentPrompt, rasterCaption({0, 0, {}, next.repairPaymentPrompt +
-                "\n\n\n\nEnter / A: Confirm    Esc / B: Cancel"}, false, 320, 256, font.family()));
             upload(city.basketballTutorial, rasterCaption(next.basketballTutorial, false, 432, 68, font.family()));
             auto tutorial = route->postFight.nextCheckpoint->weaponShopTutorial;
             tutorial.text = "Walk to the yellow marker and press E or gamepad A to enter.";
@@ -3514,28 +3935,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             for (size_t i = 0; i < tailTutorials.size(); ++i)
                 upload(city.postLcTailTutorialCaptions[i], rasterCaption(tailTutorials[i].caption, false, 432, 68,
                                                                          font.family()));
-            const auto& items = route->postFight.nextCheckpoint->weaponShopInventory;
-            constexpr std::array<uint32_t, 2> serviceIndices{2, 1};
-            for (size_t selection = 0; selection < serviceIndices.size(); ++selection) {
-                const auto service = std::find_if(items.begin(), items.end(), [&](const auto& item) {
-                    return item.category == 73 && item.index == serviceIndices[selection];
-                });
-                if (service == items.end()) throw std::runtime_error("Missing retail shop service.");
-                city.weaponShopServicePrices[selection] = service->price;
-                auto inventory = retailString(0x1058) + "\n\n";
-                for (const auto& item : items) {
-                    inventory += (&item == &*service ? "> " : "") + item.label +
-                        "   $" + std::to_string(item.price) + "\n";
-                }
-                inventory += "\nUp / Down: Select    Enter / A: Buy\nEsc / B: Close";
-                upload(city.weaponShopInventory[selection], rasterCaption({0, 0, {}, inventory}, false, 320, 256, font.family()));
-                const auto confirmation = service->label + "   $" + std::to_string(service->price) +
-                    "\n\nEnter / A: Confirm    Esc / B: Cancel";
-                upload(city.weaponShopConfirmation[selection], rasterCaption(
-                    {0, 0, {}, confirmation}, false, 320, 256, font.family()));
-            }
-            upload(city.weaponShopInsufficientCash, rasterCaption(
-                {0, 0, {}, "Insufficient cash\n\nEnter / A or Esc / B: Back"}, false, 320, 256, font.family()));
         }
         const auto script36ClosingBase = city.captions.size() - script36ClosingLineCount;
         const auto script36ReinforcementBase = script36ClosingBase - script36ReinforcementLineCount;
@@ -3710,6 +4109,8 @@ void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D 
                         VkImageLayout finalLayout)
 {
     auto& vk = city.context;
+    city.targetFormat = color; // OG-648
+    city.targetSize = size;
     VkFormatProperties depthProperties{};
     VK_CALL(vkGetPhysicalDeviceFormatProperties)(vk.gpu, VK_FORMAT_D32_SFLOAT, &depthProperties);
     const auto depth = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
@@ -4436,13 +4837,10 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
     std::cout << "Vulkan material pixel checks: " << std::size(cases) << " passed (blend, alpha, cutoff, depth, LEQUAL, two-stage UV/matrices and draw sequences).\n";
 }
 
-void uploadCity(CityRender& city, const CityDrawData& draw)
+void uploadCityGeometry(CityRender& city, const std::vector<CityVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     auto& vk = city.context;
-    city.skins = draw.skins;
-    city.indexOffset = draw.vertices.size() * sizeof(draw.vertices.front());
-    city.indexCount = static_cast<uint32_t>(draw.indices.size());
-    const auto indexBytes = draw.indices.size() * sizeof(draw.indices.front());
+    const auto indexBytes = indices.size() * sizeof(indices.front());
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = city.indexOffset + indexBytes;
     info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
@@ -4453,8 +4851,8 @@ void uploadCity(CityRender& city, const CityDrawData& draw)
     check(VK_CALL(vkBindBufferMemory)(vk.device, city.geometry, city.geometryMemory, 0), "vkBindBufferMemory (city geometry)");
     void* mapped = nullptr;
     check(VK_CALL(vkMapMemory)(vk.device, city.geometryMemory, 0, info.size, 0, &mapped), "vkMapMemory (city geometry)");
-    std::memcpy(mapped, draw.vertices.data(), static_cast<size_t>(city.indexOffset));
-    std::memcpy(static_cast<char*>(mapped) + city.indexOffset, draw.indices.data(), indexBytes);
+    std::memcpy(mapped, vertices.data(), static_cast<size_t>(city.indexOffset));
+    std::memcpy(static_cast<char*>(mapped) + city.indexOffset, indices.data(), indexBytes);
     VK_CALL(vkUnmapMemory)(vk.device, city.geometryMemory);
     if (city.staticBatches && city.staticBatches->indexCapacity()) {
         VkBufferCreateInfo batchInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -4471,6 +4869,56 @@ void uploadCity(CityRender& city, const CityDrawData& draw)
               "vkMapMemory (batch indices)");
         city.batchIndices = static_cast<uint16_t*>(batchMapped);
     }
+}
+
+void uploadCity(CityRender& city, const CityDrawData& draw)
+{
+    city.skins = draw.skins;
+    city.indexOffset = draw.vertices.size() * sizeof(draw.vertices.front());
+    city.indexCount = static_cast<uint32_t>(draw.indices.size());
+    city.indices = draw.indices; // OG-648
+    uploadCityGeometry(city, draw.vertices, draw.indices);
+}
+
+// OG-648: the new swapchain's targets. The pipelines hold the viewport and a render pass of the old format.
+void CityRender::buildTargets()
+{
+    if (targetFormat == VK_FORMAT_UNDEFINED) return; // still loading
+    const auto format = context.info.imageFormat;
+    const auto size = context.info.imageExtent;
+    const bool same = format == targetFormat && size.width == targetSize.width && size.height == targetSize.height;
+    releaseCityTargets(*this);
+    prepareCityTargets(*this, format, size);
+    if (same) return;
+    releaseCityPipelines(*this);
+    prepareCityPipeline(*this, size);
+}
+
+void CityRender::releaseDevice()
+{
+    releaseCityObjects();
+    releaseCityPipelines(*this);
+    releaseCityMaterialTextures(*this);
+    releaseCityTargets(*this);
+}
+
+void CityRender::rebuildDevice()
+{
+    if (!textureAssets || vertices.empty()) throw std::logic_error("A Vulkan device was replaced while the city loads.");
+    auto& vk = context;
+    prepareCityTargets(*this, vk.info.imageFormat, vk.info.imageExtent);
+    prepareCityMaterialTextures(*this, *textureAssets, extraTextureSets);
+    if (minimapWidth) createCityMinimapSampler(*this);
+    eachTexture([&](CityTexture& texture) {
+        if (!texture.source) return; // never uploaded
+        uploadCityTexture(vk, texture, *texture.source);
+        allocateCityTextureDescriptor(*this, texture, texturePool, texture.minimapSampler ? minimapSampler : sampler);
+    });
+    prepareCityPipeline(*this, vk.info.imageExtent);
+    uploadCityGeometry(*this, vertices, indices);
+    // `vertices` holds the last pose of every range that is drawn. A range drawn without being posed is the vehicle's.
+    restoreVehicleGeometry = !vehicleVertices.empty();
+    probe.configured = false;
 }
 
 void handOffRouteScripts(CityRender& city, std::initializer_list<int32_t> unlocked);
@@ -5642,6 +6090,286 @@ void CityReviveHost::pushBustedMenu()
     if (!raster) city.copBribeMenuLayer = true;
 }
 
+// OG-717: the callees of GSWeaponShopMenu and GSCarRepairMenu (retail_gs_menus.h) on CityRender, as RetailApplicationGSMenus
+// is the retail session's. The rows of the other three states have no caller here and say so.
+class CityGSMenusHost final : public RetailGSMenusHost {
+public:
+    explicit CityGSMenusHost(CityRender& owner) : city(owner), revive(owner) {}
+    RetailGSMenuStatics& statics() override { unreached("GSInGameMenu's statics"); }
+    void clearTouchScreen() override
+    {
+        if (!city.touchScreen) throw std::logic_error("OG-717: TouchScreenBase::clear 0x34c399 without the touch screen.");
+        city.touchScreen->clear();
+    }
+    void setDrawAll(bool) override { unreached("Application::SetDrawAll 0x2d3c95"); }
+    void pauseScripts() override { city.missionManager.pause(); }
+    void resumeScripts() override { city.missionManager.resume(); }
+    void hideHud() override { cityHudHide(city); }
+    void showHud() override { cityHudShow(city); }
+    void lockHud() override { unreached("CHudManager::lock 0x3235e5"); }
+    void unlockHud() override { unreached("CHudManager::unlock 0x3235ed"); }
+    std::int32_t menuDepth() override { return manager().getDepth(); }
+    void hideMenuTexts() override { retailMenuHideTexts(manager()); }
+    void showMenuTexts() override { retailMenuShowTexts(manager()); }
+    void pushMenu(const char* name, bool silent) override { manager().push(name, silent); }
+    void topMenuSetVisible(bool) override { unreached("MenuManager::topSetVisible 0x2e4669"); }
+    bool isCurrentMenuState(const char*) override { unreached("MenuManager::isCurrentState 0x2e4239"); }
+    RetailMenuState* menuState(const char* name) override { return retailMenuGetState(fx(), name); }
+    std::int32_t repairCost() override { return manager().repairCost; }
+    void setDialogMessage(RetailMenuState* dialog, std::int32_t message) override
+    {
+        retailMenuDialogSetMessage(fx(), dialog, message);
+    }
+    void setConfirmPaymentPrice(RetailMenuState*, std::int32_t price) override
+    {
+        retailMenuConfirmPaymentSetPrice(fx(), price);
+    }
+    bool confirmed(RetailMenuState* confirm) override { return retailMenuConfirmConfirmed(confirm); }
+    void pauseAllSounds() override { unreached("SoundManager::pauseAllSounds 0x353349"); }
+    void resumeAllSounds() override { unreached("SoundManager::resumeAllSounds 0x352dc9"); }
+    void playSound(std::int32_t id, bool loop) override
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(id), loop); });
+    }
+    void setCameraTouchScreenInputs(bool enabled) override { city.touchScreenInputs = enabled; }
+    void stopPlayer() override
+    {
+        // PlayerTest::Stop 0x301a3d, as bindRetailScriptWorld's StopObject(Player).
+        if (city.playback.vehicle && city.playback.vehicle->occupied) city.playback.vehicle->speed = 0;
+        city.playback.playerCharacterStop(city.opening);
+    }
+    RetailVehicle* playerVehicle() override
+    {
+        if (!city.playback.vehicle || !city.playback.vehicle->occupied) return nullptr;
+        return &city.playback.playerCarVehicle(city.opening, city.terrain);
+    }
+    std::int32_t playerAmbientSound() override { unreached("PlayerTest::getAmbientSound 0x300e0d"); }
+    void subPlayerCash(std::int32_t amount) override
+    {
+        revive.subCash(amount);
+        ++city.carRepairsPaid;
+    }
+    // Vehicle::Stop 0x309ead: the next pushVehiclePose runs it on the car whose speed is 0.
+    void stopVehicle(RetailVehicle& vehicle) override { pose(vehicle).speed = 0; }
+    void repairVehicle(RetailVehicle& vehicle) override
+    {
+        // Vehicle::repair 0x30b9a5, as script 18's Enable: CityRender's car keeps its damage in the pose, and its Vehicle has
+        // no CCarMorphingMesh for RetailVehicle::repair. The next pushVehiclePose gives the Vehicle its health.
+        auto& car = pose(vehicle);
+        car.health = car.maxHealth;
+        car.destroyedMs = 0;
+        car.frontDeformation = car.rearDeformation = 0;
+    }
+    void updateCarSounds(RetailVehicle&) override { unreached("Vehicle::UpdateCarSounds 0x30822d"); }
+    void immobilizeVehicle(RetailVehicle&) override { unreached("Vehicle::immobilize 0x30a231"); }
+    void mobilizeVehicle(RetailVehicle&) override { unreached("Vehicle::mobilize 0x30a3e5"); }
+    void recordRepair(std::int32_t amount) override
+    {
+        if (city.achievements) city.achievements->recordRepair(amount);
+    }
+    std::array<std::int32_t, 2> screenDimensions() override { return {cityScreen().width, cityScreen().height}; }
+    void bindVideoDriver() override {} // presentCity draws the rectangle that drawRectangle leaves
+    void drawRectangle(std::uint32_t color, std::int32_t, std::int32_t) override { city.gsMenuFade = color; }
+    // StateMachine::popState 0x2d63f9: the dtor; the frame loop deletes the state after its update or MenuManager's returned.
+    // GS3DStuff::resume 0x2dc361 (the new top) clears the touch screen.
+    void popApplicationState() override
+    {
+        if (!city.gsMenu || city.gsMenuPopped)
+            throw std::logic_error("OG-717: StateMachine::popState without GSWeaponShopMenu or GSCarRepairMenu on top.");
+        city.gsMenu->dtor(nullptr);
+        city.gsMenuPopped = true;
+        city.stateMachineTopChanged = true;
+        clearTouchScreen();
+    }
+
+private:
+    [[noreturn]] static void unreached(const char* callee)
+    {
+        throw std::logic_error(std::string("OG-717: ") + callee + " is no callee of GSWeaponShopMenu or GSCarRepairMenu.");
+    }
+    RetailMenuManager& manager()
+    {
+        if (!city.menu) throw std::logic_error("OG-717: a shop menu without the in-game menu runtime.");
+        return city.menu->menuManager();
+    }
+    RetailMenuFX& fx() { return (void)manager(), city.menu->menuHost().menuFXStack(); }
+    CityVehiclePose& pose(const RetailVehicle& vehicle)
+    {
+        if (&vehicle != playerVehicle()) throw std::logic_error("OG-717: a shop menu's Vehicle is not the player's car.");
+        return *city.playback.vehicle;
+    }
+    CityRender& city;
+    CityReviveHost revive; // PlayerTest::subCash
+};
+
+// OG-717: what Menus::InGameWeaponShop (menu_runtime_fx.cpp) reads and changes outside the menu, as the retail session's
+// RetailMenuInGameOwners. The rows of the menus that CityRender does not open throw (RetailMenuInGameHost).
+class CityInGameMenuHost final : public RetailMenuInGameHost {
+public:
+    explicit CityInGameMenuHost(CityRender& owner) : city(owner), revive(owner) {}
+    int32_t missionState() override { RetailMenuHost::noOwner("Mission::getState in CityRender"); }
+    int32_t lastObjectiveText() override { RetailMenuHost::noOwner("Mission::getLastObjectiveText in CityRender"); }
+    void initMap() override { RetailMenuHost::noOwner("MenuManager::initMap in CityRender"); }
+    void updateMap() override { RetailMenuHost::noOwner("MenuManager::updateMap in CityRender"); }
+    void updateMarkers() override { RetailMenuHost::noOwner("MenuManager::updateMarkers in CityRender"); }
+    void cleanupMap() override { RetailMenuHost::noOwner("MenuManager::cleanupMap in CityRender"); }
+    void quitToMainMenu() override { RetailMenuHost::noOwner("Menus::Map::Update's quit in CityRender"); }
+    std::vector<uint32_t> availableMissionScripts() override
+    {
+        RetailMenuHost::noOwner("ScriptManager::getAvailableMissionScripts in CityRender");
+    }
+    std::optional<RetailMenuMissionRecord> scriptMission(uint32_t) override
+    {
+        RetailMenuHost::noOwner("Mission::mission in CityRender");
+    }
+    int32_t achievementCount() override { RetailMenuHost::noOwner("AchievementManager's count in CityRender"); }
+    RetailMenuAchievement achievement(int32_t) override
+    {
+        RetailMenuHost::noOwner("AchievementManager::getAchievement in CityRender");
+    }
+    int32_t weaponLimitedTo() override { return weapons().getWeaponLimitedTo(-1); }
+    int32_t playerContext() override { return city.playerWeapons->playerContext(); }
+    int32_t playerArmor() override { return city.playback.playerArmor; }
+    void setPlayerArmor(int32_t value) override { city.playback.playerArmor = value; }
+    int32_t playerHealth() override { return city.playback.playerHealth; }
+    int32_t playerMaxHealth() override { return CityPlayback::playerMaxHealth; }
+    void setPlayerHealth(int32_t value) override { city.playback.playerHealth = value; }
+    void unlockAndSwitchWeapon(int32_t index) override
+    {
+        const int32_t weapon = weapons().unlockWeapon(index);
+        city.playerWeapons->hudSwitchWeapon(weapon);
+    }
+    int32_t playerCash() override { return city.playback.playerCash; }
+    void subPlayerCash(int32_t amount) override { revive.subCash(amount); }
+    bool richAsCroesus() override { return revive.richAsCroesus(); }
+    void popApplicationState() override { city.gsMenusHost->popApplicationState(); }
+
+private:
+    RetailWeaponManager& weapons()
+    {
+        if (!city.playerWeapons) throw std::logic_error("OG-717: the weapon shop before the Player's WeaponManager.");
+        return city.playerWeapons->manager();
+    }
+    CityRender& city;
+    CityReviveHost revive; // PlayerTest::subCash / isRichAsCroesus
+};
+
+// StateMachine::pushState<GSWeaponShopMenu> 0x305cd9 / <GSCarRepairMenu> 0x305cf9 on CityRender, as pushBustedMenu.
+void pushCityShopMenu(CityRender& city, bool repair)
+{
+    if (city.gsMenu || city.bustedMenu) throw std::logic_error("OG-717: a shop menu over another state of the StateMachine.");
+    if (!city.menu || !city.touchScreen)
+        throw std::logic_error("OG-717: a shop menu without the in-game menu runtime or the touch screen.");
+    if (!city.gsMenusHost) city.gsMenusHost = std::make_unique<CityGSMenusHost>(city);
+    if (!city.inGameMenuHost) city.inGameMenuHost = std::make_unique<CityInGameMenuHost>(city);
+    city.menu->bindInGame(city.inGameMenuHost.get());
+    if (repair) city.gsMenu = std::make_unique<RetailGSCarRepairMenu>(*city.gsMenusHost);
+    else city.gsMenu = std::make_unique<RetailGSShopMenu>(RetailGSShopMenu::Kind::weaponShop, *city.gsMenusHost);
+    ++(repair ? city.carRepairsOpened : city.weaponShopsOpened);
+    city.gsMenuPopped = false;
+    city.stateMachineTopChanged = true;
+    city.gsMenu->ctor(nullptr);
+    city.touchScreen->startMenuPointer(); // MenuKeyNavigation's keys (the frame loop's shop menu block)
+    city.copBribeMenuLayer = true;        // the push frame's MenuManager::update, as pushBustedMenu's
+}
+bool cityWeaponShopOpen(const CityRender& city) { return city.gsMenu && city.gsMenu->isKindOf(23); }
+bool cityCarRepairOpen(const CityRender& city) { return city.gsMenu && city.gsMenu->isKindOf(5); }
+
+// OG-717: the callees of Shop::Update 0x305f5d and Shop::trigger 0x305e29 (retail_menu.h) for CityRender's weapon shop and
+// repair shop entrances. Shop::Update runs for the repair shop only: the weapon shop's press is the caller's.
+void bindCityMission(CityRender& city);
+class CityShopHost final : public RetailShopHost {
+public:
+    CityShopHost(CityRender& owner, int32_t type, const CityCheckpoint& entrance) : city(owner), type(type), entrance(entrance) {}
+    void checkpointUpdate(int32_t) override {} // Checkpoint::Update 0x2f76f1: poseCityCheckpoint animates the marker
+    int32_t metatype() override { return type; }
+    RetailMapVector shopPosition() override { return vector(entrance.position); }
+    bool playerClosestShopIsThis() override { unreached("PlayerTest +0x140"); }
+    RetailMapVector playerPosition() override { unreached("the player's position"); }
+    void setClosestShop() override { unreached("PlayerTest::setClosestShop"); }
+    uint32_t playerFlags() override { return city.scriptPlayerCar.flags240; }
+    bool playerDriving() override { return playerHasVehicle(); }
+    bool playerHasVehicle() override { return city.playback.vehicle && city.playback.vehicle->occupied; }
+    RetailMapVector vehiclePosition() override { return vector(city.playback.vehicle->position); }
+    int32_t vehicleHealth() override { return city.playback.vehicle->health; }
+    int32_t vehicleMaxHealth() override { return city.playback.vehicle->maxHealth; }
+    int32_t vehicleRepairPrice() override
+    {
+        return city.opening.payphone->postFight.nextCheckpoint->repairPriceAtZeroHealth; // Structs::Car, Vehicle +0xc0
+    }
+    bool richAsCroesus() override { return CityReviveHost(city).richAsCroesus(); }
+    int32_t playerCash() override { return city.playback.playerCash; }
+    void setRepairCost(int32_t cost) override
+    {
+        if (!city.menu) throw std::logic_error("OG-717: MenuManager::setRepairCost 0x2e3eb5 without the in-game menu runtime.");
+        city.menu->menuManager().repairCost = cost;
+    }
+    void pushCarRentalMenu() override { unreached("pushState<GSCarRentalMenu>"); }
+    void pushWeaponShopMenu() override { pushCityShopMenu(city, false); }
+    void pushCarRepairMenu() override { pushCityShopMenu(city, true); }
+    void recordShopCarRental(int32_t) override { unreached("AchievementManager::recordShopCarRental"); }
+    void recordShopWeapon(int32_t id) override
+    {
+        if (city.achievements) city.achievements->recordShopWeapon(id);
+    }
+    void scriptMessage(int32_t id) override // ScriptManager::message 0x33e8c1 -> Mission::message 0x336345
+    {
+        bindCityMission(city);
+        city.mission.message(*city.missionHost, id);
+    }
+
+private:
+    static RetailMapVector vector(const std::array<float, 3>& p) { return {p[0], p[1], p[2]}; }
+    [[noreturn]] static void unreached(const char* callee)
+    {
+        throw std::logic_error(std::string("OG-717: ") + callee + " is no callee of CityRender's shop entrances.");
+    }
+    CityRender& city;
+    int32_t type;
+    const CityCheckpoint& entrance;
+};
+
+// Shop::trigger(true) of the enabled weapon shop.
+void triggerCityWeaponShop(CityRender& city, const CityCheckpoint& entrance)
+{
+    RetailShop shop{2, int32_t(entrance.radius), city.weaponShopId, city.weaponShopTriggered};
+    CityShopHost host(city, retailShopWeaponMetatype, entrance);
+    retailShopTrigger(shop, host, true);
+    city.weaponShopTriggered = shop.triggered;
+}
+
+// Shop::Update of the unlocked repair shop: whether its Shop +0x68 is set now.
+bool updateCityRepairShop(CityRender& city, const CityCheckpoint& entrance, int32_t elapsedMs)
+{
+    RetailShop shop{2, int32_t(entrance.radius), 0, false};
+    CityShopHost host(city, retailShopCarRepairMetatype, entrance);
+    retailShopUpdate(shop, host, elapsedMs);
+    return shop.triggered;
+}
+
+// Shop::Load 0x305d81 gives a weapon shop its number (+0x64 = s_numShopWeapon++) in the order of the level's objects.
+int32_t cityWeaponShopNumber(const CityAssets& assets, const CityMetatypeCatalog& metatypes, std::string_view name)
+{
+    int32_t number = 0;
+    for (const auto& district : assets.districts) {
+        CityDataStream stream(district.objectsPath, district.objects);
+        const auto count = stream.readInt();
+        for (int32_t i = 0; i < count; ++i) {
+            const auto size = stream.readInt();
+            const auto end = int64_t(stream.tell()) + size;
+            if (stream.peek4() != 9) {
+                const auto object = stream.readGameObjectBasic();
+                if (metatypes.find(object.name) == retailShopWeaponMetatype) {
+                    if (object.name == name) return number;
+                    ++number;
+                }
+            }
+            stream.seek(end);
+        }
+    }
+    throw std::runtime_error("The level has no weapon shop " + std::string(name) + ".");
+}
+
 // Checkpoint (LevelObject) callees of one production marker.
 class CityCheckpointHost final : public RetailCheckpointHost {
 public:
@@ -6704,6 +7432,7 @@ struct CityCaptionSelection {
 CityCaptionSelection selectCityCaptions(const CityRender& city)
 {
     CityCaptionSelection selected;
+    if (city.gsMenu) return selected; // OG-717: the ctor's MenuManager::hideTexts, and the tutorial's menu is below this one
     const auto* vehicle = city.playback.vehicle ? &*city.playback.vehicle : nullptr;
     const auto elapsedMs = city.playback.elapsedMs;
     const auto* missionScene = city.activeMissionCinematic;
@@ -6855,15 +7584,11 @@ CityCaptionSelection selectCityCaptions(const CityRender& city)
 void uploadCityMenuTextLayer(CityRender& city)
 {
     auto& vk = city.context;
-    check(VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)");
+    keepLoss(vk, VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)"); // OG-648
     auto& layer = city.menuTextLayer;
-    if (layer.view) VK_CALL(vkDestroyImageView)(vk.device, layer.view, nullptr);
-    if (layer.image) VK_CALL(vkDestroyImage)(vk.device, layer.image, nullptr);
-    if (layer.memory) VK_CALL(vkFreeMemory)(vk.device, layer.memory, nullptr);
-    layer.view = VK_NULL_HANDLE;
-    layer.image = VK_NULL_HANDLE;
-    layer.memory = VK_NULL_HANDLE;
-    uploadCityTexture(vk, layer, city.menu->drawTexts());
+    releaseCityTexture(vk, layer);
+    layer.source = std::make_shared<const Image>(city.menu->drawTexts());
+    uploadCityTexture(vk, layer, *layer.source);
     writeCityTextureDescriptor(city, layer, city.sampler);
 }
 
@@ -6936,14 +7661,14 @@ void syncCityMenuTexts(CityRender& city, const CityCaptionSelection& captions)
 // RenderFX cursor and MenuFX::Update over the StateMachine timestamp (the CopBribe show / hide animations, the click
 // Widgets::Dialog::OnEvent 0x2ee061 answers, Menus::Confirm::Notify 0x2e7591's +0x6c and MenuManager::pop(true)). The
 // layer is rasterised again each such frame (syncCityMenuTexts re-rasterises only on a text change) and presentCity draws
-// it. The frames last while GSBustedMenu is on top and then until MenuManager::updateWidgetVisibility hid widget 0x1c
+// it. The frames last while GSBustedMenu (OG-717: or a shop menu) is on top and then until MenuManager::updateWidgetVisibility hid widget 0x1c
 // (+0xc4 allWidgetsHidden); CityRender runs no MenuManager::update outside them, as before (MENUS.md "OG-596").
 void cityCopBribeMenuFrame(CityRender& city)
 {
     if (!city.menu) throw std::logic_error("OG-596: MenuManager::update 0x2e4e7d without the in-game menu runtime.");
     auto& manager = city.menu->menuManager();
     manager.update();
-    city.copBribeMenuLayer = city.bustedMenu != nullptr || !manager.allWidgetsHidden;
+    city.copBribeMenuLayer = city.bustedMenu || (city.gsMenu && !city.gsMenuPopped) || !manager.allWidgetsHidden;
     ++city.copBribeMenuFrames;
     uploadCityMenuTextLayer(city);
 }
@@ -12689,6 +13414,7 @@ struct CitySmokeWindowInput {
     std::function<void(WORD)> pad;                     // OG-705: Win32TouchInput::updateGamepad with these buttons
     CityBribeDevice device = CityBribeDevice::asEver;
     std::function<void()> menuPointer;                 // OG-705: Win32TouchInput::startMenuPointer
+    std::function<void(bool, float, float)> finger;    // OG-717: a finger of WM_TOUCH, down or up, on the touch screen
 };
 void dumpMenuImage(const Image& image, const char* name);
 
@@ -12708,8 +13434,121 @@ CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch,
                 state.wButtons = buttons;
                 touch.updateGamepad(state);
             },
-            device, [&touch] { touch.startMenuPointer(); }};
+            device, [&touch] { touch.startMenuPointer(); },
+            [&touch](bool down, float x, float y) {
+                if (down) (void)touch.fingerBegan(0x3000, Point2D<short>(short(x), short(y)));
+                else touch.fingerEnded(0x3000);
+            }};
 }
+
+// OG-717: the shop menus of CityRender operated from outside, for the smokes.
+struct CityShopSmoke {
+    enum Device { mouse, finger, keys, pad };
+    CityRender& render;
+    std::function<void(double)> update;
+    CitySmokeWindowInput input;
+    std::string what;
+    int frames = 0;
+
+    [[noreturn]] void fail(const std::string& text) const
+    {
+        auto& host = render.menu->menuHost();
+        throw std::runtime_error("OG-717 smoke, " + what + ": " + text + " (menu " +
+                                 (host.depth() > 0 ? host.currentStateName() : std::string("none")) + ", focus \"" +
+                                 render.menu->keys().focus() + "\", cash " + std::to_string(render.playback.playerCash) + ").");
+    }
+    void step(int count = 1)
+    {
+        while (count-- > 0) update(16), ++frames;
+    }
+    bool shows(const char* name) const
+    {
+        auto& host = render.menu->menuHost();
+        return host.depth() > 0 && host.currentStateName() == name;
+    }
+    const MenuKeyNavigation::Button* find(const std::vector<MenuKeyNavigation::Button>& all, const std::string& name) const
+    {
+        for (const auto& button : all)
+            if (button.name() == name) return &button;
+        return nullptr;
+    }
+    // The menu is up and its buttons take a finger.
+    void wait(const char* name, const char* button)
+    {
+        for (int waited = 0; waited < 400; ++waited) {
+            if (shows(name) && find(render.menu->keys().buttons(), button)) return step(25);
+            step();
+        }
+        fail(std::string(name) + " did not come up with " + button);
+    }
+    void key(Device device, WPARAM code, WORD button)
+    {
+        if (device == pad) input.pad(button);
+        else input.message(WM_KEYDOWN, code, 0);
+        step(3);
+        if (device == pad) input.pad(0);
+        else input.message(WM_KEYUP, code, 0);
+        step(20);
+    }
+    void accept(Device device) { key(device, VK_RETURN, XINPUT_GAMEPAD_A); }
+    void back(Device device) { key(device, VK_ESCAPE, XINPUT_GAMEPAD_B); }
+    void press(Device device, const std::string& name)
+    {
+        if (device == mouse || device == finger) {
+            const auto all = render.menu->keys().buttons();
+            const auto* button = find(all, name);
+            if (!button) fail("no button " + name);
+            if (device == mouse) input.message(WM_LBUTTONDOWN, MK_LBUTTON, input.at(button->x, button->y));
+            else input.finger(true, button->x, button->y);
+            const auto x = button->x, y = button->y;
+            step(3);
+            if (device == mouse) input.message(WM_LBUTTONUP, 0, input.at(x, y));
+            else input.finger(false, x, y);
+            step(20);
+            return;
+        }
+        for (int moves = 0; moves < 30; ++moves) {
+            const auto all = render.menu->keys().buttons();
+            const auto* to = find(all, name);
+            if (!to) fail("no button " + name);
+            const auto& at = render.menu->keys().focus();
+            const auto from = std::find_if(all.begin(), all.end(), [&](const auto& b) { return b.path == at; });
+            if (from == all.end()) key(device, VK_DOWN, XINPUT_GAMEPAD_DPAD_DOWN); // the first key shows the focus
+            else if (from->name() == name) return accept(device);
+            else if (const int dx = to->x - from->x, dy = to->y - from->y; std::abs(dx) > std::abs(dy))
+                key(device, dx > 0 ? VK_RIGHT : VK_LEFT, dx > 0 ? XINPUT_GAMEPAD_DPAD_RIGHT : XINPUT_GAMEPAD_DPAD_LEFT);
+            else key(device, dy > 0 ? VK_DOWN : VK_UP, dy > 0 ? XINPUT_GAMEPAD_DPAD_DOWN : XINPUT_GAMEPAD_DPAD_UP);
+        }
+        fail("the focus did not reach " + name);
+    }
+    void opened(bool shop)
+    {
+        if (shop ? !cityWeaponShopOpen(render) : !cityCarRepairOpen(render)) fail("the state is not on top");
+        wait(shop ? "InGameWeaponShop" : "CarRepair", shop ? "btnBack" : "btnYes");
+        if (cityHudVisible(render) || !render.missionManager.isPaused()) fail("the HUD shows or the scripts run under the menu");
+        input.pad(0);
+    }
+    void closed()
+    {
+        for (int waited = 0; waited < 400 && render.gsMenu; ++waited) step();
+        if (render.gsMenu || render.menu->menuHost().depth() != 0 || !cityHudVisible(render) || render.missionManager.isPaused())
+            fail("the state did not go, or left the HUD hidden or the scripts paused");
+    }
+    // An item of the shown page: the item, its "Confirm" question and Yes.
+    void buy(Device device, const char* item)
+    {
+        press(device, item);
+        wait("Confirm", "btnYes");
+        press(device, "btnYes");
+        wait("InGameWeaponShop", "btnBack"); // a full health or vest is no button any more
+    }
+    void leave(Device device)
+    {
+        if (device == mouse || device == finger) press(device, "btnBack");
+        else back(device);
+        closed();
+    }
+};
 
 // OG-705 (--menu-keys-smoke-test, OPENGANGSTAR_OG705_SOAK=<seed>:<frames>): random keys, gamepad and mouse on CityRender, over
 // arrests with their failure screen and bribe, and over the weapon shop's panel; then the way back by keys alone. The arrest
@@ -12748,7 +13587,7 @@ void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& upd
         counts["bribe refused"] += int(render.bribesRefused - refused);
     };
     const auto busy = [&] {
-        return playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu || render.weaponShopOpen ||
+        return playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu || render.gsMenu ||
                playback.playerHealth <= 0 || playback.playerArrested || playback.rewindPending();
     };
     const auto play = [&](int count) {
@@ -12802,9 +13641,12 @@ void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& upd
             }
             placeSmokePlayer(render, home);
             if (roll(3) == 0) {
-                render.weaponShopOpen = true; // as the press at its entrance, without script 18's trigger
-                input.menuPointer();
-                ++counts["shop"];
+                // As the press at its entrance, without script 18's trigger.
+                playback.playerCash = roll(2) ? 20000 : 60;
+                const bool repair = roll(4) == 0; // on foot: the question, which ends refused without a car
+                if (repair) render.menu->menuManager().repairCost = 100;
+                pushCityShopMenu(render, repair);
+                ++counts[repair ? "repair question" : "shop"];
                 play(200 + roll(300));
             } else {
                 cityHitSmokePhaseSetup(render, health, 0, seed + frame, "OG-705 soak");
@@ -12821,7 +13663,7 @@ void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& upd
             for (int tries = 0; busy(); ++tries) {
                 if (tries > 9000) throw std::runtime_error("the player never came back.");
                 // The failure and its cutscene by Enter, the bribe and the shop by Esc.
-                if (tries % 40 == 0) key(render.bustedMenu || render.weaponShopOpen ? VK_ESCAPE : VK_RETURN, true);
+                if (tries % 40 == 0) key(render.bustedMenu || render.gsMenu ? VK_ESCAPE : VK_RETURN, true);
                 if (tries % 40 == 3) letGo();
                 step();
             }
@@ -12844,6 +13686,113 @@ void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& upd
     std::cout << "OG-705 city soak: seed " << seed << ", " << frame << " frames";
     for (const auto& [what, count] : counts) std::cout << ", " << what << ' ' << count;
     std::cout << ".\n" << std::flush;
+}
+
+// OG-717 (--menu-keys-smoke-test): CityRender's weapon shop and repair question, answered by mouse, finger, keyboard and
+// gamepad, and Enter pressed again and again, which must never pay. `seat` puts the player into the opening's car. The money,
+// the damage and the shop's place are the harness's.
+void cityShopMenusSmoke(CityRender& render, const std::function<void(double)>& update, const CitySmokeWindowInput& input,
+                        const std::function<void()>& seat)
+{
+    auto& playback = render.playback;
+    const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
+    auto& achievements = *render.achievements;
+    auto& weapons = render.playerWeapons->manager();
+    CityShopSmoke at{render, update, input, "shop"};
+    const auto open = [&] {
+        triggerCityWeaponShop(render, *route.weaponShopEntranceMarker);
+        at.opened(true);
+    };
+    constexpr std::array<const char*, 4> names{"mouse", "finger", "keyboard", "gamepad"};
+    for (const auto device : {CityShopSmoke::mouse, CityShopSmoke::finger, CityShopSmoke::keys, CityShopSmoke::pad}) {
+        at.what = std::string("weapon shop by ") + names[device];
+        playback.playerCash = 5000;
+        playback.playerHealth = 40;
+        playback.playerArmor = 0;
+        weapons.lockAllWeapons();
+        const auto spent = achievements.stat(11);
+        open();
+        const auto place = playback.player->position;
+        const auto elapsed = playback.elapsedMs;
+        if (!(uint32_t(achievements.stat(37)) & (1u << render.weaponShopId))) at.fail("the shop was not recorded");
+        dumpMenuImage(render.menu->drawTexts(), (std::string("city_shop_") + names[device]).c_str());
+        at.buy(device, "btnItem0"); // health 100 * 0.75
+        if (playback.playerHealth != CityPlayback::playerMaxHealth || playback.playerCash != 5000 - 75) at.fail("health");
+        at.buy(device, "btnItem1"); // vest 200 * 0.75
+        if (playback.playerArmor != CityPlayback::playerMaxArmor || playback.playerCash != 5000 - 75 - 150) at.fail("vest");
+        at.buy(device, "btnItem2"); // Beretta 250 * 0.75, cut
+        if (weapons.getWeaponInList(1)->isLocked() || playback.playerCash != 5000 - 75 - 150 - 187 ||
+            achievements.stat(11) != spent + 75 + 150 + 187)
+            at.fail("Beretta");
+        at.press(device, "btnItem3");
+        at.wait("Confirm", "btnNo");
+        dumpMenuImage(render.menu->drawTexts(), (std::string("city_shop_question_") + names[device]).c_str());
+        at.press(device, "btnNo");
+        at.wait("InGameWeaponShop", "btnItem3");
+        if (playback.playerCash != 5000 - 75 - 150 - 187) at.fail("No paid");
+        if (place != playback.player->position || playback.elapsedMs != elapsed) at.fail("the game went on under the menu");
+        at.leave(device);
+        std::cout << "OG-717: " << at.what << ": health, vest and Beretta bought for 75, 150 and 187, No kept the money; "
+                  << "statistic 11 " << spent << " -> " << achievements.stat(11) << ", 37 " << achievements.stat(37)
+                  << ".\n" << std::flush;
+    }
+    at.what = "Enter alone in the weapon shop";
+    playback.playerCash = 5000;
+    playback.playerHealth = 40;
+    open();
+    for (int press = 0; press < 12; ++press) at.accept(press % 2 ? CityShopSmoke::keys : CityShopSmoke::pad);
+    if (playback.playerCash != 5000 || !render.gsMenu) at.fail("Enter alone bought something");
+    for (int tries = 0; tries < 4 && render.gsMenu; ++tries) at.back(CityShopSmoke::keys), at.step(40);
+    at.closed();
+
+    seat();
+    auto& car = *playback.vehicle;
+    auto entrance = *route.repairShopEntrance;
+    entrance.position = car.position;
+    const auto trigger = [&](int32_t health, int32_t cash) {
+        car.health = health;
+        car.frontDeformation = health < car.maxHealth ? 0.5f : 0.f;
+        playback.playerCash = cash;
+        if (!updateCityRepairShop(render, entrance, 16)) at.fail("Shop::Update did not trigger the repair shop");
+    };
+    const auto messages = [&] { return render.scriptMissionText.hudRequests; };
+    at.what = "repair shop without a question";
+    auto before = messages();
+    trigger(car.maxHealth, 5000);
+    if (render.gsMenu || messages() != before + 1 || render.scriptMissionText.hud.textId != 0x302d) at.fail("an intact car");
+    before = messages();
+    trigger(car.maxHealth / 2, 0);
+    if (render.gsMenu || messages() != before + 1 || render.scriptMissionText.hud.textId != 0x302c) at.fail("no money");
+    for (const auto device : {CityShopSmoke::mouse, CityShopSmoke::finger, CityShopSmoke::keys, CityShopSmoke::pad}) {
+        at.what = std::string("repair by ") + names[device];
+        const int32_t half = car.maxHealth / 2;
+        const int32_t cost = int32_t(int64_t(route.repairPriceAtZeroHealth) * (car.maxHealth - half) / car.maxHealth);
+        const auto repairs = achievements.stat(13), spent = achievements.stat(11);
+        trigger(half, 5000);
+        at.opened(false);
+        const auto* payment = render.menu->menuHost().menuFXStack().widget(0x1c);
+        if (!payment || payment->word(0x14) != 0x302b || payment->word(0x1c) != cost) at.fail("the question or its price");
+        dumpMenuImage(render.menu->drawTexts(), (std::string("city_repair_") + names[device]).c_str());
+        // One key: the keyboard's and the pad's first press answers No at most.
+        if (device == CityShopSmoke::keys || device == CityShopSmoke::pad) {
+            for (int press = 0; press < 3 && render.gsMenu; ++press) at.accept(device);
+        } else {
+            at.press(device, "btnNo");
+        }
+        at.closed();
+        if (playback.playerCash != 5000 || car.health != half || achievements.stat(13) != repairs) at.fail("No or Enter alone paid");
+        trigger(half, 5000);
+        at.opened(false);
+        const auto fades = render.gsMenuFadeDraws;
+        at.press(device, "btnYes");
+        at.closed();
+        at.step();
+        if (playback.playerCash != 5000 - cost || car.health != car.maxHealth || car.frontDeformation != 0 ||
+            achievements.stat(13) != repairs + 1 || achievements.stat(11) != spent + cost || render.gsMenuFadeDraws < fades + 60)
+            at.fail("the paid repair");
+        std::cout << "OG-717: " << at.what << ": refused and paid " << cost << " for " << half << " of " << car.maxHealth
+                  << " health; " << render.gsMenuFadeDraws - fades << " faded frames.\n" << std::flush;
+    }
 }
 
 // OG-595: with `car` the officer pulls the player out of the opening car first (cityCarArrestSeat); the rest is the same.
@@ -15129,21 +16078,14 @@ void runDeferredCityEntranceStop(CityRender& city)
               << " ran after its CinematicStart (15) #" << *entrance.cinematicStartCommand << "'s bars span.\n";
 }
 
-// OG-502: GSWeaponShopMenu / GSCarRepairMenu on top of the StateMachine (CityRender's shop panels).
-bool cityShopMenuOnTop(const CityRender& city)
-{
-    return city.weaponShopOpen || city.repairShop == CityRender::RepairShop::confirm ||
-           city.repairShop == CityRender::RepairShop::repairing;
-}
+// GSWeaponShopMenu / GSCarRepairMenu on top of the StateMachine.
+bool cityShopMenuOnTop(const CityRender& city) { return city.gsMenu != nullptr; }
 
 // OG-502: CityRender's own CHudManager calls each frame (cityHudFrameSync, city_view.h) and the mission cinematics' setState
 // changes, before the HUD updates and draws: the shop menus' GSWeaponShopMenu / GSCarRepairMenu hide and show, the walking /
 // driving IHud from the seat.
 struct CityHudFrameWorld {
     CityRender& city;
-    bool shopMenuOnTop() const { return cityShopMenuOnTop(city); }
-    bool shopMenuHidHud() const { return city.shopMenuHidHud; }
-    void setShopMenuHidHud(bool value) { city.shopMenuHidHud = value; }
     // OG-506: the seat the IHud follows where no PlayerTest call reaches CHudManager (cityHudFrameSync). Without the
     // player car clips there is no native PlayerTest: the car's occupancy is the seat (bindRetailScriptWorld's
     // playerVehicle). With them CControlManager::enterCar / exitCar (CityPlayerCarHost) switch the IHud, except for a
@@ -15704,7 +16646,7 @@ void rewindCityTitleMission(CityRender& city)
                             : city.postLcFightScript ? "the Loco fight"
                             : city.postLcWalkScript || city.postLcWalkMarker ? "the walk"
                             : city.postLcTailMs ? "the tail"
-                            : city.weaponShopOpen || city.weaponShopUnlocked || city.weaponShopApproach ? "the weapon shop"
+                            : city.weaponShopUnlocked || city.weaponShopApproach ? "the weapon shop"
                             : city.returningToLc ? "the return to LC"
                             : city.weaponShopDrive ? "the weapon shop drive"
                             : city.hummerRouteScript ? "the car program"
@@ -15777,9 +16719,6 @@ void rewindCityTitleMission(CityRender& city)
         city.weaponShopUnlocked = false;
         city.weaponShopTriggered = false;
         city.weaponShopTutorialVisible = false;
-        city.weaponShopOpen = false;
-        city.weaponShopConfirmPurchase = false;
-        city.weaponShopPurchaseDenied = false;
     }
     if (title == 2) city.postLcIntroFinished = false; // script 25's intro end (activatePostLcDrive), run again
     city.lastMinimapTarget.reset();
@@ -16877,7 +17816,7 @@ RetailCheckpointCityState checkpointCityState(const CityRender& city)
     state.shopUnlocked = city.weaponShopUnlocked;
     state.shopLockUnlocked = city.weaponShopLock.unlocked(); // OG-611
     state.shopTriggered = city.weaponShopTriggered;
-    state.shopOpen = city.weaponShopOpen;
+    state.shopOpen = cityWeaponShopOpen(city);
     state.playerHealth = city.playback.playerHealth;
     state.playerMaxHealth = CityPlayback::playerMaxHealth;
     state.wantedLevel = city.wanted.level();
@@ -17144,7 +18083,6 @@ void activateNextMissionVehicle(CityRender& city)
     city.weaponShopUnlocked = false;
     city.weaponShopTriggered = false;
     city.weaponShopTutorialVisible = false;
-    city.weaponShopOpen = false;
     city.hummerTutorialVisible = false;
     city.blockingTutorialFrame.clear(); // OG-473
     if (checkpoint.vehicleCheckpoint) {
@@ -18068,9 +19006,11 @@ void cityReleasedCarCheck(CityRender& city, const CitySpawnCenters& centers, siz
     disableCityLevelCar(city, name); // OG-495: shared with GS3DStuff::forceDespawn(3)
 }
 
-bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
+// OG-648: `size` is a reference to vk.info.imageExtent, which prepareFrame changes with the window.
+bool presentCity(CityRender& city, const VkExtent2D& size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
 {
     auto& vk = city.context;
+    prepareFrame(vk);
     // OG-470: the frame's UpdateSpawnCenters capture ends with this frame.
     struct SpawnFrameEnd {
         CityRender& city;
@@ -19798,14 +20738,15 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                        {0, 0, 1, 0}, {0, 0, 0, 1}}};
         overlay(city.textures.at("").descriptor, arrow, city.routeArrowVertex, 3);
     }
-    // OG-542: the shop and repair panels stand for the GSWeaponShopMenu / GSCarRepairMenu MenuFX menus (MenuManager::draw).
-    layer = CityDrawLayer::menuManager;
-    if (city.weaponShopOpen) {
-        const auto selected = city.weaponShopSelection;
-        const auto& panel = city.weaponShopPurchaseDenied ? city.weaponShopInsufficientCash :
-            city.weaponShopConfirmPurchase ? city.weaponShopConfirmation[selected] : city.weaponShopInventory[selected];
-        overlay(panel.descriptor, screen, city.weaponShopInventoryVertex, 6);
+    // OG-717: GSCarRepairMenu::draw2d 0x2e1571 (StateMachine::draw2d): its fade to and from black.
+    city.gsMenuFade.reset();
+    if (city.gsMenu) city.gsMenu->draw2d(nullptr);
+    if (city.gsMenuFade) {
+        layer = CityDrawLayer::stateMachine;
+        drawBlackRectangle((*city.gsMenuFade >> 24) / 255.f);
+        ++city.gsMenuFadeDraws;
     }
+    layer = CityDrawLayer::menuManager;
     const auto drawCash = [&](std::string_view label, uint32_t x, float y) {
         auto glyphTransform = screen;
         glyphTransform[1][3] = y / cityScreen().halfHeight();
@@ -19821,32 +20762,25 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             x += city.cashGlyphWidths[glyph];
         }
     };
-    if (city.repairShop == CityRender::RepairShop::confirm) {
-        overlay(city.repairPaymentPrompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
-        if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.repairQuote, city.cashLanguage), 196, 152.f);
-    }
     // OG-532: the "CopBribe" Menus::ConfirmPayment GSBustedMenu pushed (MenuManager::draw): CityRender's stand-in panel, as
     // the repair prompt's: Dialog::SetMessage's 0x305f raster and ConfirmPayment::SetPrice's amount. OG-596: only under
     // OPENGANGSTAR_OG562_RASTER_BRIBE=1; otherwise Menus::CopBribe is drawn by the MenuFX layer below.
     if (city.rasterBribe.shown) {
         if (!city.rasterBribe.prompt.descriptor)
             throw std::logic_error("OG-532: the CopBribe dialog's 0x305f raster was not loaded.");
-        overlay(city.rasterBribe.prompt.descriptor, screen, city.weaponShopInventoryVertex, 6);
+        overlay(city.rasterBribe.prompt.descriptor, screen, city.rasterBribeVertex, 6);
         if (city.cashGlyphs[0].descriptor) drawCash(formatRetailCash(city.rasterBribe.price, city.cashLanguage), 196, 152.f);
         ++city.rasterBribe.draws;
     }
-    // OG-502: CHudManager +0xa0 Cash (bit 15 of both IHuds; Cash::draw2d 0x327be9 needs a Player and its visible flag),
-    // or, while the weapon shop menu is on top (its GSWeaponShopMenu hid the HUD), the shop panel's own amount.
-    if (city.cashGlyphs[0].descriptor &&
-        (city.weaponShopOpen || (player && city.hud && city.hud->componentVisible(hudCash)))) {
-        // OG-542: CHudManager's Cash is a HUD drawable; the weapon shop's amount is its menu's.
-        layer = city.weaponShopOpen ? CityDrawLayer::menuManager : CityDrawLayer::hudDrawables;
+    // OG-502: CHudManager +0xa0 Cash (bit 15 of both IHuds; Cash::draw2d 0x327be9 needs a Player and its visible flag).
+    if (city.cashGlyphs[0].descriptor && player && city.hud && city.hud->componentVisible(hudCash)) {
+        layer = CityDrawLayer::hudDrawables;
         if (city.displayedCash != city.playback.playerCash) {
             city.displayedCash = city.playback.playerCash;
             city.cashLabel = formatRetailCash(city.displayedCash, city.cashLanguage);
         }
-        drawCash(city.cashLabel, 6, city.weaponShopOpen ? 8.f : 97.f);
-        city.hudCashFrames += !city.weaponShopOpen; // OG-502
+        drawCash(city.cashLabel, 6, 97.f);
+        ++city.hudCashFrames; // OG-502
     }
     layer = CityDrawLayer::hudDrawables; // OG-542: message172 and Reward are HUD drawables
     if (city.hudSprite && !failed) {
@@ -19866,7 +20800,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     // OG-147: CHudManager::reward. Reward::draw2d: if (!isInCinematic && active) { animation->Draw();
     // cash->draw2d(); } — the AFrame's MISSION_END step at (0, 0) and the Cash widget's amount while
     // it is shown (the rasterised reward of the title PlayerTest::addCash credited).
-    if (city.hudSprite && !failed && !city.weaponShopOpen && city.reward.active && !cityInCinematic(city)) {
+    if (city.hudSprite && !failed && !cityShopMenuOnTop(city) && city.reward.active && !cityInCinematic(city)) {
         if (city.rewardAnimation.animation >= 0 && !city.missionRewardFrames.empty()) {
             const auto step = static_cast<size_t>(retailSpriteAnimationFrameAt(*city.hudSprite,
                 city.rewardAnimation.animation, static_cast<int32_t>(city.rewardAnimation.frame)));
@@ -19891,13 +20825,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     city.probe.cpuMs.push_back(std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - probeStart).count());
     finishFrame(vk, index, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    if (city.probe.timestamps) {
+    if (city.probe.timestamps && vk.frameDrawn) {
         uint64_t stamps[2]{};
         if (VK_CALL(vkGetQueryPoolResults)(vk.device, city.probe.timestamps, 0, 2, sizeof stamps, stamps,
                                            sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
             city.probe.gpuMs.push_back(double(stamps[1] - stamps[0]) * city.probe.timestampPeriodNs / 1e6);
     }
-    if (dumpFrame) writeCityFrameDump(city, size);
+    if (dumpFrame && vk.frameDrawn) writeCityFrameDump(city, size);
     ++city.probe.presented;
     return drewVehicleMarker;
 }
@@ -19992,6 +20926,20 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     Result render(Image& frame);
     const RetailWorldSession& owner() const { return session; }
     VkExtent2D size() const { return extent; }
+    // OG-648: the GL state the driver's calls leave between frames, for the renderer of the next device.
+    struct DriverState {
+        const RetailWorldSession* owner = nullptr;
+        float zNear = 0, zFar = 1;
+        std::optional<RetailSceneMatrix> view, projection;
+    };
+    DriverState driverState() const { return {&session, zNear, zFar, view, projection}; }
+    void restore(const DriverState& state)
+    {
+        zNear = state.zNear;
+        zFar = state.zFar;
+        view = state.view;
+        projection = state.projection;
+    }
 
   private:
     struct Command {
@@ -20738,15 +21686,14 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &vk.command;
-    check(VK_CALL(vkQueueSubmit)(vk.queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit (session frame)");
-    check(VK_CALL(vkQueueWaitIdle)(vk.queue), "vkQueueWaitIdle (session frame)");
+    result.drawn = true;
+    result.digest = digest;
+    if (!submitAndWait(vk, submit, "vkQueueSubmit (session frame)")) return result; // OG-648: drawState does not show it
     check(VK_CALL(vkMapMemory)(vk.device, readbackMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory (session frame)");
     std::memcpy(frame.bgra.data(), mapped, frame.bgra.size() * sizeof(uint32_t));
     VK_CALL(vkUnmapMemory)(vk.device, readbackMemory);
     // The original's EGL surface has no alpha channel: the later layers read the frame as opaque color.
     for (auto& pixel : frame.bgra) pixel |= 0xff000000u;
-    result.drawn = true;
-    result.digest = digest;
     return result;
 }
 
@@ -21678,11 +22625,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         ShowWindow(window, SW_SHOW);
     }
     Vulkan vk;
-    openDevice(vk, window);
-    const auto info = swapchainInfo(vk, window, logo != nullptr);
-    check(VK_CALL(vkCreateSwapchainKHR)(vk.device, &info, nullptr, &vk.swapchain), "vkCreateSwapchainKHR");
-    vk.swapchainFormat = info.imageFormat;
-    vk.swapchainReadable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    vk.window = window;
+    vk.renderScene = logo != nullptr;
+    if (const char* faults = std::getenv("OPENGANGSTAR_VULKAN_FAULTS")) vk.faults = VulkanFaults(faults);
     const VkExtent2D canvas{image.width, image.height};
     VkExtent2D textureSize = canvas;
     if (logo) {
@@ -21693,11 +22638,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         textureSize.width = std::max(textureSize.width, movie->width());
         textureSize.height = std::max(textureSize.height, movie->height());
     }
-    prepareUpload(vk, info.imageFormat, textureSize);
-    prepareFrames(vk);
-    const VkRect2D viewport{{0, 0}, info.imageExtent};
-    const auto draw = [&](const Image& frame, VkExtent2D logicalSize, VkRect2D area,
+    vk.uploadSize = textureSize;
+    // OG-648: the first device, surface and swapchain are made as a lost one is; not before the window has an area
+    // (a program that is started minimised).
+    vk.loss = VulkanRecovery::device;
+    if (!waitForVulkan(vk)) return;
+    // The swapchain's, as it is at each use: prepareFrame makes a new one when the window has changed.
+    const auto& info = vk.info;
+    const auto& viewport = vk.area;
+    const auto draw = [&](const Image& frame, VkExtent2D logicalSize, const VkRect2D& area,
                           const std::vector<SpriteRegion>& regions, const VkClearColorValue* clear) {
+        prepareFrame(vk);
         uploadImage(vk, info, frame);
         present(vk, {frame.width, frame.height}, logicalSize, area, regions, clear);
     };
@@ -21819,7 +22770,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // before the world).
     std::unique_ptr<SessionFrameRenderer> sessionFrame;
     SessionFrameRenderer::Result sessionFrameResult;
+    // OG-648: a lost device takes the session's renderer with it; the next frame builds another from the session.
+    struct SessionFrameOwner final : VulkanOwner {
+        SessionFrameOwner(Vulkan& vk, std::unique_ptr<SessionFrameRenderer>& frame) : vk(vk), frame(frame)
+        {
+            vk.owners.push_back(this);
+        }
+        ~SessionFrameOwner() { vk.owners.erase(std::find(vk.owners.begin(), vk.owners.end(), this)); }
+        void releaseTargets() override {} // its target is its own image
+        void buildTargets() override {}
+        void releaseDevice() override
+        {
+            if (!frame) return;
+            state = frame->driverState();
+            frame.reset();
+        }
+        void rebuildDevice() override {}
+        Vulkan& vk;
+        std::unique_ptr<SessionFrameRenderer>& frame;
+        std::optional<SessionFrameRenderer::DriverState> state;
+    } sessionFrameOwner{vk, sessionFrame};
     const auto drawState = [&] {
+        prepareFrame(vk); // OG-648: before anything is drawn with the device
         if (!application) {
             machine.draw();
             return;
@@ -21853,6 +22825,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         sessionFrame.reset();
                         sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session,
                                                                               VkExtent2D{frame.width, frame.height});
+                        if (const auto state = std::exchange(sessionFrameOwner.state, std::nullopt);
+                            state && state->owner == &session)
+                            sessionFrame->restore(*state);
                     }
                     sessionFrameResult = sessionFrame->render(frame);
                     // OPENGANGSTAR_FRAME_DUMP: the latest switch-on 3D frame, before the 2D layers (menu_session_3d.bmp).
@@ -21867,6 +22842,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407).
             // OG-705: and the pause menu's, over which the world does not draw.
             if (sessionFrameResult.drawn || menuKeysTest) dumpMenuImage(frame, "session");
+            if (vk.loss == VulkanRecovery::device) { // OG-648: lost while the 3D frame was drawn: it has no picture
+                ++vk.frame;
+                return;
+            }
             draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
             return;
         }
@@ -21953,6 +22932,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             throw std::logic_error("OG-476: the quit to the main menu needs the retail session's world and menu runtime.");
         sessionFrame.reset(); // OG-286b: the switch-on 3D frame borrows the world's session
         applicationWorld->quitToMainMenu();
+        sessionFrameOwner.state.reset(); // OG-648: the next session may get this one's address
         retiredWorld = std::move(applicationWorld);
         application->touchScreen().clear(); // GSMainMenu::ctor 0x2e3000: TouchScreenBase::clear 0x34c399
         touch->clearMenuPointerEvents();
@@ -21968,6 +22948,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         drawState();
     };
     const auto showMovieFrame = [&] {
+        prepareFrame(vk); // OG-648: `area` below is the new window's
         const auto& pixels = currentFrame->image;
         const double scale = std::min(double(viewport.extent.width) / pixels.width,
                                       double(viewport.extent.height) / pixels.height);
@@ -22181,11 +23162,48 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 presentCity(*cityRender, info.imageExtent);
                 return false;
             }
+            // OG-717: GSWeaponShopMenu or GSCarRepairMenu on top, as GSBustedMenu above: StateMachine::update 0x2d6369 runs
+            // only its update, then MenuManager::update 0x2e4e7d, which pops the weapon shop's (Menus::InGameWeaponShop::Hide).
+            // The keys and the pad are MenuKeyNavigation's fingers. The HUD and the camera take no touch.
+            if (cityRender->gsMenu) {
+                if (const auto lifted = std::exchange(cityRender->carButtonKeyTap, std::nullopt))
+                    touch->message(window, WM_LBUTTONUP, 0, *lifted);
+                touch->clearMenuPointerEvents();
+                (void)touch->takeVehiclePress();
+                touch->takeTargetLockPress();
+                touch->takePunchPress();
+                touch->takePunchRelease();
+                touch->takeRadioStep();
+                // OG-497: CHudManager is hidden and takes no HUD touch.
+                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
+                touch->setWeaponButtonRegion(std::nullopt);
+                touch->setDrivingButtons({});
+                cityRender->drivingThrottle.reset();
+                cityRender->drivingSteer.reset();
+                cityRender->exitButtonReleases = 0;
+                touch->takeCameraDrag();
+                touch->takeCameraTaps();
+                touch->takeCameraTouchReleases();
+                touch->takeCameraTouchHold();
+                touch->takeCameraRecenter();
+                feedMenuKeys(*cityRender->menu, *touch, touch->takeMenuKeys());
+                if (touch->takeMenuNavigation().back) cityRender->menu->keys().back();
+                if (stepMenuKeys(*cityRender->menu, *touch, delta, true)) ++cityRender->gsMenuKeyTaps;
+                cityRender->gsMenu->update(&machine);
+                cityCopBribeMenuFrame(*cityRender);
+                if (cityRender->gsMenuPopped) {
+                    cityRender->gsMenu.reset();
+                    cityRender->gsMenuPopped = false;
+                    (void)stepMenuKeys(*cityRender->menu, *touch, delta, false); // a finger still down lifts
+                    cityRender->menu->keys().releaseAll();
+                    touch->stopMenuPointer();
+                }
+                presentCity(*cityRender, info.imageExtent);
+                return false;
+            }
             // OG-525: CHudManager::update's pass over the driving IHud's elements (Application::_Update runs it before
-            // this frame's GS3DStuff::update). Under GSCarRepairMenu / GSWeaponShopMenu the HUD takes no touch.
+            // this frame's GS3DStuff::update).
             using RepairShop = CityRender::RepairShop;
-            const bool hudTakesNoTouch = cityRender->repairShop == RepairShop::confirm ||
-                                         cityRender->repairShop == RepairShop::repairing || cityRender->weaponShopOpen;
             // OG-604: the Windows adaptation (CONTROLS.md "Platform adaptation"): E / gamepad A while the exit button
             // (+96, button 2) is shown is a finger on it: a left-button touch posted through the touch screen at its
             // centre before this frame's routing pass (Pressed), lifted before the next one (Released: the
@@ -22194,7 +23212,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (const auto lifted = std::exchange(cityRender->carButtonKeyTap, std::nullopt))
                 touch->message(window, WM_LBUTTONUP, 0, *lifted);
             bool vehiclePress = touch->takeVehiclePress();
-            if (vehiclePress && !cityOg527LegacyExit() && !hudTakesNoTouch && cityRender->hudSprite) {
+            if (vehiclePress && !cityOg527LegacyExit() && cityRender->hudSprite) {
                 if (const auto region = cityDrivingElementRegion(*cityRender, {hudButton44, hudButton88, hudButton96})) {
                     vehiclePress = false;
                     RECT client{};
@@ -22208,91 +23226,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             }
-            if (hudTakesNoTouch) {
-                touch->setDrivingButtons({});
-                cityRender->drivingThrottle.reset();
-                cityRender->drivingSteer.reset();
-                cityRender->exitButtonReleases = 0;
-            } else {
-                cityDrivingHudRouting(*cityRender, *touch, delta);
-            }
+            cityDrivingHudRouting(*cityRender, *touch, delta);
             // OPENGANGSTAR_OG527_LEGACY_EXIT=1: the exit button's Released (button 2, the car button) is the E key's car
             // press (drive()'s stand-in interact).
             const bool interact = vehiclePress | (std::exchange(cityRender->exitButtonReleases, 0) > 0);
-            if (cityRender->repairShop == RepairShop::confirm || cityRender->repairShop == RepairShop::repairing) {
-                const auto navigation = touch->takeMenuNavigation();
-                touch->clearMenuPointerEvents();
-                // OG-497: GSCarRepairMenu on top (the Player seated): CHudManager takes no HUD touch.
-                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
-                touch->setWeaponButtonRegion(std::nullopt);
-                if (cityRender->repairShop == RepairShop::confirm) {
-                    if (navigation.back || skip) {
-                        activateCarDelivery(*cityRender);
-                        touch->stopMenuPointer();
-                    } else if (navigation.accept) {
-                        playback.playerCash -= cityRender->repairQuote;
-                        if (cityRender->achievements)
-                            cityRender->achievements->recordRepair(cityRender->repairQuote);
-                        cityRender->repairElapsedMs = 0;
-                        cityRender->repairShop = RepairShop::repairing;
-                    }
-                } else {
-                    const auto before = cityRender->repairElapsedMs;
-                    cityRender->repairElapsedMs += delta;
-                    if (before <= 250 && cityRender->repairElapsedMs > 250) {
-                        auto& car = *playback.vehicle;
-                        car.health = car.maxHealth;
-                        car.destroyedMs = 0;
-                        car.frontDeformation = 0;
-                        car.rearDeformation = 0;
-                    }
-                    if (cityRender->repairElapsedMs > 1500) {
-                        activateCarDelivery(*cityRender);
-                        touch->stopMenuPointer();
-                    }
-                }
-                presentCity(*cityRender, info.imageExtent);
-                return false;
-            }
-            if (cityRender->weaponShopOpen) {
-                const auto navigation = touch->takeMenuNavigation();
-                touch->clearMenuPointerEvents();
-                if (cityRender->weaponShopPurchaseDenied) {
-                    if (navigation.accept || navigation.back)
-                        cityRender->weaponShopPurchaseDenied = false;
-                } else if (cityRender->weaponShopConfirmPurchase) {
-                    if (navigation.back || navigation.accept) cityRender->weaponShopConfirmPurchase = false;
-                    if (navigation.accept && !navigation.back) {
-                        const auto selected = cityRender->weaponShopSelection;
-                        const auto price = cityRender->weaponShopServicePrices[selected];
-                        cityRender->weaponShopPurchaseDenied =
-                            !playback.buyShopService(selected == 0 ? CityShopService::health : CityShopService::vest, price);
-                        if (!cityRender->weaponShopPurchaseDenied && cityRender->achievements)
-                            cityRender->achievements->recordCashSpent(static_cast<int32_t>(price));
-                    }
-                } else if (navigation.back || interact || skip) {
-                    cityRender->weaponShopOpen = false;
-                    cityRender->weaponShopSelection = 0;
-                    touch->stopMenuPointer();
-                } else {
-                    if (navigation.step != 0) cityRender->weaponShopSelection = 1 - cityRender->weaponShopSelection;
-                    if (navigation.accept) cityRender->weaponShopConfirmPurchase = true;
-                }
-                touch->takeTargetLockPress();
-                touch->takePunchPress();
-                touch->takePunchRelease();
-                touch->takeRadioStep();
-                // OG-497: GSWeaponShopMenu on top: CHudManager::lock 0x323d3d (the menu's push) takes no HUD touch.
-                cityRender->weaponButtonDropped += uint64_t(touch->takeWeaponButtonRelease());
-                touch->setWeaponButtonRegion(std::nullopt);
-                touch->takeCameraDrag();
-                touch->takeCameraTaps();
-                touch->takeCameraTouchReleases();
-                touch->takeCameraTouchHold();
-                touch->takeCameraRecenter();
-                presentCity(*cityRender, info.imageExtent);
-                return false;
-            }
             // OG-470: GS3DStuff::update's SpawnPoint::UpdateSpawnCenters (0x2e07fe) and its list-0 checkForDespawn walk,
             // which precede the frame's mission step, player and Vehicle updates. OG-470 review: after the repair and
             // weapon shop menu frames above, which stand for GSCarRepairMenu / GSWeaponShopMenu on top of GS3DStuff (no
@@ -24276,12 +25213,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     !playback.sniperHandlerActive() && playback.canEnterShop(*shopEntrance);
                 if (enterShop) {
                     // OG-404: Shop::trigger(true) 0x305e29 of the unlocked weapon shop: Shop +0x68 and
-                    // pushState<GSWeaponShopMenu>. Script 18's WaitCheckpoint (146) reads +0x68 this frame.
-                    // Deviation (MISSIONS.md OG-404, open): the menu is the two-service panel, not
-                    // GSWeaponShopMenu, and AchievementManager::recordShopWeapon 0x345925 is not called.
-                    cityRender->weaponShopTriggered = true;
-                    cityRender->weaponShopOpen = true;
-                    touch->startMenuPointer();
+                    // pushState<GSWeaponShopMenu>. Script 18's WaitCheckpoint (146) reads +0x68 once the menu, whose ctor pauses
+                    // the ScriptManager, has gone.
+                    // OG-717: retailShopTrigger, with AchievementManager::recordShopWeapon 0x345925.
+                    triggerCityWeaponShop(*cityRender, *shopEntrance);
                 }
                 auto previousJump = playback.longestJumpMeters;
                 auto previousRamps = playback.visitedJumpRamps;
@@ -24852,7 +25787,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     }
                 };
-                if (cityRender->nextMissionScript) {
+                if (cityRender->nextMissionScript && !cityShopMenuOnTop(*cityRender)) {
                     nextMissionStep();
                 }
                 if (cityRender->achievements) {
@@ -24941,6 +25876,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // cinematic's MoveTo(Marker_C2M0_CAR_P, Player) is (teleportCityPlayer).
                 if (!payphoneReached && playback.payphoneReached) stopCityObject(*cityRender, "Player");
                 const bool nowOccupied = playback.vehicle && playback.vehicle->occupied;
+                if (!sceneEnded && cityRender->repairShop == RepairShop::passed) activateCarDelivery(*cityRender);
                 if (!sceneEnded && (cityRender->repairShop == RepairShop::approach || cityRender->repairShop == RepairShop::entrance)) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto inside = [](const CityCheckpoint& gate, const std::array<float, 3>& position) {
@@ -24950,24 +25886,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& position = nowOccupied ? playback.vehicle->position : playback.player->position;
                     if (cityRender->repairShop == RepairShop::approach && inside(*route.repairShopApproach, position))
                         cityRender->repairShop = RepairShop::entrance;
-                    if (cityRender->repairShop == RepairShop::entrance && nowOccupied &&
-                        inside(*route.repairShopEntrance, position)) {
-                        auto& car = *playback.vehicle;
-                        if (car.health < car.maxHealth && car.maxHealth > 0 && !car.exploded) {
-                            const auto loss = int64_t(car.maxHealth) - car.health;
-                            const auto price = int64_t(route.repairPriceAtZeroHealth) * loss / car.maxHealth;
-                            cityRender->repairQuote = static_cast<int32_t>(std::min<int64_t>(price, INT32_MAX));
-                            if (cityRender->repairQuote <= playback.playerCash) {
-                                car.speed = 0;
-                                cityRender->repairShop = RepairShop::confirm;
-                                touch->startMenuPointer();
-                            }
-                        } else if (car.health == car.maxHealth && !car.exploded) {
-                            activateCarDelivery(*cityRender);
-                        }
-                        if (cityRender->repairShop != RepairShop::entrance) {
+                    if (cityRender->repairShop == RepairShop::entrance && nowOccupied && !playback.vehicle->exploded) {
+                        // OG-717: Shop::Update 0x305f5d of the unlocked repair shop; the entrance's WaitCheckpoint passes on
+                        // its Shop +0x68, whatever Shop::trigger did: the question, or a message for an intact car
+                        // (0x302d) or too little money (0x302c).
+                        if (updateCityRepairShop(*cityRender, *route.repairShopEntrance, int32_t(delta))) {
+                            cityRender->repairShop = RepairShop::passed;
                             cityRender->repairTutorialVisible = false;
                             cityRender->repairShopMarker.reset();
+                            if (!cityShopMenuOnTop(*cityRender)) activateCarDelivery(*cityRender);
                         }
                     }
                 }
@@ -25825,6 +26752,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     render->startup.emplace(std::move(scriptProgram), opening.startupScript);
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
+                    if (opening.payphone && opening.payphone->postFight.nextCheckpoint &&
+                        !opening.payphone->postFight.nextCheckpoint->weaponShopEntrance.empty())
+                        render->weaponShopId = cityWeaponShopNumber(city, loadCityMetatypeCatalog(*assets),
+                                                                    opening.payphone->postFight.nextCheckpoint->weaponShopEntrance);
                     render->scriptTransformations = loadRetailScriptTransformations(city);
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
@@ -25894,7 +26825,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->captionVertex = appendOverlay(left, right, top, bottom);
                     }
                     if (opening.payphone && opening.payphone->postFight.nextCheckpoint)
-                        render->weaponShopInventoryVertex = appendOverlay(-2.f / 3, 2.f / 3, -0.8f, 0.8f);
+                        render->rasterBribeVertex = appendOverlay(-2.f / 3, 2.f / 3, -0.8f, 0.8f);
                     std::optional<RetailMinimapAssets> minimap;
                     if (opening.movementMs) {
                         try {
@@ -28195,6 +29126,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             for (const auto device : {CityBribeDevice::pad, CityBribeDevice::keys})
                                 cityArrestSmoke(render, [&](double ms, bool press) { update(ms, press); },
                                                 citySmokeWindowInput(window, *touch, device), device == CityBribeDevice::pad);
+                            for (int rest = 0; rest < 60; ++rest) update(16);
+                            cityShopMenusSmoke(render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch), [&] {
+                                pressEnterAtSmokeCar(render, *playback.vehicle);
+                                for (int step = 0; step < 600 && !(playback.vehicle->occupied &&
+                                     (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
+                                if (!playback.vehicle->occupied) throw std::runtime_error("OG-717 smoke: no seat in the car.");
+                                for (int rest = 0; rest < 60; ++rest) update(16);
+                            });
                             throw CitySmokeDone{};
                         }
                         if (arrestTest) {
@@ -28742,7 +29681,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       << render.weaponShopUnlocked << ", mission title index " << render.missionTitleIndex
                                       << ", Mission state " << render.mission.getState() << ".\n" << std::flush;
                             if (!render.weaponShopLock.unlocked() || render.weaponShopLock.actions(cityWeaponShopScript) != 0 ||
-                                render.weaponShopApproach || render.weaponShopUnlocked || render.weaponShopOpen)
+                                render.weaponShopApproach || render.weaponShopUnlocked || cityWeaponShopOpen(render))
                                 throw std::runtime_error("OG-611 smoke: Script::rewind did not unlock the weapon shop (bit 8) "
                                                          "or the stage did not go back to command 0.");
                             placeSmokePlayer(render, mission.weaponShopEntranceMarker->position);
@@ -28751,7 +29690,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             touch->message(window, WM_KEYDOWN, 'E', 0);
                             update(16);
                             touch->message(window, WM_KEYUP, 'E', 0);
-                            const bool opened = render.weaponShopOpen && render.weaponShopTriggered;
+                            const bool opened = cityWeaponShopOpen(render) && render.weaponShopTriggered;
                             std::cout << "OG-611: the entrance press after the rewind: weapon shop "
                                       << (opened ? "opened" : "stayed closed") << " (gate: "
                                       << (cityOg611LegacyShopLock() ? "the stage, OPENGANGSTAR_OG611_LEGACY_SHOP_LOCK"
@@ -28762,11 +29701,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 throw std::runtime_error("OG-611 smoke: the entrance press after the rewind did not follow the "
                                                          "weapon shop's gate.");
                             if (opened) {
-                                touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
-                                touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
-                                update(16);
-                                if (render.weaponShopOpen)
-                                    throw std::runtime_error("OG-611 smoke: the weapon shop did not close.");
+                                CityShopSmoke shop{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch),
+                                                   "the shop after the rewind"};
+                                shop.opened(true);
+                                shop.leave(CityShopSmoke::keys);
                             }
                             return;
                         }
@@ -28831,34 +29769,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 18 HudHighlight(5) did not blink the enter shop button.");
                         placeSmokePlayer(render, mission.weaponShopEntranceMarker->position);
                         for (int step = 0; step < 60; ++step) update(16, step % 20 == 0);
-                        if (!render.nextMissionScript || render.weaponShopOpen || render.weaponShopTriggered)
+                        if (!render.nextMissionScript || render.gsMenu || render.weaponShopTriggered)
                             throw std::runtime_error("Script 18 weapon shop entrance passed without the enter press.");
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(16);
                         touch->message(window, WM_KEYUP, 'E', 0);
-                        if (!render.weaponShopOpen || !render.weaponShopTriggered || render.nextMissionScript ||
-                            render.weaponShopTutorialVisible || !render.returningToLc || !render.hummerRouteScript)
+                        // OG-717: GSWeaponShopMenu's ctor pauses the ScriptManager: the entrance's WaitCheckpoint passes
+                        // once the menu has gone.
+                        if (!cityWeaponShopOpen(render) || !render.weaponShopTriggered || !render.nextMissionScript ||
+                            render.returningToLc || selectCityCaptions(render).tutorial)
                             throw std::runtime_error("Script 18 shop entrance press did not open the weapon shop.");
                         {
-                            // The shop's first service (health): select, confirm, buy, then leave the shop.
+                            // The shop's health: the item, its question, Yes, then out of the shop.
+                            CityShopSmoke shop{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch),
+                                               "script 18's shop"};
+                            shop.opened(true);
+                            playback.playerHealth = std::min(playback.playerHealth, CityPlayback::playerMaxHealth - 1);
                             const auto cashBeforeShop = playback.playerCash;
-                            const auto price = render.weaponShopServicePrices[0];
-                            touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
-                            touch->message(window, WM_KEYUP, VK_RETURN, 0);
-                            update(16);
-                            if (!render.weaponShopConfirmPurchase)
-                                throw std::runtime_error("Script 18 weapon shop did not confirm the selected service.");
-                            touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
-                            touch->message(window, WM_KEYUP, VK_RETURN, 0);
-                            update(16);
-                            if (render.weaponShopConfirmPurchase || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeShop - static_cast<int32_t>(price))
-                                throw std::runtime_error("Script 18 weapon shop did not sell the selected service.");
-                            touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
-                            touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
-                            update(16);
-                            if (render.weaponShopOpen) throw std::runtime_error("Script 18 weapon shop did not close.");
+                            shop.leave(CityShopSmoke::mouse); // the page was filled with the health as it was
+                            if (playback.playerCash != cashBeforeShop) shop.fail("leaving the shop cost money");
                         }
+                        update(16);
+                        if (render.nextMissionScript || render.weaponShopTutorialVisible || !render.returningToLc ||
+                            !render.hummerRouteScript)
+                            throw std::runtime_error("Script 18 did not go on after the weapon shop.");
                         // ReturnToHummer: WaitStolen(aHummer_00), then WaitCheckpointCar to LC.
                         update(16);
                         if (!playback.vehicle || playback.vehicle->occupied || render.hummerRouteMarker)
@@ -29730,27 +30664,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.weaponShopLock.unlock();
                         }
                         pressKey('E');
-                        if (!render.weaponShopOpen || render.weaponShopSelection != 0)
-                            throw std::runtime_error(step + " weapon shop did not open on its entrance press.");
+                        CityShopSmoke shop{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch),
+                                           step + "'s restock"};
+                        shop.opened(true);
                         for (int service = 0; service < 2; ++service) {
                             const bool full = service == 0 ? playback.playerHealth >= CityPlayback::playerMaxHealth
                                                            : playback.playerArmor >= CityPlayback::playerMaxArmor;
                             if (full) continue;
-                            if (render.weaponShopSelection != service) pressKey(VK_DOWN);
                             const auto cashBeforeService = playback.playerCash;
-                            const auto price = static_cast<int32_t>(render.weaponShopServicePrices[service]);
-                            pressKey(VK_RETURN);
-                            pressKey(VK_RETURN);
-                            if (render.weaponShopSelection != service || render.weaponShopPurchaseDenied ||
-                                playback.playerCash != cashBeforeService - price ||
+                            const int32_t price = retailF2iz(float(service == 0 ? 100 : 200) * 0.75f); // the shop's in-game scale
+                            shop.buy(CityShopSmoke::mouse, service == 0 ? "btnItem0" : "btnItem1");
+                            if (playback.playerCash != cashBeforeService - price ||
                                 (service == 0 ? playback.playerHealth != CityPlayback::playerMaxHealth
                                               : playback.playerArmor != CityPlayback::playerMaxArmor))
                                 throw std::runtime_error(step + " weapon shop did not sell its service " +
                                                          std::to_string(service) + " for " + std::to_string(price) +
                                                          " (cash " + std::to_string(cashBeforeService) + ").");
                         }
-                        pressKey(VK_ESCAPE);
-                        if (render.weaponShopOpen) throw std::runtime_error(step + " weapon shop did not close.");
+                        shop.leave(CityShopSmoke::mouse);
                         if (lockedAfterContinue) render.weaponShopLock.lock(); // OG-611: back to resetGame's lock
                         return vitalsBeforeShop;
                     };
@@ -30605,22 +31536,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         car.frontDeformation = 0.5f;
                         const auto cashBeforeRepair = playback.playerCash;
                         update(0);
-                        if (render.repairShop != CityRender::RepairShop::confirm ||
-                            !render.repairPaymentPrompt.descriptor || render.repairShopMarker || render.repairQuote <= 0 ||
-                            playback.playerCash != cashBeforeRepair)
+                        const auto quote = render.menu->menuManager().repairCost;
+                        if (render.repairShop != CityRender::RepairShop::passed || !cityCarRepairOpen(render) ||
+                            render.repairShopMarker || quote <= 0 || playback.playerCash != cashBeforeRepair)
                             throw std::runtime_error("Script 29 did not quote the damaged car repair.");
-                        touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, VK_RETURN, 0);
-                        if (render.repairShop != CityRender::RepairShop::repairing ||
-                            playback.playerCash != cashBeforeRepair - render.repairQuote || car.health == car.maxHealth)
+                        const auto spentBefore = render.achievements->stat(11);
+                        CityShopSmoke repairMenu{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch),
+                                                 "script 29's repair"};
+                        repairMenu.opened(false);
+                        repairMenu.press(CityShopSmoke::keys, "btnYes");
+                        if (playback.playerCash != cashBeforeRepair - quote || render.deliveryScript)
                             throw std::runtime_error("Script 29 did not charge exactly once before repair.");
-                        update(250);
-                        update(1);
-                        update(1250);
+                        repairMenu.closed();
+                        update(0);
                         if (render.repairShop != CityRender::RepairShop::inactive || car.health != car.maxHealth ||
-                            car.frontDeformation != 0 || playback.playerCash != cashBeforeRepair - render.repairQuote ||
-                            render.achievements->stat(13) != 1 || render.achievements->stat(19) != render.repairQuote)
+                            car.frontDeformation != 0 || playback.playerCash != cashBeforeRepair - quote ||
+                            render.achievements->stat(13) != 1 || render.achievements->stat(19) != quote ||
+                            render.achievements->stat(11) != spentBefore + quote || !render.gsMenuFadeDraws)
                             throw std::runtime_error("Script 29 did not complete the paid repair and record its stats.");
                         update(0);
                         if (!render.deliveryScript || !render.deliveryMarker || render.opening.payphone->postFight.nextCheckpoint->deliveryObjective.empty() ||
@@ -33919,30 +34851,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.weaponShopTutorialVisible = true;
                 presentCity(render, info.imageExtent);
                 std::cout << "Submitted the retail weapon shop entrance and tutorial through Vulkan.\n" << std::flush;
-                if (!render.weaponShopInventory[0].descriptor || !render.weaponShopConfirmation[0].descriptor ||
-                    !render.weaponShopInventory[1].descriptor || !render.weaponShopConfirmation[1].descriptor ||
-                    !render.weaponShopInsufficientCash.descriptor)
-                    throw std::runtime_error("Weapon shop smoke frame did not prepare all shop panels.");
                 render.weaponShopTutorialVisible = false;
-                render.weaponShopOpen = true;
                 if (!render.cashGlyphs[0].descriptor)
                     throw std::runtime_error("Cash HUD smoke frame did not prepare retail glyphs.");
                 render.playback.playerCash = 12345;
                 presentCity(render, info.imageExtent);
-                render.weaponShopConfirmPurchase = true;
+                const bool cashShown = cityHudVisible(render);
+                pushCityShopMenu(render, false);
+                {
+                    CityShopSmoke shop{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch), "the opening's shop"};
+                    shop.opened(true);
+                    shop.press(CityShopSmoke::mouse, "btnItem1");
+                    shop.wait("Confirm", "btnNo");
+                    shop.press(CityShopSmoke::mouse, "btnNo");
+                    shop.wait("InGameWeaponShop", "btnBack");
+                    render.playback.playerCash = 50;
+                    shop.leave(CityShopSmoke::mouse);
+                }
                 presentCity(render, info.imageExtent);
-                render.weaponShopSelection = 1;
-                presentCity(render, info.imageExtent);
-                render.weaponShopConfirmPurchase = false;
-                presentCity(render, info.imageExtent);
-                render.weaponShopSelection = 0;
-                render.weaponShopPurchaseDenied = true;
-                render.playback.playerCash = 50;
-                presentCity(render, info.imageExtent);
-                if (render.displayedCash != 50)
+                if (cashShown && render.displayedCash != 50)
                     throw std::runtime_error("Cash HUD smoke frame did not pick up a changed balance.");
-                render.weaponShopPurchaseDenied = false;
-                render.weaponShopOpen = false;
                 std::cout << "Submitted the weapon shop inventory through Vulkan.\n" << std::flush;
                 if (!render.statusGauges[armorGauge].fillWidth || !render.statusGauges[lifeGauge].fillWidth)
                     throw std::runtime_error("Status gauge smoke frame did not prepare the retail fills.");
@@ -34111,20 +35039,47 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
 
     constexpr UINT_PTR startupTimer = 1;
     auto lastTick = std::chrono::steady_clock::now();
-    if (logo && !SetTimer(window, startupTimer, 16, nullptr))
+    if (!SetTimer(window, startupTimer, 16, nullptr))
         throw std::runtime_error("Could not start the Win32 startup timer.");
+    bool unseen = false; // OG-648: the window has lost its picture
+    std::chrono::steady_clock::duration dispatched{}; // in message handlers: moving the window keeps one busy till it ends
     MSG message{};
     BOOL result;
     while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         if (message.hwnd == window && message.message == WM_TIMER && message.wParam == startupTimer) {
+            // OG-648 (VULKAN_RECOVERY.md): a minimised window has nothing to draw on. The game stands still, as the
+            // original's does without its surface, and this timer looks for the window 60 times a second.
+            RECT client{};
+            unseen |= vk.loss != VulkanRecovery::none || vk.suboptimal || IsIconic(window) ||
+                      (GetClientRect(window, &client) && (uint32_t(client.right) != viewport.extent.width ||
+                                                          uint32_t(client.bottom) != viewport.extent.height));
+            if (IsIconic(window) || !recoverVulkan(vk)) {
+                lastTick = std::chrono::steady_clock::now();
+                if (cityRender) cityRender->lastTick = lastTick;
+                vk.waited = dispatched = {};
+                continue;
+            }
+            // The time that a lost device or a moved window took is no time of the game.
             const auto now = std::chrono::steady_clock::now();
-            const auto elapsed = std::chrono::duration<double, std::milli>(now - lastTick);
+            const auto paused = std::exchange(vk.waited, {}) + std::exchange(dispatched, {});
+            const std::chrono::duration<double, std::milli> elapsed = now - std::min(lastTick + paused, now);
             lastTick = now;
-            if (update(elapsed.count())) KillTimer(window, startupTimer);
+            if (cityRender) cityRender->lastTick = std::min(cityRender->lastTick + paused, now);
+            const auto frame = vk.frame;
+            try {
+                if (logo && update(elapsed.count())) KillTimer(window, startupTimer);
+                // The logo and the splash are drawn once: their picture again. The menu and the game draw all the time.
+                if (std::exchange(unseen, false) && !menu && !cityRender && !applicationWorld && vk.frame == frame)
+                    drawState();
+            } catch (const WindowClosed&) {
+                break;
+            }
             continue;
         }
         TranslateMessage(&message);
+        const auto handled = std::chrono::steady_clock::now();
         DispatchMessageW(&message);
+        dispatched += std::chrono::steady_clock::now() - handled;
     }
     if (result < 0) throw std::runtime_error("Could not read the Win32 message queue.");
     quitApplication();
@@ -34132,8 +35087,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
 }
 
 void presentImage(HWND window, const Image& image, bool smokeTest)
-{
+try {
     presentImages(window, nullptr, nullptr, image, smokeTest);
+} catch (const WindowClosed&) { // before its message loop
 }
 
 void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, const SplashFrames& splash,
@@ -34145,13 +35101,14 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
                     bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
                     bool prisonTest, bool sessionKeysTest, bool menuKeysTest)
-{
+try {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
                   playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
                   prisonTest, sessionKeysTest, menuKeysTest);
+} catch (const WindowClosed&) { // before its message loop
 }
 
 bool retailSessionRequested()

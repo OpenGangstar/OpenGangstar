@@ -142,6 +142,7 @@ add_executable(gangstar-wch
     menu_swf.cpp
     startup_logo.cpp
     vulkan.cpp
+    vulkan_recovery.cpp
     ${city_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
@@ -159,6 +160,12 @@ opengangstar_copy_jpeg_notice(gangstar-wch)
 
 include(CTest)
 if(BUILD_TESTING)
+    # OG-648: the results the renderer recovers from, and the switch that injects them.
+    add_executable(vulkan_recovery_test tests/vulkan_recovery.cpp vulkan_recovery.cpp)
+    target_compile_features(vulkan_recovery_test PRIVATE cxx_std_17)
+    target_compile_definitions(vulkan_recovery_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES)
+    target_include_directories(vulkan_recovery_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${VULKAN_HEADERS}")
+    add_test(NAME vulkan_recovery COMMAND vulkan_recovery_test)
     add_executable(retail_actor_deformation_test tests/retail_actor_deformation.cpp)
     target_link_libraries(retail_actor_deformation_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)
@@ -2852,6 +2859,26 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_prison PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-648: a lost swapchain, surface and device in every presenting path of both modes, and the window's changes
+    # (VULKAN_RECOVERY.md); then a mix of them under the validation layer.
+    foreach(mode city session)
+        set(recovery_mode "--opening-smoke-test")
+        if(mode STREQUAL "session")
+            string(APPEND recovery_mode " --retail-session")
+        endif()
+        add_test(NAME vulkan_recovery_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_recovery/$<CONFIG>/${mode}" "-DMODE=${recovery_mode}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_recovery.cmake")
+        set_tests_properties(vulkan_recovery_${mode} PROPERTIES RUN_SERIAL TRUE)
+        add_test(NAME vulkan_recovery_validation_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/recovery-${mode}" "-DMODE=${recovery_mode}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(vulkan_recovery_validation_${mode} PROPERTIES
+            ENVIRONMENT "OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
     # OG-677: the same start, played by the keyboard and then by pad states: skip, walk, fight, aim, pause and drive
     # (CONTROLS.md "Keyboard and gamepad").
     add_test(NAME retail_session_keys COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
@@ -2861,8 +2888,8 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_keys PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-705: the menus by keyboard and gamepad, in the retail session and on CityRender's bribe (CONTROLS.md "The menus by
-    # keyboard and gamepad").
+    # OG-705: the menus by keyboard and gamepad, in the retail session and on CityRender's bribe; OG-717: also by
+    # mouse and touch in CityRender's weapon shop and repair question (CONTROLS.md "The menus by keyboard and gamepad").
     foreach(mode session city)
         set(mode_options "--menu-keys-smoke-test")
         if(mode STREQUAL "session")

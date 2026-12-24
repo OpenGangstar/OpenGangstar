@@ -3218,7 +3218,7 @@ WeaponManager the original keeps at Application +0x50: the retail session's `Ret
 - **GS3DStuff::load's category-4 level Weapons** (`WeaponManager::addWeapon` 0x3315c5, which adds their clip sizes) are
   not added: CityRender loads no level Weapon objects. Item::add reads no clip size.
 - The busted Revive's keepWeaponsCost still throws (CityRender has no busted path), and no CityRender cheat row reaches
-  this manager. CityRender's weapon shop (OG-404) sells only health and the vest, so no weapon purchase reaches it.
+  this manager. CityRender's weapon shop unlocks its weapons in this manager (OG-717).
 
 ## Evidence (`build/reviews/OG-493/logs`)
 

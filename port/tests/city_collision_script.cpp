@@ -1351,45 +1351,33 @@ void verifyCityHudState()
                 "A timeline cinematic before its 15 refused another owner's +16.");
     }
 
-    // cityHudFrameSync: the menu's ctor hide / dtor show once per change, then (OG-506) the active IHud from the seat
-    // only where no PlayerTest call reaches CHudManager (`seated` set); nullopt leaves the IHud to enterCar / exitCar.
+    // cityHudFrameSync: (OG-506) the active IHud from the seat only where no PlayerTest call reaches CHudManager (`seated` set); nullopt leaves the IHud to enterCar / exitCar.
     struct Frame {
-        bool menu = false, hid = false, driving = false;
+        bool driving = false;
         std::optional<bool> seated = false;
         Calls calls;
-        bool shopMenuOnTop() const { return menu; }
-        bool shopMenuHidHud() const { return hid; }
-        void setShopMenuHidHud(bool v) { hid = v; }
         std::optional<bool> seatWithoutPlayerTest() const { return seated; }
         bool drivingHudActive() const { return driving; }
-        void hudShow() { calls.push_back("show"); }
-        void hudHide() { calls.push_back("hide"); }
         void hudDriving() { driving = true, calls.push_back("driving"); }
         void hudWalking() { driving = false, calls.push_back("walking"); }
     };
     auto frame = std::make_unique<Frame>();
     cityHudFrameSync(*frame);
     require(frame->calls.empty(), "An unchanged frame made a CHudManager call.");
-    frame->menu = true;
-    cityHudFrameSync(*frame);
-    cityHudFrameSync(*frame);
-    require(frame->calls == Calls{"hide"} && frame->hid, "The shop menu's ctor hide did not run once.");
-    frame->menu = false;
     frame->seated = true;
     cityHudFrameSync(*frame);
-    require(frame->calls == Calls{"hide", "show", "driving"} && !frame->hid,
-            "The shop menu's dtor show and the seat's CHudManager::driving did not run in order.");
+    require(frame->calls == Calls{"driving"}, "The seat's CHudManager::driving did not run.");
     frame->seated = false;
     cityHudFrameSync(*frame);
     cityHudFrameSync(*frame);
-    require(frame->calls == Calls{"hide", "show", "driving", "walking"}, "Leaving the seat did not run walking once.");
+    require(frame->calls == Calls{"driving", "walking"}, "Leaving the seat did not run walking once.");
     // OG-506: with the native PlayerTest owning the switch (nullopt) no seat change reaches CHudManager here.
     frame->seated.reset();
     frame->driving = true;
     cityHudFrameSync(*frame);
     frame->driving = false;
     cityHudFrameSync(*frame);
-    require(frame->calls == Calls{"hide", "show", "driving", "walking"},
+    require(frame->calls == Calls{"driving", "walking"},
             "The frame sync switched the IHud while the native PlayerTest owned it.");
     std::cout << "  OG-502 CityRender CHudManager state: setState branches, timeline states, frame sync.\n";
 }

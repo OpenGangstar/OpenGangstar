@@ -854,8 +854,6 @@ struct CityBlockingTutorialFrame {
     void clear() { menuPopped = false; }
 };
 
-enum class CityShopService { health, vest };
-
 class RetailRandom48;
 
 // OG-415: one Character as the ported melee AI reaches it in CityPlayback (NPC::Update 0x2ffe0d's attack branch,
@@ -2062,7 +2060,6 @@ struct CityPlayback {
     // CControlManager lock (onEvent drops every button but the skip under one). A punch does not refuse it.
     bool canEnterShop(const CityCheckpoint& entrance) const;
     bool creditOpeningMission(size_t mission, int32_t reward);
-    bool buyShopService(CityShopService service, uint32_t price);
     void damagePlayer(int32_t amount, bool bypassArmor = false);
     // OG-465: `interact` is the car button's press (enter or exit) as the frame's event pump delivered it:
     // COnFootControlHandler / CDrivingControlHandler::onEvent drop it under a CControlManager lock (carButtonAccepted).
@@ -2653,10 +2650,8 @@ std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCine
                                                  bool skipping = false);
 
 // OG-502: the CHudManager calls CityRender makes from its own state (vulkan.cpp syncCityHud), in this order:
-//  1. GSWeaponShopMenu::ctor 0x2e3c49 / GSCarRepairMenu::ctor 0x2e1639 hide (CHudManager::hide 0x323d69 at 0x2e3c6e /
-//     0x2e1654) when CityRender's weapon shop or repair menu comes on top of GS3DStuff, and their dtors' show
-//     (GSWeaponShopMenu::dtor 0x2e3c1d / GSCarRepairMenu::dtor 0x2e1615: CHudManager::show 0x3235b1 at 0x2e3c2e /
-//     0x2e1626) when it leaves: `shopMenuOnTop` against the last frame's `shopMenuHidHud`.
+//  1. OG-717: the hide and show of GSWeaponShopMenu and GSCarRepairMenu are no part of this: their ctors and dtors
+//     (retail_gs_menus.h) call them.
 //  2. OG-506: CHudManager::driving 0x323b35 / walking 0x323b01 run where the original calls them: CControlManager::enterCar
 //     0x32d3dc (PlayerTest::updateCarInteraction case 5, 0x304282) and CControlManager::exitCar 0x32d510
 //     (finishedStopDriving 0x301e38, the jump-out 0x304574, teleportTo 0x3049bc, Respawn 0x304a70, Vehicle::disable
@@ -2666,17 +2661,10 @@ std::vector<int32_t> cityTimelineCinematicStates(int32_t state, CityTimelineCine
 //     the whole seat state, bindRetailScriptWorld) and for a car RetailPlayerDoorFeed removed under the seated native
 //     PlayerTest (its carRemoved reset, no original transition: a stand-in for Vehicle::disable's walking). nullopt:
 //     the native PlayerTest owns the switch, and a seat that differs from the active IHud is left to its next call.
-// `World` provides shopMenuOnTop, shopMenuHidHud / setShopMenuHidHud, seatWithoutPlayerTest, drivingHudActive and
-// hudShow / hudHide / hudDriving / hudWalking.
+// `World` provides seatWithoutPlayerTest, drivingHudActive and hudDriving / hudWalking.
 template <class World>
 void cityHudFrameSync(World& world)
 {
-    const bool menu = world.shopMenuOnTop();
-    if (menu != world.shopMenuHidHud()) {
-        if (menu) world.hudHide();
-        else world.hudShow();
-        world.setShopMenuHidHud(menu);
-    }
     const std::optional<bool> seated = world.seatWithoutPlayerTest();
     if (seated && *seated != world.drivingHudActive()) {
         if (*seated) world.hudDriving();
