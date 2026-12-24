@@ -265,6 +265,10 @@ bool retailPlayerAttackArmed(RetailPlayerAttackContext c, bool first) {
         c.player.ready(speed);                             // Character::ready 0x2f26ad
         return false;
     }
+    // OG-706, a deliberate deviation: the target was disabled after this frame's PlayerTest::Update (which releases such a
+    // lock): the lock goes and the shot leaves without a target. The original dereferences NULL in isFacingTarget.
+    if (c.player.targetLocked() && !c.player.target())
+        c.player.setTarget(nullptr);
     if (c.player.targetLocked() && !c.player.isFacingTarget()) // +0x162, PlayerTest::isFacingTarget 0x3025cd
         return false;
     return c.player.shoot(speed, first); // vt+0x14 PlayerTest::shoot 0x303b6d
@@ -303,6 +307,13 @@ void retailVehicleShoot(RetailCharacterCombatHost &host, RetailPlayerAttackWorld
         return;
     auto &t = world.targets();
     RetailCombatObject target = world.lockTarget(); // Lock::getInstance()->+4 (sp+0xbc)
+    // OG-706, a deliberate deviation: LevelObject::disable 0x316e81 looks at Lock+4 only for the Player's own target
+    // (0x316e9e), and a tap in a car stores the target in the Lock alone (CameraManager::processTouchRelease 0x333095). A
+    // pooled object that a script disabled has no scene, and the original dereferences NULL in its GetPosition 0x31684e.
+    if (target && !world.hasScene(target)) {
+        world.lockSetTarget(nullptr);
+        target = nullptr;
+    }
     RetailCombatObject self = vehicle;
     if (weapon->isGun()) {
         RetailCombatPoint point{0.f, 0.f, 0.f}, direction{0.f, 0.f, 0.f}, normal{0.f, 0.f, 0.f};
@@ -383,7 +394,10 @@ class PlayerSide final : public RetailPlayerAttackSelf {
     RetailCombatPoint position() override { return c.self.combatPosition(); }
     RetailCombatObject target() override { return levelObjectOf(p.target().entity(), "Character +260 (+0x108)"); }
     void setTarget(RetailCombatObject target) override {
-        p.setPlayerTarget(shared(target, "PlayerTest::_SetTarget 0x301261"), true);
+        if (target)
+            p.setPlayerTarget(shared(target, "PlayerTest::_SetTarget 0x301261"), true);
+        else
+            p.setPlayerTarget(nullptr, false); // OG-706: the lock of a lost target (retailPlayerAttackArmed)
     }
     void requestLock() override { p.lockRequested = true; }
     bool targetLocked() override { return p.targetLocked; }
@@ -509,6 +523,8 @@ RetailCombatObject RetailWorldPlayerAttack::lockTarget() {
         refuse("Lock::getInstance 0x2fd1cd: Lock::s_lock's owner (K03) is not bound.");
     return o.lock().getInstance().target();
 }
+
+bool RetailWorldPlayerAttack::hasScene(RetailCombatObject object) { return object->sceneNode() != nullptr; } // +0x10
 
 void RetailWorldPlayerAttack::lockSetTarget(RetailCombatObject target) {
     if (!o.lock)

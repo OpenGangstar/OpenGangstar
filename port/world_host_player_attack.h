@@ -77,6 +77,10 @@ class RetailPlayerAttackWorld {
     virtual void onObjectKilled(RetailCombatObject target) = 0;          // PlayerTest::onObjectKilled 0x304c05
     virtual RetailCombatObject lockTarget() = 0;                         // Lock::getInstance 0x2fd1cd ->+4
     virtual void lockSetTarget(RetailCombatObject target) = 0;           // Lock::setTarget 0x2fd205
+    // OG-706: LevelObject +0x10 is not NULL. Only Vehicle::shoot asks; the CityRender worlds never shoot from a car here.
+    virtual bool hasScene(RetailCombatObject) {
+        throw std::logic_error("LevelObject +0x10 for Vehicle::shoot 0x310909: this RetailPlayerAttackWorld does not answer it.");
+    }
     // EventManager::raise 0x35494d(EvPlayer(22, code)) on Application +0x38 (constructed / destroyed on the stack).
     virtual void raisePlayerEvent(std::int32_t code) = 0;
     // Application +0x50 WeaponManager: getCurrentWeapon 0x3314b9 (NULL stays NULL), getAmmo(type, -1) 0x331409
@@ -100,7 +104,8 @@ class RetailPlayerAttackSelf {
     virtual RetailCombatObject self() = 0;           // this + 4 (the Character base as a LevelObject)
     virtual RetailCombatPoint position() = 0;        // vt+0x30 GetPosition (this + 4)
     virtual RetailCombatObject target() = 0;         // Character +260 (PlayerTest +0x108)
-    virtual void setTarget(RetailCombatObject target) = 0; // PlayerTest::_SetTarget(target, true) 0x301261
+    // PlayerTest::_SetTarget(target, true) 0x301261; NULL (OG-706, the lock of a lost target): _SetTarget(NULL, false).
+    virtual void setTarget(RetailCombatObject target) = 0;
     virtual void requestLock() = 0;                  // +0x161 = 1
     virtual bool targetLocked() = 0;                 // +0x162
     virtual bool isFacingTarget() = 0;               // PlayerTest::isFacingTarget 0x3025cd
@@ -161,6 +166,7 @@ bool retailPlayerAttackMelee(RetailPlayerAttackContext, RetailWeaponState &weapo
 // 0x3303bd), shared by retailPlayerAttack and the CityPlayback player (OG-496): speed = first ? 2.0f : 1.0f; without
 // +0xf0 0x04000000 and not `first`, Character::ready(speed) 0x2f26ad and 0; a held lock (+0x162) not facing its
 // target (PlayerTest::isFacingTarget 0x3025cd) returns 0; else vt+0x14 PlayerTest::shoot(speed, first) 0x303b6d.
+// OG-706: a held lock without a target is released first (setTarget(NULL)); the original dereferences NULL.
 bool retailPlayerAttackArmed(RetailPlayerAttackContext, bool first);
 // PlayerTest::resumeAttacking 0x3015b9 (OG-461: shared by RetailWorldControlsFoot and the CityPlayback player):
 // PlayerTest +0x148 = 1 (0x3015c0), then +0xf0 (Character +236 movementFlags) &= 0xfffffdff (0x3015c8).
@@ -216,6 +222,7 @@ class RetailWorldPlayerAttack final : public RetailPlayerAttackWorld {
     void onObjectKilled(RetailCombatObject target) override;
     RetailCombatObject lockTarget() override;
     void lockSetTarget(RetailCombatObject target) override;
+    bool hasScene(RetailCombatObject object) override;
     void raisePlayerEvent(std::int32_t code) override;
     RetailWeaponState *currentWeapon() override;
     std::int32_t ammo(std::int32_t type) override;

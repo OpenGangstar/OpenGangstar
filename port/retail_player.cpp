@@ -359,6 +359,25 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
 void RetailPlayer::stopDriving(RetailPlayerHost& host, int32_t state, bool left)
 {
     // PlayerTest::stopDriving 0x304701 (PlayerTest.cpp:1010).
+    // OG-708, a deliberate deviation: a car interaction (+372) without a vehicle has nothing to leave, and is over. Vehicle::
+    // disable 0x311082 takes the car away while the Player gets out (+372 7, 8, 10, 11, 15, 16), and the script's next
+    // command can end a checkpoint (stopDriving(7)); ActorGetOut can meet a Player who has not sat down yet. The original
+    // dereferences NULL in positionInVehicle 0x2f4a79. The clip of the interaction goes too: its end (switchAnim) reads the
+    // car. A dying Player keeps his death clip.
+    if (!vehicle && carState != RetailPlayerCarState::none) {
+        const bool gettingIn = (carState >= RetailPlayerCarState::atDoor && carState <= RetailPlayerCarState::entered) ||
+                               carState == RetailPlayerCarState::pullDriver || carState == RetailPlayerCarState::throwingDriver;
+        flags240 &= ~driverEjectFlag;
+        finishedStopDriving(host);
+        const auto car = nearVehicle();
+        if (gettingIn && car && host.vehicleFields(car).immobilized) host.mobilize(car); // case 1 immobilized it
+        if (!(flags240 & (dyingFlag | deadFlag))) {
+            host.setAnimation(RetailPlayerObjectWord{}, -1, 1.f, false, false, false); // -1 is always accepted
+            host.setAnimation(RetailPlayerObjectWord{}, host.specificAnimation(165), 1.f, true, false, false);
+        }
+        host.resetCollisions();
+        return;
+    }
     vehicleVisibleInCinematic = false;
     host.playSound(host.ambientSound(), true);
     if (host.areBlockingCommandsSkipped()) host.resetCollisions();

@@ -1557,8 +1557,9 @@ void completeCheckpointDuring(Phase phase, const std::string& name)
     w.position = {150, 250, 0};
     w.tick();
     require(w.scripts->state(0) == RetailScriptState::locked, name + ": checkpoint did not complete");
-    require(!w.script.nearVehicle && !w.script.moveToTarget, name + ": the tail did not clear +312/+368");
+    require(!w.script.moveToTarget, name + ": the tail did not clear +368");
     if (phase == Phase::exiting) {
+        require(!w.script.nearVehicle, name + ": the tail did not clear +312");
         // +372 8 > 5: stopDriving(MovingOut, true), then finishedStopDriving on the next update.
         require(before == RetailPlayerCarState::exiting && w.player.carState == RetailPlayerCarState::movingOut,
                 name + ": the tail did not call stopDriving(7)");
@@ -1571,13 +1572,13 @@ void completeCheckpointDuring(Phase phase, const std::string& name)
                 name + ": the player is not on foot after the exit");
         return;
     }
-    // +372 2/4 < 5: the tail stores 0. GS3DStuff::checkVehicleProximity then runs again (+372 == 0)
-    // and stores the car into +312 before the animation ends, so the entry completes.
+    // +372 2/4 < 5: the original stores 0 and clears +312; GS3DStuff::checkVehicleProximity then runs again (+372 == 0)
+    // and stores the car into +312 before the animation ends, so the entry completes. The port keeps both (OG-708), with
+    // the same end.
     require((before == RetailPlayerCarState::openingDoor || before == RetailPlayerCarState::entering) &&
-                w.player.carState == 0,
-            name + ": the tail did not store +372 = 0");
+                w.player.carState == before && w.script.nearVehicle == testWord("car"),
+            name + ": OG-708: the entry does not go on");
     w.frame(phase);
-    require(w.script.nearVehicle == testWord("car"), name + ": proximity did not restore +312");
     bool seen = false;
     for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
         if (p == phase) seen = true;
@@ -1615,22 +1616,20 @@ void testCheckpointDuringDoorAnimation()
                 (seated.player.flags240 & RetailPlayer::inVehicleFlag) && onlyGetVehicle,
             "a seated checkpoint completion must only store +372 = 0");
 
-    // The original's one-frame window: the tail clears +312 in the frame before the open-door
-    // animation ends, so switchAnim reads +312 before checkVehicleProximity restores it. The
-    // retail process faults there (oracle: NULLDEREF in switchAnim case 22/23).
+    // OG-708: the original's one-frame window: the tail clears +312 in the frame before the open-door animation ends, so
+    // switchAnim reads +312 before checkVehicleProximity restores it. The retail process faults there (oracle: NULLDEREF
+    // in switchAnim case 22/23). The port keeps +312: the entry goes on to the seat.
     DoorWorld window;
     window.frame(Phase::onFoot);
     window.tick();
     window.frame(Phase::opening);
     window.position = {150, 250, 0};
     window.tick();
-    bool faulted = false;
-    try {
-        window.frame(Phase::entering);
-    } catch (const RetailPlayerNullDereference& error) {
-        faulted = std::string(error.what()).find("switchAnim case 22/23") != std::string::npos;
-    }
-    require(faulted, "the original null dereference window was not reported");
+    require(window.scripts->state(0) == RetailScriptState::locked, "OG-708: the checkpoint did not complete");
+    for (auto p : {Phase::entering, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) window.frame(p);
+    require(window.player.carState == 0 && (window.player.flags240 & RetailPlayer::inVehicleFlag) &&
+                window.player.vehicle == testWord("car"),
+            "OG-708: the entry did not survive a checkpoint in the frame before the door clip ends");
     std::cout << "Checkpoint completion during the door animations: no unbound host, original transitions\n";
 }
 

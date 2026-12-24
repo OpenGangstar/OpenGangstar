@@ -10969,9 +10969,9 @@
     },
     {
       "id": "OG-546",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Door animators on CityRender spawn cars: openDoorFromInside 0x3139f9 door words, toggleInterior, skinning, culling, setDoorAnim, sounds 122 / 113; drawn door clip (OG-537 review FU-3).",
-      "notes": " OG-686 review: bodies visibly pass through the shut doors of taken traffic cars. Implemented: port/build/reviews/OG-546/, in review."
+      "notes": " OG-686 review: bodies visibly pass through the shut doors of taken traffic cars. Implemented: port/build/reviews/OG-546/, in review. Accepted in review (port/build/reviews/OG-546/review/), waiting for BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-547",
@@ -11701,7 +11701,7 @@
     },
     {
       "id": "OG-668",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender does not draw the blood splash (four empty MeleeNpc bodies and restartBloodSplashTimeline; original 0x2f30d5).",
       "notes": "From OG-656 review (port/build/reviews/OG-656/review/review.md). Needs city_view.*, maybe vulkan.cpp."
     },
@@ -11761,13 +11761,13 @@
     },
     {
       "id": "OG-678",
-      "status": "IN_PROGRESS",
+      "status": "TODO",
       "description": "Destructors that can end the process, from OG-665's audit: (1) BodyUpdate in updateFightNpc (city_view.cpp:10548) does work that can throw in a destructor and so replaces the real error; (2) the AI controller destructors (retail_ai.cpp:133, 187, 238, 391, 476, 601) throw once 200 detaches are pending, which AIManager::clean may reach with 50 to 100 live controllers: check what the original does at 200; (3) ~RetailWorldSession (world_session.cpp:1695) has teardown steps without an error report.",
-      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open."
+      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Parts 2 and 3 landed in BATCH254; part 1 (BodyUpdate, city_view.cpp) is open."
     },
     {
       "id": "OG-679",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "A menu sound still playing when a game starts would be cut off after about a quarter of a second (the menu's separate SoundManager feeds the device only while the menu runs). Check against the original and fix.",
       "notes": "From OG-665 (port/build/reviews/OG-665/notes.md). Read from code, not reproduced. Needs vulkan.cpp or main.cpp. Low priority."
     },
@@ -11839,7 +11839,7 @@
     },
     {
       "id": "OG-691",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender, script 36: pairs of wheels are drawn without a car.",
       "notes": "From OG-579: screenshots there; the base before it does the same. Compare with OG-670 (session: body missing because of the spawn type)."
     },
@@ -11869,7 +11869,7 @@
     },
     {
       "id": "OG-696",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender: a surviving officer who flees against his own car is drawn up to about 2 m away from his shadow and position, and goes through the car.",
       "notes": "From the OG-689 review (port/build/reviews/OG-689/review/screenshots/survivor_against_his_car.png). Not run on the base. Needs city_view.cpp or vulkan.cpp."
     },
@@ -11881,9 +11881,9 @@
     },
     {
       "id": "OG-698",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: script 52 can wait at command 38 for LC_00 when the dialogue of command 33 is tapped away within about 3 s. Eleven clip names in the scripts differ from the asset names in upper/lower case; getClipIndex 0x2b2a21 compares with strcmp and returns -1 (\"down\"), and runToLocation 0x2f3fa5 refuses to run until he is up.",
-      "notes": "Cause found in the OG-692 review (port/build/reviews/OG-692/review/review.md). By reading, the original has the same race; Skip ends the scene. To decide: keep it and document it, or deviate. CityRender already translates four of the eleven names, so the two city modes differ. Low priority. Implemented: port/build/reviews/OG-704/, in review. The original has the same dead end (unicorn); kept and documented, Skip is the way out. CityRender translates four names in city_assets.cpp ~3749, a deviation to record."
+      "notes": "Cause found in the OG-692 review (port/build/reviews/OG-692/review/review.md). By reading, the original has the same race; Skip ends the scene. To decide: keep it and document it, or deviate. CityRender already translates four of the eleven names, so the two city modes differ. Low priority. Implemented: port/build/reviews/OG-704/, in review. The original has the same dead end (unicorn); kept and documented, Skip is the way out. CityRender translates four names in city_assets.cpp ~3749, a deviation to record. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-699",
@@ -11911,39 +11911,39 @@
     },
     {
       "id": "OG-703",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: the legs of the seated player stick out of the closed door of the wrecked opening car in a diagnostic side view. Find out whether the original shows the same (seat offset, drive clip, deformed door) and fix the port if not.",
-      "notes": "Seen by the OG-595 worker (port/build/reviews/OG-595/screenshots/seated-pose-*.png); also with the officer held off. The base itself was not checked. Implemented: port/build/reviews/OG-546/, in review."
+      "notes": "Seen by the OG-595 worker (port/build/reviews/OG-595/screenshots/seated-pose-*.png); also with the officer held off. The base itself was not checked. Implemented: port/build/reviews/OG-546/, in review. Accepted in review (port/build/reviews/OG-546/review/), waiting for BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-704",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: a guard that is active when the player leaves a car (player event 10) can end the game with \"LevelObject::canSeeLevelObject 0x317381: the LevelObject is NULL\". GuardController::onEvent 0x341f31 takes getVehicle 0x301231, which is already NULL after stopDriving 0x304701. The original has the same NULL read by disassembly. Seen only after a probe forced the player out of the prison at 51@149; find out whether a city guard can receive the event in an ordinary mission.",
-      "notes": "From the OG-702 review (port/build/reviews/OG-702/review/review.md). Port: RetailWorldAiNpcHost::canSeeLevelObject, world_host_ai.cpp ~334. Implemented: port/build/reviews/OG-704/, in review. Not reachable in ordinary play by the notes; the strict check stays."
+      "notes": "From the OG-702 review (port/build/reviews/OG-702/review/review.md). Port: RetailWorldAiNpcHost::canSeeLevelObject, world_host_ai.cpp ~334. Implemented: port/build/reviews/OG-704/, in review. Not reachable in ordinary play by the notes; the strict check stays. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. The review found it reachable in script 3 (commands 143 to 146), so the guard now has a documented deviation; the earlier \"not reachable\" is wrong. Landed in BATCH254."
     },
     {
       "id": "OG-705",
       "status": "IN_PROGRESS",
       "description": "No page or button of the in-game menus can be operated by keyboard or gamepad (pause pages, options, the quit question, shop, bribe, car rental and side mission dialogs); Back and Menu do not close the quit question. The original has touch only there. Add Windows navigation in one shared body for both city modes.",
-      "notes": "From the OG-677 review (port/build/reviews/OG-677/review/review.md, CONTROLS.md)."
+      "notes": "From the OG-677 review (port/build/reviews/OG-677/review/review.md, CONTROLS.md). Implemented: port/build/reviews/OG-705/, in review."
     },
     {
       "id": "OG-706",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: script 58 can end the game. The player attacks YakuzaB_01, the script disables that NPC, the player attacks again: LevelObject::disable 0x316e81 clears the target, the lock flag +0x162 stays set and isFacingTarget 0x3025cd dereferences NULL. By the code the original does the same.",
-      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S1; soak seeds 703 and 719). HIGHEST priority: an ordinary mission. Implemented: port/build/reviews/OG-706/, in review."
+      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S1; soak seeds 703 and 719). HIGHEST priority: an ordinary mission. Implemented: port/build/reviews/OG-706/, in review. Accepted in review (port/build/reviews/OG-706/review/), in BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-707",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: the car button right after leaving a car throws the OG-604 error in cityCarButtonStopDriving (vulkan.cpp ~14003). Cause not traced.",
-      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S2; city seed 9405). HIGH priority. Needs vulkan.cpp. The OG-595 review fixed another way to the same OG-604 error (beginCityPlayerDoorFeed, +372 left at 15): rerun city seed 9405 on top of it first. Implemented: port/build/reviews/OG-546/, in review."
+      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S2; city seed 9405). HIGH priority. Needs vulkan.cpp. The OG-595 review fixed another way to the same OG-604 error (beginCityPlayerDoorFeed, +372 left at 15): rerun city seed 9405 on top of it first. Implemented: port/build/reviews/OG-546/, in review. Accepted in review (port/build/reviews/OG-546/review/), waiting for BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-708",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: a checkpoint command that ends while the player is taking a car (states 3, 12, 13) leads to a NULL dereference (retail_script_vm.cpp waitCheckpoint). Forced by a probe; not hit by the soak.",
-      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S3). Implemented: port/build/reviews/OG-706/, in review."
+      "notes": "From the OG-700 review (port/build/reviews/OG-700/review/review.md, stop S3). Implemented: port/build/reviews/OG-706/, in review. Accepted in review (port/build/reviews/OG-706/review/), in BATCH254. Landed in BATCH254."
     },
     {
       "id": "OG-709",
@@ -11953,21 +11953,45 @@
     },
     {
       "id": "OG-710",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail session: opening the door of a traffic car can end the game with \"Character::positionInVehicle 0x2f4a79: Character +188 is NULL\" (initializeDriver, world_host_gs3d.cpp). The car kept a driver who had been disabled far away; his flag 0x800 was cleared later, so he was not replaced. Who clears the flag, and what the original does, is not traced.",
       "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7035, frame 5574. HIGHEST priority: ordinary play."
     },
     {
       "id": "OG-711",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail session: the player dies one frame after the arrest scene begins; scripts 90 and 91 overwrite each other's dialogue (opcode 56) and the cinematic never ends.",
       "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7033 from frame 434; the death was forced by the probe. The original was not checked."
     },
     {
       "id": "OG-712",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail session: ActorGetOut 'Player' (opcode 39) while he is on foot without a vehicle reports the original's NULL dereference. Used in the cutscenes of scripts 5, 53, 59, 62 and 64: find out whether the player can reach one of them on foot.",
       "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings)."
+    },
+    {
+      "id": "OG-713",
+      "status": "TODO",
+      "description": "CityRender: when the player enters a car whose door is already open and whose driver is inside, the port goes from +372 2 to 12, the original skips from 1 to 3. The fix belongs in retail_player.* or its host.",
+      "notes": "From the OG-546 review (port/build/reviews/OG-546/review/review.md). Never happened in 10 open-door entries of the soaks."
+    },
+    {
+      "id": "OG-714",
+      "status": "IN_PROGRESS",
+      "description": "Menus: the text of the About page is drawn as square glyphs. Find out which font and characters the original uses there.",
+      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md)."
+    },
+    {
+      "id": "OG-715",
+      "status": "IN_PROGRESS",
+      "description": "Menus: long question texts are cut off at the top of the dialogue. Compare with the original text layout.",
+      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md)."
+    },
+    {
+      "id": "OG-716",
+      "status": "TODO",
+      "description": "Retail session, script 57 commands 106 and 107: if the player kills YakuzaA_00 while he runs to his marker, the wait never ends and the mission does not fail. By the review this is the original's own dead end; the way out is the pause menu. To decide: keep and document it, or deviate.",
+      "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md."
     }
   ],
   "orchestrator_resources": [

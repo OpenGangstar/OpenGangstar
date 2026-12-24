@@ -768,6 +768,16 @@ bool RetailScriptVm::waitCheckpoint(uint32_t id, const RetailScriptCommand& comm
     if (!done) return false;
     m.unknown100 = -1;
     h.setPlayerCheckpointObject(0);
+    // OG-708, a deliberate deviation: a Player who is getting into a car (+372 1..5, or 12 / 13, pulling its driver out)
+    // goes on and sits down. The original clears +312 and +372 here. In 2 and 4 it ends in the seat as well: the clip goes
+    // on, and GS3DStuff::checkVehicleProximity 0x2dc715 stores the car again, unless the clip ends first or another car is
+    // nearer. In the other steps, and in that frame, it dereferences NULL (switchAnim 0x303bb9, startDriving 0x303ab9,
+    // positionInVehicle 0x2f4a79 in stopDriving).
+    const int32_t carState = h.playerCarState();
+    if ((carState >= 1 && carState <= 5) || carState == 12 || carState == 13) {
+        h.setPlayerFlags(h.playerFlags() & ~0x1000u);
+        return true;
+    }
     h.setPlayerPendingVehicle(0);
     h.setPlayerFlags(h.playerFlags() & ~0x1000u);
     if (h.playerCarState() < 5) {

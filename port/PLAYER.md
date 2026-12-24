@@ -298,6 +298,24 @@ A car disabled in a cinematic while the Player is getting out of it stays in +19
 0x310fd6 asks `PlayerTest::getVehicle` 0x301231, which answers NULL there. The next reader of its position goes through a NULL
 scene node. `RetailWorldSession::releaseGoneVehicle` lets both words go.
 
+The driver whom the Player throws out stays in Vehicle +696 until the Player sits there himself (case 5's `Vehicle::setDriver`).
+If the interaction ends earlier (a checkpoint's Stop or a cutscene took the clip, or the Player died), the car would keep a driver
+who has left it, and the next theft would dereference his NULL +188 (`Vehicle::initializeDriver` 0x30a8de, `positionInVehicle`
+0x2f4a79; found by the OG-708 soak, seed 7009). `releaseThrownDriver` takes him out, as `Character::throwOutDriver` 0x2f4dca does.
+
+## OG-706: a lock without a target (deviation)
+
+`LevelObject::disable` 0x316e81 clears the Player's target with the raw store (vt+0xdc, `Character::SetTarget` 0x2f147d) and the
+Lock's, but not targetLocked +0x162. Only the constructor and `_SetTarget` 0x301261 store +0x162. `NPC::disable` 0x2fecbe calls
+`_SetTarget(NULL, true)` for its own target, but compares after the clearing, so never. `PlayerTest::Update` skips its lock block
+without a target (0x3051f4), the lock camera stays, and the next armed attack dereferences NULL (`isFacingTarget` 0x3025dc;
+executed under unicorn, `build/reviews/OG-706/arm/og706_oracle.txt`). With fists the lock and its camera stay until the lock
+button, a tap or a new target.
+
+The port releases such a lock with `setPlayerTarget(nullptr, false)`: in `RetailPlayerObject::update` before the lock block, and in
+`retailPlayerAttackArmed` before isFacingTarget, for a target that vanished later in the same frame. That attack then shoots
+without a target. The camera leaves mode 1 (the lock's) only.
+
 `OPENGANGSTAR_CONTROL_WATCH=<frames>` is a diagnostic for automated runs, off without the variable. The retail session prints one
 line to stderr when, for that many frames in a row and with no cinematic, menu, tutorial or failure up, the controls are locked,
 a car interaction does not end, or the Player has health 0 (`RetailWorldSession::ControlWatch`).

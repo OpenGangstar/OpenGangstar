@@ -564,7 +564,8 @@ Original logic (ARM, llvm-objdump `--mcpu=arm1136jf-s`):
   state 3 at Enable (SetTarget(Player), +356 0x80), state 8 on EvNPC 9 or 18 (NPC::attackTarget(target)),
   state 10 on 19. So a hit starts an attack only for a guard; the Locos (+428 6) never answer one.
 * PlayerTest::attack 0x305a1d: getCurrentWeapon, getWeaponType (twice), acquireTarget (0x305a52); a gun
-  goes through isGun / ready / isFacingTarget / shoot. With Fists: a downed target (category 5 / 8) within
+  goes through isGun / ready / isFacingTarget / shoot (a lock without a target is released first: OG-706,
+  PLAYER.md). With Fists: a downed target (category 5 / 8) within
   isTargetInRange(2 * range, cone) gets a kick (0x305b4e); otherwise, on the first press, goToIdle
   (0x305b60), then Character::punch (0x305b0c). Character::punch calls the target's Character::punched in
   the same call (no contact frame), so the victim's flinch (84 / 85 from Character::punched) and the

@@ -428,6 +428,7 @@ class RetailPlayerObject : public RetailCharacter {
     void switchAnimCombatCase(std::int32_t animation);
     void releaseLostHitLock();
     void endLostCarInteraction();
+    void releaseThrownDriver();
     void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {
         if (observer)

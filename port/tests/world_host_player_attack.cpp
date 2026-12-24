@@ -305,6 +305,8 @@ struct AttackWorld final : RetailPlayerAttackWorld {
     }
     void onObjectKilled(RetailCombatObject id) override { log.add("onObjectKilled " + tokens.name(id)); }
     RetailCombatObject lockTarget() override { return lock; }
+    bool hasScene(RetailCombatObject id) override { return id != sceneless; }
+    RetailCombatObject sceneless = nullptr; // OG-706: a pooled object that a script disabled
     void lockSetTarget(RetailCombatObject id) override {
         log.add("lockSetTarget " + tokens.name(id));
         lock = id;
@@ -347,6 +349,8 @@ struct PlayerSide final : RetailPlayerAttackSelf {
     void setTarget(RetailCombatObject id) override {
         log.add("setTarget " + tokens.name(id) + " 1");
         targetField = id;
+        if (!id)
+            locked = false; // 0x301312; the oracle's endpoint stores no lock for a new target
     }
     void requestLock() override { lockRequested = true; }
     bool targetLocked() override { return locked; }
@@ -648,6 +652,7 @@ std::size_t attacks() {
     const auto all = sections("attack");
     require(all.size() == 300, "300 original attack cases");
     std::map<std::string, std::size_t> outcomes;
+    std::size_t released = 0;
     for (const auto &s : all) {
         Case c;
         c.player.me = c.tokens.id("P");
@@ -689,6 +694,18 @@ std::size_t attacks() {
         c.world.mode = mode;
         c.world.current = &w;
         const bool result = retailPlayerAttack({c.host, c.player, c.world}, first);
+        // OG-706, the port's deviation: a lock whose target is gone. The oracle answered isFacingTarget as an endpoint; the
+        // function itself dereferences the NULL target. The port releases the lock and shoots.
+        if (std::find(c.expected.begin(), c.expected.end(), "isFacingTarget") != c.expected.end() && !c.player.targetField) {
+            const auto &lines = c.log.lines;
+            const auto at = std::find(lines.begin(), lines.end(), "setTarget NULL 1");
+            require(at != lines.end() && lines.end() - at == 2 && at[1].rfind("shoot ", 0) == 0 && !c.player.locked &&
+                        result == c.player.shootResult &&
+                        std::find(lines.begin(), lines.end(), "isFacingTarget") == lines.end(),
+                    "OG-706: the lock of a lost target is released and the shot leaves");
+            ++released;
+            continue;
+        }
         c.compare(s,
                   "result " + std::to_string(int(result)) + " lockRequested " +
                       std::to_string(int(c.player.lockRequested)) + " target " + c.tokens.name(c.player.targetField),
@@ -696,6 +713,7 @@ std::size_t attacks() {
         outcomes[c.log.lines.empty() ? "none" : c.log.lines.back()]++;
     }
     require(outcomes.size() > 8, "the cases reach the attack branches");
+    require(released > 0, "OG-706: no case has a lock without a target");
     return all.size();
 }
 
@@ -703,8 +721,11 @@ std::size_t attacks() {
 std::size_t vehicleShoots() {
     const auto all = sections("vshoot");
     require(all.size() == 300, "300 original Vehicle::shoot cases");
-    std::size_t traces = 0, launches = 0;
-    for (const auto &s : all) {
+    std::size_t traces = 0, launches = 0, disabled = 0;
+    // Pass 0 is the original's case. OG-706, the port's deviation: pass 2 locks the same target without its scene (the original
+    // dereferences NULL), and must shoot as pass 1 does, which has no lock.
+    std::vector<std::string> unlocked;
+    for (const auto &s : all) for (const int pass : {0, 1, 2}) {
         Case c;
         const auto vehicle = c.tokens.id("V");
         c.targets.asking = vehicle;
@@ -767,8 +788,23 @@ std::size_t vehicleShoots() {
             c.targets.objects[driver] = o;
         }
         c.world.drivers[vehicle] = driver;
-        c.world.lock = c.tokens.id(lockName);
+        c.world.lock = pass == 1 ? nullptr : c.tokens.id(lockName);
+        if (pass == 2)
+            c.world.sceneless = c.world.lock;
+        const bool reads = driver && hasWeapon && num(weapon, "type") != 0 && ready; // 0x31096c passed
         retailVehicleShoot(c.host, c.world, vehicle);
+        if (pass == 1)
+            unlocked = c.log.lines;
+        if (pass == 2 && c.world.sceneless && reads) {
+            auto lines = c.log.lines;
+            const auto release = std::find(lines.begin(), lines.end(), "lockSetTarget NULL");
+            require(release != lines.end(), "OG-706: a target without a scene leaves the Lock");
+            lines.erase(release);
+            require(lines == unlocked, "OG-706: the shot leaves as without a lock");
+            ++disabled;
+        }
+        if (pass != 0)
+            continue;
         c.compare(s, "result lock " + c.tokens.name(c.world.lock) + " clip " + std::to_string(w.clip()),
                   resultRow(rows(s)));
         for (const auto &l : c.log.lines) {
@@ -777,6 +813,7 @@ std::size_t vehicleShoots() {
         }
     }
     require(traces > 40 && launches > 10, "the cases shoot bullets and rockets");
+    require(disabled > 20, "OG-706: the cases have locked targets");
     return all.size();
 }
 

@@ -345,14 +345,21 @@ void RetailPlayerObject::setSpeedFromBody() {
 // setAnim / specificAnimation are this Player's setAnim / getSpecificAnimation).
 void RetailPlayerObject::stopMoving(bool fast) { car.stopMoving(*carHost, fast); }
 void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
-void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
+void RetailPlayerObject::stopDriving(std::int32_t state, bool left) {
+    if (!car.vehicle)
+        releaseThrownDriver(); // OG-708: the interaction ends here (RetailPlayer::stopDriving)
+    car.stopDriving(*carHost, state, left);
+}
 void RetailPlayerObject::initDriving(bool value) { car.initDriving(*carHost, value); }
 void RetailPlayerObject::alignRotationToSceneUp() {
     const auto &matrix = scene().root().absolute();
     const auto rotation = retailSceneRotationFromTo({0.f, 0.f, 1.f}, {matrix[8], matrix[9], matrix[10]});
     setRotation(retailActorQuaternionMultiply(rotation, scene().root().rotation()));
 }
-void RetailPlayerObject::finishedStopDriving() { car.finishedStopDriving(*carHost); }
+void RetailPlayerObject::finishedStopDriving() {
+    releaseThrownDriver();
+    car.finishedStopDriving(*carHost);
+}
 void RetailPlayerObject::teleportTo(const RetailPlayerTeleportTarget &destination) {
     car.teleportTo(*carHost, destination);
 }
@@ -727,6 +734,26 @@ void RetailPlayerObject::releaseLostHitLock() {
     host.unlockControls();
 }
 
+// OG-708, a deliberate deviation: the Player who throws a driver out leaves him in Vehicle +696 until he sits there himself
+// (case 5's Vehicle::setDriver). When the interaction ends before that (a checkpoint's Stop or a cutscene took his clip, or he
+// died), the car keeps a driver who has left it, and the next theft dereferences his NULL +188 (Vehicle::initializeDriver
+// 0x30a8de, positionInVehicle 0x2f4a79). He goes now, as Character::throwOutDriver 0x2f4dca and ejectFromVehicle 0x2f4e78 do.
+void RetailPlayerObject::releaseThrownDriver() {
+    using namespace RetailPlayerCarState;
+    const auto state = car.carState;
+    if ((state != enter && state != entering && state != entered && state != throwingDriver) || !script.nearVehicle ||
+        !carHost->vehicleFields(script.nearVehicle).driver)
+        return;
+    const auto seat = host.vehicleObject(script.nearVehicle);
+    auto *driver = dynamic_cast<RetailCharacter *>(seat->driver());
+    if (!driver || driver == this)
+        return;
+    const auto clip = driver->currentAnimationId();
+    // In 3 to 5 he may still sit (the door was open: case 1), or be thrown (32 / 30) or pushed out (7) behind the Player.
+    if (state == throwingDriver || !driver->getVehicle() || clip == 32 || clip == 30 || clip == 7)
+        seat->setDriver(nullptr);
+}
+
 // OG-701, a deliberate deviation: a car interaction (+372) that can never end is over, as if the Player had stopped driving
 // (finishedStopDriving 0x301df9, whose unlock is the partner of the interaction's lock). It cannot end when
 //  * the car is gone: Vehicle::disable 0x311082 (Script::rewind after a failure) clears +312 whatever +372 is, and
@@ -753,6 +780,7 @@ void RetailPlayerObject::endLostCarInteraction() {
     if (!lost && !(clipLost && alive && !host.isInCinematic()))
         return;
     movementState().movementFlags &= ~RetailPlayer::driverEjectFlag;
+    releaseThrownDriver();
     if (!alive) { // the failure and Respawn take over: no unlock for a dying Player, and his death clip goes on
         car.carState = none;
         car.door = RetailPlayerDoor::none;
@@ -853,6 +881,12 @@ void RetailPlayerObject::update() {
             move(3.1415927f, 1.f);
         if (movementKeys[3])
             move(-1.5707964f, 1.f);
+        // OG-706, a deliberate deviation: a lock without a target is over. LevelObject::disable 0x316e81 clears the target
+        // with the raw store and leaves +0x162 set; NPC::disable 0x2fecbe means to call _SetTarget(NULL, true) for that, but
+        // compares the target after it was cleared. The original keeps the lock (0x3051f4 skips the block below), the lock
+        // camera and combat mode, and attack 0x305a6c dereferences the target. The camera leaves only the lock's mode 1.
+        if (targetLocked && !targetObject())
+            setPlayerTarget(nullptr, false);
         if (targetLocked && targetObject()) {
             auto t = targetObject();
             if (t->isDead()) {

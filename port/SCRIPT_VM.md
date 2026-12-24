@@ -844,7 +844,7 @@ object names:
   by `onTargetReached` / `justStoleCar`.
 
 The VM stores into them in two places:
-- the WaitCheckpoint tail stores 0 into both;
+- the WaitCheckpoint tail stores 0 into both, but keeps +312 while the player gets into a car (OG-708, below);
 - ActorGetIn's player branch stores the car into +312. `ScriptManager::moveObject`
   stores its vehicle target into +312 (ScriptManager.cpp:1894).
 
@@ -919,6 +919,7 @@ there.
 
 WaitCheckpoint's tail (Script.cpp:1503) now stores into the state machine:
 +372 < 5 stores 0, == 5 does nothing, > 5 calls `stopDriving(MovingOut, true)`.
+OG-708 keeps +312 and +372 in the states of getting in (1 to 5, 12, 13; below).
 ActorGetOut's `playerStopDriving` and `playerFinishedStopDriving` reach it too.
 
 **Checkpoint completion during a door animation.** The tail clears +312 and
@@ -930,10 +931,27 @@ switchAnim) and then `checkVehicleProximity` 0x2dc715, which runs only while
 enter and close-door animations continue and the entry ends seated. Exit
 states (6, 8) call stopDriving(7): +372 = 7, finishedStopDriving on the next
 update, and a second finishedStopDriving when the exit animation ends. The one
-case the original does not survive: the open-door (or close-door) animation
-ending in the frame right after the tail, before checkVehicleProximity ran; the
-retail process faults (the oracle's NULLDEREF), and the port reports
-`RetailPlayerNullDereference` (tested).
+case of these the original does not survive: the open-door (or close-door)
+animation ending in the frame right after the tail, before checkVehicleProximity
+ran; the retail process faults (the oracle's NULLDEREF).
+
+**OG-708, a deliberate deviation.** The other states of getting in fail as well:
+in 3 the next clip's end reads +312 = 0 (switchAnim), in 5 the seat is lost
+(OG-701 ends it on foot), and in 12 and 13 `stopDriving(7)` reaches
+`Character::positionInVehicle` 0x2f4a79 with Character +188 = 0. Any checkpoint
+other than metatype 23 (which needs the player seated) can end there: the
+player presses the door button inside its radius, the snap to the door carries
+him into it, or its other condition becomes true. So in the states 1 to 5, 12
+and 13 the tail keeps +312 and +372, clears +368 and flag 0x1000, and the entry
+goes on to the seat. If the checkpoint stops the player (`Character::Stop`)
+while he throws the driver out (13), the throw clip is replaced and
+`endLostCarInteraction` (PLAYER.md, OG-701) ends the interaction on foot.
+On foot and on the way out the tail is the original's.
+`PlayerTest::stopDriving` 0x304701 without a vehicle, in a car interaction, ends
+the interaction (finishedStopDriving, clip 165) where the original dereferences
+NULL: `Vehicle::disable` 0x311082 takes the car away while the player gets out,
+and a checkpoint can end after it. ActorGetOut during an entry goes the same
+way. On foot (+372 = 0) `RetailPlayerNullDereference` is still reported.
 
 **Production feed.** `RetailPlayerDoorFeed` turns the native door animation
 into the original transitions, one `GS3DStuff::update` frame per call, in the

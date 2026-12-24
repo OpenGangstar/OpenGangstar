@@ -67,9 +67,16 @@ struct PlayerHost final : PlayerFixtureHost {
         RetailPlayerVehicleFields v;
         v.immobilized = immobilized;
         v.leftDoorClosed = !leftDoorOpen;
+        if (seat && seat->driver())
+            v.driver = testWord("driver");
         return v;
     }
+    std::shared_ptr<RetailCharacterVehicle> seat; // OG-708
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord v) override {
+        return seat ? seat : PlayerFixtureHost::vehicleObject(v);
+    }
     void lockControls() override { log("CControlManager::lock()"); }
+    void cameraFollowPlayer() override { log("CameraManager::enterMode(0)"); } // finishedStopDriving of +372 16
     void justStoleCar(RetailPlayerObjectWord v) override { log("PlayerTest::justStoleCar(" + name(v) + ")"); }
     void immobilize(RetailPlayerObjectWord v) override { log("Vehicle::immobilize(" + testName(v) + ")"); }
     float vehicleSpeed(RetailPlayerObjectWord v) override {
@@ -78,6 +85,21 @@ struct PlayerHost final : PlayerFixtureHost {
     }
 };
 using World = FixtureWorld<PlayerHost>;
+
+// OG-708: a car with a driver (Vehicle +696).
+struct Seat final : RetailCharacterVehicle {
+    RetailCharacter *who = nullptr;
+    void setDriver(RetailCharacter *driver) override { who = driver; }
+    RetailLevelObject *driver() override { return who; }
+    bool isLowVehicle() override { notReached("seat: isLowVehicle"); }
+    std::int32_t seatedAnimation() override { notReached("seat: seatedAnimation"); }
+    RetailActorHeadingPoint getPosition() override { notReached("seat: getPosition"); }
+    RetailActorHeadingPoint getRight() override { notReached("seat: getRight"); }
+    RetailActorHeadingPoint getFront() override { notReached("seat: getFront"); }
+    RetailSceneMatrix absoluteTransformation() override { notReached("seat: absoluteTransformation"); }
+    RetailActorHeadingPoint leftDoorAbsolutePosition() override { notReached("seat: leftDoor"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { notReached("seat: rightDoor"); }
+};
 
 // The closest Shop: Shop::getRadius is an inline field read (no call); GetPosition is vt+0x30.
 struct Shop final : RetailPlayerShop {
@@ -351,6 +373,97 @@ void lostHitLockChecks() {
     normal.player->clearPlayerHitByCar(); // the end of the get-up
     require(!contains(normal.frame(false), unlock), "OG-701: the end of the get-up leaves nothing to release");
 }
+// OG-706: a lock (+0x162) whose target is gone. LevelObject::disable 0x316e81 clears the target alone; the original keeps the
+// lock and its camera, and the next armed attack dereferences NULL (isFacingTarget 0x3025cd).
+struct LockTarget final : RetailLevelObject {
+    using RetailLevelObject::RetailLevelObject;
+    std::int32_t levelCategory() override { return 5; }
+    RetailActorHeadingPoint getPosition() override { return {10.f, -480.f, 0.f}; }
+};
+void lostTargetChecks() {
+    const std::string follow = "CameraManager::enterMode(0,3e99999a,0)", empty = "Lock::setTarget(null)";
+    for (const std::int32_t camera : {1, 0, 2, 3, 4}) // 1 is the lock's camera; the others belong to somebody else
+        for (const bool cinematic : {false, true}) {
+            DeviationWorld d(0x1u, 165, -1, 200);
+            d.w.host.targets.cameraMode = camera;
+            d.player->setPlayerTarget(std::make_shared<LockTarget>(d.w.level), false);
+            d.player->lockRequested = true;
+            d.player->target().setRaw(nullptr); // LevelObject::disable's vt+0xdc
+            require(d.player->targetLocked, "OG-706: the raw store leaves the lock");
+            const auto lines = d.frame(false, cinematic);
+            require(!d.player->targetLocked && !d.player->lockRequested && contains(lines, empty) &&
+                        contains(lines, follow) == (camera == 1),
+                    "OG-706: a lock without a target is released, and only its own camera leaves");
+            require(!contains(d.frame(false, cinematic), empty), "OG-706: the release runs once");
+        }
+    DeviationWorld free(0x1u, 165, -1, 200);
+    require(!contains(free.frame(false), empty), "OG-706: no lock, no release");
+}
+
+// OG-708: stopDriving 0x304701 in a car interaction whose car is gone (Vehicle::disable, then the end of a checkpoint).
+void lostVehicleChecks() {
+    using namespace RetailPlayerCarState;
+    const std::string unlock = "CControlManager::unlock()", mobilize = "Vehicle::mobilize(car)";
+    for (std::int32_t state = 0; state <= 16; ++state) {
+        DeviationWorld d(0x1u, 22, -1, 200);
+        d.player->carState().carState = state;
+        d.w.host.immobilized = true;
+        d.player->scriptState().nearVehicle = testWord("car");
+        d.w.lines.clear();
+        if (state == none) { // on foot: the original's NULL dereference is still reported
+            bool threw = false;
+            try {
+                d.player->stopDriving(movingOut, true);
+            } catch (const std::exception &) {
+                threw = true;
+            }
+            require(threw, "OG-708: stopDriving on foot");
+            continue;
+        }
+        d.player->stopDriving(movingOut, true);
+        const bool gettingIn = state <= entered || state == pullDriver || state == throwingDriver;
+        require(d.player->carState().carState == none && contains(d.w.lines, unlock) && d.player->currentAnimationId() == 165,
+                "OG-708: the interaction, its lock and its clip are over");
+        require(contains(d.w.lines, mobilize) == gettingIn, "OG-708: the car at whose door he stood goes on");
+    }
+    DeviationWorld dying(0x2001u, 175, -1, 0);
+    dying.player->carState().carState = exiting;
+    dying.player->stopDriving(movingOut, true);
+    require(dying.player->carState().carState == none && dying.player->currentAnimationId() == 175,
+            "OG-708: a dying Player keeps his death clip");
+}
+
+// OG-708: the driver whom the Player throws out stays in Vehicle +696 until the Player sits there. An interaction that ends
+// before that takes him out; a driver who still sits there stays.
+void thrownDriverChecks() {
+    using namespace RetailPlayerCarState;
+    const auto stays = [](std::int32_t state, std::int32_t driverClip, bool driverSeated, int how) {
+        DeviationWorld d(how == 2 ? 0x2001u : 0x1u, 165, -1, how == 2 ? 0 : 200), other(0x1u, driverClip, -1, 100);
+        const auto seat = std::make_shared<Seat>();
+        seat->who = other.player.get();
+        d.w.host.seat = other.w.host.seat = seat;
+        if (driverSeated)
+            other.player->carState().vehicle = testWord("car");
+        d.player->carState().carState = state;
+        d.player->scriptState().nearVehicle = testWord("car");
+        if (how == 0)
+            d.frame(false); // a cutscene or a checkpoint's Stop took the clip: endLostCarInteraction
+        else if (how == 1)
+            d.player->stopDriving(movingOut, true);
+        else
+            d.player->finishedStopDriving(); // Respawn
+        require(d.player->carState().carState == none, "OG-708: the interaction is over");
+        return seat->who != nullptr;
+    };
+    for (const int how : {0, 1, 2}) {
+        require(!stays(throwingDriver, 24, true, how), "OG-708: the driver being thrown out leaves the car");
+        for (const std::int32_t clip : {32, 30, 7})
+            require(!stays(entering, clip, true, how), "OG-708: a driver who is still being thrown leaves the car");
+        require(!stays(entering, 164, false, how), "OG-708: a driver who has left the car is not its driver");
+        require(stays(entering, 24, true, how), "OG-708: a seated driver stays");
+        require(stays(openingDoor, 24, true, how), "OG-708: a driver behind a closed door stays");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -363,6 +476,9 @@ int main(int argc, char **argv) {
         wrapChecks();
         deathClipChecks();
         lostHitLockChecks();
+        lostTargetChecks();
+        lostVehicleChecks();
+        thrownDriverChecks();
     } catch (const std::exception &e) {
         std::cerr << "native check: " << e.what() << '\n';
         ++failures;

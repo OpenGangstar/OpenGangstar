@@ -228,6 +228,14 @@ The owners `RetailLockInstance` needs:
 * the device timer (`RetailScenePoolTimer`);
 * `RetailLevelObjectTables`.
 
+## The Lock's own target (OG-706, deviation)
+
+In a car, a tap (CameraManager::processTouchRelease 0x3331ea) stores the target in the Lock alone, and Vehicle::shoot 0x310909
+aims at it. `LevelObject::disable` 0x316e81 looks at Lock+4 only when the object is also the Player's target, so a script that
+disables the tapped NPC leaves an object without a scene in the Lock, and the next shot dereferences NULL in GetPosition 0x31684e.
+`retailVehicleShoot` clears the Lock when its target has no scene and shoots as without a lock. `disable` stays the original's:
+when the script enables the object again before the next shot, the lock is still on it, as in the original.
+
 ## Not ported
 
 * **The billboard's OnAnimate parent follow** belongs to the scene-graph animation pass. `parentNode()`

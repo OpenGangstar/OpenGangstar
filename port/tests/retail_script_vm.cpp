@@ -1151,6 +1151,40 @@ void testFreeze()
     require(vm.state(1) == State::running && vm.state(2) == State::frozen, "unlock same context only");
 }
 
+// OG-708: a checkpoint that ends in every +372. Getting in (1..5) and pulling the driver out (12, 13) go on: +312 and +372
+// stay. On foot and on the way out the statements are the original's (+368, +312, flag 0x1000, then +372 = 0
+// or stopDriving(7)).
+void testCheckpointCarStates()
+{
+    for (const uint8_t opcode : {uint8_t(64), uint8_t(105)})
+        for (int32_t state = 0; state <= 16; ++state) {
+            RecordingHost host;
+            const Object checkpoint = host.add("Checkpoint", 3);
+            host.metatypes[checkpoint] = 18;
+            host.radii[checkpoint] = 300;
+            host.positions[checkpoint] = {5000.0f, 0.0f, 0.0f};
+            host.carState = state;
+            host.playerFlagsValue = 0x1001u;
+            RetailScriptVm vm({{cmd(opcode, opcode == 64 ? std::vector<std::string>{"Checkpoint"} : std::vector<std::string>{"Checkpoint", "Car"})}});
+            vm.bind(&host);
+            vm.setState(0, State::running, RetailScriptVm::anyContext);
+            const std::string at = "OG-708: opcode " + std::to_string(opcode) + ", +372 " + std::to_string(state);
+            vm.executeRunningScripts(33);
+            require(vm.state(0) == State::running && host.count("setPlayer") == 0, at + ": the checkpoint is far away");
+            host.positions[checkpoint] = {100.0f, 0.0f, 0.0f};
+            host.log.clear();
+            vm.executeRunningScripts(33);
+            const bool gettingIn = (state >= 1 && state <= 5) || state == 12 || state == 13;
+            const bool gettingOut = state > 5 && !gettingIn;
+            require(vm.state(0) == State::locked && host.playerFlagsValue == 1u &&
+                        host.count("setPlayerCheckpointObject") == 1, at + ": the checkpoint ends");
+            require(host.count("setPlayerPendingVehicle") == (gettingIn ? 0u : 1u), at + ": +312");
+            require(host.count("setPlayerCarState 0") == (state == 0 ? 1u : 0u), at + ": the +372 store");
+            require(host.count("playerStopDriving 7 true") == (gettingOut ? 1u : 0u) &&
+                        host.count("playerStopDriving") == (gettingOut ? 1u : 0u), at + ": stopDriving");
+        }
+}
+
 // OG-702: a VM with an owner runs on it without a binding, and on no other host: the script keeps the checkpoint it
 // waits at (Script +0x44) as the owner's object, which another host cannot release.
 void testOwner()
@@ -1489,6 +1523,7 @@ int main(int argc, char** argv)
         testReachCommand();
         testFreeze();
         testOwner();
+        testCheckpointCarStates();
         testRewindActions();
         testMissionFreeze();
         testRewindStep();
