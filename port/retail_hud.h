@@ -801,8 +801,9 @@ public:
     RetailHudBackground background;
     RetailHudElement sniperSight; // +0x70 HudElement(sprite, 130, hand false)
     // CHudManager +132 RetroEffect::RetroEffect 0x32aa98: HudElement(NULL, 0, hand true) with a
-    // SMaterial over "./effect.tga". Only the HudElement part is ported; its draw2d 0x32abe8 (video
-    // driver material and lrand48 draws) stays an external command.
+    // SMaterial over "./effect.tga". RetailHud holds the HudElement part; its draw2d 0x32abe8 (video
+    // driver material and lrand48 draws) stays an external command, which the renderer hands to
+    // RetailRetroEffect (retail_retro_effect.h, OG-695).
     RetailHudElement retroEffectElement;
     // CHudManager +136 MiniMap(sprite, 5, 6, 7, 22), the TargetMarker singleton it initialises and
     // draws, and the Map singleton it fills.

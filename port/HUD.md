@@ -340,7 +340,7 @@ first update.
 ### Limitations
 
 - **radioButton +128 draw.** It keeps its AnimatedButton state (`toggleRadio`), but its draw stays `external`. It is a `regUpdatableComponents` entry, and `AnimatedButton::update` 0x327034 is unported: it is `VirtualButton::update` 0x32c474 (touch screen vt+0x38 / +0x3c, processTouch / processTouchRelease) followed by `AnimObject::UpdateFrame`.
-- **RetroEffect draw2d 0x32abe8.** This is MenuManager widget visibility, video driver material draws and `lrand48`. It stays `external`. Only RetroEffect's HudElement part is ported.
+- **RetroEffect draw2d 0x32abe8.** This is MenuManager widget visibility, video driver material draws and `lrand48`. It stays `external` in `RetailHud`, which holds the HudElement part; `RetailRetroEffect` has the rest (OG-695, below).
 - **The sniper and camera IHud objects.** `RetailHud::sniping` models `CHudManager::sniping` 0x323abd (OG-277). OG-504: CityRender switches to the sniper IHud and draws its sight (+0x70) and buttons (+0x78, +0x7c) on the device screen; see VEHICLE.md "OG-504". The camera IHud (weapon 9) is not drawn: CityRender never makes the camera current.
 - **AnalogStick / SlideControl `reset`** (CHudManager::hide over resetElements) stay with their owners. They are not RetailHud components. (OG-141 ports `Radio::show` into RetailHud.)
 - **The WeaponManager.** `switchWeapon` and `ammoWeapon` throw until `bindWeaponManager`. The session builds the WeaponManager at step 9; the original builds it in Application::Init. The test drives `switchWeapon` through its two `RetailWeaponHud` calls. `retailHudSwitchWeapon`'s WeaponManager part is OG-153's (`tests/retail_weapon_manager.cpp`).
@@ -428,7 +428,7 @@ Evidence: `port/build/reviews/OG-141b/og141b_oracle.py` (Cash, Reward and Animat
 `OG-141b/regen/` now run Cash and VirtualButton::update for real (formatAmount scripted as "$%d", no touches) and
 regenerated `world_host_hud_original.inc` and `retail_hud_original.inc`.
 
-Not yet ported: RetroEffect `draw2d` 0x32abe8 and the AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl
+Not yet ported at OG-407 (RetroEffect `draw2d` 0x32abe8 came with OG-695): RetroEffect `draw2d` 0x32abe8 and the AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl
 0x32b42c `draw2d` (retail_controls owners). OG-407: the world session binds the application's StringManager
 (Application +0x44, `RetailApplication::strings`, passed as `RetailWorldSessionOwners::strings`) to
 `RetailWorldHudInput` (`bindStrings`) and to its K40 side missions, so the switch-on Cash draw formats through it; a
@@ -506,7 +506,7 @@ EventManager, then CHudManager::update 0x324399 (`RetailWorldHud::update`) in Ap
 and draws `RetailHud::draw(frame, spriteGlobals)` in Application::_Draw's HUD drawables layer through
 `retailSpritePaintFrameImages` / `retailDriverDraw2DImage` over `./huds.bmp`. `RetailHud::bindControls` is bound to
 the four controls (`RetailControlHudDrawables`), so the only `external` slot left is RetroEffect (+132), whose hidden
-path (MenuManager widget 29 Hide(true)) runs and whose visible path throws. Tinted, Map and rectangle draws
+path (MenuManager widget 29 Hide(true)) runs and whose visible path threw until OG-695. Tinted, Map and rectangle draws
 came with OG-361 and OG-407, clipped ones (the bars' fill) with OG-666.
 CityRender's HUD above is unchanged (the switch-off path); STATE_MACHINE.md "OG-288" has the
 layer order.
@@ -1197,7 +1197,7 @@ driving element, so it keeps the stand-in too.
 - **message176's -2/-3 animations are not ported.** `IsAnimOver` would read `GetAnimDuration(-2)`
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.
-- **External component `draw2d` methods are unported.** RetroEffect and the other `external` components
+- **External component `draw2d` methods are unported.** (OG-695 ported RetroEffect.) RetroEffect and the other `external` components
   above are this kind (OG-141b ported Cash and Reward) (OG-189 ported AnimatedButton +184 / +188 and HitWarning). `retail_sprite` keeps its current approximate users. The MiniMap is ported
   (OG-124, MINIMAP.md). VirtualButton press states (`processTouch` overrides) are not ported.
   OG-149 read the Cash and Revive code in the disassembly:
@@ -1958,3 +1958,35 @@ Original behaviour that may look like a fault:
 - The sight's sprite is authored for the 480 wide screen. A wider window shows the scene beside it.
 
 The loaded-session tests are `skipCutscene`, `sniping` and `gunAttacks` in `tests/world_host_script_manager.cpp`.
+
+## OG-695: the RetroEffect, the film over the prison
+
+`RetailRetroEffect` (`retail_retro_effect.h`) is the rest of `RetroEffect` (CHudManager +132): the constructor's texture and
+material 0x32aa98 (the destructor 0x32ab68 is the texture's ownership) and `draw2d` 0x32abe8 (thunk 0x32abd4). `RetailHud::retroEffectElement` keeps the
+HudElement part and the visibility.
+
+| Step of `draw2d` | Original | Port |
+|---|---|---|
+| Widget 29 `widgetRetroEffect` | hidden: `Hide(true)` when it is visible; visible: `Show()` when it is not | the same calls on `RetailMenuFX`; a NULL widget throws, the original reads NULL +0x10 |
+| Jitter | x = `lrand48() % 4 - 2`, then y the same way: -2 to 1 | two draws from the application's stream, x first |
+| Quad | (x, y) to (x + 854, y + 480), texture coordinates 0 to 854 / 256 and 0 to 480 / 256, white, repeated, linear | `retailDriver2DQuad` / `retailDriver2DDrawQuad` |
+| Blending | material type 13, `TRANSPARENT_ADD_COLOR` 0x2cbfc4: `GL_SRC_ALPHA`, `GL_ONE` | destination + source x alpha, clamped at 255 |
+
+The additive material survives `draw2DImage` because `set2DTexture` 0x2c6b58 and `set2DUseVertexAlpha` 0x2c6ac4 only select
+the 2D alpha type when the texture or an alpha flag changes, and neither does. `RetailDriver2DMaterial` computes this.
+
+`./effect.tga` stays out of `RetailVideoDriverTextures`, like the HUD atlas: a load there takes a number in the OG-535
+load order and moves every later stand-in texture word, which reorders the Player frames 685 and 686 of
+`--opening-smoke-test --retail-session` without evidence from the original.
+
+The quad is 854 x 480 units on every screen. The logical screen of the default window is 569 x 320, so its top left part is
+seen. A screen wider than 854 units or higher than 480 is not filled, as in the original. At x = 1 or y = 1 the first column
+or row stays uncovered for that frame. The quad is drawn after the MiniMap and before the sniper sight and the rest of the
+HUD, so the film covers the MiniMap and lies under the buttons.
+
+`CHudManager::retroEffect` 0x3235fc has one caller, `PlayerTest::switchContext` 0x301a75: the film is on while the Player's
+context is 1. Script opcode 110 selects context 1 (scripts 46 and 48 to 51, the prison), opcode 109 context 0 (script 47).
+A saved game restores the context too.
+
+CityRender never draws the film. It has no Player context (`playerContextWord()` is 0) and its script host's
+`playerSwitchContext` throws, so scripts 46 to 51 stop there before the film matters.

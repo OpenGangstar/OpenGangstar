@@ -54,6 +54,7 @@
 #include "retail_menu.h"             // OG-331
 #include "retail_random48.h"         // OG-332
 #include "menu_runtime_fx.h"          // OG-288: MenuManager +0x1a4 widgets (RetroEffect)
+#include "retail_retro_effect.h"      // OG-695
 #include "menu_runtime_map.h"         // OG-478: the in-game Menus::Map callees (RetailMenuInGameMap)
 #include "retail_controls.h"          // OG-288: RetailControlHudDrawables
 #include "retail_level_object_kinds.h" // OG-288: MiniMap object identity, Item
@@ -20335,6 +20336,7 @@ struct ApplicationHud {
     explicit ApplicationHud(ResourceFileSystem& files);
     RetailSprite sprite;
     RetailHud hud;
+    RetailRetroEffect retroEffect; // OG-695: +132's texture and material
 };
 
 class ApplicationWorld {
@@ -20396,7 +20398,7 @@ class ApplicationWorld {
     RetailHud::Frame hudFrame(double elapsedMs);
     // PaintFrame's draw2DImage calls over the HUD sprite's texture (ASprite::ASprite(retailHudSpritePath)), 1:1 on
     // the device screen (OG-508).
-    void paintHud(const RetailHudDrawList& commands);
+    void paintHud(const RetailHudDrawList& commands, Image& frame);
     RetailHudDrawList hudDrawn; // lastHudDraw
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
@@ -20538,6 +20540,7 @@ class ApplicationWorld {
     // .tga / .psd), sampled by PaintModule's draw2DImage.
     Image hudAtlas;
     RetailHud& hud;
+    RetailRetroEffect& retroEffect;
     bool hudInCutscene = false;
     HudControls hudControls;
     GSMenuRows gsMenuRows{*this};
@@ -20597,7 +20600,8 @@ RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
     return readRetailSprite(*file);
 }
 
-ApplicationHud::ApplicationHud(ResourceFileSystem& files) : sprite(readApplicationHudSprite(files)), hud(sprite) {}
+ApplicationHud::ApplicationHud(ResourceFileSystem& files)
+    : sprite(readApplicationHudSprite(files)), hud(sprite), retroEffect(files) {}
 
 ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileSystem& assets, Win32TouchInput& screen,
                                    MenuRuntime& runtime, ApplicationHud& applicationHud, RetailRandom48& random48,
@@ -20605,7 +20609,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     : app(application), files(assets), touch(screen), menu(runtime), virtualTimer(deviceTimer),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets, deviceClock),
       hudSprite(applicationHud.sprite), hudAtlas(loadRetailSpriteAtlas(assets, applicationHudSpritePath(), hudSprite, true)),
-      hud(applicationHud.hud), random(random48),
+      hud(applicationHud.hud), retroEffect(applicationHud.retroEffect), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
                              [this]() { return require("PlayerTest::GetPlayer 0x300dc9").player().get(); },
                              [this]() -> RetailWantedLevelManager& {
@@ -21046,7 +21050,7 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
     return frame;
 }
 
-void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
 {
     // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
     // s_global_transform RetailHud::draw recorded. OG-361: through the driver's 2D state, with tinted paints
@@ -21058,22 +21062,11 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands)
             if (command.component != hudRetroEffect)
                 throw std::logic_error("Application::_Draw 0x2d4fe1: CHudManager component +" +
                                        std::to_string(command.component) + "'s draw2d is not ported.");
-            // RetroEffect::draw2d 0x32abe8: the MenuManager +0x1a4 widget 29 (when the count is above 29). Hidden
-            // (+0xc bit 0 clear): the widget vt+8 Hide(true) when IsVisible, then return.
+            // RetroEffect::draw2d 0x32abe8 (OG-695, retail_retro_effect.h).
             const auto* element = hud.component(hudRetroEffect);
             if (!element) throw std::logic_error("RetroEffect::draw2d 0x32abe8: CHudManager +132 is missing.");
-            if (element->isVisible())
-                throw std::logic_error("RetroEffect::draw2d 0x32abe8: the visible path (the retro material draw) is "
-                                       "not ported.");
-            auto& widgets = menu.menuHost().menuFXStack();
-            // 0x32ac04 / 0x32acea: the widget is +0x1a4[29] only when +0x1a8 > 29, else NULL; the hidden path's
-            // MenuWidget::IsVisible 0x2ebe34 then reads NULL +0x10, which the port refuses rather than skipping.
-            auto* widget = widgets.widgetCount() > 29 ? widgets.widget(29) : nullptr;
-            if (!widget)
-                throw std::logic_error("RetroEffect::draw2d 0x32abe8: MenuManager +0x1a4 widget 29 is NULL (count " +
-                                       std::to_string(widgets.widgetCount()) +
-                                       "); MenuWidget::IsVisible 0x2ebe34 would read NULL +0x10.");
-            if (widget->isVisible()) widget->hide(true);
+            retroEffect.draw2d(*element, menu.menuHost().menuFXStack(), random, driver2D, app.driver().orientation.ortho,
+                               frame);
             continue;
         }
         // OG-407: MiniMap::draw2d 0x32a0f9's Map::draw 0x328c49 draws Map +0, the application video driver's texture
@@ -21095,7 +21088,7 @@ void ApplicationWorld::drawOverlays(Image& frame)
     } scene2D{driver2D};
     driver2D.beginScene2D(frame);
     hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
-    paintHud(hudDrawn);
+    paintHud(hudDrawn, frame);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
@@ -21138,7 +21131,7 @@ void ApplicationWorld::drawOverlays(Image& frame)
                               },
                               mapDraw);
         }
-        paintHud(mapDraw);
+        paintHud(mapDraw, frame);
         driver2D.endScene2D();
     }
     frame = menu.draw(frame);

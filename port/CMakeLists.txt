@@ -2713,6 +2713,26 @@ if(BUILD_TESTING)
     add_test(NAME retail_video_rect COMMAND retail_video_rect_test)
 endif()
 
+# OG-695: CHudManager's RetroEffect 0x32aa98 / 0x32abe8 (retail_retro_effect.h). retail_retro_effect_test replays original
+# execution (tests/retail_retro_effect_original.inc, port/build/reviews/OG-695/arm/og695_oracle.py) and checks the
+# additive quad's pixels; the _assets run loads the retail ./effect.tga.
+target_sources(opengangstar_session PRIVATE retail_retro_effect.cpp)
+if(MSVC)
+    set_source_files_properties(retail_retro_effect.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_retro_effect_test tests/retail_retro_effect.cpp)
+    target_link_libraries(retail_retro_effect_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_retro_effect_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_retro_effect COMMAND retail_retro_effect_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_retro_effect_assets
+                 COMMAND retail_retro_effect_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-445: gangstar-wch.exe under VK_LAYER_KHRONOS_validation (tests/vulkan_validation.cmake): the startup smoke and
 # the opening smoke (the city material proof and the switch-off city frames) must log no validation error. Skipped
 # when the layer is not installed; needs a Vulkan GPU and a desktop session, as the smokes do. OG-452: the opening

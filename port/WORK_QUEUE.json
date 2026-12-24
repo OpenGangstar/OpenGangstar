@@ -10957,9 +10957,9 @@
     },
     {
       "id": "OG-544",
-      "status": "TODO",
+      "status": "DONE",
       "description": "Traffic car driver NPC (+696, NULL since OG-469): spawnNPC(-1) per car draws lrand48 and moves every pin; port with a diagnostic toggle (OG-537 review FU-1).",
-      "notes": ""
+      "notes": " Driver part included in OG-686-1.patch, in review. Accepted in review (port/build/reviews/OG-686/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-545",
@@ -10971,7 +10971,7 @@
       "id": "OG-546",
       "status": "TODO",
       "description": "Door animators on CityRender spawn cars: openDoorFromInside 0x3139f9 door words, toggleInterior, skinning, culling, setDoorAnim, sounds 122 / 113; drawn door clip (OG-537 review FU-3).",
-      "notes": ""
+      "notes": " OG-686 review: bodies visibly pass through the shut doors of taken traffic cars."
     },
     {
       "id": "OG-547",
@@ -11263,7 +11263,7 @@
     },
     {
       "id": "OG-595",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Wire OG-560 into CityRender: MeleeNpc implements RetailNpcVehicleApproach, remove the car-arrest hold (city_view.cpp npcGoToVehicle, city_vehicle_physics hold), combatThrowOutDriver via retailCharacterThrowOutDriver, player stopDriving(14,true) states 14->15->16 and hijacked 164; car variant of --arrest-smoke-test with OPENGANGSTAR_OG560_NO_CAR_ARREST.",
       "notes": "OG-560 notes.md and review.md."
     },
@@ -11665,9 +11665,9 @@
     },
     {
       "id": "OG-662",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender: a cop leaving a car that stopped more than 300 cm above ordinary ground throws (copyVehiclePhysicInfo, city_view.cpp:8842). Copy the car's selected triangle as SetPhysicInfo 0x31eb15 does, and make sure the cop comes down to the ground.",
-      "notes": "From OG-655. Rare; derived from code, not reproduced. Recheck the sniper rows if scripts 42/46/51/61/65/66 or the full weapon shop come to CityRender."
+      "notes": "From OG-655. Rare; derived from code, not reproduced. Recheck the sniper rows if scripts 42/46/51/61/65/66 or the full weapon shop come to CityRender. The throw is gone with OG-686-1.patch (in review); whether the officer comes down to the ground is untested. Accepted in review (port/build/reviews/OG-686/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-663",
@@ -11725,9 +11725,9 @@
     },
     {
       "id": "OG-672",
-      "status": "TODO",
+      "status": "DONE",
       "description": "CityRender: a gang pedestrian or cop that punches a car ends the game (objectApplyDamage, city_view.cpp:5307). Original: Character::punch calls Vehicle::applyDamage(5) at 0x2f72b6.",
-      "notes": "From OG-669 (S2). Rare. Needs city_view.cpp, tests/city_collision_vehicles.cpp."
+      "notes": "From OG-669 (S2). Rare. Needs city_view.cpp, tests/city_collision_vehicles.cpp. Included in OG-686-1.patch, in review. Accepted in review (port/build/reviews/OG-686/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-673",
@@ -11755,7 +11755,7 @@
     },
     {
       "id": "OG-677",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail session: keyboard and gamepad gameplay input is not connected (RetailControlInput is used only by tests), so on foot, in a car and in the sights only touch or mouse works. Route the application's key and pad state into the session's control manager as CityRender does. Also check RetroEffect::draw2d 0x32abe8 (vulkan.cpp:19015), which throws if the effect becomes visible: when can it?",
       "notes": "From OG-355 (port/build/reviews/OG-355/notes.md). High priority. Needs vulkan.cpp."
     },
@@ -11797,7 +11797,7 @@
     },
     {
       "id": "OG-684",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "When the game ends on an error, the reason goes to stderr only: no log file and no dialog, so a player who starts the exe by double-click or from the Launcher loses it. Write the reason (including retailTeardownAbort's) to a log file beside the save data and show it in a dialog; automated runs must show no dialog and never take the foreground. Check what the Launcher does with the exit code and stderr.",
       "notes": "From OG-665 review (port/build/reviews/OG-665/review/review.md). Needs main.cpp (held by OG-579)."
     },
@@ -11809,15 +11809,15 @@
     },
     {
       "id": "OG-686",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "CityRender: pressing the car button on foot when the nearest car is a traffic car (within 350 cm, 180 cm in height) ends the game: cityPlaybackCarEntry (vulkan.cpp:8532) throws at 8557 and nothing catches it. Original: PlayerTest::updateCarInteraction 0x30406d sets state 12/13 and Character::throwOutDriver 0x2f4cf9 pulls the driver out. Needs the driver NPC of OG-544 and the wiring of OG-595.",
-      "notes": "From OG-674 (port/build/reviews/OG-674/notes.md), by reading. HIGHEST priority, right after OG-579 (same code)."
+      "notes": "From OG-674 (port/build/reviews/OG-674/notes.md), by reading. HIGHEST priority, right after OG-579 (same code). Implemented: port/build/reviews/OG-686/, in review. Accepted in review (port/build/reviews/OG-686/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-687",
       "status": "TODO",
       "description": "CityRender calls that do nothing: a stolen car is not recorded for the achievement (vulkan.cpp:7360; 0x301759 / 0x345a79); the wanted level tutorial is not shown (vulkan.cpp:4708, texts 0x3080 / 0x3081); the car name banner is not shown (vulkan.cpp:7135; 0x33d141); the last used car's mark, spawn type 11, is not stored (vulkan.cpp:7379; 0x301f01).",
-      "notes": "From OG-674. Taken out of the umbrella ticket OG-289."
+      "notes": "From OG-674. Taken out of the umbrella ticket OG-289. Stolen-car record included in OG-686-1.patch, in review; the other three calls stay open. OG-686 does the stolen-car achievement; wanted tutorial, car name banner and spawn type 11 stay open."
     },
     {
       "id": "OG-688",
@@ -11845,33 +11845,69 @@
     },
     {
       "id": "OG-692",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: ScriptManager::resetGame while a script holds a weapon limit or a cinematic ends the game with \"unbound host: WeaponManager::getWeaponLimitedTo 0x003311d1\" (retail_mission.cpp:783), then \"ScriptManager::setState 0x0033f1ed\" (retail_mission.cpp:991). By reading, reached by Options > Game Settings > Chapter.",
-      "notes": "From the OG-681 review (port/build/reviews/OG-681/review/review.md). The binding at vulkan.cpp:19041 does not bind the session script facade first; the rewind and reach-command calls do (world_host_script_flow.cpp:585-595). Needs a hunk in vulkan.cpp, held by OG-686: follow-up patch."
+      "notes": "From the OG-681 review (port/build/reviews/OG-681/review/review.md). The binding at vulkan.cpp:19041 does not bind the session script facade first; the rewind and reach-command calls do (world_host_script_flow.cpp:585-595). Needs a hunk in vulkan.cpp, held by OG-686: follow-up patch. Implemented: port/build/reviews/OG-692/, in review. Accepted in review (port/build/reviews/OG-692/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-693",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: a cop car receives event 23 while its driver word (+696) is still the Player, who is on foot; CopVehicleController::onEvent 0x341a3d stops in driverNpc (world_host_ai.cpp) and ends the game.",
-      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md). Seed 9003, place 14, frame 5466, 3 of 3 times. Cause not found."
+      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md). Seed 9003, place 14, frame 5466, 3 of 3 times. Cause not found. Implemented: port/build/reviews/OG-693/, in review. Accepted in review (port/build/reviews/OG-693/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-694",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: MissionConditionStayBetween::onEvent 0x337d5d is not routed, so attacking the spied target in scripts 1, 25 and 37 does not fail the mission.",
-      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md). "
+      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md).  Implemented: port/build/reviews/OG-693/, in review. Accepted in review (port/build/reviews/OG-693/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-695",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: script 48 ends the game at its start, RetroEffect::draw2d 0x32abe8 is not ported there (vulkan.cpp).",
-      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md). Split from OG-677. High priority: the mission cannot start. Needs vulkan.cpp, held by OG-686."
+      "notes": "From the OG-685 review (port/build/reviews/OG-685/review/review.md). Split from OG-677. High priority: the mission cannot start. Needs vulkan.cpp, held by OG-686. Implemented: port/build/reviews/OG-695/, in review. Script table: no script of 106 stops at its start. Accepted in review (port/build/reviews/OG-695/review/), waiting for BATCH251. Landed in BATCH251."
     },
     {
       "id": "OG-696",
       "status": "TODO",
       "description": "CityRender: a surviving officer who flees against his own car is drawn up to about 2 m away from his shadow and position, and goes through the car.",
       "notes": "From the OG-689 review (port/build/reviews/OG-689/review/screenshots/survivor_against_his_car.png). Not run on the base. Needs city_view.cpp or vulkan.cpp."
+    },
+    {
+      "id": "OG-697",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: shots, punches and car hits on the target of MissionConditionStayBetween do not fail the mission (onEvent 0x337d5d); only an exploding car reaches the condition there. Scripts 1 and 25.",
+      "notes": "From OG-694 (port/build/reviews/OG-693/notes.md). Needs vulkan.cpp or city_view.cpp."
+    },
+    {
+      "id": "OG-698",
+      "status": "TODO",
+      "description": "Retail session: script 52 can wait at command 38 for LC_00 when the dialogue of command 33 is tapped away within about 3 s. Eleven clip names in the scripts differ from the asset names in upper/lower case; getClipIndex 0x2b2a21 compares with strcmp and returns -1 (\"down\"), and runToLocation 0x2f3fa5 refuses to run until he is up.",
+      "notes": "Cause found in the OG-692 review (port/build/reviews/OG-692/review/review.md). By reading, the original has the same race; Skip ends the scene. To decide: keep it and document it, or deviate. CityRender already translates four of the eleven names, so the two city modes differ. Low priority."
+    },
+    {
+      "id": "OG-699",
+      "status": "TODO",
+      "description": "CityRender: the prison scripts 46 and 48 to 51 cannot run: PlayerTest::switchContext 0x301a75 is unbound (retail_mission.cpp:622), so the game would end there; the retro film also needs the Player's context, an additive full-screen pass and a host for the shared draw2d body.",
+      "notes": "From OG-695 (port/build/reviews/OG-695/notes.md), by reading. First find out how far CityRender's story goes and whether play reaches these scripts there."
+    },
+    {
+      "id": "OG-700",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: a player who dies on the walk to a car door ends seated and dead with no failure screen, and control never returns: the entry animation replaces the death animation and flag 0x4000 is never set (retail_player.cpp, RetailPlayer::updateMoveTo).",
+      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seeds 501, 505, 601. The original's 0x3052c8..0x305354 and 0x3017b0 test no death either (read, not executed). CityRender has a window of one or two frames before sitting down (OG-686 review, 0x304f92)."
+    },
+    {
+      "id": "OG-701",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: controls stay locked on foot, player alive, car state 0. Cause not traced; start at updateCarInteraction case 1, which takes the lock.",
+      "notes": "From the OG-693 review (port/build/reviews/OG-693/review/review.md). Seed 604, script 19, from about frame 2556. Recurs without OG-693/694."
+    },
+    {
+      "id": "OG-702",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: changing between city and prison while a script waits at a checkpoint ends the game with \"Script host received an unknown or null object.\" (retail_mission.cpp ~1160). PlayerTest::switchContext 0x301a75 freezes the scripts with the mission host bound instead of the session's script host. An optional race 21 or 43 left undriven would trigger it at the story's prison entry (44, 46); so does quitting to the menu in the prison and continuing.",
+      "notes": "From the OG-695 review (port/build/reviews/OG-695/review/review.md, probe/proposed-freeze-host.patch). HIGHEST priority. Implemented: port/build/reviews/OG-702/, in review."
     }
   ],
   "orchestrator_resources": [
