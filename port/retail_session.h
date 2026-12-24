@@ -320,6 +320,12 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // loops run zero times. `playerContext` is PlayerTest::GetPlayer() +428, which the AnyContext
     // target (freeze) and Script::setState / the unlock filter read.
     void freezeRunningScripts(std::int32_t context, std::int32_t playerContext);
+    // OG-702: the K33 facade every script of this session runs on (RetailScriptVm::setOwner). loadScript hands it to the
+    // Script table before the first script starts, so every later entry point (update, freeze, unlock, rewind, reset, the
+    // save's setState) runs on it. RetailWorldSessionScriptFlowOwners binds it when the world session composes its script
+    // hosts. Without one (tests/retail_world_load.cpp loads a session host alone) the Script table runs on
+    // RetailScriptExecution's hook host. Throws once the scripts are loaded: they already hold objects of their host.
+    void bindScriptHost(RetailScriptHost &host);
     void unlockFrozenScripts(std::int32_t playerContext);
     // WantedLevelManager::getInstance 0x2dba05 ()->resetWantedLevel 0x342f7d.
     void resetWantedLevel();
@@ -409,6 +415,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::optional<RetailRace> raceObject;         // +0x44
     RetailMissionTextState text;
     std::unique_ptr<RetailMission> missionObject; // +0x3c
+    RetailScriptHost *scriptHost = nullptr;                 // OG-702: bindScriptHost
     std::unique_ptr<RetailScriptExecution> scriptExecution; // +0 scripts / +4 count / +8 loaded
     // OG-254: ScriptManager::update 0x33f511's paused flag, timers and ScriptManager::s_failure.
     RetailScriptManager scriptManager;

@@ -92,6 +92,8 @@ WaitIfNotPhotographed counter), `unknown44` +44 (Dialog waits for a press),
   script frozen (State1) with that context. MissionStart (65) freezes every
   other running script in the player context and releases held checkpoints
   (64/105). MissionOver (67) unlocks the frozen scripts of the player context.
+  `PlayerTest::switchContext` does the same for the context it leaves and the
+  one it enters (section "The owner of the scripts (OG-702)").
 - **Reach mode.** `nextCommand(index)` increments the skip cursor and then runs
   commands with `elapsed = 0` and `argument = index`. Their return values are
   ignored. It stops at the opcode `index`, when the script leaves State2, or at
@@ -1168,8 +1170,9 @@ refresh, an empty `update`, and the non-terminating `update`.
 The freeze paths are `freezeRunningScripts` and `unlockFrozenScripts` (VM,
 OG-114), `skipCutscene` and the setState State3/State6 resume
 (`RetailScriptExecution`), and `pause`/`resume` here.
-`PlayerTest::switchContext` and `SideMission::start/end` call the VM's
-freeze/unlock and are not ported. The GSBlockingTutorial pause/resume is
+`PlayerTest::switchContext` (retail_player_object.cpp) and
+`SideMission::start/stop` (retail_side_mission.cpp) call the VM's
+freeze/unlock through `RetailSessionHost`. The GSBlockingTutorial pause/resume is
 ported in `RetailScriptExecution` (opcode 112).
 
 `RetailScriptManager` is tested with recording hosts in the matched-source
@@ -1329,12 +1332,10 @@ is what the earlier "all opcodes" wording described). This audit is from the sou
 
 There are three paths:
 
-1. **World session (GS3DStuff::update step, `RetailWorldSession::updateScripts`).** The session's ScriptManager
-   update runs `RetailScriptVm::executeRunningScripts` with no host bound. `RetailScriptExecution::withHost`
-   (retail_mission.cpp) is the only `RetailScriptVm::bind` caller, and `RetailScriptVm::host` throws
-   `RetailScriptError("Script VM has no bound RetailScriptHost.")`. `RetailScriptVm::execute` reads the host
-   before its first command, so a running script throws before any opcode runs; tests/world_session.cpp
-   (row 12, `session.updateScripts(33)`) expects that stop. No opcode does its work on this path.
+1. **World session (GS3DStuff::update step, `RetailWorldSession::updateScripts`).** At the audit the session's
+   ScriptManager update ran with no host bound and stopped before any opcode. Since OG-280b it runs on the K33
+   facade (path 3), and since OG-702 the facade owns the session's Script VM: see "The owner of the scripts
+   (OG-702)" below.
 2. **City playback (vulkan.cpp / city_view through `RetailScriptExecution`).** The host is the hook-based
    `RetailMissionScriptHost` (retail_mission.cpp). Of its 182 methods, `host_inventory.json` records 59 that
    always throw `unbound host: ...`, 46 that throw on some branches (mixed), 41 that work only when vulkan.cpp
@@ -1344,7 +1345,7 @@ There are three paths:
    86's five Vehicle methods and `speed` (OG-175 review: Vehicle::GetSpeed 0x307ba5) read the CityPlayback car's RetailVehicle through `RetailTravelHooks::driveWellVehicle`
    and throw only for a name without one, so its row is `mixed`; the counts above are the OG-317 audit's.
 3. **K33 facade (`RetailWorldScriptHost`, world_host_script_facade.h).** It routes all 182 methods to native
-   owners, but nothing outside the tests composes it (retiring `RetailMissionScriptHost` is OG-289). Its
+   owners. At the audit nothing outside the tests composed it; the world session does since OG-280b (retiring `RetailMissionScriptHost` is OG-289). Its
    direct strict stops on the executeCommand path are: `enable` / `disable` of a Vehicle (opcodes 21, 22,
    23, 37, 64/105, 65 and a released checkpoint in 2 when the object is a Vehicle); `setManagerState` with a
    changed state (the K29 ScriptManager host has no owner for the state switch: 15, 16, 17, 18);
@@ -1450,6 +1451,42 @@ commands, which have their own classes. Counts of retail commands (opcode table)
 | 115 | strict | `setVehicleFlags`, `vehicleFlags` | - | - |
 | 116 | strict | `isPhotographed` | - | - |
 | 117 | mixed | - | `missionRegisterCondition` | - |
+
+## The owner of the scripts (OG-702)
+
+A Script keeps objects from one call to the next: Target +4 (`Script +0x44`, the checkpoint a waiting script has
+enabled), Target +8 (`+0x48`, the car of opcode 105) and the keys of the object action map (`+0x4c`). In the port these
+are `RetailScriptObject` handles, and a handle is valid only for the `RetailScriptHost` that returned it. The hook host
+of `RetailScriptExecution` numbers object names, the K33 facade of a world session stands for the session's objects.
+
+Up to OG-695 each caller bound a host for its own call. `ScriptManager::update` ran a session's scripts on the facade,
+but `freezeRunningScripts` 0x33e9c1 from `PlayerTest::switchContext` 0x301a75 ran on the hook host. As soon as a script
+waited at a checkpoint (opcodes 64 and 105), entering or leaving the prison, or quitting to the menu in the prison,
+ended the game with "Script host received an unknown or null object.".
+
+`RetailScriptVm::setOwner` closes this for every entry point. `RetailWorldSessionScriptFlowOwners` hands the facade to
+`RetailSessionHost::bindScriptHost`, and `loadScript` 0x33ef8d makes it the owner of the new Script table before the
+first script starts. From then on:
+
+- a call without a binding runs on the owner; `boundHost()` still answers NULL outside a binding;
+- `bind` throws for any other host, so no path can run the scripts on the wrong one;
+- `RetailScriptExecution`'s `reset`, `unlock`, `unlockFrozenScripts` and `freezeRunningScripts` run on the owner, and
+  `tick`, `execute` and a `reset` with travel hooks throw, because the hooks would be ignored.
+
+The CityRender start has no owner and keeps the hook host for all its calls.
+
+`PlayerTest::switchContext(context, save)` in the original's order: return when the context is the same;
+`freezeRunningScripts(NULL, old context)`; store `+0x1ac`; `unlockFrozenScripts`; then the wanted level, the scene, the
+weapon, the HUD, the map and the retro effect of the new context. The freeze takes a waiting script's checkpoint off the
+MiniMap, disables it and clears Target +4 and +8. State1 keeps the script's context and command, so after the way back
+the script runs opcode 64 again from its start: it finds, enables and marks the checkpoint anew. Every other opcode keeps
+its words while the script is frozen, and a frozen script runs no command, so nothing of it is touched in between.
+Opcodes 109 and 110 store the new context in their own Script first; it is therefore not frozen.
+
+At the prison's door (script 46) two chains of optional races run beside the story: script 29 unlocks 21, then 22, 23
+and 24; script 33 unlocks 43, then 34, 35, 77, 68 and 69. Each chain waits in one of its scripts or is over, which gives
+35 sets. tests/world_host_script_manager.cpp reads the chains from the retail scripts and takes each set into the prison
+(script 46), out by the pause menu's quit, in again and out (script 47).
 
 ## The Player's getVehicle in executeCommand (OG-635)
 

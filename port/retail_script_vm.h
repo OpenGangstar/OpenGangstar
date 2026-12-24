@@ -329,7 +329,14 @@ public:
     // ScriptManager::loadScript 0x0033ef8d: scripts in file order; scripts starting
     // with opcode 4 enter State2 once a host is bound (activateStartupScripts).
     explicit RetailScriptVm(std::vector<std::vector<RetailScriptCommand>> scripts);
-    void bind(RetailScriptHost* host) { world = host; }
+    // OG-702: the host of the world whose objects the scripts hold. A Script keeps object handles from one call to the
+    // next (Script +0x44, the source of a waiting checkpoint; Target +4), and a handle is valid only for the host that
+    // returned it. A VM with an owner therefore runs on it alone: no caller has to bind it, and bind throws for any
+    // other host. It is set once, before the first script starts, and outlives every use of the VM.
+    void setOwner(RetailScriptHost& host);
+    RetailScriptHost* owner() const { return worldOwner; }
+    // The host of one call, for a VM without an owner (NULL ends the binding).
+    void bind(RetailScriptHost* host);
     // OG-280b: the host bound now (NULL when none), so a nested binding can restore it.
     RetailScriptHost* boundHost() const { return world; }
 
@@ -426,6 +433,7 @@ private:
 
     std::vector<Script> scripts;
     RetailScriptHost* world = nullptr;
+    RetailScriptHost* worldOwner = nullptr; // OG-702
     ManagerState m;
     DriveBad driveBad;
 };

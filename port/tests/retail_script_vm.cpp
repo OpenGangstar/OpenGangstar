@@ -4,6 +4,7 @@
 // libsanangeles.so under unicorn (see SCRIPT_VM.md, Evidence).
 #include "retail_script_vm.h"
 #include "filesystem.h"
+#include "retail_mission.h"
 
 #include <cstring>
 #include <iostream>
@@ -1150,6 +1151,64 @@ void testFreeze()
     require(vm.state(1) == State::running && vm.state(2) == State::frozen, "unlock same context only");
 }
 
+// OG-702: a VM with an owner runs on it without a binding, and on no other host: the script keeps the checkpoint it
+// waits at (Script +0x44) as the owner's object, which another host cannot release.
+void testOwner()
+{
+    const auto rejected = [](const auto& call) {
+        try { call(); } catch (const RetailScriptError&) { return true; }
+        return false;
+    };
+    RecordingHost owner, other;
+    const Object checkpoint = owner.add("Checkpoint", 3);
+    owner.positions[checkpoint] = {5000.0f, 0.0f, 0.0f};
+    CityScriptProgram program(1);
+    program[0].push_back({64, {0, 0, 0, 11, 'C', 'h', 'e', 'c', 'k', 'p', 'o', 'i', 'n', 't', 0}});
+    RetailScriptExecution scripts(program);
+    auto& vm = scripts.vm();
+    vm.bind(&other);
+    require(rejected([&] { vm.setOwner(owner); }), "an owner beside another bound host");
+    vm.bind(nullptr);
+    vm.setOwner(owner);
+    vm.setOwner(owner);
+    require(rejected([&] { vm.setOwner(other); }), "a second owner");
+    require(rejected([&] { vm.bind(&other); }) && !vm.boundHost(), "another host bound to an owned VM");
+    vm.bind(&owner);
+    require(vm.boundHost() == &owner, "the owner can be bound");
+    vm.bind(nullptr);
+    // ScriptManager::update with nothing bound: the script waits, its checkpoint is enabled and on the MiniMap.
+    const auto waits = [&](const std::string& what) {
+        vm.executeRunningScripts(33);
+        require(vm.state(0) == State::running && vm.commandIndex(0) == 0 && owner.enabled.count(checkpoint) &&
+                owner.log.end() != std::find(owner.log.begin(), owner.log.end(), "displayOnMinimap Checkpoint true true"),
+                "the script waits at its checkpoint " + what);
+        owner.log.clear();
+    };
+    const auto released = [&](const std::string& what) {
+        require(!owner.enabled.count(checkpoint) && owner.count("displayOnMinimap Checkpoint false true") == 1, what);
+        owner.log.clear();
+    };
+    scripts.unlock(0, RetailScriptVm::anyContext, 0);
+    waits("after unlock");
+    // PlayerTest::switchContext 0x301a75: freezeRunningScripts(0, old context), then unlockFrozenScripts.
+    scripts.freezeRunningScripts(std::nullopt, 0, 0);
+    require(vm.state(0) == State::frozen && vm.context(0) == 0, "frozen with its context");
+    released("the frozen script releases its checkpoint");
+    owner.currentContext = 1;
+    scripts.unlockFrozenScripts(1);
+    require(vm.state(0) == State::frozen, "a script of the city stays frozen in the prison");
+    owner.currentContext = 0;
+    scripts.unlockFrozenScripts(0);
+    waits("again after the way back");
+    require(scripts.reset(0, true) == 0 && vm.state(0) == State::locked, "resetGame locks the script");
+    released("Script::rewind releases the checkpoint");
+    require(other.log.empty(), "the other host is never called");
+    // Hooks for an owned VM would be ignored: refused.
+    const RetailMissionHooks hooks;
+    require(rejected([&] { scripts.tick(33, 0, {}, {}, {}, false, nullptr, {}, &hooks); }) &&
+            rejected([&] { scripts.execute(0, 33, 0, {}, {}, {}); }), "tick and execute with hooks on an owned VM");
+}
+
 // Script::rewind 0x003399f1 reverts per-object actions of an interrupted script.
 void testRewindActions()
 {
@@ -1429,6 +1488,7 @@ int main(int argc, char** argv)
         testChildren();
         testReachCommand();
         testFreeze();
+        testOwner();
         testRewindActions();
         testMissionFreeze();
         testRewindStep();

@@ -195,6 +195,12 @@ void RetailSessionHost::freezeRunningScripts(std::int32_t context, std::int32_t 
         scriptExecution->freezeRunningScripts(std::nullopt, context, playerContext);
 }
 
+void RetailSessionHost::bindScriptHost(RetailScriptHost &host) {
+    if (scriptExecution)
+        throw std::logic_error("RetailSessionHost::bindScriptHost after ScriptManager::loadScript 0x33ef8d.");
+    scriptHost = &host;
+}
+
 void RetailSessionHost::unlockFrozenScripts(std::int32_t playerContext) {
     if (scriptExecution) // as above: zero iterations before loadScript
         scriptExecution->unlockFrozenScripts(playerContext);
@@ -248,6 +254,8 @@ void RetailSessionHost::loadScript(const char *path, bool continuing) {
     // loadGame(!continuing).
     requirePath(path, "allscripts.gmap", "ScriptManager::loadScript");
     scriptExecution = std::make_unique<RetailScriptExecution>(loadCityScriptProgram(o.files));
+    if (scriptHost)
+        scriptExecution->vm().setOwner(*scriptHost);
     unknown92 = 0;
     const auto &vm = scriptExecution->vm();
     for (std::uint32_t id = 0; id < vm.scriptCount(); ++id) {

@@ -162,6 +162,30 @@ void writeMissionStartSave(ResourceFileSystem& assets, const std::filesystem::pa
               << std::flush;
 }
 
+// OG-702: --prison-smoke-test --retail-session continues in the prison: the shipped save with block 12 (PlayerTest's
+// context) 1 and block 15 (the running root scripts) script 48 in context 1, the story's first prison script, and scripts
+// 21 and 43 in context 0, the optional races of the city. A spliced test state, as writeMissionStartSave's.
+void writePrisonSave(ResourceFileSystem& assets, const std::filesystem::path& saves)
+{
+    requireFreshSaveDirectory(saves, "--prison-smoke-test");
+    auto blocks = decodeRetailSave(readShippedRetailSave(assets));
+    const auto block = [&](int32_t id) {
+        const auto found = std::find_if(blocks.begin(), blocks.end(), [&](const SaveBlock& b) { return b.id == id; });
+        if (found == blocks.end())
+            throw std::runtime_error("The game data's Gangstar2.sav has no block " + std::to_string(id) + '.');
+        return found;
+    };
+    block(12)->value = int32_t{1};
+    const auto at = block(15) - blocks.begin();
+    blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [](const SaveBlock& b) { return b.id == 15; }), blocks.end());
+    blocks.insert(blocks.begin() + at, {SaveBlock{15, SavePair{21, 0}}, SaveBlock{15, SavePair{43, 0}},
+                                        SaveBlock{15, SavePair{48, 1}}});
+    const auto bytes = encodeRetailSave(blocks);
+    assets.replaceSaveFile(retailSaveFilename, bytes);
+    std::cout << "Wrote a Gangstar2.sav (" << bytes.size() << " bytes) in the prison, with scripts 21, 43 and 48, to the "
+              << "fresh save directory for the prison smoke test.\n" << std::flush;
+}
+
 // OG-476: --continue-fallback-smoke-test <empty|truncated> --retail-session writes a Gangstar2.sav SaveGame::
 // LoadAndApply 0x34425d refuses into the fresh, empty --save-dir: an empty file, or the game data's shipped save with
 // its last byte cut (Persistence::ReadBlock's short read in its last block). The session's Continue is then the New
@@ -349,6 +373,7 @@ int wmain(int argc, wchar_t** argv)
     bool playerGunTest = false;    // OG-634: --player-gun-smoke-test (with a script 18 checkpoint)
     bool playerSniperTest = false; // OG-634: --player-sniper-smoke-test (with a script 18 checkpoint)
     bool driveRadioTest = false;   // OG-664: --drive-radio-smoke-test (with --retail-session)
+    bool prisonTest = false;       // OG-702: --prison-smoke-test (with --retail-session)
     bool skipAimTest = false;      // OG-355: --skip-aim-smoke-test (with --retail-session)
     bool savedOptionsTest = false; // OG-647: --saved-options-smoke-test (both city modes)
     bool arriveSeatedTest = false; // OG-671: --arrive-seated-smoke-test (any mission checkpoint, script 18 to 36)
@@ -438,6 +463,12 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 skipAimTest = true;
+            } else if (std::wcscmp(argv[i], L"--prison-smoke-test") == 0) {
+                // OG-702: Continue on the retail session in the prison while two races wait in the city, the quit to the
+                // main menu, Continue again, then the story's way out of the prison and into it, over a fresh --save-dir.
+                smokeTest = true;
+                openingSmokeTest = true;
+                prisonTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue in either city mode over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -562,6 +593,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--arrest-refused-smoke-test, --death-smoke-test, --player-gun-smoke-test, "
                                          "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
+                                         "--prison-smoke-test, "
                                          "--retail-session, or "
                                          "--texture <file>.");
             }
@@ -631,6 +663,10 @@ int wmain(int argc, wchar_t** argv)
                             savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
             throw std::runtime_error("--skip-aim-smoke-test runs the retail session's Continue, skip and aim alone "
                                      "(with --retail-session).");
+        if (prisonTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
+                           skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
+                           continueFallbackEmpty))
+            throw std::runtime_error("--prison-smoke-test runs the retail session's prison alone (with --retail-session).");
         if (savedOptionsTest &&
             (quitToMenuTest || pauseResumeTest || missionStartTest || openingRetryTest || lostRaceTest ||
              continueTest || continueFallbackEmpty || leaveCarTest || drivingControlsTest || arrestTest || playerGunTest ||
@@ -645,7 +681,7 @@ int wmain(int argc, wchar_t** argv)
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
-                                         !savedOptionsTest && !skipAimTest;
+                                         !savedOptionsTest && !skipAimTest && !prisonTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -680,6 +716,7 @@ int wmain(int argc, wchar_t** argv)
                       << " bytes) to the fresh save directory for the in-game menu smoke test.\n" << std::flush;
         }
         if (missionStartTest) writeMissionStartSave(assets, saves);
+        if (prisonTest) writePrisonSave(assets, saves);
         if (continueTest && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
@@ -724,7 +761,7 @@ int wmain(int argc, wchar_t** argv)
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                 driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
-                                takeCarTest;
+                                takeCarTest || prisonTest;
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
@@ -738,7 +775,8 @@ int wmain(int argc, wchar_t** argv)
                            lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
-                           driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest);
+                           driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
+                           prisonTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

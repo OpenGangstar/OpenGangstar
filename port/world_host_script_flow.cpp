@@ -179,6 +179,11 @@ const RetailDriveWellVehicle *RetailScriptFlowFacadeWorld::driveWellAdapterOf(co
 
 // ================================================================ RetailWorldSessionScriptFlowOwners
 
+RetailWorldSessionScriptFlowOwners::RetailWorldSessionScriptFlowOwners(RetailWorldSession &session,
+                                                                       RetailScriptManagerHost &scriptManager)
+    : s(session), k29(scriptManager) {
+    s.host().bindScriptHost(s.scriptHost());
+}
 RetailAchievementState &RetailWorldSessionScriptFlowOwners::achievements() { return s.achievementState(); }
 RetailEventManager &RetailWorldSessionScriptFlowOwners::events() { return s.host().events(); }
 RetailWantedLevelManager &RetailWorldSessionScriptFlowOwners::wantedManager() { return s.host().wantedInstance(); }
@@ -503,13 +508,7 @@ void retailWorldMenuStartMissionScript(RetailWorldSession &session, std::uint32_
     if (command->opcode != 64) // 0x2ed242: cmp r3, #0x40
         return;
     // ScriptManager::findObject(name, false) 0x33ed19 ("Player", "Me", else GameObjectManager::GetGameObjectByName):
-    // RetailScriptVm::findObject, whose world is the session's K33 facade (updateScripts binds it per update).
-    struct Rebind {
-        RetailScriptVm &vm;
-        RetailScriptHost *previous;
-        ~Rebind() { vm.bind(previous); }
-    } rebind{vm, vm.boundHost()};
-    vm.bind(&session.scriptHost());
+    // RetailScriptVm::findObject, whose world is the session's K33 facade (the VM's owner, OG-702).
     const RetailScriptObject object = vm.findObject(command->text(1)); // 0x2ed266: ldr r0, [r0, #0x4]
     if (!object) // 0x2ed270
         return;
@@ -527,15 +526,6 @@ RetailScriptVm &menuScriptVm(RetailWorldSession &session, const char *site) {
     if (!scripts) throw std::logic_error(std::string(site) + ": ScriptManager has no loaded scripts.");
     return scripts->vm();
 }
-
-struct MenuVmRebind {
-    RetailScriptVm &vm;
-    RetailScriptHost *previous;
-    MenuVmRebind(RetailScriptVm &vm, RetailScriptHost &host) : vm(vm), previous(vm.boundHost()) { vm.bind(&host); }
-    ~MenuVmRebind() { vm.bind(previous); }
-    MenuVmRebind(const MenuVmRebind &) = delete;
-    MenuVmRebind &operator=(const MenuVmRebind &) = delete;
-};
 } // namespace
 
 void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metatype) {
@@ -583,15 +573,11 @@ void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metaty
 }
 
 void retailWorldMenuReachRunningCommand(RetailWorldSession &session, std::int32_t command) {
-    auto &vm = menuScriptVm(session, "ScriptManager::reachRunningCommand 0x33d271");
-    MenuVmRebind rebind(vm, session.scriptHost());
-    vm.reachRunningCommand(command);
+    menuScriptVm(session, "ScriptManager::reachRunningCommand 0x33d271").reachRunningCommand(command);
 }
 
 void retailWorldMenuRewindRunningScripts(RetailWorldSession &session) {
-    auto &vm = menuScriptVm(session, "ScriptManager::rewindRunningScripts 0x33ec05");
-    MenuVmRebind rebind(vm, session.scriptHost());
-    vm.rewindRunningScripts();
+    menuScriptVm(session, "ScriptManager::rewindRunningScripts 0x33ec05").rewindRunningScripts();
 }
 
 namespace {
@@ -603,7 +589,6 @@ class MenuScriptGameManager final : public RetailScriptGameManager {
     void setWantedLevel(std::int32_t level) override { facade.setWantedLevel(level); } // 0x33ee36
     void processWantedLevel() override { facade.processWantedLevel(); }           // 0x342e05
     std::int32_t resetScripts(bool skipAutomaticScripts, std::int32_t scriptId) override {
-        MenuVmRebind rebind(vm, facade);
         return vm.resetScripts(skipAutomaticScripts, scriptId); // 0x33ee7a..0x33eef2
     }
     // SaveGame::LoadAndApply's callees, whose bodies are RetailSessionHost::ScriptGame's; resetGame calls neither.

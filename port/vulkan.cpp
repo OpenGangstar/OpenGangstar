@@ -21233,7 +21233,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool deathTest = false, bool arrestRefusedTest = false, bool playerGunTest = false,
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
                    bool arriveSeatedTest = false, bool skipAimTest = false,
-                   bool parkCarTest = false, bool takeCarTest = false)
+                   bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false)
 {
     // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
     // backgroundWindowRequested).
@@ -26025,8 +26025,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (session.host().scriptUnknown92() != 0 || !sameScripts ||
                     savedState.completedScripts.empty() || session.host().wanted().level() != 0 || !sameFile)
                     throw std::runtime_error("The session's Continue did not restore the save directory's Gangstar2.sav.");
-                for (const auto& script : savedState.completedScripts)
-                    if (scripts->vm().state(static_cast<uint32_t>(script.script)) != RetailScriptVm::State::running)
+                for (const auto& script : savedState.completedScripts) // OG-702: frozen in the context the player is not in
+                    if (scripts->vm().state(static_cast<uint32_t>(script.script)) !=
+                        (script.context == restored.context.value_or(0) ? RetailScriptVm::State::running
+                                                                        : RetailScriptVm::State::frozen))
                         throw std::runtime_error("Continue did not restart saved script " + std::to_string(script.script) + '.');
             };
             if (openingSmokeTest && retailSession && sessionContinueTest && !continueFallbackTest) {
@@ -26193,6 +26195,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     : missionStartTest ? "Mission start smoke"
                                     : driveRadioTest   ? "Drive-radio smoke"
                                     : skipAimTest      ? "Skip-aim smoke"
+                                    : prisonTest       ? "Prison smoke"
                                                        : "Pause smoke";
                 sessionContinue(readSessionSave());
                 auto* session = &applicationWorld->session();
@@ -26554,6 +26557,36 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // Back on foot: the pause button for the quit below.
                     steady = 0;
                     frames("the HUD pause button after the drive", 600, pauseButtonUp);
+                }
+                // OG-702: main.cpp's writePrisonSave: the prison's script 48 runs in context 1, and the optional races 21
+                // and 43 wait in the city. Whoever stands in the prison sees its film (CHudManager::retroEffect), and the
+                // races are frozen without their checkpoints; back in the city they wait at them again.
+                const auto prisonState = [&](const char* when, bool prison) {
+                    frames("the frames of the context", 20, [n = 0]() mutable { return ++n == 20; });
+                    auto& vm = session->host().scripts()->vm();
+                    auto& objects = session->scriptHost();
+                    const auto check = [&](bool good, const std::string& what) {
+                        if (!good) throw std::runtime_error(std::string(smoke) + ", " + when + ": " + what);
+                    };
+                    check(session->player()->context() == (prison ? 1 : 0), "the player is in the other context.");
+                    check(applicationHud->hud.retroEffectElement.isVisible() == prison &&
+                              menu->menuHost().menuFXStack().widget(29)->isVisible() == prison && sessionFrameResult.drawn,
+                          "the prison's film is not drawn, or is drawn in the city.");
+                    for (const uint32_t race : {21u, 43u}) {
+                        const auto checkpoint = objects.gameObjectByName(vm.peekCommand(race, 0)->text(1), false);
+                        check(vm.context(race) == 0 && vm.commandIndex(race) == 0 &&
+                                  vm.state(race) == (prison ? RetailScriptVm::State::frozen : RetailScriptVm::State::running) &&
+                                  checkpoint && objects.isEnabled(checkpoint) != prison,
+                              "race script " + std::to_string(race) + " is not " + (prison ? "frozen." : "waiting."));
+                    }
+                    std::cout << smoke << ": " << when << ": context " << (prison ? 1 : 0) << ", the film is "
+                              << (prison ? "drawn and the two races are frozen" : "gone and the two races wait") << ".\n"
+                              << std::flush;
+                };
+                if (prisonTest) {
+                    prisonState("Continue in the prison", true);
+                    if (session->host().scripts()->vm().commandIndex(48) != 1)
+                        throw std::runtime_error("Prison smoke: script 48 does not wait at its first checkpoint.");
                 }
                 const auto shownAt = frame;
                 const auto tapMenu = [&](const char* name, const char* what, const std::function<bool()>& done) {
@@ -27032,6 +27065,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << "the main menu.\n" << std::flush;
                     return;
                 }
+                if (prisonTest && (applicationHud->hud.retroEffectElement.isVisible() ||
+                                   menu->menuHost().menuFXStack().widget(29)->isVisible()))
+                    throw std::runtime_error("Prison smoke: the prison's film is drawn over the main menu.");
                 // The second session in the same process: Continue over the save the quit wrote.
                 sessionContinue(saved);
                 session = &applicationWorld->session();
@@ -27041,6 +27077,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("GS3DStuff::ctor did not show the application HUD in the second session.");
                 std::cout << "Quit-to-menu smoke: the second session switched to GS3DStuff " << secondAt
                           << " updates after step 12, with the application HUD shown again.\n" << std::flush;
+                if (prisonTest) {
+                    // The smoke only chooses the story script; its own SwitchContext (opcodes 109 / 110) does the rest,
+                    // inside ScriptManager::update.
+                    prisonState("Continue after the quit", true);
+                    auto& vm = session->host().scripts()->vm();
+                    const auto story = [&](uint32_t from, uint32_t to, int32_t context, const char* what) {
+                        vm.rewind(from);
+                        vm.setState(from, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
+                        vm.setState(to, RetailScriptVm::State::running, RetailScriptVm::anyContext);
+                        frames(what, 200, [&] { return session->player()->context() == context; });
+                    };
+                    story(48, 47, 0, "script 47's way out of the prison");
+                    prisonState("script 47 left the prison", false);
+                    story(47, 46, 1, "script 46's way into the prison");
+                    prisonState("script 46 entered the prison", true);
+                    quitApplication();
+                    std::cout << smoke << ": the prison was entered, left and continued while two races waited.\n"
+                              << std::flush;
+                    return;
+                }
                 quitApplication();
                 std::cout << "Quit-to-menu smoke: Continue, the in-game menu's quit to the main menu and Continue again "
                              "ran in one process.\n" << std::flush;
@@ -27084,7 +27140,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 return;
             }
-            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest)) {
+            if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest || prisonTest)) {
                 sessionStateSmoke();
                 return;
             }
@@ -33432,13 +33488,15 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool pauseResumeTest, bool missionStartTest, bool pedestrianHitTest, bool explosionVictimsTest,
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
-                    bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest)
+                    bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
+                    bool prisonTest)
 {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
-                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest);
+                  playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
+                  prisonTest);
 }
 
 bool retailSessionRequested()

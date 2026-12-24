@@ -1267,10 +1267,18 @@ RetailScriptState RetailScriptExecution::state(uint32_t id) const
 
 template <class F> void RetailScriptExecution::withHost(const Call& call, F&& body)
 {
+    // OG-702: the scripts of a world session hold the objects of its K33 facade, the VM's owner. The hook host below
+    // knows none of them ("Script host received an unknown or null object." for the checkpoint a frozen script waits
+    // at), so an owned VM runs on its owner, and hooks passed for it would be ignored.
+    if (auto* const owner = machine->owner()) {
+        if (call.travel || call.mission || call.playAudio || call.refreshEvents || call.saveGame)
+            throw RetailScriptError("Script hooks passed to a Script VM that runs on its owner.");
+        body(*owner);
+        return;
+    }
     RetailMissionScriptHost host(*this, call);
-    // OG-280b: a world session binds its K33 facade around ScriptManager::update; a ScriptManager call that a
-    // script command reaches inside that update (freezeRunningScripts, unlockFrozenScripts) runs here and must
-    // leave the facade bound for the rest of the loop, so the previous binding is restored, not cleared.
+    // OG-280b: a call that a script command reaches inside another call must leave the outer host bound for the rest
+    // of the loop, so the previous binding is restored, not cleared.
     auto* const previous = machine->boundHost();
     machine->bind(&host);
     struct Unbind {

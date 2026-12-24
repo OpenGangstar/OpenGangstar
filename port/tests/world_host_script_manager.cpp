@@ -47,6 +47,7 @@
 #include "world_session.h"
 #include "world_session_strict_hosts.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -56,6 +57,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1732,6 +1734,194 @@ void menuResetGame(Application &app, RetailWorldSession &session) {
     std::cout << "  the menu's resetGame gives back the limit and the cinematic on the loaded session\n";
 }
 
+// OG-702: PlayerTest::switchContext 0x301a75 with every set of scripts that can wait when the story enters and leaves
+// the prison (SCRIPT_VM.md "Contexts and freeze"), read from the retail scripts: the story's way from the first script to
+// 46 unlocks (opcode 3) two more chains of optional races, and each chain waits in one of its scripts or is over.
+void prisonSwitches(Application &app, RetailWorldSession &session) {
+    using State = RetailScriptVm::State;
+    auto &vm = session.host().scripts()->vm();
+    auto &h = session.scriptHost();
+    auto &player = *session.player();
+    const auto *const previous = vm.boundHost();
+    require(vm.owner() == &h && !previous, "the session's Script VM belongs to the K33 facade");
+    const auto lock = [&] { retailWorldMenuResetGame(session, true, static_cast<std::int32_t>(vm.scriptCount())); };
+    const auto run = [&](std::uint32_t id) { vm.setState(id, State::running, RetailScriptVm::anyContext); };
+    const auto update = [&] {
+        app.clock.now += 33;
+        vm.executeRunningScripts(33);
+    };
+    const auto runUntil = [&](std::int32_t context, const std::string &what) {
+        for (int i = 0; i < 200 && player.context() != context; ++i)
+            update();
+        require(player.context() == context, what);
+    };
+    const auto checkpoint = [&](std::uint32_t id) { return vm.findObject(vm.peekCommand(id, 0)->text(1)); };
+    const auto shown = [&](std::uint32_t id) {
+        const auto object = checkpoint(id);
+        require(object != 0, "script " + std::to_string(id) + "'s checkpoint is in the city");
+        return h.isEnabled(object) && (h.objectFlags(object) & 0x20u);
+    };
+    const auto hidden = [&](std::uint32_t id) {
+        const auto object = checkpoint(id);
+        return !h.isEnabled(object) && !(h.objectFlags(object) & 0x20u);
+    };
+    const auto set = [](const std::vector<std::uint32_t> &races) {
+        std::string text = "{";
+        for (const auto id : races)
+            text += ' ' + std::to_string(id);
+        return text + " }: ";
+    };
+    const auto wait = [&](const std::vector<std::uint32_t> &races, const std::string &what) {
+        for (const auto id : races)
+            require(vm.state(id) == State::running && vm.context(id) == 0 && vm.commandIndex(id) == 0 && shown(id),
+                    set(races) + "script " + std::to_string(id) + " waits at its checkpoint " + what);
+    };
+    const auto frozen = [&](const std::vector<std::uint32_t> &races, const std::string &what) {
+        for (const auto id : races)
+            require(vm.state(id) == State::frozen && vm.context(id) == 0 && hidden(id),
+                    set(races) + "script " + std::to_string(id) + " is frozen without its checkpoint " + what);
+    };
+    if (player.context() != 0)
+        player.switchContext(0, false);
+    const auto unlocks = [&](std::uint32_t id) {
+        std::vector<std::uint32_t> ids;
+        for (std::int32_t k = 0; k < vm.commandCount(id); ++k)
+            if (const auto *command = vm.peekCommand(id, k - vm.commandIndex(id)); command->opcode == 3)
+                ids.push_back(static_cast<std::uint32_t>(command->number(1)));
+        return ids;
+    };
+    std::vector<std::uint32_t> story;
+    std::set<std::uint32_t> seen;
+    const std::function<bool(std::uint32_t)> reach = [&](std::uint32_t id) {
+        if (!seen.insert(id).second)
+            return false;
+        story.push_back(id);
+        if (id == 46)
+            return true;
+        for (const auto next : unlocks(id))
+            if (reach(next))
+                return true;
+        story.pop_back();
+        return false;
+    };
+    require(reach(94), "the first script leads to script 46");
+    std::vector<std::vector<std::int32_t>> chains;
+    for (const auto id : story)
+        for (auto next : unlocks(id)) {
+            if (id == 46 || std::find(story.begin(), story.end(), next) != story.end())
+                continue;
+            auto &chain = chains.emplace_back(1, -1); // -1: the chain is over
+            for (;;) {
+                require(vm.peekCommand(next, 0)->opcode == 64, "an optional script waits at a checkpoint first");
+                chain.push_back(static_cast<std::int32_t>(next));
+                const auto then = unlocks(next);
+                if (then.empty())
+                    break;
+                require(then.size() == 1, "an optional script unlocks one more");
+                next = then.front();
+            }
+        }
+    require(chains == std::vector<std::vector<std::int32_t>>{{-1, 21, 22, 23, 24}, {-1, 43, 34, 35, 77, 68, 69}},
+            "two chains of optional races wait beside the story at the prison's door");
+    // The scripts that switch the context (opcodes 109 and 110).
+    std::vector<std::uint32_t> switches;
+    for (std::uint32_t id = 0; id < vm.scriptCount(); ++id)
+        for (std::int32_t k = 0; k < vm.commandCount(id); ++k)
+            if (const auto opcode = vm.peekCommand(id, k - vm.commandIndex(id))->opcode; opcode == 109 || opcode == 110) {
+                switches.push_back(id);
+                break;
+            }
+    require(switches == std::vector<std::uint32_t>{46, 47, 48, 49, 50, 51}, "scripts 46 to 51 switch the context");
+    std::size_t sets = 0;
+    for (const auto first : chains[0])
+        for (const auto second : chains[1]) {
+            ++sets;
+            std::vector<std::uint32_t> races;
+            for (const auto id : {first, second})
+                if (id >= 0)
+                    races.push_back(static_cast<std::uint32_t>(id));
+            lock();
+            missionState(session, 0);
+            for (const auto id : races)
+                run(id);
+            update();
+            wait(races, "in the city");
+            // Script 46 enters the prison itself: SwitchContext (opcode 110) at its command 2.
+            run(46);
+            runUntil(1, set(races) + "script 46 enters the prison");
+            require(vm.state(46) == State::running && vm.context(46) == 1, "script 46 goes on in the prison");
+            frozen(races, "in the prison");
+            update();
+            frozen(races, "after an update in the prison");
+            // The pause menu's quit (Menus::Map::Update 0x2ebbc8) from the prison's checkpoint, outside the update.
+            vm.setState(46, State::locked, RetailScriptVm::anyContext);
+            run(48);
+            for (int i = 0; i < 20 && vm.commandIndex(48) < 1; ++i)
+                update();
+            require(vm.commandIndex(48) == 1 && !hidden(48), "script 48 waits at the prison's first checkpoint");
+            player.switchContext(0, false);
+            require(vm.state(48) == State::frozen && vm.context(48) == 1 && hidden(48),
+                    set(races) + "the prison's script is frozen without its checkpoint in the city");
+            update();
+            wait(races, "after the quit's switch");
+            player.switchContext(1, false);
+            frozen(races, "after the Continue's switch");
+            require(vm.state(48) == State::running, "the prison's script runs again");
+            vm.setState(48, State::locked, RetailScriptVm::anyContext);
+            // Script 47 leaves it: SwitchContext (opcode 109) at its command 0.
+            run(47);
+            runUntil(0, set(races) + "script 47 leaves the prison");
+            vm.setState(47, State::locked, RetailScriptVm::anyContext);
+            update();
+            wait(races, "after the prison");
+        }
+    require(sets == 35, "every set of waiting races");
+    // Between its checkpoint and MissionStart a race runs StopObject and FadeOut beside the story script: the switch
+    // freezes it there, with no checkpoint to release, and the way back goes on at the same command.
+    for (const std::uint32_t id : {43u, 34u, 35u})
+        for (const std::int32_t opcode : {99, 42, 65}) {
+            lock();
+            missionState(session, 4);
+            run(id);
+            require(vm.nextCommand(id, opcode), "the race passes its checkpoint");
+            const auto at = vm.commandIndex(id);
+            missionState(session, 0);
+            h.playerSwitchContext(1, false);
+            require(vm.state(id) == State::frozen && vm.commandIndex(id) == at, "the started race is frozen");
+            h.playerSwitchContext(0, false);
+            require(vm.state(id) == State::running && vm.commandIndex(id) == at, "the started race goes on");
+        }
+    lock();
+    missionState(session, 0);
+    require(vm.boundHost() == previous && player.context() == 0, "the VM's host and the city are as they were");
+    std::cout << "  " << sets << " sets of waiting scripts enter and leave the prison on the loaded session\n";
+}
+
+// ScriptManager::rewindRunningScripts 0x33ec05 of a GSFailure retry, and SaveGame::LoadAndApply's resetGame 0x33ed95,
+// both outside ScriptManager::update, with a script that waits at a checkpoint (OG-702).
+void waitingScriptRewound(Application &app, RetailWorldSession &session) {
+    using State = RetailScriptVm::State;
+    auto &vm = session.host().scripts()->vm();
+    auto &h = session.scriptHost();
+    const auto waiting = [&] {
+        retailWorldMenuResetGame(session, true, 43);
+        app.clock.now += 33;
+        vm.executeRunningScripts(33);
+        const auto object = vm.findObject(vm.peekCommand(43, 0)->text(1));
+        require(vm.state(43) == State::running && h.isEnabled(object), "script 43 waits at its checkpoint");
+        return object;
+    };
+    auto object = waiting();
+    RetailWorldMissionFlowSessionBinding([&]() -> RetailWorldSession & { return session; }).rewindRunningScripts();
+    require(vm.state(43) == State::running && !h.isEnabled(object) && !(h.objectFlags(object) & 0x20u),
+            "the retry's rewind takes the checkpoint away and restarts the script");
+    object = waiting();
+    session.host().resetGame(true, -1);
+    require(vm.state(43) == State::locked && !h.isEnabled(object) && !(h.objectFlags(object) & 0x20u),
+            "the save's reset takes the checkpoint away");
+    std::cout << "  a waiting script is rewound outside the update on the loaded session\n";
+}
+
 // OG-692: Vehicle::disable 0x310fa9 and OnDespawn 0x310e75 of the rented car (GSFailure's despawn after a death or an
 // arrest) end its MiniMap tracking.
 void rentEnds(Application &, RetailWorldSession &session) {
@@ -1769,7 +1959,9 @@ void run(const std::filesystem::path &directory) {
         } catch (const std::exception &e) {
             failures += std::string("\n  ") + name + ": " + e.what();
         }
-    for (const auto &[name, test] : {std::pair{"rented car", &rentEnds}, std::pair{"menu reset", &menuResetGame}}) // OG-692
+    for (const auto &[name, test] : {std::pair{"rented car", &rentEnds}, std::pair{"menu reset", &menuResetGame},
+                                     std::pair{"prison switches", &prisonSwitches}, // OG-702
+                                     std::pair{"waiting script rewound", &waitingScriptRewound}}) // OG-692
         try {
             test(*app, *session);
         } catch (const std::exception &e) {

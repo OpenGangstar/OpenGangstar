@@ -352,6 +352,9 @@ public:
     // the loaded scripts.
     int32_t reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},
                   const RetailTravelHooks* travel = nullptr);
+    // OG-702: reset, unlock, unlockFrozenScripts and freezeRunningScripts run on the VM's owner when it has one (a world
+    // session's K33 facade, which reads PlayerTest::GetPlayer() +428 itself: playerContext is then unused). tick,
+    // execute and a reset with hooks throw for such a VM.
     void unlock(uint32_t id, int32_t context, int32_t playerContext);
     void unlockFrozenScripts(int32_t playerContext);
     // OG-190: ScriptManager::freezeRunningScripts(except, context) 0x33e9c1 (RetailScriptVm::

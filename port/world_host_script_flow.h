@@ -204,8 +204,9 @@ class RetailScriptFlowOwners {
 // K29 is not composed into the session yet (OG-216), so it is a constructor argument.
 class RetailWorldSessionScriptFlowOwners final : public RetailScriptFlowOwners {
   public:
-    RetailWorldSessionScriptFlowOwners(RetailWorldSession &session, RetailScriptManagerHost &scriptManager)
-        : s(session), k29(scriptManager) {}
+    // OG-702: also binds the session's K33 facade, which exists by now, as the host of its scripts
+    // (RetailSessionHost::bindScriptHost): the world session composes the script hosts before it loads the scripts.
+    RetailWorldSessionScriptFlowOwners(RetailWorldSession &session, RetailScriptManagerHost &scriptManager);
     RetailAchievementState &achievements() override;
     RetailEventManager &events() override;
     RetailWantedLevelManager &wantedManager() override;
@@ -330,10 +331,8 @@ void retailWorldMenuRentVehicle(RetailWorldSession &session, std::int32_t metaty
 
 // OG-692: the Menus::OptionGameSettings "Jump To" page (Notify 0x2eac65, setting id 7): ScriptManager::resetGame(
 // skipAutomaticScripts, scriptId) 0x33ed95 in a running session. The statements are retailScriptManagerResetGame over
-// the session's K28 world; missionIdle, the WantedLevelManager and the Script loop run on the K33 facade, bound for the
-// loop as the two calls above bind it. RetailSessionHost::resetGame runs the loop on RetailScriptExecution's hook host,
-// which a session leaves without hooks: that is enough while the world loads (no script holds anything yet), but the
-// first Script::rewind 0x3399f1 that gives a weapon limit or a cinematic back stops there. Returns the count the
+// the session's K28 world; missionIdle, the WantedLevelManager and the Script loop run on the K33 facade, the owner of
+// the session's Script VM (OG-702). RetailSessionHost::resetGame throws for a script id outside the table. Returns the count the
 // original leaves in ScriptManager +0x5c, which nothing in the original reads (its only accesses are the constructor's,
 // resetGame's and loadScript's own stores and increments), so RetailSessionHost's copy of it is not changed here.
 // No loaded scripts throws. A script id outside the table locks every script and starts none, as in the original.

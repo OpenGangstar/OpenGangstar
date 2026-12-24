@@ -229,8 +229,23 @@ RetailScriptVm::RetailScriptVm(std::vector<std::vector<RetailScriptCommand>> pro
 
 RetailScriptHost& RetailScriptVm::host()
 {
-    if (!world) throw RetailScriptError("Script VM has no bound RetailScriptHost.");
-    return *world;
+    if (world) return *world;
+    if (!worldOwner) throw RetailScriptError("Script VM has no bound RetailScriptHost.");
+    return *worldOwner;
+}
+
+void RetailScriptVm::setOwner(RetailScriptHost& host)
+{
+    if (worldOwner && worldOwner != &host) throw RetailScriptError("Script VM already has another owner.");
+    if (world && world != &host) throw RetailScriptError("Script VM is bound to a host that is not its owner.");
+    worldOwner = &host;
+}
+
+void RetailScriptVm::bind(RetailScriptHost* host)
+{
+    if (host && worldOwner && host != worldOwner)
+        throw RetailScriptError("Script VM runs on its owner alone: the object handles of its scripts are the owner's.");
+    world = host;
 }
 
 RetailScriptVm::Script& RetailScriptVm::script(uint32_t id)
