@@ -5,6 +5,9 @@
 #define main retailWorldSessionTestMain
 #include "world_session.cpp"
 #undef main
+#include "../error_report.h"
+
+#include <fstream>
 
 namespace {
 // First in group 22, ahead of every AI controller: it throws on one value and, once armed, checks the group at the
@@ -88,11 +91,79 @@ void seatedTeardownAfterError(const std::filesystem::path &directory) {
     std::cout << "OG-676: a session with " << attached
               << " attached AI controllers ended after a receiver's error, with the Player in a car\n";
 }
+
+// OG-678: an error in the destructor of an object that ~RetailWorldSession deletes. The child process loads a session,
+// adds a pooled scene whose release throws, and ends the session. SceneNodeManager::tearDown deletes the scene inside
+// noexcept destructors, so no try block sees the error. Its text and the step must be on stderr.
+struct Og678ThrowingScene final : RetailScenePoolFactory {
+    Application &app;
+    explicit Og678ThrowingScene(Application &a) : app(a) {}
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+        return {new RetailActorScene(RetailActorLoadedResource::load(app.files, name)),
+                [](RetailActorScene *) { throw std::logic_error("OG-678: the scene cannot be released"); }};
+    }
+};
+[[noreturn]] void teardownErrorChild(const std::filesystem::path &directory, const std::filesystem::path &logDirectory) {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    startErrorReport(logDirectory / errorLogName, errorDialogPrint); // OG-684, as the game does; the dialog on stderr
+    std::vector<unsigned> played;
+    auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
+    app->audio.attachRadio(loadRetailRadio(app->files), app->randomizer);
+    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    app->session = session.get();
+    app->hosts.bind(*session);
+    session->enterLoading();
+    og486LoadSession(*app, *session);
+    Og678ThrowingScene factory(*app);
+    auto &pools = session->pools();
+    // Another name for the glow's file, so that the pool is a new one with this factory.
+    const int pool = pools.findOrCreatePool("././collectible_glow.bdae", 1, &factory);
+    if (!pools.grab(pool, nullptr, 0, nullptr))
+        throw std::runtime_error("OG-678: the pool gave no scene");
+    std::cerr << "OG-678: the session ends\n" << std::flush;
+    session.reset();
+    std::exit(0); // not reached: the destructor reports the error
+}
+void teardownErrorReported(const std::string &program, const std::string &directory) {
+    const auto logDirectory = session_test::freshTestDirectory("opengangstar_teardown_report");
+    std::fflush(nullptr);
+    std::FILE *pipe = _popen(("\"\"" + program + "\" --teardown-child \"" + directory + "\" \"" +
+                              logDirectory.string() + "\" 2>&1\"").c_str(), "r");
+    require(pipe != nullptr, "OG-678: the child process started");
+    std::string text;
+    char buffer[256];
+    while (std::fgets(buffer, sizeof buffer, pipe))
+        text += buffer;
+    const int code = _pclose(pipe);
+    require(code == 3 && text.find("OG-678: the session ends") != std::string::npos &&
+                text.find("teardown failure in GS3DStuff::tearDown SceneNodeManager::tearDown 0x3221ad: OG-678: the "
+                          "scene cannot be released") != std::string::npos,
+            "OG-678: ~RetailWorldSession reports the step and the error: exit " + std::to_string(code) + ", " +
+                text.substr(text.size() > 600 ? text.size() - 600 : 0));
+    // OG-684's log and dialog carry the same reason, and only this one: the abort that follows adds nothing.
+    const std::string reason = "Teardown failure in GS3DStuff::tearDown SceneNodeManager::tearDown 0x3221ad: OG-678: the "
+                               "scene cannot be released";
+    std::ifstream file(logDirectory / errorLogName);
+    std::string line, more;
+    require(std::getline(file, line) && line.find(reason) != std::string::npos && !std::getline(file, more),
+            "OG-678: the error log holds the reason once: " + line + more);
+    const auto dialog = text.find("Error dialog: ");
+    require(dialog != std::string::npos && text.find(reason, dialog) != std::string::npos &&
+                text.find("Error dialog: ", dialog + 1) == std::string::npos,
+            "OG-678: the dialog shows the reason once: " + text);
+    std::cout << "OG-678: an error in a deleted object's destructor is reported with its teardown step\n";
+}
 } // namespace
 
 int main(int argc, char **argv) {
     session_test::installTestCleanup();
     try {
+        if (argc >= 4 && std::string(argv[1]) == "--teardown-child")
+            teardownErrorChild(argv[2], argv[3]);
+        if (argc >= 3 && std::string(argv[1]) == "--teardown-report") {
+            teardownErrorReported(argv[0], argv[2]);
+            return 0;
+        }
         if (argc < 3 || std::string(argv[1]) != "--assets")
             throw std::runtime_error("usage: retail_session_event_error_test --assets <retail assets>");
         seatedTeardownAfterError(argv[2]);

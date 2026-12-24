@@ -69,7 +69,8 @@ transitions are:
   EvVehicleDestroyed 20 / EvVehicleDeactivated 21 (secondList) delete the first
   controller whose target (+8) matches (its destructor detaches), then free the
   node. `clean` deletes every controller of both lists, then detaches the
-  manager from 17, 18, 20, 21.
+  manager from 17, 18, 20, 21. The port applies a queue of pending detaches
+  that is more than half full before each deletion (OG-678 below).
 * `~AIManager` only frees the nodes (`_List_base::clear`): controllers are not
   destroyed and stay attached, and the manager does not detach. The native
   destructor releases the controllers without destroying them.
@@ -209,7 +210,8 @@ braking, cop pursuit with siren, target loss, wait and resume).
 
 * Original NULL dereferences throw: GetPlayer NULL where the original reads
   through it, `spawnNPCInVehicle` NULL, an NPC without a weapon, lrand48 pools
-  in tests.
+  in tests. A guard who looks for the car the Player no longer has does not
+  throw (OG-704 below).
 * `CopVehicleController::onEvent` continues after the base `onEvent`; a base
   transition to state 11 would destroy the controller first. No `cop_vehicle`
   row reaches 11, so the use-after-free is unreachable in retail; the port
@@ -531,3 +533,100 @@ The word has a second native copy, the contact record's driver: ContactListener:
 0x320940) to credit the Player with a victim of the car he drives (0x320bb8). `RetailVehicle::stopDriving` cleared
 only the first, so a car the Player had left still counted as driven by him; its setDriver(NULL) now clears both.
 `world_host_npc_assets` checks both releases and an ordinary exit through the session. The table of every +696 reader is in the ticket's notes.
+
+## OG-704: a guard and the car the Player no longer has
+
+`GuardController::onEvent` 0x341f31 answers EvPlayer 9 (startDriving 0x3045c1) and 10 (stopDriving 0x304701) with
+`npc->canSeeLevelObject(GetPlayer()->getVehicle(), &point)` (0x341f68..0x341f70), without a NULL test.
+`canSeeLevelObject` 0x317381 reads the object's position at 0x3173c0. `PlayerTest::getVehicle` 0x301231 answers NULL
+while a cinematic runs that is not skipped and +0x178 is 0, which stopDriving has stored just before it raises the event.
+A Player who leaves his car in such a cinematic, with a guard enabled, crashes the original.
+
+A guard can bring this about himself. He attacks the Player, walks to the car and pulls him out (`NPC::Update`
+0x30071a, `Character::enterVehicle` 0x2f50c9; when the door animation ends, `Character::switchMoveAnimation` calls
+`throwOutDriver` 0x2f4cf9, and that calls stopDriving at 0x2f4d6e). The start of a cinematic does not stop an NPC who is already at the door. In script 3 the cinematic of
+command 146 starts about a second after the last photographer is dead, while MafiaGuardA_00 and MafiaGuardB_00 are
+still enabled. A Player who gets into a car near them at that moment is pulled out in the first frames of the cinematic.
+Five automated runs that put the Player into a car during command 143 or 144 met the NULL, one of them with a cinematic
+that is skipped as soon as possible.
+
+Deviation: `RetailGuardController::onEvent` looks for the Player when he has no car. He still stands at the car, so the
+guard's answer is that of an exit in play. The strict check of `RetailWorldAiNpcHost::canSeeLevelObject` stays for every
+other caller.
+
+What else was checked:
+
+* Five scripts show a cinematic with guards enabled while the Player can sit in a car: 3 (commands 146 to 150), 28 (25
+  to 41), 29 (30 to 36), 56 (126 to 131 and 137 to 154) and 62 (111 to 129). Only script 3 showed the NULL in runs that
+  just seat the Player, but by the code the same pull-out is possible in the others.
+* Script 62 takes the Player out of his car at command 151, and script 72 at 153. Their guards were released (opcode 23)
+  before that, and the start of the cinematic despawns every released object (`GS3DStuff::forceDespawn` 0x2dc394 takes
+  flag 0x400). The police and other spawned NPCs are despawned there too.
+* An explosion of the car, a death, an arrest and a failed mission raise no event 10 in a cinematic. The rewind of a
+  failed mission can disable the wrecked car around the Player, which does raise it, but `ScriptManager::update` ends
+  the cinematic first (setState(0) at 0x33f5f0, the rewind at 0x33f6a2).
+* EvPlayer 9 always has a car: +0x178 is 0 only from stopDriving to the next `PlayerTest::Update` that finds no car
+  action, and nobody can get into a car in between.
+
+The other controllers store or compare the car (CivPassive, CivAgressive, Vehicle, CopVehicle), or pass it to
+`NPC::goToVehicle` 0x2fe169 (Cop), which returns on NULL (0x2fe1d4). A NULL is harmless there, and it does occur:
+EvPlayer 10 with no car is common in the cinematics that begin in a car.
+
+## OG-678: more than 200 pending detaches (deviation)
+
+`EventManager::detach` 0x35488d appends to `pendingDetaches[200]` (+0x280b4) without a bound test. Its count is the word
+behind the array (+0x286f4). The 201st entry stores its event id over the count, and its receiver behind it. Executed:
+after 200 entries the count is 200, after the 201st it is 17, and of 210 detaches the next `refresh` carries out 26. The
+other deleted controllers stay attached, and the next event calls them.
+
+`AIManager::clean` 0x3406a9 deletes every controller without a refresh between them. A controller queues 2 detaches, a
+police officer 4, a police car 6. The game itself does not get that far: an object needs one of the 50 PhysicAttributes
+(0x31b34c compares with 0x32) to live, and with every SpawnPoint's object in the world there are 41 controllers, whose
+end queues 87 detaches. The port's `detach` throws at the limit, which in a destructor would end the process.
+
+The port does not depend on that. `RetailAiManager::makeRoomForDetaches` runs before every deletion of a controller and
+applies the queue (`EventManager::refresh` 0x3548d9) once it is more than half full. Outside a dispatch nothing iterates
+the groups, so the result is that of a single refresh after the last deletion. While an event is dispatched, `refresh`
+does nothing, as in the original. If the queue has no room for a controller then, the manager throws before the
+destructor runs, and the caller sees the error.
+
+## OG-698: clip names in another letter case (original quirk)
+
+`CTimelineController::getClipIndex` 0x2b2a21 compares names with strcmp and answers -1 for a name it does not find.
+Eleven clip names of the scripts differ from the names in the animation file only in letter case:
+
+| In the scripts | In the file |
+| --- | --- |
+| cut_cellphoneTalk_answer | cut_cellphonetalk_answer |
+| cut_cellphoneTalk_hangup | cut_cellphonetalk_hangup |
+| cut_cellphoneTalk_idle | cut_cellphonetalk_idle |
+| cut_cellphoneTalk_idle2 | cut_cellphonetalk_idle2 |
+| cut_gesture_comeHere | cut_gesture_comehere |
+| cut_gesture_comeHere2 | cut_gesture_comehere2 |
+| cut_gesture_crackingHands | cut_gesture_crackinghands |
+| cut_gesture_pointBack | cut_gesture_pointback |
+| cut_gesture_pointFront | cut_gesture_pointfront |
+| cut_gesture_pointLeft | cut_gesture_pointleft |
+| cut_gesture_pointRight | cut_gesture_pointright |
+
+These clips do not play in the original either, and the port keeps the names. The Character gets animation -1, which
+`Character::isDown` 0x2f1581 takes for lying on the ground. Two things follow, both executed on the original:
+
+* `NPC::Update` gets him up after 3 seconds (+448 > 2999 at 0x3002ce..0x300760: clip 164, then the idle clip 165).
+* An order to run before that is lost. `NPC::runToLocation` 0x2fd789 stores the destination and sets +356 bit 2, but
+  `Character::runToLocation` 0x2f3fa5 returns at once for a Character who is down. Nothing gives the order again after
+  he has got up, so a script that waits for the end of the run (opcode 5) waits for good.
+
+One script can reach this: script 52. Command 32 gives LC_00 `cut_gesture_pointBack`, a dialogue the player can tap away
+follows, and command 38 waits for the run. A tap within about 3 seconds after command 32 leaves him standing. The
+way out is the Skip button, which ends the cinematic. The original has the same dead end, so there is no deviation.
+
+Two waits in play have the same kind of dead end without a wrong name, because `NPC::die` 0x2ff01c does not set the bit
+opcode 5 waits for (+356 0x4000). In script 57 the wait of command 106 or 107 stands for good when the Player kills
+YakuzaA_00 while he runs to his marker, and nothing fails the mission then. An automated run confirmed it. The original's
+code does the same, and the way out is the pause menu. In script 41 Abuelita_00 takes no damage from anybody (object flag
+4 is not set), so there only a car that knocks her down just before a run order could do it.
+
+Deviation of CityRender: `readCinematicAnimation` (city_assets.cpp) translates four of the names (cut_cellphoneTalk_idle,
+cut_gesture_pointFront, cut_gesture_comeHere and cut_gesture_pointRight) to the spelling in the file, so these four clips
+play in the city game's cinematics. The retail session does not use that code and keeps the original behaviour.

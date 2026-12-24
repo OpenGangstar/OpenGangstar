@@ -1635,6 +1635,10 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME retail_session_event_error COMMAND retail_session_event_error_test
             --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+        # OG-678: the report of an error that ends ~RetailWorldSession in a deleted object's destructor, through OG-684's log.
+        target_sources(retail_session_event_error_test PRIVATE error_report.cpp)
+        add_test(NAME retail_session_teardown_report COMMAND retail_session_event_error_test
+            --teardown-report "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 

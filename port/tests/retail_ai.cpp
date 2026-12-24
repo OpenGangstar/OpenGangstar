@@ -4,6 +4,7 @@
 // and vehicle state. The fixture holds numbers only.
 #include "retail_ai.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -1107,11 +1108,152 @@ void og533Guard()
     }
 }
 
+// OG-704: the Player has no car (PlayerTest::getVehicle 0x301231 answers NULL in a cinematic that is not skipped). The
+// original hands the NULL to canSeeLevelObject 0x317381, which reads address 0 at 0x3173c0. The port's guard looks for
+// the Player instead (deviation, AI.md).
+void og704Guard()
+{
+    for (const std::int32_t playerState : {9, 10}) {
+        auto scene = std::make_unique<Og533Scene>(5);
+        Og533Scene &s = *scene;
+        s.add(0);
+        s.evnpc(18);
+        s.fx.playerVehicleId = 0;
+        s.npc->cansee = true;
+        og533Expect("OG-704 Guard EvPlayer 9/10 without a car looks for the Player", s.player(playerState),
+                    {{CanSee, 2, 10, 0, 0, 0}, {SetTarget, 2, playerState == 9 ? 0u : 10u}});
+        og533Check("OG-704 a guard who sees him stays in his state", s.state() == 8 && (s.npc->flags & 0x180u) == 0x80u);
+    }
+}
+
+// OG-678: more controllers than pendingDetaches[200] has room for, over the real EventManager.
+struct Og678Scene {
+    static constexpr std::int32_t count = 150; // 300 detaches and more, 151 receivers at most in a group
+    Fixture fx;
+    RetailEventManager events;
+    RetailAiEventManagerBinding binding{events};
+    RetailAiManager manager{binding, fx};
+    std::vector<FakeNpc *> npcs;
+    Og678Scene()
+    {
+        for (std::int32_t i = 0; i < count; ++i) {
+            auto n = std::make_unique<FakeNpc>(fx);
+            n->id = std::uint32_t(1000 + i);
+            n->category = std::array<std::int32_t, 4>{0, 1, 5, 6}[std::size_t(i % 4)];
+            npcs.push_back(n.get());
+            fx.npcs[n->id] = std::move(n);
+            manager.addAI(*npcs.back(), 4);
+            events.refresh();
+        }
+    }
+    std::size_t attached(std::int32_t id) const
+    {
+        for (std::int32_t g = 0; g < events.groupCount(); ++g)
+            if (events.groupEventId(g) == id)
+                return events.receivers(g).size();
+        return 0;
+    }
+};
+
+// Dispatched to first, it fills pendingDetaches with entries of nobody, then deletes a controller.
+struct Og678Filler final : RetailEventReceiver {
+    RetailAiManager &manager;
+    FakeNpc &victim;
+    bool refused = false;
+    Og678Filler(RetailAiManager &m, FakeNpc &v) : manager(m), victim(v) {}
+    void onEvent(const RetailEvent &, RetailEventManager &events) override
+    {
+        while (events.pendingDetachCount() < RetailEventManager::capacity - 1)
+            events.detach(678, this);
+        try {
+            manager.removeAI(victim);
+        } catch (const RetailEventError &) {
+            refused = true;
+        }
+    }
+};
+
+void og678Detaches()
+{
+    {
+        auto s = std::make_unique<Og678Scene>();
+        og533Check("OG-678 every controller is attached", s->attached(22) == std::size_t(Og678Scene::count));
+        s->manager.clean();
+        og533Check("OG-678 clean leaves room in the queue",
+                   s->events.pendingDetachCount() <= RetailEventManager::capacity / 2 + 10);
+        s->events.refresh();
+        og533Check("OG-678 clean detaches everybody", s->events.groupCount() == 0 && s->manager.npcControllers().empty());
+    }
+    {
+        auto s = std::make_unique<Og678Scene>();
+        std::vector<const RetailEventReceiver *> stay;
+        std::size_t index = 0;
+        for (const auto &c : s->manager.npcControllers())
+            if (index++ % 5 == 0)
+                stay.push_back(c.get());
+        std::int32_t most = 0;
+        for (std::int32_t i = 0; i < Og678Scene::count; ++i) {
+            if (i % 5 == 0)
+                continue;
+            s->manager.removeAI(*s->npcs[std::size_t(i)]); // EvNPCDeath / EvNPCDespawn delete in the same way
+            most = std::max(most, s->events.pendingDetachCount());
+        }
+        og533Check("OG-678 half of the queue stays free", most <= RetailEventManager::capacity / 2 + 6);
+        s->events.refresh();
+        std::vector<const RetailEventReceiver *> left;
+        for (std::int32_t g = 0; g < s->events.groupCount(); ++g)
+            if (s->events.groupEventId(g) == 22)
+                for (const auto *r : s->events.receivers(g))
+                    left.push_back(r);
+        og533Check("OG-678 the others stay attached, in their order", left == stay);
+        s->manager.clean();
+        s->events.refresh();
+    }
+    {
+        auto s = std::make_unique<Og678Scene>();
+        Og678Filler filler(s->manager, *s->npcs[3]);
+        s->events.attachNow(679, &filler);
+        s->events.raise(RetailEvent(679));
+        og533Check("OG-678 a full queue in a dispatch is refused before the destructor", filler.refused);
+        og533Check("OG-678 the controller is still there",
+                   s->manager.npcControllers().size() == std::size_t(Og678Scene::count));
+        s->events.detachNow(679, &filler);
+        s->manager.clean();
+        s->events.refresh();
+        og533Check("OG-678 clean after the refusal", s->events.groupCount() == 0);
+    }
+    {
+        // EvVehicleDestroyed / EvVehicleDeactivated delete a vehicle's controller.
+        auto s = std::make_unique<Og678Scene>();
+        s->manager.clean();
+        s->events.refresh();
+        std::vector<FakeVehicle *> cars;
+        for (std::int32_t i = 0; i < Og678Scene::count; ++i) {
+            auto v = std::make_unique<FakeVehicle>(s->fx);
+            v->id = std::uint32_t(2000 + i);
+            cars.push_back(v.get());
+            s->fx.vehicles[v->id] = std::move(v);
+            s->manager.addAI(*cars.back(), 1);
+            s->events.refresh();
+        }
+        og533Check("OG-678 every vehicle controller is attached", s->attached(22) == std::size_t(Og678Scene::count));
+        std::int32_t most = 0;
+        for (auto *v : cars) {
+            s->manager.removeAI(*v);
+            most = std::max(most, s->events.pendingDetachCount());
+        }
+        og533Check("OG-678 half of the queue stays free for vehicles", most <= RetailEventManager::capacity / 2 + 6);
+        s->events.refresh();
+        og533Check("OG-678 every vehicle controller is detached", s->events.groupCount() == 0);
+    }
+}
+
 int runOg533()
 {
     og533Bad = 0;
     og533Checks = 0;
-    for (auto [name, part] : {std::pair{"CivAgressive", &og533CivAgressive}, std::pair{"Guard", &og533Guard}}) {
+    for (auto [name, part] : {std::pair{"CivAgressive", &og533CivAgressive}, std::pair{"Guard", &og533Guard},
+                              std::pair{"OG-704 Guard", &og704Guard}, std::pair{"OG-678 detaches", &og678Detaches}}) {
         try {
             part();
         } catch (const std::exception &e) {

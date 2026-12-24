@@ -363,6 +363,7 @@ class RetailAiManager final : public RetailEventReceiver {
   private:
     void removeNpcTarget(RetailAiObject);
     void removeVehicleTarget(RetailAiObject);
+    void makeRoomForDetaches(); // OG-678: before a controller's destructor, so that its detaches cannot overflow
     RetailAiContext ai;
     std::list<std::unique_ptr<RetailNpcController>> firstList;      // +4
     std::list<std::unique_ptr<RetailVehicleController>> secondList; // +12

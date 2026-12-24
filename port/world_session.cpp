@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -1790,7 +1791,42 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         controlWatch.limit = std::atoi(frames);
 }
 
+namespace {
+// OG-678: names the running step of ~RetailWorldSession when an error ends it. The try blocks there catch what a step
+// throws to its caller. An error in the destructor of an object that a step deletes (a pooled scene, the Player) never
+// reaches them: C++ calls std::terminate at that destructor, and the process ended without a reason. The terminate
+// handler (the thread's own in the Microsoft runtime) still has the exception and reports it with the step's name. The
+// destructor is noexcept itself, so an error of a step without a try block arrives here too.
+class TeardownSteps {
+  public:
+    TeardownSteps() : previous(std::set_terminate(&report)) { step = "~RetailWorldSession"; }
+    ~TeardownSteps() { std::set_terminate(previous); }
+    TeardownSteps(const TeardownSteps &) = delete;
+    TeardownSteps &operator=(const TeardownSteps &) = delete;
+    void operator()(const char *next) { step = next; }
+
+  private:
+    [[noreturn]] static void report() {
+        if (const auto error = std::current_exception()) {
+            try {
+                std::rethrow_exception(error);
+            } catch (const std::exception &e) {
+                retailTeardownAbort(step, e.what());
+            } catch (...) {
+                retailTeardownAbort(step, "an exception that is no std::exception");
+            }
+        }
+        retailTeardownAbort(step, "std::terminate without an exception");
+    }
+    static thread_local const char *step;
+    std::terminate_handler previous;
+};
+thread_local const char *TeardownSteps::step = "?";
+} // namespace
+
 RetailWorldSession::~RetailWorldSession() {
+    TeardownSteps step; // OG-678: for the errors no try block below can catch
+    step("Application::Quit StateMachine::popState 0x2d63f9");
     // OG-249: Application::Quit 0x2d4cd0 pops the application StateMachine (popState 0x2d63f9 while its
     // size is positive) before GS3DStuff::tearDown. The session's states borrow its parts, so the machine
     // is popped until neither of them is left (every state above them goes first, as in Quit). OG-266: a
@@ -1810,12 +1846,14 @@ RetailWorldSession::~RetailWorldSession() {
         retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());
     }
     // OG-141: the application RetailHud outlives the session's input binding (OG-141b: and its Reward host).
+    step("GS3DStuff::tearDown CHudManager bindings");
     o.hud.bindInput(nullptr);
     o.hud.bindReward(nullptr);
     // OG-486: GS3DStuff::unload's first steps (tearDown has neither): 0x2de922..0x2de92a CControlManager::lock
     // 0x32d1bd on Application +0x48, then 0x2de92e..0x2de936 ScriptManager::getRace 0x33d0a9 ->Race::reset 0x3386c9
     // (no NULL test: the quit to the main menu runs on a loaded game, after loadMissions).
     if (teardown == Teardown::unload) {
+        step("GS3DStuff::unload CControlManager::lock / Race::reset");
         try {
             sessionHost->controlManager().lock();
             scriptFlowPart->raceReset();
@@ -1827,6 +1865,7 @@ RetailWorldSession::~RetailWorldSession() {
     // before GameObjectManager::Clear (the session ends with the world it loaded). OG-372: tearDown runs it whatever
     // the load reached (AIManager::getInstance 0x2df424 builds the manager if nothing did); the owner reads this
     // session's EventManager (Application +0x38) per call.
+    step("GS3DStuff::tearDown AIManager::clean 0x3406a9");
     try {
         o.ai.clean();
     } catch (const std::exception &e) {
@@ -1839,6 +1878,7 @@ RetailWorldSession::~RetailWorldSession() {
     // ScriptManager::unload call: its ScriptManager step is tearDown 0x33fda9 (below, after Clear), so its Clear meets
     // the Mission's conditions alive and nothing reads them again.
     if (teardown == Teardown::unload) {
+        step("GS3DStuff::unload ScriptManager::unload 0x33fcb0");
         try {
             unloadScriptManager();
         } catch (const std::exception &e) {
@@ -1850,6 +1890,7 @@ RetailWorldSession::~RetailWorldSession() {
     // GS3DStuff::unload call 0x2de958): list0, list2, list1 while s_gom is set and every session owner is alive; the
     // loader then releases the emptied manager with its member.
     if (auto *gom = worldLoader->manager()) {
+        step("GS3DStuff::tearDown GameObjectManager::Clear 0x314fa0");
         try {
             gom->lists().clearLists();
         } catch (const std::exception &e) {
@@ -1870,6 +1911,7 @@ RetailWorldSession::~RetailWorldSession() {
     // bounds the id by the emptied vector). The GameObjectManager's objects in no list are destroyed with the
     // loader's manager, which aborts on one still holding a pooled scene (RetailGameObjectManager's destructor). The
     // emptied pool manager goes with `scenePools` (its destructor 0x322209 runs tearDown again on nothing).
+    step("GS3DStuff::tearDown SceneNodeManager::tearDown 0x3221ad");
     scenePools->tearDown();
     // 0x2df43e / 0x2df442: ScriptManager::getInstance ->tearDown 0x33fda9 (retail_script_manager_draw.h: frees
     // only). Native owners: the K29 RetailWorldScriptManagerHost (skip VirtualButton, AnimObjects, ASprites) and
@@ -1887,6 +1929,7 @@ RetailWorldSession::~RetailWorldSession() {
     // 0x2df4b6 / 0x2df4ba: CameraManager::getInstance 0x332539 ->clean 0x332011, whatever the load reached (the
     // application CameraManager: ~FollowCamera releases its +0x24 PhysicAttributes in this world's terrain, and the
     // next getInstance builds CameraManager(50, 8000, fov, 0)). Before ClearAllSpawnInstances and the Player.
+    step("GS3DStuff::tearDown CameraManager::clean 0x332011");
     try {
         sessionHost->unloadCamera();
     } catch (const std::exception &e) {
@@ -1897,9 +1940,11 @@ RetailWorldSession::~RetailWorldSession() {
     // those members.
     // 0x2df4c2: Character::cleanTimelineController 0x2f14c1: s_timelineController->drop(), = NULL (the fists combat
     // sequence survives). Before step 2 there are no animation globals and s_timelineController is NULL.
+    step("GS3DStuff::tearDown Character::cleanTimelineController 0x2f14c1");
     if (animationGlobals)
         animationGlobals->clearSharedTimeline();
     // 0x2df4c6: Lock::clean 0x2fd055: delete s_lock, s_lock = NULL (OG-190: lock()).
+    step("GS3DStuff::tearDown Lock::clean 0x2fd055");
     lockInstance->clean();
     // 0x2df4ca..0x2df4d2: SafeDelete(sceneOcttree): the step-6 RetailVisibilityOctTree (tree), released with that
     // member after the visibility pass that borrows it.
@@ -1908,6 +1953,7 @@ RetailWorldSession::~RetailWorldSession() {
     // cleanupSounds compares its NULL driver with it). Before step 2 builds the spawn system the original's
     // s_spawnPool holds 256 NULL slots and s_spawnMetatypes is NULL, so the call frees nothing.
     if (spawnSystem) {
+        step("GS3DStuff::tearDown SpawnPoint::ClearAllSpawnInstances 0x307029");
         try {
             spawnSystem->clearAllSpawnInstances();
         } catch (const std::exception &e) {
@@ -1916,11 +1962,13 @@ RetailWorldSession::~RetailWorldSession() {
     }
     // 0x2df4d8..0x2df4e8: delete playerTest (vt+8), playerTest = NULL. The Player borrows the manager's level world
     // and the step-9 owners, which go with their members after it.
+    step("GS3DStuff::tearDown delete playerTest 0x2df4d8");
     playerTest.reset();
     // 0x2df4ea: PhysicAttributes::CleanWorld 0x319e51 (delete s_contactListener, s_contactFilter, DestroyBody
     // s_groundBody, SafeDelete s_world, delete[] s_PoolID): natively listener, filter and physicsWorld, released
     // with those members after every owner of a body.
     // 0x2df4ee..0x2df508: s_TrailMgr->CleanUp() 0x349149, delete s_TrailMgr, s_TrailMgr = NULL.
+    step("GS3DStuff::tearDown TrailManager::CleanUp 0x349149");
     sessionHost->deleteTrailManager();
     // 0x2df50a: LevelObject::freeHighlights 0x316909 (delete[] s_highlights / s_highlightsIcons): the session host's
     // RetailLevelObjectHighlights (highlights()), released with sessionHost. 0x2df50e..0x2df514: Map::getInstance ->clean
@@ -1928,6 +1976,7 @@ RetailWorldSession::~RetailWorldSession() {
     // and the five visibility arrays (0x2df526..0x2df590): the application's Map texture, CarSounds callbacks and
     // SoundManager outlive the session; the visibility arrays are the session's RetailVisibilityPass (pass).
     // OG-202: the K24 part is released before the session host whose camera host it is bound into.
+    step("~RetailWorldSession camera binding");
     sessionHost->playerCameraHost().bindWorld(nullptr);
 }
 

@@ -432,8 +432,13 @@ void RetailGuardController::onEvent(const RetailEvent &event, RetailEventManager
         const std::int32_t playerState = e.value();
         if (playerState == 9 || playerState == 10) {
             RetailAiPoint point{0, 0, 0};
-            const bool seen = npc.canSeeLevelObject(world.playerVehicle(), point);
-            npc.setTarget(playerState == 9 ? world.playerVehicle() : world.player());
+            // OG-704 (deviation, AI.md): getVehicle 0x301231 answers NULL when the Player leaves a car in a cinematic, and
+            // the original's canSeeLevelObject(NULL) then reads address 0. A guard gets there when he pulls the Player out
+            // of the car and a cinematic starts in the middle of it (script 3). Here he looks for the Player instead, who is
+            // still at the car.
+            const auto car = world.playerVehicle();
+            const bool seen = npc.canSeeLevelObject(car ? car : world.player(), point);
+            npc.setTarget(playerState == 9 ? car : world.player());
             if (seen) {
                 npc.flags356() |= 128u;
             } else {
@@ -790,10 +795,29 @@ void RetailAiManager::addAI(RetailAiNpc &npc, std::uint32_t initial)
     firstList.push_back(std::move(controller));
 }
 
+// OG-678 (deviation, AI.md): EventManager::detach 0x35488d appends to pendingDetaches[200] without a bound test. The
+// 201st entry overwrites the count with its event id, and most of the queue is lost. The original deletes controllers
+// without a refresh between them; only the small number of living objects keeps it below the limit. Here the queue is
+// applied once it is more than half full, before a controller is destroyed: nothing iterates the groups then, and the
+// result is that of one refresh after the last deletion. Half of the queue stays free for what the end of the session
+// detaches after clean. While an event is dispatched refresh does nothing; a queue without room is an error here then,
+// before any destructor runs.
+void RetailAiManager::makeRoomForDetaches()
+{
+    constexpr std::int32_t mostOfOneController = 6; // ~CopVehicleController: 16, 23, 24, 22, then 19, 22
+    auto &events = ai.events.manager();
+    if (events.pendingDetachCount() > RetailEventManager::capacity / 2)
+        events.refresh();
+    if (events.pendingDetachCount() + mostOfOneController > RetailEventManager::capacity)
+        throw RetailEventError("AIManager deletes a controller while an event is dispatched and pendingDetaches[200] is "
+                               "full (EventManager::detach 0x35488d would overwrite its count).");
+}
+
 void RetailAiManager::removeNpcTarget(RetailAiObject target)
 {
     for (auto it = firstList.begin(); it != firstList.end(); ++it) {
         if ((*it)->controlled().object() == target) {
+            makeRoomForDetaches();
             auto owned = std::move(*it);
             owned.reset(); // delete node->receiver (D0), then unlink and free the node
             firstList.erase(it);
@@ -806,6 +830,7 @@ void RetailAiManager::removeVehicleTarget(RetailAiObject target)
 {
     for (auto it = secondList.begin(); it != secondList.end(); ++it) {
         if ((*it)->controlled().object() == target) {
+            makeRoomForDetaches();
             auto owned = std::move(*it);
             owned.reset();
             secondList.erase(it);
@@ -821,13 +846,16 @@ void RetailAiManager::removeAI(RetailAiNpc &npc) { removeNpcTarget(npc.object())
 void RetailAiManager::clean()
 {
     while (!firstList.empty()) {
+        makeRoomForDetaches();
         firstList.front().reset();
         firstList.pop_front();
     }
     while (!secondList.empty()) {
+        makeRoomForDetaches();
         secondList.front().reset();
         secondList.pop_front();
     }
+    makeRoomForDetaches();
     ai.events.detach(17, *this);
     ai.events.detach(18, *this);
     ai.events.detach(20, *this);

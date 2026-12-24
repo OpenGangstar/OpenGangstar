@@ -552,6 +552,19 @@ void dispatch(Rig &rig) {
     require(k.isDead(ph) == p.isDead(), "Character::isDead");
     k.setAnimation(ph, "move_idle", 1, true, false, false);
     require(p.currentAnimationId() == moveIdleClip, "Character::setAnimation(const char*) selects the clip");
+    // OG-698: getClipIndex 0x2b2a21 compares with strcmp. A name in another letter case is no clip: animation -1, in
+    // which Character::isDown 0x2f1581 answers true and Character::runToLocation 0x2f3fa5 refuses the order.
+    k.setAnimation(ph, "Move_Idle", 1, true, false, false);
+    require(p.currentAnimationId() == -1 && p.isDown(), "OG-698: a clip name in another letter case selects no clip");
+    const auto movementBefore = p.flags240();
+    p.characterRunToLocation({50, 60, 0});
+    require(p.currentAnimationId() == -1 && p.flags240() == movementBefore,
+            "OG-698: a Character without a clip refuses to run");
+    k.setAnimation(ph, "move_idle", 1, true, false, false);
+    p.characterRunToLocation({50, 60, 0});
+    require((p.flags240() & 0xffu) == 4u, "OG-698: with a clip he runs");
+    k.stop(ph);
+    k.setAnimation(ph, "move_idle", 1, true, false, false);
     const auto pp = k.position(ph);
     const auto np = p.getPosition();
     require(pp.x == np[0] && pp.y == np[1] && pp.z == np[2], "Character GetPosition");
