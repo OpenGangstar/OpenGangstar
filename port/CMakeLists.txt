@@ -129,6 +129,7 @@ add_executable(gangstar-wch
     application_input.cpp
     application_input_smoke.cpp
     error_report.cpp
+    city_car_arrest_smoke.cpp
     city_combat_draw.cpp
     city_items.cpp
     city_view.cpp
@@ -508,7 +509,8 @@ if(BUILD_TESTING)
     # needed /bigobj, and its Debug frames overflowed the 1 MiB stack); tests/city_collision.cpp is the driver.
     add_executable(city_collision_test tests/city_collision.cpp tests/city_collision_world.cpp
         tests/city_collision_script.cpp tests/city_collision_fight.cpp tests/city_collision_lock.cpp
-        tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp city_view.cpp)
+        tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp
+        tests/city_collision_pull_out.cpp city_view.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
     # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
@@ -2795,6 +2797,15 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         "-DMODE=--continue-smoke-test --take-car-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(take_traffic_car PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-595: the same Continue, then an officer pulls the player out of the opening car and arrests them, up to the bribe
+    # (WANTED.md "OG-595").
+    add_test(NAME car_arrest COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/car-arrest-smoke-test"
+        "-DMODE=--continue-smoke-test --take-car-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(car_arrest PROPERTIES ENVIRONMENT "OPENGANGSTAR_OG595_CAR_ARREST=1"
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-664: the same start, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
     add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"

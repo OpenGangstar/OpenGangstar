@@ -313,7 +313,7 @@ The port, through the one AIManager (`CityAiManager`'s pedestrian side, `CityPed
 - The pedestrian NPC adapter binds the controller calls the cops and gang members make: NPC::SetTarget
   (`npcSetTarget`), NPC::attackTarget(obj) (`retailNpcAttackTarget`), runToLocation, clearOnAlert
   (`retailNpcClearOnAlert`), canSeeLevelObject (the NPC shot ray world) and target(); the player's car maps to the
-  Player as for the fight NPCs. NPC::goToVehicle runs `npcGoToVehicle` (the NPC holds, COMBAT.md OG-415) and is counted.
+  Player as for the fight NPCs. NPC::goToVehicle runs `npcGoToVehicle` (OG-595 below).
 - `CityPlayback::updatePedestrian` runs NPC::Update's parts for a controlled pedestrian: `_detect` (`meleeDetect`)
   with +356 0x80, the attack branch with +356 0x40 (NPC::attackTarget() 0x2ff5d1: the run to the target, the punch or
   Character::shoot over the shared fight code, the combat SFX), the run arrival (EvNPC 1) and the wait end (EvNPC 5).
@@ -601,7 +601,8 @@ OG-596 review diagnostic: `OPENGANGSTAR_OG562_RASTER_BRIBE=1` keeps the OG-532 r
 sound through cityMissionAudio) and `--arrest-smoke-test`'s Enter line, as before OG-596.
 
 Open:
-- The car arrest: CopController's `NPC::goToVehicle(playerVehicle, true, true, false, true)` (CopController.cpp 143 /
+- (Closed by OG-595, below, which binds what this item lists as open. The item names Character::hijacked for the player's
+  164; that function is an NPC driver's only, see step 5 there.) The car arrest: CopController's `NPC::goToVehicle(playerVehicle, true, true, false, true)` (CopController.cpp 143 /
   225, 0x341139 / 0x341381), the run to the door and `Character::enterVehicle` 0x2f50c8 / throwOutDriver pulling the
   seated player out (`Character::hijacked` 0x2f64b9, Character.cpp 1777: the player's 164 with bit 31, which then
   reaches _detect's arrest as on foot). `MeleeNpc::npcGoToVehicle` still holds the NPC where it is (COMBAT.md OG-415)
@@ -680,3 +681,77 @@ Open:
 
   OG-174 fixed all three; the Continue self-test now runs Script 31 to its payout. See
   SCRIPT_VM.md, "Script 31 van (OG-174)".
+
+## OG-595: an officer or an attacker pulls the player out of the car (CityRender)
+
+Before OG-595 `MeleeNpc::npcGoToVehicle` held the NPC where it was, so a seated player was safe from every unarmed NPC.
+Now CityRender runs the original's path over the shared bodies of retail_npc.h and retail_character_vehicle.h. Nothing is
+ported a second time.
+
+1. NPC::goToVehicle 0x2fe169 (`cityNpcGoToVehicle`, `CityNpcVehicleApproach` as the `RetailNpcVehicleApproach`): +356 0x2000,
+   +188 the car, +192 its door, the run to the door. A CopController sends an officer (0x341139, 0x341381). NPC::Update's attack
+   branch sends an unarmed attacker (retailNpcAttackTarget), mission fight NPCs and gang members alike.
+2. NPC::Update 0x300178..0x300204: the walk again when the car moved, and the arrival. 0x2ffe34: the player got out meanwhile;
+   +356 0x2000 goes and EvNPC 13 is raised.
+3. Character::enterVehicle 0x2f50c9 at the closed door, Character::openVehicleDoor 0x2f4fed: clip 22 (left) or 23 (right), +236
+   0x100000, the controls locked, the car immobilized and the player shown in the seat.
+4. The clip's end: Character::throwOutDriver 0x2f4cf9 through `retailCharacterThrowOutDriver`. For the player this is Vehicle::Stop,
+   the puller's clip 28 or 26 and PlayerTest::stopDriving(14, true) 0x304701.
+5. PlayerTest +372 14, 15, 16: clip 32 on the player's Character clock with its root motion, finishedStopDriving 0x301df9 (controls
+   back, the car mobilized), then the get-up: PlayerTest::Update 0x3053f6..0x305444 selects clip 164 (no clip, health above 0), which
+   sets bit 31. Character::hijacked 0x2f64b9 is not part of it: its only caller, Character::switchMoveAnimation 0x2f6640, runs for
+   an NPC driver.
+6. NPC::_detect's arrest in the 164, as on foot (OG-532), or the attacker's punches. The car stands empty: no driver word, not
+   immobilized, and the player can get in again.
+
+Two port faults kept this from starting:
+
+- The seated player's token named the player, so the car's own body hid them from every NPC. The original tests the Vehicle
+  (0x2ff350 PlayerTest::getVehicle, the driver compare 0x317758). `MeleeNpc::canSee` now does the same.
+- `playerUnknown372` read a door flag. It now reads the native PlayerTest +372. Character::punch 0x2f73d0 spares a player whose
+  +372 is set. Without this, a punch during clip 32 replaced the clip and the controls stayed locked.
+
+Deviations from the original:
+
+- `CityPlayback::stepDriverPulls` ends a pull whose NPC died, despawned or lost the door clip: it unlocks the controls and
+  mobilizes the car. In the original only the end of clip 22 or 23 does that, so the player would stay locked in a held car.
+- The root motion of the thrown-out clip stops at walls, as OG-608's jump-out does. In the original the player has no collisions
+  until the clip has ended (0x30558c) and can come to stand behind the wall.
+- A door an NPC opened counts as closed from the start of its close clip, and sound 113 plays there. In the original Vehicle::closeDoor
+  0x30a58d sets only the transition byte; the closed word and the sound come with the clip's end (Vehicle::onDoorClosed 0x3138d5). The
+  car closes a door only above 10 km/h, so it matters to a puller only when the car stops again within that clip.
+- An NPC can pull the player out while a cinematic runs. PlayerTest::stopDriving 0x304701 clears +376 before it raises EvPlayer 10, so
+  PlayerTest::getVehicle 0x301231 answers NULL to a GuardController that asks for the car, and LevelObject::canSeeLevelObject
+  0x317381 reads address 0 (0x3174d0). Here the guard sees no car (+372 14 in a cinematic only; any other NULL still stops the game).
+- The door moves in the picture only on a car with door clips (the opening car). A SpawnPoint car has none, so the player comes out
+  through its closed door. The door words, the sounds and the puller's clip run all the same.
+- A player who gets in through a door an NPC left open plays the open clip again. The original's updateCarInteraction case 1 goes on
+  to the seat (Vehicle::isDoorOpened).
+
+Original behaviour that looks like a fault and is kept:
+
+- LevelObject::canGoToPoint tests its ray at the height of the feet, under the box of the car. An officer who starts straight
+  across from the door on the far side walks against the car and can stay there until the car or he moves.
+- A second NPC who arrives at an open door does nothing until the door closes.
+- Clip 28 is replaced by the run when the next event reaches the puller (canAnimationBeInterrupted 0x2f148d allows it).
+
+Open: a player who dies in the seat before the pull keeps the seat window until the failure screen (PlayerTest::Update skips
+updateAnim with +0xf0 0x800, 0x304f92), as before this ticket.
+
+Diagnostics: `OPENGANGSTAR_OG560_NO_CAR_ARREST=1` restores the hold and the two faults, for a comparison with older logs. Holds are
+counted by reason in `CityPlayback::vehicleApproachHolds`; counters are `vehicleApproaches`, `vehicleDoorsOpened`,
+`playerThrowOuts`, `driverThrowOuts`, `driverPullsReleased` and `playerThrownClipEnds`.
+
+Tests: `city_collision_vehicles` (tests/city_collision_pull_out.cpp: an officer to the arrest, an attacker to the fight, and the
+puller killed, hit, despawned, the player leaving, a second officer, a punch still running at the door); ctest `car_arrest` (`--continue-smoke-test
+--take-car-smoke-test` with `OPENGANGSTAR_OG595_CAR_ARREST=1`, city_car_arrest_smoke.cpp). `OPENGANGSTAR_OG595_SOAK=<seed>:<frames>`
+runs a seeded soak: stolen cars, wanted levels 1 to 5, officers and unarmed gang members as attackers, and an interruption in a random
+phase of each pull-out (0 the way, 1 the door, 2 the thrown-out clip, 3 the get-up). `<seed>:<frames>:<interruption>:<phase>` forces
+one interruption: 0 none, 1 throttle, 2 exit press, 3 player hurt, 4 player killed, 5 attacker killed, 6 attacker hit, 7 attacker
+despawned, 8 car destroyed, 9 wanted level 0, 10 second officer, 11 car rolls, 12 mission failure, 13 mission scene, 14 the left door blocked by
+another car.
+
+Character +124 is one word in the original and two here (`RetailPlayer::currentAnimation` and the player's Character clock). When
+another clip replaces the thrown-out or the jump-out clip (PlayerTest::Stop 0x301a3d as a failed mission's screen closes),
+`beginCityPlayerDoorFeed` hands the clock's clip to the native PlayerTest, so that states 15 and 10 end. Before, +372 stayed 15 with the
+driving controls, and the next car button stopped the game.

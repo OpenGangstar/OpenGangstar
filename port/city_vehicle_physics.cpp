@@ -138,6 +138,9 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     // OG-435: the Vehicle's identity while it is registered in the world, also inside ~Vehicle (whose DestroyBody
     // reaches ContactListener::Remove for the sensor contacts after `car` is already reset).
     RetailVehicle *self = nullptr;
+    CityVehiclePhysics *owner = nullptr; // OG-595: the object this Impl belongs to (CityVehicleWorld::physicsOf)
+    std::array<CityVehiclePhysics::NpcDoor, 2> npcDoors{}; // OG-595: left, right
+    std::array<std::uint32_t, 2> npcDoorSince{};           // the world's clock at the last change
     bool driving = false;
     // OG-435: the follower adapter (CityVehiclePhysics::follow): a car a CityRender mover drives, whether the world's
     // last frame held it (hit, dead or blocked) or ended its hold (resync), and the pose and velocity follow last gave.
@@ -387,10 +390,21 @@ struct CityVehiclePhysics::Impl final : RetailVehicleHost {
     }
     void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override { unreachable("Vehicle door sound suppression"); }
     // The doors: CityPlayback::drive's door animation (CityVehiclePose::doorAction) plays the door clips and
-    // closes them; the Vehicle's own door words stay closed (no door animators), as isDoorOpened reads them.
-    bool isDoorOpened(RetailVehicle &v, bool left) override { return v.isDoorOpened(left); }
+    // closes them; the Vehicle's own door words stay closed (no door animators), as isDoorOpened reads them. OG-595: a
+    // door an NPC opened is open in npcDoors, and Vehicle::Update's closeDoor 0x30a58d above 10 km/h closes it there.
+    bool isDoorOpened(RetailVehicle &v, bool left) override {
+        return v.isDoorOpened(left) || npcDoors[left ? 0 : 1] == CityVehiclePhysics::NpcDoor::open;
+    }
     bool doorInTransition(RetailVehicle &v, bool left) override { return v.doorInTransition(left); }
-    void closeDoor(RetailVehicle &, bool) override { unreachable("Vehicle::closeDoor 0x30a58d (an open Vehicle door)"); }
+    void closeDoor(RetailVehicle &, bool left) override {
+        const auto side = left ? 0 : 1;
+        if (npcDoors[side] != CityVehiclePhysics::NpcDoor::open)
+            unreachable("Vehicle::closeDoor 0x30a58d (an open Vehicle door)");
+        npcDoors[side] = CityVehiclePhysics::NpcDoor::closing;
+        npcDoorSince[side] = realTime();
+        // The close clip's end runs Vehicle::onDoorClosed 0x3138d5 (sound 113). Without a door timeline it plays here.
+        playSound(113, false, true);
+    }
     // SoundManager (playEx / isSoundPlaying / stop) and the application lrand48 stream.
     bool isSoundPlaying(std::int32_t id) override {
         auto *audio = callees ? callees->audio : nullptr;
@@ -1652,6 +1666,12 @@ RetailVehicle *CityVehicleWorld::vehicleOf(const RetailLevelObject *object) cons
             return c->self;
     return nullptr;
 }
+std::shared_ptr<CityVehiclePhysics> CityVehicleWorld::physicsOf(const RetailVehicle &car) const {
+    for (auto *c : state->cars)
+        if (c->self == &car)
+            return c->owner->shared_from_this();
+    return nullptr;
+}
 RetailVehicle *CityVehicleWorld::vehicleOfOwner(const RetailPhysicsOwnerState &owner) const {
     auto *c = state->find(owner);
     return c ? c->self : nullptr;
@@ -2188,6 +2208,7 @@ CityVehiclePhysics::CityVehiclePhysics(const CityActor &actor, const CityVehicle
     }
     // OG-435: the Vehicle joins the world's eligible vector (GS3DStuff::update steps it with every other car).
     s.self = s.car.get();
+    s.owner = this;
     part.ensureUpdate(world);
     part.cars.push_back(&s);
 }
@@ -2210,6 +2231,19 @@ CityVehiclePhysics::~CityVehiclePhysics() {
 }
 
 RetailVehicle &CityVehiclePhysics::vehicle() { return *state->car; }
+std::weak_ptr<RetailVehicle> CityVehiclePhysics::vehicleIdentity() const { return state->car; }
+
+CityVehiclePhysics::NpcDoorState CityVehiclePhysics::npcDoor(bool left) const {
+    const auto side = left ? 0 : 1;
+    return {state->npcDoors[side], state->npcDoors[side] == NpcDoor::closed ? 0u : state->realTime() - state->npcDoorSince[side]};
+}
+void CityVehiclePhysics::openNpcDoor(bool left) {
+    const auto side = left ? 0 : 1;
+    state->npcDoors[side] = NpcDoor::open;
+    state->npcDoorSince[side] = state->realTime();
+}
+void CityVehiclePhysics::resetNpcDoors() { state->npcDoors = {}; }
+
 void CityVehiclePhysics::setOwnsExplosion(bool value) { state->ownsExplosion = value; }
 bool CityVehiclePhysics::ownsExplosion() const { return state->ownsExplosion; }
 void CityVehiclePhysics::releaseName() { state->car->releaseName(); }

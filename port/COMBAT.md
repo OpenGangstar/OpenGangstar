@@ -278,7 +278,7 @@ Deviations (documented, not original):
   the original (OG-438 below: LC_00 and Juan_00 now join).
 * (Superseded by OG-423: the ported getAttackableTarget; EvNPC reaches the guards' AIManager.)
   getAttackableTarget was the port's nearest-hostile choice (Side) with the health > 25 test, and
-  EvNPC events had no consumer. npcGoToVehicle holds. The blood splash records its position but
+  EvNPC events had no consumer. npcGoToVehicle held until OG-595 (WANTED.md). The blood splash records its position but
   is not drawn (Character +156 is taken as 0). The lock billboard is not drawn.
 * NPC::applyDamage 0x2fed91 subtracts the damage from +220 without a floor (a 100-health Loco ends at -8
   after nine Fists hits). The port clamps the opponent's health at 0, as the old punch code did, because

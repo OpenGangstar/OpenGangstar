@@ -420,7 +420,7 @@ AIManager for both (deviation). The bound callees, deviations and evidence are i
 `RetailCivAgressiveController` (1 and 2) and `RetailCopController` (3) (AIManager::addAI
 0x340455) on the session's one AIManager, beside OG-501's CivPassiveControllers. The controllers reach their NPC
 through `CityPedestrianAi` (SetTarget, attackTarget, runToLocation, clearOnAlert, canSeeLevelObject; goToVehicle
-counted), and `CityPlayback::updatePedestrian` runs NPC::Update's _detect, attack branch, run arrival and wait end
+runs `npcGoToVehicle`, WANTED.md "OG-595"), and `CityPlayback::updatePedestrian` runs NPC::Update's _detect, attack branch, run arrival and wait end
 for them. EvWantedLevelChanged / EvWantedEscaped reach the cops through `CityWantedHost::raise`. Original addresses,
 the port, evidence and the open items (CopVehicleController, the arrest and busted flow): WANTED.md "OG-524".
 

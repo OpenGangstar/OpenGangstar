@@ -39,6 +39,7 @@
 #include "world_host_npc_vehicle.h" // OG-489: Vehicle::getCollisionRect (NPC::isUnderCar)
 #include "world_host_player_attack.h"
 #include "world_host_player_frame.h" // OG-442: retailPlayerOnKilledNpc
+#include "world_host_player_vehicle.h" // OG-595: retailPlayerSceneRotationFromVehicle
 #include "world_host_script_manager.h" // OG-650: retailRelocateLastUsedVehicle
 #include "world_host_weapon.h"
 
@@ -1036,6 +1037,17 @@ std::pair<const CityAnimationClip*, double> vehicleDoorFrame(const CityActor& ac
                                                            const CityOpening& opening)
 {
     if (!car.doorAction) {
+        // OG-595: a door an NPC opened: the open clip, held at its end until the car closes it.
+        if (!car.jumpOutDoor && car.physics) {
+            for (const size_t side : {size_t(0), size_t(1)}) {
+                const auto door = car.physics->npcDoor(side == 0);
+                if (door.state == CityVehiclePhysics::NpcDoor::closed) continue;
+                const bool open = door.state == CityVehiclePhysics::NpcDoor::open;
+                const auto* clip = doorClip(actor, side, open ? "car_open_door" : "car_close_door");
+                if (!clip || (!open && door.elapsedMs >= clip->durationMs)) continue;
+                return {clip, std::min<double>(door.elapsedMs, clip->durationMs)};
+            }
+        }
         // OG-608: the jump-out's door clip on the Vehicle's door timeline (elapsedMs is the scaled clip time).
         if (!car.jumpOutDoor) return {};
         const auto* clip = doorClip(actor, car.jumpOutDoor->side, "car_exit_car");
@@ -1531,6 +1543,16 @@ void addCityDriverClips(CityActor& actor, CityAnimationLibraries& libraries)
         if (!actor.combatClips.count(id)) actor.combatClips.emplace(id, cityCharacterClip(library, actor.model, id, name));
 }
 } // namespace
+
+void addCityPullOutClips(CityOpening& opening, CityAnimationLibraries& libraries)
+{
+    const auto& library = *libraries.require(retailActorAnimationResource);
+    for (auto& actor : opening.actors) {
+        if (actor.combatClips.empty()) continue; // no Character of the melee AI
+        for (const auto& [id, name] : cityDriverClipNames)
+            if (!actor.combatClips.count(id)) actor.combatClips.emplace(id, cityCharacterClip(library, actor.model, id, name));
+    }
+}
 
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
                                                 const CitySpawnPool& pool, FileSystemBase& assets,
@@ -2183,7 +2205,9 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
     }
     if (surface.vehicleInterior) return doorMoving && !playback.nextMissionVehicleActive;
     // OG-504: PlayerTest::hideMesh 0x300d85 on foot (FPSCamera::enter): the Player's scene node setVisible(false).
-    if (surface.player && playback.playerMeshHidden() && !(vehicle && vehicle->occupied && !vehicle->spawnPointCar)) return false;
+    if (surface.player && playback.playerMeshHidden() &&
+        !(vehicle && vehicle->occupied && (!vehicle->spawnPointCar || vehicle->driverShown)))
+        return false;
     return !surface.player || !vehicle || !vehicle->occupied || doorMoving || opening.vehicleSeated.has_value();
 }
 
@@ -2595,6 +2619,15 @@ bool cityOg531NoCopCarAi()
         return value && std::string_view(value) == "1";
     }();
     return off;
+}
+
+bool cityOg560NoCarArrest()
+{
+    static const bool on = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG560_NO_CAR_ARREST");
+        return value && std::string_view(value) == "1";
+    }();
+    return on;
 }
 
 bool cityOg532NoArrest()
@@ -3246,6 +3279,7 @@ CityDoorSounds CityPlayback::stepPlayerDoorBeforeFeed(const CityOpening& opening
 CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain& terrain,
                                   std::array<float, 2> input, double deltaMs, bool interact)
 {
+    stepDriverPulls(opening, terrain); // OG-595
     auto* gated = driveGatedCar(opening, terrain);
     if (!gated) return {};
     auto& car = *gated;
@@ -4482,7 +4516,7 @@ CityCharacterBody* cityCharacterBodyOf(CityPlayback& playback, const MeleeBody& 
 std::optional<MeleeBody> cityCharacterMeleeBody(const CityCharacterBodies& bodies, const CityCharacterBodies::Entry& e);
 // OG-489: NPC::setHitByCar(true) 0x2fef75 and NPC::SetTarget 0x3009d1 of a SpawnPoint pedestrian (defined with the
 // pedestrians below).
-void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356);
+void cityNpcSetHitByCar(CityPlayback& p, CityMeleeState& melee);
 // OG-487: NPC::SetTarget 0x3009d1 over any CityRender NPC's words (a pedestrian's or a fight NPC's), `metatype` its
 // LevelObject::GetMetatype (NPC::isCop).
 void cityNpcSetTarget(CityPlayback& p, CityMeleeState& melee, std::int32_t metatype, const RetailVehicle* car,
@@ -4496,6 +4530,15 @@ class MeleeNpc;
 void cityPedestrianExitVehicle(MeleeNpc& n, bool left);
 // OG-686: Character::hijacked 0x2f64b9 of a car's thrown out driver.
 void cityPedestrianHijacked(MeleeNpc& n);
+// OG-595: an NPC's way to a car door and its pull-out of the driver (defined with the crew's car transitions below).
+void cityNpcGoToVehicle(MeleeNpc& n, const std::shared_ptr<CityVehiclePhysics>& car, bool left, bool run, bool force,
+                        bool flag);
+void cityNpcReapproachVehicle(MeleeNpc& n);
+bool cityNpcArriveAtVehicle(MeleeNpc& n);
+void cityNpcThrowOutDriver(MeleeNpc& n, bool left);
+void cityNpcBeforeUpdate(MeleeNpc& n);
+CityCharacterBodies::Entry* cityNpcEntry(CityPlayback& playback, const MeleeBody& self);
+bool cityNpcRides(CityPlayback& playback, const std::string& name);
 
 // OG-487: a car as a melee LevelObject identity (the Vehicle itself: a RetailLevelObject, as the AIManager passes it).
 MeleeObject meleeVehicleToken(const RetailVehicle* car)
@@ -5244,7 +5287,7 @@ public:
     void combatSetNpcHitByCar(bool hit) override // NPC::setHitByCar 0x2fef75
     {
         if (hit) { // OG-487: +356 |= 0x400, setVehicle(NULL), recordRanOverPed (cityNpcSetHitByCar)
-            cityNpcSetHitByCar(playback, self.melee->flags356);
+            cityNpcSetHitByCar(playback, *self.melee);
             return;
         }
         if (self.melee->flags356 & 0x400u) {
@@ -5270,7 +5313,8 @@ public:
     }
     void combatGetInVehicle(bool) override { meleeUnported("Character::getInVehicle 0x2f390d"); }
     void combatCloseVehicleDoorFromInside(bool) override { meleeUnported("Character::closeVehicleDoorFromInside 0x2f1921"); }
-    void combatThrowOutDriver(bool) override { meleeUnported("Character::throwOutDriver 0x2f4cf9"); }
+    // OG-595: the end of the door clip 22 / 23 with +236 0x100000 (Character::switchMoveAnimation 0x2f661d).
+    void combatThrowOutDriver(bool left) override { cityNpcThrowOutDriver(*this, left); }
     RetailCombatSeatVehicle& combatVehicle() override { meleeUnported("Character +188 vehicle"); }
 
     // ---- RetailNpcCombat (self)
@@ -5338,9 +5382,31 @@ public:
         }
         npcSetTargetTo(nullptr, 0, object ? std::optional<std::string>{need(object).name} : std::nullopt);
     }
-    // Deviation (COMBAT.md OG-415): NPC::goToVehicle 0x2fe169 (the hijack of a seated target) is unported; the NPC
-    // holds where it is.
-    void npcGoToVehicle(MeleeObject, bool, bool, bool, bool) override {}
+    // OG-595: NPC::goToVehicle 0x2fe169 (cityNpcGoToVehicle: the shared retailNpcGoToVehicle). `object` is a car, or the
+    // player's token for the car the player sits in (objectVehicle). The NPC holds where it is, counted by reason, under
+    // OPENGANGSTAR_OG560_NO_CAR_ARREST=1 and where a part of the pull-out has no owner.
+    void npcGoToVehicle(MeleeObject object, bool left, bool run, bool force, bool flag) override
+    {
+        const auto hold = [&](const char* reason) { ++playback.vehicleApproachHolds[reason]; };
+        if (cityOg560NoCarArrest()) return hold("OPENGANGSTAR_OG560_NO_CAR_ARREST=1");
+        std::shared_ptr<CityVehiclePhysics> car;
+        if (object) {
+            const bool held = isPlayerVehicle(object) || (object == playerObject() && playback.playerSeatedInHeldCar());
+            if (held) {
+                if (!playback.playerStopDriving) return hold("no native PlayerTest to throw out (no player car clips)");
+                playback.playerCarVehicle(opening, terrain);
+                car = playback.vehicle->physics;
+            } else if (const auto other = carObject(object); other && other->live) {
+                car = terrain.heightmap->vehicleWorld().physicsOf(*other->live);
+            } else {
+                return hold("a car that left the world");
+            }
+            for (const int32_t clip : {22, 23, 26, 28})
+                if (!self.actor->combatClips.count(clip)) return hold("no car door clips on the NPC's actor");
+            if (!cityCharacterBodyOf(playback, self)) return hold("no Character body");
+        }
+        cityNpcGoToVehicle(*this, car, left, run, force, flag);
+    }
     bool npcIsOutsideSearchRadius() override // NPC::isOutsideSearchRadius 0x2fd565
     {
         if (record().fields[0] != 5) return false;
@@ -5385,6 +5451,13 @@ public:
         npcTurnToward(point);
         combatSetAnimation(combatSpecificAnimation(188), 1.f, true, true, false);
     }
+    void npcCharacterWalkToLocation(const RetailCombatPoint& point) // OG-595: Character::walkToLocation 0x2f400d
+    {
+        if (combatIsDead()) return;
+        self.melee->movementFlags = (self.melee->movementFlags & 0xffffff00u) | 2;
+        npcTurnToward(point);
+        combatSetAnimation(combatSpecificAnimation(202), 1.f, true, true, false);
+    }
     void npcTurnToward(const RetailCombatPoint& point) override // Character::turnToward 0x2f3e99
     {
         struct Heading final : RetailActorHeadingHost {
@@ -5422,6 +5495,7 @@ public:
                                        "original's despawned pooled Vehicle keeps a position the port no longer has).");
             return car->live->getPosition();
         }
+        if (isPlayerVehicle(object)) return playback.vehicle->position; // OG-595: canSee's
         const auto b = need(object);
         if (b.player && playback.playerSeatedInHeldCar()) return playback.vehicle->position; // OG-635: else his own
         return b.pose->position;
@@ -5482,8 +5556,14 @@ public:
     {
         return playback.playerSeatedInHeldCar() ? reinterpret_cast<MeleeObject>(&*playback.vehicle) : nullptr;
     }
-    // PlayerTest +372: the door animation of the player's car entry or exit (feedCityPlayerDoorAnimation).
-    std::int32_t playerUnknown372() override { return playback.vehicle && playback.vehicle->doorAction ? 1 : 0; }
+    // PlayerTest +372: the door animation of the player's car entry or exit (feedCityPlayerDoorAnimation). OG-595: the native
+    // PlayerTest's word where the renderer binds it: a player being thrown out (14, 15, 16) or jumping out is not punched
+    // (Character::punch 0x2f73d0), and nothing replaces their clip before its end gives the controls back.
+    std::int32_t playerUnknown372() override
+    {
+        if (playback.playerCarState372 && !cityOg560NoCarArrest()) return playback.playerCarState372();
+        return playback.vehicle && playback.vehicle->doorAction ? 1 : 0;
+    }
     std::uint32_t playerFlags240() override { meleeUnported("PlayerTest +240 (seat completion)"); }
     // OG-457: Character::switchCombatAnimation 0x2f517d's 164 end on the player: PlayerTest +lastHitVehicle = 0 and
     // +384[0] = 0. OG-485: the words ContactListener::Add's characterVehicle and Character::hitByCar set on the
@@ -5550,7 +5630,12 @@ public:
     }
     MeleeObject objectVehicle(MeleeObject object) override
     {
-        // The player's car stands for its seat; the NPC holds (npcGoToVehicle) while the player is in it.
+        // The player's car stands for its seat (npcGoToVehicle takes the token back to the car). OG-595: an NPC in a car
+        // (a crew officer, a driver) by the car's own identity.
+        if (const auto b = need(object); b.pedestrian && (b.melee->movementFlags & 0x400u)) {
+            const auto& npc = cityPedestrianOf(playback, b);
+            if (const auto car = npc.inVehicle ? npc.vehicle.lock() : nullptr) return &car->vehicle();
+        }
         return need(object).player && playback.playerSeatedInHeldCar() ? playerObject() : nullptr;
     }
     std::uint32_t objectMovementFlags(MeleeObject object) override
@@ -5563,6 +5648,7 @@ public:
     // driverless test). A car that left the world: the despawned pooled Vehicle's driver is not known to the port.
     MeleeObject vehicleDriver(MeleeObject object) override
     {
+        if (isPlayerVehicle(object)) return playerObject(); // OG-595: canSee's (playerSeatedInHeldCar)
         const auto car = carObject(object);
         if (!car) meleeUnported("Vehicle::getDriver of a LevelObject that is no car");
         if (!car->live) meleeUnported("Vehicle::getDriver of a car target that left the vehicle world");
@@ -5909,6 +5995,11 @@ bool meleeRayWorld(MeleeNpc& npc, MeleeObject shooter, const std::function<bool(
         {
             for (const auto& entry : bodies.entries)
                 if (entry->object == token(object)) return entry->identity();
+            // OG-595: a car (0x317560: the hit body's owner == `other` is skipped), the player's by its own token.
+            if (cityOg560NoCarArrest()) return nullptr;
+            if (npc.isPlayerVehicle(token(object)))
+                return npc.playback.vehicle->physics ? &npc.playback.vehicle->physics->vehicle().ownerIdentity() : nullptr;
+            if (const auto car = npc.carObject(token(object)); car && car->live) return &car->live->ownerIdentity();
             return nullptr;
         }
         RetailRayObject ownerObject(const RetailPhysicsOwnerState& owner) override
@@ -5957,6 +6048,10 @@ bool MeleeNpc::castRay(MeleeObject shooter, const RetailCombatPoint& start, cons
 // OG-423: LevelObject::canSeeLevelObject 0x317381 of `self` toward `other` in the same per-ray world.
 bool MeleeNpc::canSee(MeleeObject self, MeleeObject other, RetailCombatPoint& point)
 {
+    // OG-595: the seated player's token stands for the car as an NPC's target (objectVehicle); the original's target is the
+    // Vehicle there (NPC::_detect 0x2ff350, PlayerTest::getVehicle), whose own body and driver never hide it. The car hid the
+    // player who got in, and every NPC lost them.
+    if (other == playerObject() && playerVehicle() && !cityOg560NoCarArrest()) other = playerVehicle();
     return meleeRayWorld(*this, self, [&](RetailRaycastHost& host) {
         return retailLevelObjectCanSeeLevelObject(host, self, other, point);
     });
@@ -6327,22 +6422,23 @@ void cityNpcRootMotion(MeleeNpc& npc, const MeleeBody& self, const CityTerrain& 
 // limit squared (fcmplt at 0x300558): +356 &= ~3, NPC::Stop (vt+0x70) unless +356 has 0x400000, then +356 |= 0x4000,
 // EvNPC 1 (0x300874; GuardController 10 -> 2 and 1 -> 3; CivPassiveController has no row for it in state 5) and
 // Character::startTurn(8) (0x30087c). Returns whether it arrived.
-// Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint's Box2D ray) has no Box2D world in
-// CityPlayback, so the adjusted destination is the destination (as step 4 sets it in a cinematic); the root motion
-// still stops at walls (cityNpcRootMotion's crossesWall).
+// Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint's Box2D ray) is not run, so the adjusted
+// destination is the destination (as step 4 sets it in a cinematic); the root motion still stops at walls
+// (cityNpcRootMotion's crossesWall). OG-595: on the way to a car door (+356 0x2800) it is run (cityNpcBeforeUpdate): the
+// car itself may stand between the NPC and the door.
 bool cityNpcMovementBranch(MeleeNpc& npc, const MeleeBody& self)
 {
     auto& melee = *self.melee;
     const auto& pose = *self.pose;
-    npc.npcTurnToward(melee.destination);
+    npc.npcTurnToward((melee.flags356 & 0x2800u) ? melee.adjustedDestination.value_or(melee.destination) : melee.destination);
     melee.clock.rootMotion = true;
     const float dx = melee.destination[0] - pose.position[0], dy = melee.destination[1] - pose.position[1];
     if (!(dx * dx + dy * dy < static_cast<float>(melee.destinationLimitSquared))) return false;
     melee.flags356 &= ~3u;
     if (!(melee.flags356 & 0x400000u)) npc.npcStop();
-    // 0x800 / 0x2000 (a vehicle entry at the arrival) are set only by NPC::goToVehicle and the follow re-entries, which no
-    // CityPlayback fight NPC or pedestrian reaches.
-    if (melee.flags356 & 0x2800u) meleeUnported("NPC::Update's vehicle entry at a destination (+356 0x800 / 0x2000)");
+    // 0x300570: +356 0x800 / 0x2000, the arrival at a car door (OG-595: Character::enterVehicle 0x2f50c9), has neither the
+    // 0x4000 nor the EvNPC 1.
+    if (cityNpcArriveAtVehicle(npc)) return false;
     melee.flags356 |= 0x4000u;
     npc.raiseNpcEvent(1, npc.combatSelf());
     // Character::startTurn 0x2f1781 turns only toward a non-zero Character +272 direction, which only
@@ -6360,6 +6456,7 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
     auto& melee = *self.melee;
     auto& pose = *self.pose;
     const auto cc = npc.context().characterContext();
+    cityNpcBeforeUpdate(npc); // OG-595: 0x2ffe34 (the seated target left his car) and CheckDestination
     // Character::isDown 0x2f1581: -1 or 162. A never-animated NPC (-1 before any selection) is idle, not down.
     const auto isDown = [&] {
         return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
@@ -6424,6 +6521,7 @@ void updateMeleeNpc(CityPlayback& playback, const CityOpening& opening, const Ci
         return;
     }
     cityNpcRootMotion(npc, self, terrain, characterBody, elapsed);
+    if (*self.health > 0) cityNpcReapproachVehicle(npc); // OG-595: 0x300178 (+356 0x800 / 0x2000)
     // 0x300206: without +356 0x400, the attack branch, else the movement, wait and frozen branches.
     if (melee.flags356 & 0x400u) return;
     if ((melee.flags356 & 0x840u) == 0x40u && !(melee.movementFlags & 0x30000u) && !(melee.flags356 & 0x2000u)) {
@@ -6709,6 +6807,11 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             if (clock.animation == -1 && playback.playerHealth > 0)
                 meleeSetAnimation(player, 164, 1.f, false, false, false);
             return;
+        case 30: case 31: case 32: case 33:
+            // OG-595: the thrown-out clip updateCarInteraction case 14 selected (0x303f0c): the native PlayerTest's switchAnim
+            // stores +372 = 16 and clears this clock, as for the jump-out below; then the same tail and get-up.
+            ++playback.playerThrownClipEnds;
+            [[fallthrough]];
         case 7: case 8:
             // OG-608: the jump-out clips (0x303e76, the jump table's words for 7 and 8): the native PlayerTest's
             // switchAnim (RetailPlayer::switchAnim: alignRotationToSceneUp, +372 = 11 0x303ed0, setAnimation(-1, 1.0f,
@@ -6719,7 +6822,7 @@ void updatePlayerReaction(CityPlayback& playback, const CityOpening& opening, co
             if (!playback.playerCarSwitchAnim)
                 throw std::logic_error("CityPlayback: the jump-out clip " + std::to_string(animation) +
                                        " ended without the native PlayerTest's switchAnim (no player car clips).");
-            ++playback.jumpOutClipEnds;
+            if (animation == 7 || animation == 8) ++playback.jumpOutClipEnds;
             playback.playerCarSwitchAnim();
             playback.playerCombat.movementFlags &= ~0x200u;
             if (clock.animation == -1 && playback.playerHealth > 0)
@@ -6953,6 +7056,13 @@ MeleeBody cityCharacterNeed(const CityCharacterBodies::Entry& e, const char* cal
     return *body;
 }
 
+// The clips that take the player out of a car on the player's Character clock: the jump-out 7 / 8 (OG-608) and the
+// thrown-out 30..33 (OG-595).
+bool cityPlayerLeavesCarOnClock(int32_t animation)
+{
+    return animation == 7 || animation == 8 || (animation >= 30 && animation <= 33);
+}
+
 bool cityCharacterCollisionsRemoved(const CityPlayback& p)
 {
     // Character::getInVehicle 0x2f390d's removeCollisions (the entry's start) until Character::Update's
@@ -6960,8 +7070,9 @@ bool cityCharacterCollisionsRemoved(const CityPlayback& p)
     // jump-out leaves the seat at case 9 with PlayerTest::stopDriving's +260 set; PlayerTest::Update resets the
     // collisions (0x30558c) only once the current animation is none of 13..16, 30..33, 7, 8: the jump-out clips on the
     // player's clock.
-    const auto jumpOutClip = p.playerCombat.clock.animation == 7 || p.playerCombat.clock.animation == 8;
-    return (p.vehicle && (p.vehicle->occupied || p.vehicle->doorAction)) || (p.player && jumpOutClip);
+    // OG-595: the thrown-out player's too, from the seat point on (placeThrownOutPlayer).
+    const auto jumpOutClip = cityPlayerLeavesCarOnClock(p.playerCombat.clock.animation);
+    return (p.vehicle && (p.vehicle->occupied || p.vehicle->doorAction)) || (p.player && (jumpOutClip || p.playerThrownOut));
 }
 
 // The NPC part of NPC::Update 0x2ffe0d for a Character with a body: its pose follows the body (NPC::UpdateSceneNode
@@ -7138,20 +7249,21 @@ void cityNpcSetTarget(CityPlayback& p, CityMeleeState& melee, std::int32_t metat
     }
     melee.vehicleTarget = car; // 0x300a04: +260
     melee.target = character;
-    // 0x300a0e: +356 & 0x2800 (NPC::goToVehicle's, which no CityRender NPC reaches: MeleeNpc::npcGoToVehicle holds): a
-    // NULL target clears both bits; a car (s_type 3, not GetPlayer() + 4) leaves them; the player off his car and a
-    // Character (s_type 5; no CityPlayback NPC rides) clear them.
+    // 0x300a0e: +356 & 0x2800 (NPC::goToVehicle's): a NULL target clears both bits; a car (s_type 3, not GetPlayer() + 4)
+    // leaves them; the player and a Character (s_type 5) clear them unless they ride (+236 0x400 with a vehicle).
     if (melee.flags356 & 0x2800u) {
-        const bool clear = !object || (character && (*character != "Player" || !p.playerSeatedInHeldCar()));
+        const bool clear = !object || (character && !(*character == "Player" ? p.playerSeatedInHeldCar()
+                                                                             : cityNpcRides(p, *character)));
         if (clear) melee.flags356 &= 0xffffd7ffu;
     }
 }
 
-// NPC::setHitByCar(true) 0x2fef75: +356 |= 0x400, Character::setVehicle(NULL) (vt+0xb8: a pedestrian has no vehicle and
-// a CityRender fight NPC none either), AchievementManager::recordRanOverPed 0x345a49.
-void cityNpcSetHitByCar(CityPlayback& p, uint32_t& flags356)
+// NPC::setHitByCar(true) 0x2fef75: +356 |= 0x400, Character::setVehicle(NULL) (vt+0xb8; OG-595: the car the NPC was on its
+// way to), AchievementManager::recordRanOverPed 0x345a49.
+void cityNpcSetHitByCar(CityPlayback& p, CityMeleeState& melee)
 {
-    flags356 |= 0x400u;
+    melee.flags356 |= 0x400u;
+    melee.approachVehicle.reset();
     if (!p.recordRanOverPed)
         throw std::logic_error("OG-442: NPC::setHitByCar(true)'s AchievementManager::recordRanOverPed without the renderer's "
                                "AchievementManager.");
@@ -7306,7 +7418,7 @@ struct CityPedestrianHitByCar final : RetailHitByCarVictim {
         auto melee = cityPedestrianMelee(e, body);
         retailNpcDie(melee.context(), false);
     }
-    void setNpcHitByCar() override { cityNpcSetHitByCar(*e.owner->playback, npc.melee.flags356); }
+    void setNpcHitByCar() override { cityNpcSetHitByCar(*e.owner->playback, npc.melee); }
     void setPlayerHitByCar() override { throw std::logic_error("OG-442: setPlayerHitByCar on a SpawnPoint pedestrian."); }
     void playSound(std::int32_t) override { throw std::logic_error("OG-442: the player's hit line on a SpawnPoint pedestrian."); }
     std::int32_t lrand48() override { throw std::logic_error("OG-442: the player's hit-line lrand48 on a SpawnPoint pedestrian."); }
@@ -7370,7 +7482,7 @@ void CityCharacterBodies::Entry::hitByCar(std::int32_t direction, float amount, 
             retailNpcDie(victim.context(), false);
         }
         // NPC::setHitByCar(true) 0x2fef75 (OG-487: cityNpcSetHitByCar, as a pedestrian's).
-        void setNpcHitByCar() override { cityNpcSetHitByCar(p, b.melee->flags356); }
+        void setNpcHitByCar() override { cityNpcSetHitByCar(p, *b.melee); }
         void setPlayerHitByCar() override { p.playerHitByCar = true; } // GetPlayer() +384 = 1
         void playSound(std::int32_t id) override { p.meleeSounds.push_back(id); }
         std::int32_t lrand48() override
@@ -7512,7 +7624,8 @@ void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
     // frames without collisions are CityRender's door action and seat, which place the pose themselves.
     auto& playback = *owner->playback;
     const auto clock = playback.playerCombat.clock.animation;
-    const bool jumpOut = !cityOg614LegacyRootMotion() && playback.player && (clock == 7 || clock == 8);
+    // OG-595: the thrown-out clips 30..33 likewise.
+    const bool jumpOut = !cityOg614LegacyRootMotion() && playback.player && cityPlayerLeavesCarOnClock(clock);
     if (!player || (b.collisionsRemoved() && !jumpOut)) return;
     // OG-635: the occupancy, not getVehicle (0x2e09dc). It is set from the entry's door placement on, frames before +0xf0
     // 0x400, and in the first of them the body still collides (the original's case 1 removed its collisions first,
@@ -7521,6 +7634,13 @@ void CityCharacterBodies::Entry::afterPhysics(CityCharacterBody& b)
     if (playback.vehicle && playback.vehicle->occupied) return;
     const auto before = playback.player ? std::optional(playback.player->position) : std::nullopt;
     readBack();
+    // OG-595 deviation: the original's thrown-out player passes through a wall beside the car (no collisions, 0x30558c) and
+    // collides again behind it. CityRender's root motion stops at walls (cityNpcRootMotion), and so does this one.
+    if (jumpOut && clock >= 30 && before && crossesWall(*owner->terrain, *before, playback.player->position, 28)) {
+        playback.player->position = *before;
+        b.place(*before);
+        synced = std::array<float, 2>{(*before)[0], (*before)[1]};
+    }
     if (jumpOut && before)
         playback.jumpOutRootTravelCm += std::hypot(playback.player->position[0] - (*before)[0],
                                                    playback.player->position[1] - (*before)[1]);
@@ -7844,14 +7964,18 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
         result.walk = true;
         return result;
     }
-    // NPC::Update's other +356 branches (0x2000 lost target 0x2ffe34, 0x100000 tagForKill 0x30001e) need a script or a
-    // vehicle entry, which no SpawnPoint pedestrian has on CityRender's path. OG-524: 0x40 (the attack branch, 0x2ffe80 /
+    // NPC::Update's +356 0x100000 (tagForKill 0x30001e) needs a script, which no SpawnPoint pedestrian has on CityRender's
+    // path. OG-595: 0x2000 (NPC::goToVehicle) is a controller's too. OG-524: 0x40 (the attack branch, 0x2ffe80 /
     // 0x300206) and 0x80 (_detect, 0x2ffee4) come from an AIManager controller (CopController, CivAgressiveController:
     // NPC::attackTarget(LevelObject*), SetTarget's callers); a pedestrian without one never has them.
     const bool controlled = cityPedestrianControlled(*this, slot);
-    if ((melee.flags356 & (0x2000u | 0x100000u)) || (!controlled && (melee.flags356 & (0x40u | 0x80u))))
+    if ((melee.flags356 & 0x100000u) || (!controlled && (melee.flags356 & (0x2000u | 0x40u | 0x80u))))
         throw std::logic_error("OG-489: NPC::Update of a SpawnPoint pedestrian whose +356 has a controller's bits.");
     const auto body = cityPedestrianBody(*entry, "NPC::Update");
+    if (melee.flags356 & 0x2800u) { // OG-595: 0x2ffe34 (the seated target left his car) and CheckDestination
+        auto n = cityPedestrianMelee(*entry, body);
+        cityNpcBeforeUpdate(n);
+    }
     // Character::isDown 0x2f1581: -1 (after a clip) or 162.
     const auto isDown = [&] {
         return (melee.clock.animation == -1 && melee.lastAnimation != -1) || melee.clock.animation == 162;
@@ -7960,12 +8084,15 @@ CityPlayback::PedestrianUpdate CityPlayback::updatePedestrian(const CityOpening&
         // OG-524: likewise the attack branch of a controller's NPC::attackTarget (the run, combat idle and attack clips:
         // the walk / run clip moves the pose, updateMeleeNpc's pose.walking) and CopController state 10's
         // NPC::runToLocation (its arrival: NPC::Stop, EvNPC 1, state 2).
-        if ((melee.movementFlags & 0xffu) == 4u || (controlled && attack)) {
+        // OG-595: and the way to a car door (+356 0x2800; at a walk after an arrival at a moving car).
+        const bool approach = (melee.flags356 & 0x2800u) != 0;
+        if ((melee.movementFlags & 0xffu) == 4u || (controlled && attack) || approach) {
             auto n = cityPedestrianMelee(*entry, body);
             const auto run = n.combatSpecificAnimation(188);
             resolved.pose->walking = melee.clock.animation == run ||
-                                     (attack && melee.clock.animation == n.combatSpecificAnimation(202));
+                                     ((attack || approach) && melee.clock.animation == n.combatSpecificAnimation(202));
             cityNpcRootMotion(n, body, terrain, entry->body.get(), elapsed);
+            if (approach) cityNpcReapproachVehicle(n); // 0x300178
             if (!(melee.flags356 & 0x400u)) {
                 if (attack) {
                     // 0x300210..0x300226: NPC::triggerCombatSFX(record +12) unless +452, then NPC::attackTarget() 0x2ff5d1.
@@ -8030,11 +8157,12 @@ std::pair<const CityAnimationClip*, double> cityPedestrianClip(const CityPedestr
     // OG-524: an attacking controller's NPC::Update branches (the attack branch's +356 0x40, CopController state 10's run
     // +356 1 / 2 and state 2's wait +356 8): the clock's clip (combat idle, punches, the gun's ready / shoot / idle, NPC::wait's
     // idle), not the stand-in's walk.
-    if (melee.flags356 & (0x40u | 8u | 3u)) return shown;
+    if (melee.flags356 & (0x40u | 8u | 3u | 0x2800u)) return shown;
     // Alive and up: a reaction clip (a shot's flinch 84 / 85, a death clip) until its end; the idle 36 / 42 that the
     // 164 end selects and a finished clip leave the stand-in's walk and idle.
     switch (melee.clock.animation) {
     case 17: case 18: case 19: case 20: case 21: case 84: case 85: case 86: case 164: case 175:
+    case 22: case 23: case 26: case 27: case 28: case 29: // OG-595: the car door and the pull-out
         return shown.second < shown.first->durationMs ? shown : std::pair<const CityAnimationClip*, double>{nullptr, 0};
     default: return {nullptr, 0};
     }
@@ -8329,7 +8457,11 @@ struct CityFightAi final : CityAiManager::Side {
             o.attacking = true;
             o.melee.attackIssued = true;
         }
-        void goToVehicle(RetailAiObject, bool, bool, bool, bool) override { meleeUnported("NPC::goToVehicle 0x2fe169"); }
+        void goToVehicle(RetailAiObject vehicle, bool left, bool run, bool force, bool flag) override // OG-595
+        {
+            const auto token = ai.toMelee(vehicle);
+            ai.with(name, [&](MeleeNpc& n) { n.npcGoToVehicle(token, left, run, force, flag); });
+        }
         void clearOnAlert() override { ai.with(name, [](MeleeNpc& n) { retailNpcClearOnAlert(n); }); }
         void freeze() override { meleeUnported("NPC::freeze 0x2fe999"); }
         void flee(const RetailAiPoint&) override { meleeUnported("NPC::flee 0x2fea79"); }
@@ -8337,6 +8469,12 @@ struct CityFightAi final : CityAiManager::Side {
         bool canSeeLevelObject(RetailAiObject object, RetailAiPoint& point) override
         {
             // LevelObject::canSeeLevelObject 0x317381 reads the object (GuardController's EvPlayer 9 / 10 pass getVehicle).
+            // OG-595 deviation: an NPC who pulls the player out during a cinematic: PlayerTest::stopDriving clears +376 before
+            // its EvPlayer 10, getVehicle 0x301231 then answers NULL in the cinematic, and the original reads address 0 here
+            // (0x3174d0). The guard sees no car.
+            if (!object && ai.scope && ai.scope->playback->inCinematic && ai.scope->playback->playerCarState372 &&
+                ai.scope->playback->playerCarState372() == 14)
+                return false;
             if (!object) throw std::logic_error("OG-463: LevelObject::canSeeLevelObject 0x317381 of a NULL object.");
             const auto token = ai.toMelee(object);
             return ai.with(name, [&](MeleeNpc& n) { return n.canSee(n.combatSelf(), token, point); });
@@ -8545,14 +8683,21 @@ struct CityPedestrianAi final : CityAiManager::Side {
         }
         // OG-524: CopController::switchState(8) / onEvent(EvPlayer 9) 0x341139 / 0x341381: the arrest attempt on the
         // seated player's car (NPC::goToVehicle 0x2fe169 with run, force and flag: the run to the car door, then
-        // NPC::Update's Character::enterVehicle 0x2f50c8 at the arrival, which pulls the player out). Not ported: the
-        // same deviation as MeleeNpc::npcGoToVehicle (COMBAT.md OG-415), the NPC holds where it is. Counted, never
-        // silent (CityPlayback::pedestrianUnboundCalls, printed by the smoke); open item (AI.md "OG-524").
+        // NPC::Update's Character::enterVehicle 0x2f50c8 at the arrival, which pulls the player out): OG-595, MeleeNpc::
+        // npcGoToVehicle. A call that held the NPC where it is is counted, never silent (CityPlayback::
+        // pedestrianUnboundCalls, printed by the smoke).
         void goToVehicle(RetailAiObject vehicle, bool left, bool run, bool force, bool flag) override
         {
+            const auto held = [&] {
+                std::uint64_t sum = 0;
+                for (const auto& [reason, count] : entry("NPC::goToVehicle").owner->playback->vehicleApproachHolds) sum += count;
+                return sum;
+            };
+            const auto before = held();
             with("NPC::goToVehicle",
                  [&](MeleeNpc& n) { n.npcGoToVehicle(ai.toMelee(n.playback, vehicle), left, run, force, flag); });
-            ++entry("NPC::goToVehicle").owner->playback->pedestrianUnboundCalls
+            if (held() != before)
+                ++entry("NPC::goToVehicle").owner->playback->pedestrianUnboundCalls
                   ["NPC::goToVehicle 0x2fe169 (CopController arrest of the seated player)"];
         }
         // OG-524: NPC::clearOnAlert 0x2febc9 (retailNpcClearOnAlert: SetTarget(NULL), EvNPC 19 when +356 has 0x200, then
@@ -8867,7 +9012,7 @@ struct CityCleanTargetsNpc final : RetailVehicleCleanTargetsCharacter {
     CityMeleeState& melee;
     std::int32_t metatype;             // LevelObject::GetMetatype (NPC::SetTarget's NPC::isCop)
     CityLastHitVehicle lastHit;        // Character +196
-    CityPedestrianNpc* crew = nullptr; // a SpawnPoint pedestrian's Character +188 (NULL: a fight NPC, which rides none)
+    CityPedestrianNpc* crew = nullptr; // a SpawnPoint pedestrian's Character +188 in its car (NULL: a fight NPC)
     CityCleanTargetsNpc(CityPlayback& p, CityMeleeState& m, std::int32_t type, CityCharacterBody* body,
                         CityPedestrianNpc* pedestrian)
         : playback(p), melee(m), metatype(type), lastHit(body, &p.cleanedLastHitVehicles), crew(pedestrian)
@@ -8883,14 +9028,16 @@ struct CityCleanTargetsNpc final : RetailVehicleCleanTargetsCharacter {
     RetailCharacterLastHitVehicle& lastHitVehicle() override { return lastHit; } // +0xc4
     RetailVehicle* vehicle() override // vt+0xbc Character::getVehicle 0x2f1459: Character +188
     {
-        if (!crew || !crew->inVehicle) return nullptr;
+        if (!crew || !crew->inVehicle) { // OG-595: the car the NPC is on its way to
+            const auto car = melee.approachVehicle.lock();
+            return car ? &car->vehicle() : nullptr;
+        }
         return &cityCrewVehicle(*crew, "Vehicle::cleanTargets 0x30a4da's Character::getVehicle")->vehicle();
     }
     void setVehicleNull() override // vt+0xb8 Character::setVehicle(NULL) 0x2f14ad (OG-621)
     {
-        // vehicle() above is NULL for every NPC but a crew in its car, so only a crew reaches the getVehicle == this row.
-        if (!crew) throw std::logic_error("OG-621: Vehicle::cleanTargets 0x30a4e8's setVehicle(NULL) of a fight NPC.");
-        cityCrewSetVehicleNull(*crew);
+        melee.approachVehicle.reset(); // OG-595
+        if (crew) cityCrewSetVehicleNull(*crew);
     }
 };
 } // namespace
@@ -9205,10 +9352,31 @@ void cityPedestrianExitVehicle(MeleeNpc& n, bool left)
     ++playback.crewExitVehicles;
 }
 
-// Character::hijacked 0x2f64b9 (the thrown-out clip's end): retailCharacterHijacked. Character::updateAnimation moved the
-// original's Character by the clip's root motion while it played (+149, his collisions removed); CityRender draws the
-// clip with its root track, so the pose takes the track's whole displacement here. It stops short of a wall and stays on
-// the ground, as the root motion of every CityRender Character does (cityNpcRootMotion).
+// The root displacement of a finished car clip. Character::updateAnimation moved the original's Character by the clip's
+// root motion while it played (+149, his collisions removed); CityRender draws the clip with its root track, so the pose
+// takes the track's whole displacement here. It stops short of a wall and stays on the ground, as the root motion of every
+// CityRender Character does (cityNpcRootMotion).
+void cityNpcTakeClipTravel(CityCharacterBodies::Entry& e, CityPlayerPose& pose, const CityActor& actor,
+                           const CityAnimationClip& clip)
+{
+    const auto& terrain = *e.owner->terrain;
+    const auto root = std::find_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel& channel) {
+        return channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node";
+    });
+    if (root == clip.channels.end()) throw std::logic_error("OG-686: no root motion in " + clip.name + ".");
+    const auto first = sampleRetailAnimationChannel(*root, 0);
+    const auto last = sampleRetailAnimationChannel(*root, static_cast<int32_t>(clip.durationMs));
+    const auto travel = direction(placementTransform({}, {}, actor.scale, pose.yaw),
+                                  {last[0] - first[0], last[1] - first[1], 0});
+    for (const float part : {1.f, 0.75f, 0.5f, 0.25f}) {
+        const auto next = add(pose.position, scale(travel, part));
+        if (!terrain.groundContact(next, pose.groundTriangle) || crossesWall(terrain, pose.position, next, 28)) continue;
+        cityCrewPlace(e, pose, next);
+        break;
+    }
+}
+
+// Character::hijacked 0x2f64b9 (the thrown-out clip's end): retailCharacterHijacked.
 void cityPedestrianHijacked(MeleeNpc& n)
 {
     auto& playback = n.playback;
@@ -9218,28 +9386,364 @@ void cityPedestrianHijacked(MeleeNpc& n)
     auto& e = *playback.characterBodies->pedestrians.at(slot);
     auto& npc = cityPedestrianNeed(e, "Character::hijacked");
     auto& pose = *e.pose();
-    const auto& terrain = *e.owner->terrain;
-    const auto& clip = npc.actor->combatClips.at(npc.melee.clock.animation);
-    const auto root = std::find_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel& channel) {
-        return channel.transform == CityAnimationTransform::translation && channel.target == "Bip01-node";
-    });
-    if (root == clip.channels.end()) throw std::logic_error("OG-686: no root motion in " + clip.name + ".");
-    const auto first = sampleRetailAnimationChannel(*root, 0);
-    const auto last = sampleRetailAnimationChannel(*root, static_cast<int32_t>(clip.durationMs));
-    const auto travel = direction(placementTransform({}, {}, npc.actor->scale, pose.yaw),
-                                  {last[0] - first[0], last[1] - first[1], 0});
-    for (const float part : {1.f, 0.75f, 0.5f, 0.25f}) {
-        const auto next = add(pose.position, scale(travel, part));
-        if (!terrain.groundContact(next, pose.groundTriangle) || crossesWall(terrain, pose.position, next, 28)) continue;
-        cityCrewPlace(e, pose, next);
-        break;
-    }
+    cityNpcTakeClipTravel(e, pose, *npc.actor, npc.actor->combatClips.at(npc.melee.clock.animation));
     // A car despawned during the clip stored +188 = NULL (Vehicle::cleanTargets 0x30a4e8).
     CityCrewTransition transition(e, n, npc.inVehicle ? cityCrewVehicle(npc, "Character::hijacked") : nullptr);
     retailCharacterHijacked(transition);
     ++playback.driversHijacked;
 }
+
+// ---------------------------------------------------------------- OG-595: an NPC pulls a driver out (WANTED.md "OG-595")
+// The body entry of a CityRender NPC (a SpawnPoint pedestrian, a fight NPC, the payphone attacker); NULL: none.
+CityCharacterBodies::Entry* cityNpcEntry(CityPlayback& playback, const MeleeBody& self)
+{
+    auto* bodies = playback.characterBodies.get();
+    if (!bodies || self.player) return nullptr;
+    if (self.pedestrian) {
+        const auto found = bodies->pedestrians.find(*self.pedestrian);
+        return found != bodies->pedestrians.end() ? found->second.get() : nullptr;
+    }
+    return bodies->find(self.melee == &playback.payphoneMelee ? "payphone:" + self.name : self.name);
+}
+
+// Character +236 0x400 with a vehicle, of an NPC by its melee body's name.
+bool cityNpcRides(CityPlayback& playback, const std::string& name)
+{
+    if (auto* bodies = playback.characterBodies.get())
+        for (auto& [slot, e] : bodies->pedestrians)
+            if (e->name == name)
+                if (const auto found = cityPedestrianSlot(*e); found.npc)
+                    return found.npc->inVehicle && (found.npc->melee.movementFlags & 0x400u);
+    return false; // a fight NPC rides no car
+}
+
+// NPC::Update's start on the way to a car: 0x2ffe34..0x2ffe7e, +356 0x2000 without a target in a car (none, the player or a
+// Character that does not ride, a car without a driver): the bit goes and EvNPC 13 is raised; then Character::
+// CheckDestination 0x2f2135 (0x2ffebc: with +356 0x2800 in a cinematic too) writes the way around what stands before it.
+void cityNpcBeforeUpdate(MeleeNpc& n)
+{
+    auto& melee = *n.self.melee;
+    auto& playback = n.playback;
+    if (melee.flags356 & 0x2000u) {
+        const auto target = n.combatTarget();
+        bool rides = false;
+        if (target && (target == n.playerObject() || n.isPlayerVehicle(target)))
+            rides = playback.playerSeatedInHeldCar();
+        else if (const auto car = n.carObject(target); car && car->live)
+            rides = car->live == cityPlayerHeldVehicle(playback) ? playback.playerSeatedInHeldCar() || playback.vehicleDriverSlot(*car->live)
+                                                                 : car->live->driverObject() != nullptr;
+        else if (target && !car)
+            rides = cityNpcRides(playback, n.need(target).name);
+        if (!rides) {
+            melee.flags356 &= ~0x2000u;
+            n.raiseNpcEvent(13, n.combatSelf());
+        }
+    }
+    if (!(melee.flags356 & 0x2800u)) {
+        melee.adjustedDestination.reset();
+        return;
+    }
+    if (auto* body = cityCharacterBodyOf(playback, n.self)) {
+        std::array<float, 3> adjusted{};
+        body->checkDestination(n.self.pose->position, melee.destination, adjusted);
+        melee.adjustedDestination = adjusted;
+    }
+}
+
+// The CityRender NPC as the shared approach bodies (retail_npc.h) read it.
+class CityNpcVehicleApproach final : public RetailNpcVehicleApproach {
+public:
+    explicit CityNpcVehicleApproach(MeleeNpc& npc) : n(npc) {}
+    static std::shared_ptr<RetailNpcVehicle> view(const std::shared_ptr<CityVehiclePhysics>& car)
+    {
+        return car ? std::make_shared<RetailWorldNpcVehicle>(car->vehicle(), car->vehicleIdentity()) : nullptr;
+    }
+    bool isDead() override { return n.combatIsDead(); }
+    std::uint32_t& flags356() override { return n.self.melee->flags356; }
+    std::shared_ptr<RetailNpcVehicle> vehicle() override { return view(n.self.melee->approachVehicle.lock()); }
+    bool vehicleIs(const std::shared_ptr<RetailNpcVehicle>& value) override
+    {
+        const auto car = n.self.melee->approachVehicle.lock();
+        return (car ? &car->vehicle() : nullptr) == (value ? &vehicleOf(*value) : nullptr);
+    }
+    void setVehicle(const std::shared_ptr<RetailNpcVehicle>& value) override
+    {
+        n.self.melee->approachVehicle = n.terrain.heightmap->vehicleWorld().physicsOf(vehicleOf(*value));
+    }
+    void clearVehicleField() override { n.self.melee->approachVehicle.reset(); }
+    const void* entryDoor() override { return n.self.melee->entryDoor; }
+    void setEntryDoor(const void* door) override { n.self.melee->entryDoor = door; }
+    void setDestination(const Point& p, std::int32_t limit) override { n.npcSetDestination(p, limit); }
+    Point adjustedDestination() override
+    {
+        // Before the first CheckDestination on this way (cityNpcBeforeUpdate) the destination itself.
+        return n.self.melee->adjustedDestination.value_or(n.self.melee->destination);
+    }
+    void runToLocation(const Point& p) override { n.npcCharacterRunToLocation(p); }
+    void walkToLocation(const Point& p) override { n.npcCharacterWalkToLocation(p); }
+    Point position() override { return n.combatPosition(); }
+    void setPosition(const Point& p) override { cityCrewPlace(entry(), *n.self.pose, p); }
+    void goToVehicle(const std::shared_ptr<RetailNpcVehicle>& v, bool left, bool run, bool force, bool flag) override
+    {
+        retailNpcGoToVehicle(*this, v, left, run, force, flag);
+    }
+    void enterVehicle(bool left, bool getIn, bool waitForDoor) override;
+
+private:
+    static RetailVehicle& vehicleOf(RetailNpcVehicle& view) { return static_cast<RetailWorldNpcVehicle&>(view).vehicle(); }
+    CityCharacterBodies::Entry& entry()
+    {
+        auto* e = cityNpcEntry(n.playback, n.self);
+        if (!e) throw std::logic_error("OG-595: an NPC at a car door without its body entry.");
+        return *e;
+    }
+    MeleeNpc& n;
+};
+
+// The same NPC as Character::enterVehicle 0x2f50c9 (without getIn), openVehicleDoor 0x2f4fed and throwOutDriver 0x2f4cf9
+// read it (retail_character_vehicle.h, checked against the original). The rows of the other transitions throw.
+class CityPullerTransition final : public RetailCharacterVehicleTransition {
+public:
+    CityPullerTransition(MeleeNpc& n, CityCharacterBodies::Entry& e, std::shared_ptr<CityVehiclePhysics> car)
+        : n(n), e(e), playback(n.playback), melee(*n.self.melee), pose(*n.self.pose), car(std::move(car))
+    {
+    }
+    bool lockedControls = false; // this transition called CControlManager::lock
+
+    Object self() override { return meleeToken(melee); }
+    std::uint32_t& flags240() override { return melee.movementFlags; }
+    void copyVehiclePhysicInfo() override // PhysicAttributes::SetPhysicInfo 0x31eb15, as CityCrewTransition's
+    {
+        if (pose.groundTriangle) return;
+        if (const auto selected = vehicle().groundTriangle())
+            pose.groundTriangle = cityGroundIndexOf(*e.owner->terrain, *selected, "PhysicAttributes::SetPhysicInfo 0x0031eb15");
+    }
+    void sceneSetRotation(const Quaternion& rotation) override { pose.yaw = meleeYaw(rotation); }
+    void setBodyXForm(float x, float y, float) override { cityCrewPlace(e, pose, {x * 100.f, y * 100.f, 0.f}); }
+    bool setAnimation(Object character, std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) override
+    {
+        if (character == self()) return n.combatSetAnimation(id, speed, loop, rootMotion, directional);
+        playback.pedestrianSetAnimation(driverSlot(character), id, speed, loop, rootMotion, directional);
+        return true;
+    }
+    bool isPlayer(Object character) override { return character && character == n.playerObject(); }
+    Object player() override { return n.playerObject(); }
+    void show(Object character) override
+    {
+        // The player is drawn in the seat from the car's pose; showing him is all that is left (CityVehiclePose::driverShown).
+        if (isPlayer(character)) playback.vehicle->driverShown = true;
+        else if (character != self()) playback.pedestrianShow(driverSlot(character));
+        // The puller himself (throwOutDriver from the right door): visible, at the seat positionInVehicle gave him.
+    }
+    void positionInVehicle(Object character, bool left) override
+    {
+        if (isPlayer(character)) return; // CityRender's seated player follows the car's driver seat already
+        if (character != self()) return playback.pedestrianPositionInVehicle(driverSlot(character), left);
+        const auto frame = vehicle().seatFrame(left);
+        if (!left) pose.yaw = meleeYaw(retailCharacterSeatRotation(frame.absolute));
+        cityCrewSeat(e, pose, frame, left);
+    }
+    // PlayerTest::stopDriving 0x304701(14, true). CityRender's seat is left first: the EvPlayer 10 it raises reaches the
+    // controllers with the player on foot (+0xf0 0x400 cleared at 0x3047ee before the raise).
+    void stopDriving(Object, std::int32_t state, bool left) override
+    {
+        const auto frame = vehicle().seatFrame(left);
+        const auto* scene = vehicle().vehicle().sceneNode();
+        if (!scene) throw std::logic_error("OG-595: PlayerTest::stopDriving's vehicle rotation without the car's scene.");
+        const auto yaw = cityPlayerSceneYaw(retailPlayerSceneRotationFromVehicle(scene->root().rotation()));
+        playback.driverPulls.clear(); // finishedStopDriving 0x301df9 unlocks and mobilizes from here on
+        playback.placeThrownOutPlayer(n.terrain,
+                                      retailCharacterSeatPosition(left, frame.low, {frame.door[12], frame.door[13], frame.door[14]},
+                                                                  frame.right, frame.front),
+                                      yaw);
+        ++playback.playerThrowOuts;
+        playback.playerStopDriving(state, left);
+        playback.controlLock(); // 0x3047c6
+    }
+    void lockControls() override
+    {
+        lockedControls = true;
+        playback.controlLock();
+    }
+    bool hasVehicle() override { return bool(car); }
+    bool isDoorClosed(bool left) override { return vehicle().npcDoor(left).state != CityVehiclePhysics::NpcDoor::open; }
+    bool isDoorOpened(bool left) override { return !isDoorClosed(left); }
+    // Vehicle::openDoor 0x313a7d: the closed word, the clip car_open_door and sound 122.
+    void openDoor(bool left) override
+    {
+        vehicle().openNpcDoor(left);
+        n.combatPlaySound(122);
+        ++playback.vehicleDoorsOpened;
+    }
+    void openDoorFromInside(bool left) override { openDoor(left); } // the clip car_exit_car in the original
+    void immobilize() override
+    {
+        vehicle().vehicle().immobilize();
+        if (held()) playback.vehicle->speed = 0;
+    }
+    bool immobilized() override { return vehicle().vehicle().state().immobilized; }
+    // Vehicle +696. The player sits in the car CityRender drives while its seat and +0xf0 0x400 say so (the driver word of
+    // that car follows them only in CityPlayback::drive); any other driver is an NPC in a SpawnPoint slot.
+    Object driver() override
+    {
+        if (held() && playback.vehicle->occupied && (!playback.playerInVehicleFlag || playback.playerInVehicleFlag()))
+            return n.playerObject();
+        return playback.vehicleDriverSlot(vehicle().vehicle()) ? const_cast<Object>(vehicle().vehicle().driverObject()) : nullptr;
+    }
+    void setDriver(Object character) override
+    {
+        if (character && character != self()) unreached("Vehicle::setDriver of another Character");
+        vehicle().vehicle().setDriver(character, character ? const_cast<RetailPhysicsOwnerState*>(&e.body->owner()) : nullptr);
+        ++playback.driverThrowOuts;
+    }
+    bool isLowVehicle() override { return vehicle().vehicle().isLowVehicle(); }
+    void stop() override
+    {
+        vehicle().vehicle().stop();
+        if (held()) playback.vehicle->speed = 0;
+    }
+    RetailSceneMatrix doorAbsolute(bool left) override { return vehicle().seatFrame(left).door; }
+
+    // ---- not reached by the three transitions above
+    void setExitPending(bool) override { unreached("Character +256"); }
+    bool exitMark() override { unreached("Character +289"); }
+    void setExitMark() override { unreached("Character +289"); }
+    void removeCollisions() override { unreached("Character::removeCollisions"); }
+    void resetCollisions() override { unreached("Character::resetCollisions"); }
+    RetailSceneMatrix sceneAbsolute() override { unreached("getAbsoluteTransformation"); }
+    Quaternion getRotation() override { unreached("GetRotation"); }
+    void setRotation(const Quaternion&) override { unreached("SetRotation"); }
+    void setTargetToVehicle() override { unreached("SetTarget"); }
+    void clearVehicle() override { unreached("setVehicle(NULL)"); }
+    std::int32_t specificAnimation(std::int32_t) override { unreached("getSpecificAnimation"); }
+    std::int32_t driverBehavior() override { unreached("Character +240"); }
+    std::int32_t category(Object) override { unreached("s_type"); }
+    std::int32_t category428() override { unreached("NPC +428"); }
+    Object target260() override { unreached("Character +260"); }
+    Object vehicleDriverOf(Object) override { unreached("the target's driver"); }
+    void removeAi() override { unreached("AIManager::removeAI"); }
+    void addAi(std::int32_t) override { unreached("AIManager::addAI"); }
+    void attackTarget(Object) override { unreached("NPC::attackTarget"); }
+    void raiseNpcEvent(std::int32_t) override { unreached("EventManager::raise"); }
+    void unlockControls() override { unreached("CControlManager::unlock"); }
+    std::int32_t lrand48() override { unreached("lrand48"); }
+    void playSound(std::int32_t) override { unreached("playEx"); }
+    Object vehicleObject() override { unreached("+188 as a LevelObject"); }
+    void closeDoor(bool) override { unreached("Vehicle::closeDoor"); }
+    void mobilize() override { unreached("Vehicle::mobilize"); }
+    std::uint32_t& flags344() override { unreached("Vehicle +344"); }
+    float entryAnimationScale() override { unreached("Vehicle +308"); }
+    float doorAnimationScale() override { unreached("Vehicle +312"); }
+    void hideHighlight() override { unreached("showHighlight"); }
+
+private:
+    [[noreturn]] static void unreached(const char* row)
+    {
+        throw std::logic_error(std::string("OG-595: ") + row + " of an NPC that pulls a driver out.");
+    }
+    CityVehiclePhysics& vehicle()
+    {
+        if (!car) throw std::logic_error("OG-595: a Character +188 row with +188 NULL (original NULL dereference).");
+        return *car;
+    }
+    bool held() const { return playback.vehicle && playback.vehicle->physics == car; }
+    size_t driverSlot(Object character)
+    {
+        const auto slot = playback.vehicleDriverSlot(vehicle().vehicle());
+        if (!slot || character != vehicle().vehicle().driverObject()) unreached("a Character that is no driver");
+        return *slot;
+    }
+    MeleeNpc& n;
+    CityCharacterBodies::Entry& e;
+    CityPlayback& playback;
+    CityMeleeState& melee;
+    CityPlayerPose& pose;
+    std::shared_ptr<CityVehiclePhysics> car;
+};
+
+void CityNpcVehicleApproach::enterVehicle(bool left, bool getIn, bool waitForDoor)
+{
+    if (getIn) meleeUnported("Character::getInVehicle 0x2f390d (an NPC that drives off: +356 0x800)");
+    auto& playback = n.playback;
+    const auto car = n.self.melee->approachVehicle.lock();
+    if (!car) throw std::logic_error("OG-595: Character::enterVehicle 0x2f50c9 with +188 NULL.");
+    CityPlayerPose& pose = *n.self.pose;
+    pose.walking = false;
+    const bool wasLocked = playback.controlsLocked(), wasImmobilized = car->vehicle().state().immobilized;
+    CityPullerTransition transition(n, entry(), car);
+    retailCharacterEnterVehicle(transition, left, getIn, waitForDoor);
+    if (!transition.lockedControls) return;
+    CityPlayback::DriverPull pull{n.self.name, car, !wasLocked, !wasImmobilized};
+    if (!playback.driverPulls.empty()) { // a second attacker at the other door: what the first one found
+        pull.locked = playback.driverPulls.front().locked;
+        pull.immobilized = playback.driverPulls.front().immobilized;
+    }
+    playback.driverPulls.push_back(std::move(pull));
+}
+
+void cityNpcGoToVehicle(MeleeNpc& n, const std::shared_ptr<CityVehiclePhysics>& car, bool left, bool run, bool force,
+                        bool flag)
+{
+    CityNpcVehicleApproach approach(n);
+    if (car && n.self.melee->approachVehicle.lock() != car) ++n.playback.vehicleApproaches;
+    retailNpcGoToVehicle(approach, CityNpcVehicleApproach::view(car), left, run, force, flag);
+}
+
+void cityNpcReapproachVehicle(MeleeNpc& n)
+{
+    if (!(n.self.melee->flags356 & 0x2800u)) return;
+    CityNpcVehicleApproach approach(n);
+    retailNpcReapproachVehicle(approach);
+}
+
+bool cityNpcArriveAtVehicle(MeleeNpc& n)
+{
+    if (!(n.self.melee->flags356 & 0x2800u)) return false;
+    CityNpcVehicleApproach approach(n);
+    return retailNpcArriveAtVehicle(approach);
+}
+
+void cityNpcThrowOutDriver(MeleeNpc& n, bool left)
+{
+    auto* e = cityNpcEntry(n.playback, n.self);
+    if (!e) throw std::logic_error("OG-595: Character::throwOutDriver 0x2f4cf9 of an NPC without its body entry.");
+    CityPullerTransition transition(n, *e, n.self.melee->approachVehicle.lock());
+    retailCharacterThrowOutDriver(transition, left);
+}
+
 } // namespace
+
+void CityPlayback::stepDriverPulls(const CityOpening& opening, const CityTerrain& terrain)
+{
+    if (driverPulls.empty()) return;
+    if (!player || !opening.payphone) throw std::logic_error("OG-595: a driver pull without the Player.");
+    MeleeNpc self(*this, opening, terrain,
+                  MeleeBody{&playerCombat, &*player, &playerHealth, &openingPlayer(opening), nullptr, "Player", true});
+    const auto goesOn = [&](const DriverPull& pull) {
+        const auto token = self.tokenOf(pull.attacker);
+        if (!token) return false; // despawned
+        const auto attacker = self.need(token);
+        // The door clip runs, or waits for the end of a clip that canAnimationBeInterrupted 0x2f148d keeps (a punch at the
+        // arrival: Character::setAnimation stores 22 / 23 as the next one).
+        const auto& clock = attacker.melee->clock;
+        const auto door = [](int32_t clip) { return clip == 22 || clip == 23; };
+        return *attacker.health > 0 && (attacker.melee->movementFlags & 0x100000u) &&
+               (door(clock.animation) || door(clock.nextAnimation));
+    };
+    const auto last = driverPulls.back();
+    driverPulls.erase(std::remove_if(driverPulls.begin(), driverPulls.end(),
+                                     [&](const DriverPull& pull) { return !goesOn(pull); }),
+                      driverPulls.end());
+    if (!driverPulls.empty()) return;
+    // Nobody is left to pull the player out. The seat's other ends (the exit, the jump-out, the respawn, the failure
+    // screen) unlock and mobilize by themselves, a dead player's controls stay locked for the failure screen.
+    const auto car = last.car.lock();
+    if (!car || !vehicle || vehicle->physics != car || !vehicle->occupied || (playerInVehicleFlag && !playerInVehicleFlag()))
+        return;
+    if (last.immobilized) car->vehicle().mobilize();
+    if (last.locked && playerHealth > 0) controlUnlock();
+    ++driverPullsReleased;
+}
 
 void CityPlayback::pedestrianPositionInVehicle(size_t slot, bool left)
 {
@@ -9664,6 +10168,7 @@ void CityPlayback::raiseNpcVehicleEvent(const CityOpening& opening, const CityTe
 
 void CityPlayback::beginDoorAction(size_t side, bool exiting)
 {
+    if (vehicle->physics) vehicle->physics->resetNpcDoors(); // OG-595: the player's own door clips from here on
     vehicle->doorAction = CityVehiclePose::DoorAction{side, exiting, 0};
     vehicle->driverThrow.reset();
     controlLock(); // Character::openVehicleDoor 0x2f508c / 0x2f50be, updateCarInteraction 0x3041a2, stopDriving 0x3047c6
@@ -9730,6 +10235,15 @@ void CityPlayback::placeJumpOutPlayer(const CityTerrain& terrain, const std::arr
     ++jumpOutPlacements;
 }
 
+void CityPlayback::placeThrownOutPlayer(const CityTerrain& terrain, const std::array<float, 3>& seat, float yaw)
+{
+    placeJumpOutPlayer(terrain, seat, yaw); // the same leaving of CityRender's seat, at the seat point
+    --jumpOutPlacements;
+    vehicle->speed = 0; // Vehicle::Stop at 0x2f4d48
+    vehicle->driverShown = false;
+    playerThrownOut = true;
+}
+
 bool CityPlayback::syncPlayerBodyToPosition()
 {
     auto* bodies = characterBodies.get();
@@ -9754,7 +10268,9 @@ bool CityPlayback::playerJumpOutAnimation(const CityOpening& opening, const City
 {
     (void)terrain;
     auto& clock = playerCombat.clock;
-    if (id != 7 && id != 8 && !(id == -1 && (clock.animation == 7 || clock.animation == 8))) return false;
+    // OG-595: and the thrown-out clips 30..33 (case 14's 0x304c0e).
+    if (!cityPlayerLeavesCarOnClock(id) && !(id == -1 && cityPlayerLeavesCarOnClock(clock.animation))) return false;
+    if (id != -1) playerThrownOut = false; // the clip on the clock keeps the collisions removed from here on
     // The clock CityRender advances on the player is updatePlayerFight's (PlayerTest::Update's updateAnim), which runs
     // with the opening's player Character (CityOpening::payphone); without it the clip would never end.
     if (!player || !opening.payphone)

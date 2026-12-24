@@ -35,6 +35,7 @@ class b2Body;
 class b2ContactFilter;
 class b2ContactListener;
 class b2World;
+class CityVehiclePhysics;
 class RetailAudio;
 class RetailHeightTerrain;
 class RetailIrrlichtRandomizer;
@@ -221,6 +222,9 @@ class CityVehicleWorld {
     // owner). NULL: none.
     RetailVehicle *vehicleOf(const RetailLevelObject *object) const;
     RetailVehicle *vehicleOfOwner(const RetailPhysicsOwnerState &owner) const;
+    // OG-595: the CityVehiclePhysics registered in this world whose Vehicle is `car` (an address compare), as the shared
+    // owner that holds it; NULL: none.
+    std::shared_ptr<CityVehiclePhysics> physicsOf(const RetailVehicle &car) const;
     // OG-441: the AIManager vehicle controllers (VehicleController / CopVehicleController) that drive this world's
     // Vehicles (AIManager +12, the list AIManager::addAI(Vehicle*) 0x340305 appends to).
     std::size_t aiControllers() const;
@@ -466,7 +470,7 @@ struct CityVehicleCallees {
     bool blockingCommandsSkipped = false;
 };
 
-class CityVehiclePhysics {
+class CityVehiclePhysics : public std::enable_shared_from_this<CityVehiclePhysics> {
   public:
     // Vehicle(int) + Vehicle::Load 0x30ff41 of the car's Structs::Car record (objectType 3) over the actor's
     // model and skins, CreateBody in `heightmap`'s world, then the pose: SetRotation / SetPosition and
@@ -576,6 +580,21 @@ class CityVehiclePhysics {
 
     RetailVehicle &vehicle();
     const RetailVehicle &vehicle() const;
+    // OG-595: the Vehicle as an owner that a seat view (RetailWorldNpcVehicle, Character +188) can watch.
+    std::weak_ptr<RetailVehicle> vehicleIdentity() const;
+
+    // ---- OG-595: a door an NPC opened (Character::openVehicleDoor 0x2f4fed's Vehicle::openDoor 0x313a7d). A CityRender
+    // car loads no door animators, so the Vehicle's own closed words cannot take the call; these are its left / right
+    // words and the time of the door's clip. isDoorOpened 0x307e59 / isDoorClosed 0x307e79 read them, and Vehicle::Update's
+    // closeDoor 0x30a58d above 10 km/h (or the player's next use of the doors, resetNpcDoors) closes the door.
+    enum class NpcDoor { closed, open, closing };
+    struct NpcDoorState {
+        NpcDoor state = NpcDoor::closed;
+        std::uint32_t elapsedMs = 0; // since the open or close began (the world's clock)
+    };
+    NpcDoorState npcDoor(bool left) const;
+    void openNpcDoor(bool left);
+    void resetNpcDoors();
 
     // ---- OG-509: the car's own dead timer and explode (VEHICLE.md "OG-509"). A CityRender car that is not the
     // CityPlayback car (a SpawnPoint traffic or parked car, the race rival, the Cooper's car) runs Vehicle::Update

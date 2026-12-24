@@ -34,6 +34,7 @@ int wmain(int argc, wchar_t** argv)
             verifyThrownOutDriver(retailCar, false); // OG-686
             verifyThrownOutDriver(retailCar, true);
             verifyThrownOutDriver(retailCar, false, true);
+            verifyPlayerPulledOut(retailCar); // OG-595
             verifyVehicleCameraAfterOpening(retailCar);
             verifyOverlappingSpawnDepenetration(retailCar); // OG-419
             std::cout << "city_collision vehicle fixtures passed\n";

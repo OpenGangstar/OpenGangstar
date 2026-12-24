@@ -3,6 +3,7 @@
 #include "application_input_smoke.h"
 #include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
+#include "city_car_arrest_smoke.h" // OG-595
 #include "city_combat_draw.h"
 #include "city_items.h"
 #include "city_particles.h"
@@ -7277,7 +7278,10 @@ public:
     void unlockControls() override
     {
         playbackPlayer("CControlManager::unlock 0x0032d445");
-        if (city.scriptPlayerCar.carState == RetailPlayerCarState::jumpedOut) city.playback.controlUnlock();
+        // OG-595: and the thrown-out player's (+372 16).
+        if (city.scriptPlayerCar.carState == RetailPlayerCarState::jumpedOut ||
+            city.scriptPlayerCar.carState == RetailPlayerCarState::thrownDone)
+            city.playback.controlUnlock();
     }
     void enterCar(bool changeCamera) override
     {
@@ -7883,6 +7887,18 @@ static bool beginCityPlayerDoorFeed(CityRender& city, bool cinematic)
     // OG-608: PlayerTest::switchAnim 0x303bb9 at the end of the jump-out clip on the player's Character clock.
     if (!city.playback.playerCarSwitchAnim)
         city.playback.playerCarSwitchAnim = [&city] { city.scriptPlayerCar.switchAnim(*city.scriptPlayerCarHost); };
+    // OG-595: PlayerTest::stopDriving 0x304701 of Character::throwOutDriver 0x2f4d6e (an NPC pulls the player out).
+    if (!city.playback.playerStopDriving)
+        city.playback.playerStopDriving = [&city](int32_t state, bool left) {
+            city.scriptPlayerCar.stopDriving(*city.scriptPlayerCarHost, state, left);
+        };
+    // Character +124 is one word in the original. updateCarInteraction's cases 15 and 10 end as soon as it names no thrown-out
+    // or jump-out clip, also when another clip replaced it (PlayerTest::Stop 0x301a3d's 212 at a failed mission's screen).
+    if (const auto clip = city.playback.playerCombat.clock.animation;
+        (city.scriptPlayerCar.carState == RetailPlayerCarState::beingThrown ||
+         city.scriptPlayerCar.carState == RetailPlayerCarState::jumpingOut) &&
+        clip != 7 && clip != 8 && (clip < 30 || clip > 33))
+        city.scriptPlayerCar.currentAnimation = clip;
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
     city.scriptPlayerDoorOpened = false;
@@ -9226,12 +9242,16 @@ void citySmokeParkDetour(CityRender& render, const std::function<void(double)>& 
                          const std::function<void(WPARAM, bool)>& key);
 void citySmokeTakeCarInMission(CityRender& render, const std::function<void(double)>& update,
                                const std::function<void(WPARAM, bool)>& key);
+bool cityCarArrestSoakRun(CityRender& render, const std::function<void(WPARAM, bool)>& key); // OG-595
+// OG-686 (--take-car-smoke-test): the scenario ended the run (before script 18 it is the whole run).
+struct CitySmokeDone {};
 bool cityMissionSkipButtonShown(const CityRender& city);
 void cityPressEnterAtSmokeCar(CityRender& render, CityVehiclePose& car, const std::function<void(double)>& update,
                               const std::function<void(WPARAM, bool)>& key, bool place, double pressMs)
 {
     if (render.parkDetourPending && &car == &*render.playback.vehicle && cityPlaybackCarName(render) == render.scriptCar) {
         render.parkDetourPending = false;
+        if (render.takeCarDetour && cityCarArrestSoakRun(render, key)) throw CitySmokeDone{}; // OG-595: the soak in a mission
         if (render.takeCarDetour) citySmokeTakeCarInMission(render, update, key);
         else citySmokeParkDetour(render, update, key);
     }
@@ -9422,8 +9442,6 @@ void citySmokeArriveSeated(CityRender& render, uint32_t script, const std::array
               << ".\n" << std::flush;
 }
 
-// OG-686 (--take-car-smoke-test): the scenario ended the run (before script 18 it is the whole run).
-struct CitySmokeDone {};
 size_t placeCitySmokeOfficer(CityRender& render, float metres, float bearing, const char* smoke);
 std::shared_ptr<CityVehiclePhysics> citySpawnCarPhysics(const CityRender& city, size_t slot);
 void citySmokeLeaveCar(CityRender& render, const std::function<void(double)>& update,
@@ -9898,6 +9916,153 @@ void citySmokeTakeCarSoak(CityRender& render, const std::function<void(double)>&
     std::cout << "; drivers " << render.driversSpawned << " (reclaimed " << render.driversReclaimed << ", no slot "
               << render.driversNoSlot << "), hijacked " << playback.driversHijacked << ", punches on cars "
               << playback.vehiclePunches << ", released " << render.unusedCarsReleased << ".\n" << std::flush;
+}
+
+// OG-595: what the runs of city_car_arrest_smoke.h need of CityRender.
+CityCarArrestSmokeHost cityCarArrestHost(CityRender& render, const std::function<void(WPARAM, bool)>& key)
+{
+    CityCarArrestSmokeHost host;
+    host.playback = &render.playback;
+    // OPENGANGSTAR_OG686_VIEW=1 only, for frame dumps: the frame is drawn from beside the car (as in citySmokeTakeCars).
+    const char* viewValue = std::getenv("OPENGANGSTAR_OG686_VIEW");
+    const bool view = viewValue && std::string(viewValue) == "1";
+    host.update = [&render, view](double ms, bool press) {
+        if (view && render.playback.vehicle) {
+            const auto& c = render.playback.vehicle->position;
+            const float yaw = render.playback.vehicle->yaw * 0.017453292519943295f;
+            auto node = render.camera.manager.node;
+            node.target = {c[0], c[1], c[2] + 80};
+            node.position = {c[0] + std::cos(yaw) * 480 + std::sin(yaw) * 280,
+                             c[1] + std::sin(yaw) * 480 - std::cos(yaw) * 280, c[2] + 260};
+            render.diagnosticCameraView = node;
+        }
+        render.parkDetourUpdate(ms, press);
+    };
+    const std::function<void(double)> frame = [update = host.update](double ms) { update(ms, false); };
+    host.key = [key](std::uint32_t which, bool down) { key(which, down); };
+    host.enterOpeningCar = [&render, frame, key] {
+        if (!render.playback.vehicle) throw std::runtime_error("OG-595 smoke: no opening car.");
+        cityPressEnterAtSmokeCar(render, *render.playback.vehicle, frame, key, true, 16);
+    };
+    host.enterParkedCar = [&render, frame, key] { citySmokeEnterParkedCar(render, frame, key); };
+    host.stealCar = [&render, frame, key](bool police, const std::function<void(int)>& each) {
+        const auto slot = citySmokeTrafficCar(render, frame, police);
+        if (!citySpawnCarPhysics(render, slot)) frame(16); // its body comes with the next frame
+        if (!citySpawnCarPhysics(render, slot)) throw std::runtime_error("OG-686 smoke: no Vehicle on the spawned car.");
+        return citySmokePullDriver(render, slot, frame, key, false, false, each).seated;
+    };
+    host.placeOfficer = [&render](float metres, float bearing) {
+        return placeCitySmokeOfficer(render, metres, bearing, "OG-595 smoke");
+    };
+    host.placeAttacker = [&render]() -> std::optional<std::size_t> {
+        auto& playback = render.playback;
+        const auto& pool = render.spawnScheduler->spawnPool();
+        for (std::size_t slot = 0; slot < pool.capacity(); ++slot) {
+            const auto& actor = render.spawnMeshes[slot].actor;
+            // NPC +428 1 or 2 (a CivAgressiveController), +392 0 (Fists)
+            if (render.spawnPoses[slot] || !actor || !actor->npcRecord || actor->npcRecord->fields[10] != 0 ||
+                (actor->npcRecord->fields[0] != 1 && actor->npcRecord->fields[0] != 2))
+                continue;
+            const auto acquired = render.spawnScheduler->acquire(pool.metatype(slot));
+            if (!acquired || render.spawnPoses[*acquired]) continue;
+            CityPlayerPose motion{playback.vehicle ? playback.vehicle->position : playback.player->position, 0};
+            motion.position[0] += 400;
+            if (const auto ground = render.terrain.groundContact(motion.position, std::nullopt, 300, 300)) {
+                motion.position[2] = ground->height;
+                motion.groundTriangle = ground->triangle;
+            }
+            auto& spawned = render.spawnPoses[*acquired].emplace(CityRender::SpawnPose{motion, {}, 5, 5});
+            spawned.listZeroAdded = playback.nextListZeroAdd();
+            spawned.npc = CityPedestrianNpc::spawned(*render.spawnMeshes[*acquired].actor, pool.metatype(*acquired));
+            bindCityPedestrians(render);
+            playback.spawnPedestrianBody(render.opening, render.terrain, *acquired);
+            playback.addPedestrianAi(render.opening, render.terrain, *acquired);
+            spawned.npc->melee.target = "Player"; // NPC::attackTarget(player)'s +260 and +356 0x40
+            spawned.npc->melee.flags356 |= 0x40u;
+            return acquired;
+        }
+        return std::nullopt;
+    };
+    host.blockDoor = [&render] {
+        auto& playback = render.playback;
+        if (!playback.vehicle || !playback.vehicle->physics) return false;
+        for (auto& pose : render.spawnPoses) {
+            if (!pose || pose->objectType != 3 || !pose->body.physics || pose->body.physics == playback.vehicle->physics) continue;
+            const auto frame = playback.vehicle->physics->seatFrame(true);
+            const std::array<float, 3> at{frame.door[12] - frame.right[0] * 140.f, frame.door[13] - frame.right[1] * 140.f,
+                                          playback.vehicle->position[2]};
+            const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+            if (!ground) return false;
+            auto& car = const_cast<CityVehiclePhysics&>(*pose->body.physics);
+            car.teleport({at[0], at[1], ground->height}, playback.vehicle->yaw,
+                         render.terrain.groundNavigation.at(ground->triangle));
+            car.vehicle().immobilize();
+            return true;
+        }
+        return false;
+    };
+    host.failMission = [&render] {
+        const auto before = render.mission.failureCount();
+        if (render.missionHost) render.mission.fail(*render.missionHost);
+        return render.mission.failureCount() != before;
+    };
+    host.startScene = [&render] {
+        auto& playback = render.playback;
+        // Script 18 at its entrance: the first mission of the Continue at checkpoint 18.
+        if (render.missionTitleIndex != 0 || playback.openingMissionsPaid[1] || !render.opening.payphone->postFight.nextCheckpoint ||
+            cityInCinematic(render) || render.nextMissionFadeMs)
+            return false;
+        const auto at = render.opening.payphone->postFight.nextCheckpoint->marker.position;
+        const auto ground = render.terrain.groundContact(at, std::nullopt, 300, 300);
+        if (!ground) return false;
+        if (playback.vehicle && playback.vehicle->occupied && playback.vehicle->physics)
+            playback.vehicle->physics->teleport({at[0], at[1], ground->height}, playback.vehicle->yaw,
+                                                render.terrain.groundNavigation.at(ground->triangle));
+        else
+            placeSmokePlayer(render, at);
+        return true;
+    };
+    host.setWanted = [&render](std::int32_t level) { render.wanted.setLevel(level); };
+    host.seated = [&render] { return (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) != 0; };
+    host.carState = [&render] { return static_cast<std::int32_t>(render.scriptPlayerCar.carState); };
+    host.controlsReady = [&render] { return !cityInCinematic(render) && !cityGs3dUpdateBlocked(render); };
+    host.failing = [&render] {
+        return render.playback.missionFailure || render.failureStateEntered || render.revive || render.bustedMenu ||
+               render.playback.playerArrested || render.playback.rewindPending();
+    };
+    host.bribeAsked = [&render] { return render.bustedMenu != nullptr; };
+    host.failure = [&render] {
+        const auto& p = render.playback;
+        return "missionFailure " + std::to_string(p.missionFailure.has_value()) + ", GSFailure " +
+               std::to_string(render.failureStateEntered) + ", Revive " + std::to_string(render.revive.has_value()) +
+               ", GSBustedMenu " + std::to_string(render.bustedMenu != nullptr) + ", +424 " + std::to_string(p.playerArrested) +
+               ", rewind " + std::to_string(p.rewindPending());
+    };
+    host.npc = [&render](std::size_t slot) {
+        return render.spawnPoses[slot] && render.spawnPoses[slot]->npc ? &*render.spawnPoses[slot]->npc : nullptr;
+    };
+    host.pose = [&render](std::size_t slot) { return render.spawnPoses[slot] ? &render.spawnPoses[slot]->motion : nullptr; };
+    host.despawn = [&render](std::size_t slot) { despawnCitySpawnSlot(render, slot, "OG-595 smoke"); };
+    host.presented = [&render] { return render.probe.presented; };
+    host.movePlayer = [&render, place = std::make_shared<std::minstd_rand>(595)] {
+        const auto& scheduler = *render.spawnScheduler;
+        const auto& point = scheduler.point((*place)() % scheduler.pointCount());
+        if (!render.terrain.groundContact(point.position, std::nullopt, 300, 300)) return false;
+        placeSmokePlayer(render, point.position);
+        return true;
+    };
+    return host;
+}
+
+// OPENGANGSTAR_OG595_SOAK=<seed>:<frames>[:<interruption>:<phase>]; false without it.
+bool cityCarArrestSoakRun(CityRender& render, const std::function<void(WPARAM, bool)>& key)
+{
+    const char* soak = std::getenv("OPENGANGSTAR_OG595_SOAK");
+    unsigned seed = 0, frames = 0;
+    int interruption = -1, phase = -1;
+    if (!soak || sscanf_s(soak, "%u:%u:%d:%d", &seed, &frames, &interruption, &phase) < 2) return false;
+    cityCarArrestSoak(cityCarArrestHost(render, key), seed, frames, interruption, phase);
+    return true;
 }
 
 // OG-686: beside a script's own car: a traffic car is taken, driven and left; the script goes on waiting for its car, which
@@ -12469,8 +12634,9 @@ CitySmokeWindowInput citySmokeWindowInput(HWND window, Win32TouchInput& touch)
             }};
 }
 
+// OG-595: with `car` the officer pulls the player out of the opening car first (cityCarArrestSeat); the rest is the same.
 void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>& update, const CitySmokeWindowInput& input,
-                     bool refused)
+                     bool refused, const CityCarArrestSmokeHost* car = nullptr)
 {
     auto& playback = render.playback;
     if (!playback.player || playback.playerHealth <= 0 || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
@@ -12485,6 +12651,7 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
     const auto beretta = [&] { return weapons.getWeaponInList(1); };
     if (!beretta()) throw std::runtime_error("OG-532 smoke: the Player's weapon list has no Beretta.");
     if (beretta()->isLocked()) weapons.unlockWeapon(1);
+    if (car) cityCarArrestSeat(*car);
     const auto arrestsBefore = render.achievements->stat(23);
     const auto callsBefore = playback.npcArrestCalls, storesBefore = playback.npcArrests;
     const auto officer = placeCitySmokeOfficer(render, 4.f, 180.f, "OG-532 smoke"); // labelled above
@@ -12515,6 +12682,7 @@ void cityArrestSmoke(CityRender& render, const std::function<void(double, bool)>
               << playback.npcArrestCalls - callsBefore << " _detect calls of it, " << playback.npcArrests - storesBefore
               << " +424 stores); player health " << playback.playerHealth << "; failure " << playback.missionFailure.has_value()
               << ".\n" << std::flush;
+    if (car) cityCarArrestCheck(*car);
     if (arrestFrame < 0 || bit31Frame < 0 || bit31Frame > arrestFrame ||
         std::find(animations.begin(), animations.end(), 164) == animations.end() ||
         playback.npcArrestCalls - callsBefore != 1 || playback.npcArrests - storesBefore != 1 || !playback.missionFailure ||
@@ -25329,6 +25497,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
                     cityLoadPlayerJumpOutClips(render->opening, *render->animatorDatabase); // OG-608
+                    addCityPullOutClips(render->opening, *render->animatorDatabase);        // OG-595
                     render->respawnTargets = loadCityRespawnTargets(city); // OG-468: Respawn's list-2 objects
                     // OG-431: GS3DStuff::load step 12's BulletTraceManager() 0x2f0f89 scenes and the NPC Weapon scenes
                     // (CGameFactory, the load's animation library) the CityPlayback fight draws.
@@ -27560,6 +27729,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             };
                             if (script == windowsOpeningCheckpointScript) {
                                 render.parkDetourUpdate = [&](double ms, bool press) { update(ms, press); };
+                                // OG-595: the car variant of the arrest smoke, or its soak.
+                                if (cityCarArrestSoakRun(render, smokeKey)) throw CitySmokeDone{};
+                                if (const char* car = std::getenv("OPENGANGSTAR_OG595_CAR_ARREST"); car && std::string(car) == "1") {
+                                    const auto host = cityCarArrestHost(render, smokeKey);
+                                    cityArrestSmoke(render, host.update, citySmokeWindowInput(window, *touch), false, &host);
+                                    throw CitySmokeDone{};
+                                }
                                 const char* soak = std::getenv("OPENGANGSTAR_OG686_SOAK");
                                 unsigned seed = 0, frames = 0;
                                 if (soak && sscanf_s(soak, "%u:%u", &seed, &frames) == 2)

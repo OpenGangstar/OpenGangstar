@@ -875,8 +875,8 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     // - The feed's exit step (stopDriving(6), or 9 above 18 speed, 0x304701) runs after the dispatch. In the original the
     //   press is handled outside the frame (its own JNI entry, nativeOnTouch 0x2d13a1 -> appOnTouch 0x2d2511, not
     //   nativeRender's Application::Update), so the next frame's dispatch consumes 6 / 9 before its ScriptManager::update.
-    // Case 14 (thrownOut) left the set: only Character's stopDriving(14) (a driver pulled out by an NPC) sets it, and
-    // no production path does; a removed car there now reaches case 14's require, which throws naming the case.
+    // Case 14 (thrownOut: a driver pulled out by an NPC, OG-595) reads the vehicle word, which stopDriving(14) keeps: the
+    // first test below covers it.
     const auto dispatchReadsRemovedCar = [&] {
         using namespace RetailPlayerCarState;
         if (player.vehicle) return true;
@@ -958,7 +958,9 @@ void RetailPlayerDoorFeed::step(RetailPlayer& player, RetailPlayerHost& host, co
         // OG-608: the jump-out (stopDriving's +372 9 above 18 km/h, then cases 9 / 10 / 11) leaves the seat at case 9's
         // door placement with no exit animation: the player is on foot; the jump-out clip's end is switchAnim on the
         // host's Character clock, not an exiting phase.
-        if (player.carState == jumpOut || player.carState == jumpingOut || player.carState == jumpedOut) {
+        // OG-595: so does an NPC's Character::throwOutDriver (stopDriving(14), cases 14 / 15 / 16).
+        if (player.carState == jumpOut || player.carState == jumpingOut || player.carState == jumpedOut ||
+            player.carState == thrownOut || player.carState == beingThrown || player.carState == thrownDone) {
             fed = Phase::onFoot;
             break;
         }

@@ -454,6 +454,9 @@ struct CityPedestrianWalk {
 // OG-524 review diagnostic only: OPENGANGSTAR_OG524_NO_COP_AI=1 gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 no
 // AIManager controller and leaves EvWantedLevelChanged / EvWantedEscaped unbound (counted), as before OG-524.
 bool cityOg524NoCopAi();
+// OG-595 review diagnostic only: OPENGANGSTAR_OG560_NO_CAR_ARREST=1 keeps every NPC beside the car of a seated target
+// (NPC::goToVehicle 0x2fe169 does nothing), as before OG-595, to compare with older logs.
+bool cityOg560NoCarArrest();
 // OG-532 review diagnostic only: OPENGANGSTAR_OG532_NO_ARREST=1 keeps NPC::_detect's PlayerTest +240 read to the seat bit
 // (no arrest, so +424 stays false), PlayerTest::Respawn's flags240 and +424 stores off the Character clock word and
 // CityPlayback::playerArrested, and the CopBribe dialog's raster (and its descriptor set) unloaded, as before OG-532.
@@ -637,6 +640,9 @@ struct CityVehiclePose {
         float rate;
     };
     std::optional<InsideDoor> jumpOutDoor;
+    // OG-595: Character::openVehicleDoor 0x2f5046's Character::show of the player in the driver's seat when an NPC opened
+    // the door: the player is drawn from then on, also in a car whose player is hidden. Until the player leaves the seat.
+    bool driverShown = false;
     // OG-686: the player's clip 26 / 28 (PlayerTest::updateCarInteraction case 12 pulls the driver out of the left door)
     // between the door action's open and enter clips: while it plays the door action stands at the open clip's end.
     struct DriverThrow {
@@ -885,6 +891,14 @@ struct CityMeleeState {
     int32_t destinationLimitSquared = 10000;          // Character +0x78 (setDestination's limit * limit)
     // OG-439: NPC::wait 0x2fd735's +348 duration (seconds) and +352 elapsed time (ms); the NPC ctor sets 0 and -1.
     int32_t waitDuration = 0, waitElapsed = -1;
+    // OG-595: Character +188 / +192 of an NPC on its way to a car (NPC::goToVehicle 0x2fe169): the car (a car that left the
+    // world: NULL, as Vehicle::cleanTargets 0x30a4e8 leaves it) and the door dummy's identity. A crew officer's or a
+    // driver's seat stays CityPedestrianNpc::vehicle, which is the same word: he is never on such a way while he has it.
+    std::weak_ptr<CityVehiclePhysics> approachVehicle;
+    const void* entryDoor = nullptr;
+    // Character +104, which Character::CheckDestination 0x2f2135 writes: kept only while +356 has 0x2800 (every other
+    // walk goes to the destination itself, cityNpcMovementBranch).
+    std::optional<std::array<float, 3>> adjustedDestination;
     int32_t lastAnimation = -1; // the last selected clip (shown, held, while the NPC is down at -1)
     // Port bookkeeping: NPC::attackTarget(LevelObject*) 0x2fe339 was issued for the current attack trigger
     // (ActorAttack, opcode 46, or a GuardController's state 8: OG-423).
@@ -2157,6 +2171,30 @@ struct CityPlayback {
     // (updateAnim 0x303fe9 -> switchAnim): the native PlayerTest's body (RetailPlayer::switchAnim), bound by CityRender
     // (CityPlayerCarHost). Empty: the clip end throws (no PlayerTest to answer it).
     std::function<void()> playerCarSwitchAnim;
+    // ---- OG-595: the player pulled out of the driver's seat by an NPC (WANTED.md "OG-595").
+    // PlayerTest::stopDriving 0x304701(state, left) on the native PlayerTest, which Character::throwOutDriver 0x2f4d6e
+    // calls with (14, true): bound by CityRender with the player car clips. Empty: there is no PlayerTest that could end
+    // the pull-out, so no NPC goes to the player's car (vehicleApproachHolds counts it).
+    std::function<void(int32_t state, bool left)> playerStopDriving;
+    // Character::positionInVehicle 0x2f4a79(left) of the player (SetPosition at the seat point of the left door) and the
+    // scene rotation of PlayerTest::stopDriving 0x3047b4: the player leaves CityRender's seat there. `yaw`: degrees.
+    void placeThrownOutPlayer(const CityTerrain& terrain, const std::array<float, 3>& seat, float yaw);
+    // An NPC whose Character::openVehicleDoor 0x2f4fed locked the controls (0x2f508c) and immobilized the car while the
+    // player sat in it, until his throwOutDriver. Deviation: nothing in the original unlocks or mobilizes when he never
+    // gets there (killed, hit or despawned during the door clip), and the player stays locked in the car for good.
+    // stepDriverPulls gives both back then.
+    struct DriverPull {
+        std::string attacker;
+        std::weak_ptr<CityVehiclePhysics> car;
+        bool locked = false, immobilized = false; // who found the controls free / the car mobile before
+    };
+    std::vector<DriverPull> driverPulls;
+    void stepDriverPulls(const CityOpening& opening, const CityTerrain& terrain);
+    bool playerThrownOut = false; // from placeThrownOutPlayer to the thrown-out clip (30..33): the body collides with nothing
+    // The probes' counts.
+    std::uint64_t vehicleApproaches = 0, vehicleDoorsOpened = 0, playerThrowOuts = 0, driverThrowOuts = 0;
+    std::uint64_t driverPullsReleased = 0, playerThrownClipEnds = 0;
+    std::map<std::string, std::uint64_t> vehicleApproachHolds; // NPC::goToVehicle calls that did nothing, by reason
     // The jump-out's counters: case 9's door placements, the clip ends switchAnim took, and the root displacement the
     // clip moved the pose by (cm, summed; Character::updateAnimation's +149 root motion, see updatePlayerReaction). OG-614:
     // the distance PlayerTest::UpdateSceneNode's read of the body moved the pose by after each world step with 7 / 8 on
@@ -2853,7 +2891,18 @@ void appendCitySpawnMeshCopies(CityDrawData& draw, const CityAssets& city, const
 // OG-686: the clips a car's driver plays when the player pulls him out (Vehicle::getSeatedAnimation 0x308f1d,
 // getLeftThrownAnimation 0x308f4d, getLeftEjectAnimation 0x308fa5), by their anim_ingame index.
 inline constexpr CityMeleeClipName cityDriverClipNames[] = {{7, "car_eject_low_left"}, {24, "car_seated_idle_hi"},
-    {25, "car_seated_idle_low"}, {30, "car_thrown_out_hi_left"}, {32, "car_thrown_out_low_left"}};
+    {25, "car_seated_idle_low"}, {30, "car_thrown_out_hi_left"}, {32, "car_thrown_out_low_left"},
+    // OG-595: the NPC who pulls a driver out: Character::openVehicleDoor 0x2f4fed's 22 / 23 and Vehicle::
+    // getLeftThrowAnimation 0x308f7d's 26 / 28.
+    {22, "car_open_door_left"}, {23, "car_open_door_right"}, {26, "car_throw_driver_out_hi_left"},
+    {28, "car_throw_driver_out_low_left"},
+    // The way to the door: Character::getSpecificAnimation 0x2f1a31's run (188), walk (202) and the Stop at the arrival (212)
+    // for every context and weapon.
+    {40, "civil_man_walk"}, {41, "civil_man_walk_to_idle"}, {48, "civil_woman_walk"}, {49, "civil_woman_walk_to_idle"},
+    {166, "move_idle_armed2handed"}, {189, "move_run_armed2handed"}, {202, "move_walk"}, {203, "move_walk_armed2handed"},
+    {204, "move_walk_armed2handed_to_idle_armed2handed"}, {212, "move_walk_to_idle"}};
+// OG-595: the same clips for the opening's Characters (the fight NPCs, the payphone attacker, and the Player: thrown out).
+void addCityPullOutClips(CityOpening& opening, CityAnimationLibraries& libraries);
 // The anim_ingame clip `id`, checked to be `name`, bound to `model`: Character::setAnimation's ids are indexes there.
 CityAnimationClip cityCharacterClip(const CityAnimationLibrary& library, const CityScene& model, int32_t id,
                                     const char* name);
