@@ -49,7 +49,18 @@ class Keys final : public Hands {
 public:
     using Hands::Hands;
     const char* name() const override { return "keys"; }
-    void key(WPARAM code, bool down) { game.touch.message(game.window, down ? WM_KEYDOWN : WM_KEYUP, code, 0); }
+    void key(WPARAM code, bool down)
+    {
+        game.touch.message(game.window, down ? WM_KEYDOWN : WM_KEYUP, code, 0);
+        if (down) sent.insert(code);
+        else sent.erase(code);
+    }
+    void focusLost()
+    {
+        game.touch.message(game.window, WM_KILLFOCUS, 0, 0);
+        sent.clear();
+    }
+    std::set<WPARAM> sent; // the keys whose last message was WM_KEYDOWN
     void hold(Control control, bool down) override
     {
         static const std::map<Control, WPARAM> codes{
@@ -1077,6 +1088,18 @@ private:
     std::map<std::string, int> reached;
     std::set<std::string> pressedButtons, gone;
 };
+
+// After everything in a soak was let go, in a menu or in the game: its own keys are up, and no finger stays or comes down
+// again (OG-719: a finger that scrolls a caption for a held key lifts and lands, so one frame alone can miss it).
+void requireNoFinger(const SessionInputSmoke& game, const Keys& keys, Walkthrough& helper)
+{
+    if (!keys.sent.empty()) helper.fail("the soak itself still holds key " + std::to_string(*keys.sent.begin()) + ".");
+    helper.run(20);
+    for (int frame = 0; frame < 20; ++frame) {
+        helper.run(1);
+        if (game.touch.getTouchIDList().count != 0) helper.fail("a finger stayed on the screen with nothing held.");
+    }
+}
 } // namespace
 
 void runSessionMenuSmoke(const SessionInputSmoke& game, bool everyButton)
@@ -1154,7 +1177,11 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
         while (frame < frames) {
             if (helper.playable() && !helper.seated() && helper.player().carState().carState == 0) {
                 game.session.reviveHost().setPlayerCash(100000);
-                if (roll(2)) keys.key(codes[size_t(roll(14))], true); // held while the menu opens
+                if (roll(2)) { // held while the menu opens
+                    const auto code = codes[size_t(roll(14))];
+                    down[code] = true; // OG-719: letGo lets it go too
+                    keys.key(code, true);
+                }
                 switch (roll(7)) {
                 case 0: game.session.applicationStates().pushWeaponShopMenu(); break;
                 case 1: game.session.applicationStates().pushCarRentalMenu(); break;
@@ -1221,7 +1248,7 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
                     ++counts["pad unplugged"];
                 }
                 if (roll(300) == 0) {
-                    game.touch.message(game.window, WM_KILLFOCUS, 0, 0);
+                    keys.focusLost();
                     down = {};
                     mouse = false;
                     ++counts["focus lost"];
@@ -1238,11 +1265,13 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
                 if (name() != before) ++counts["to " + (name().empty() ? "the game" : name())];
                 if (game.touch.pointerDown() && !game.menu.keys().focus().empty()) helper.fail("a focus under the mouse.");
             }
+            letGo();
+            requireNoFinger(game, keys, helper); // in the menu that is still open
+            frame += 40;
             comeBack();
         }
         letGo();
-        helper.run(60);
-        if (game.touch.getTouchIDList().count != 0) helper.fail("a finger stayed on the screen with nothing held.");
+        requireNoFinger(game, keys, helper);
     } catch (const std::exception& error) {
         throw std::runtime_error("OG-705 soak, seed " + std::to_string(seed) + ", frame " + std::to_string(frame) + ", after " +
                                  last + ": " + error.what());
@@ -1335,7 +1364,7 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
                 pad.apply();
             }
             if (roll(300) == 0) {
-                game.touch.message(game.window, WM_KILLFOCUS, 0, 0);
+                keys.focusLost();
                 down = {};
                 mouse = {};
                 ++counts["focus lost"];
@@ -1394,8 +1423,7 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
                 }
         }
         letGo();
-        helper.run(60);
-        if (game.touch.getTouchIDList().count != 0) helper.fail("a finger stayed on the screen with nothing held.");
+        requireNoFinger(game, keys, helper);
         // Behind a sight that a mouse click opened in the middle of a walk, the walk mode stays until the sight is left, as in
         // the original (CONTROLS.md, "The sight").
         if (helper.playable() && !helper.seated() && game.hud.activeHud() == RetailHud::ActiveHud::walking)

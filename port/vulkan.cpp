@@ -12813,6 +12813,12 @@ void cityMenuKeysSoak(CityRender& render, const std::function<void(double)>& upd
             play(100); // the street
         }
         letGo();
+        // OG-719: with everything let go no finger is left on the touch screen, and none comes down again.
+        for (int rest = 0; rest < 60; ++rest) {
+            step();
+            if (rest >= 30 && (render.touchScreen->getTouchIDList().count != 0 || render.menu->keys().fingerDown()))
+                throw std::runtime_error("a finger stayed on the screen with nothing held.");
+        }
     } catch (const std::exception& error) {
         throw std::runtime_error("OG-705 city soak, seed " + std::to_string(seed) + ", frame " + std::to_string(frame) +
                                  ", after " + last + ": " + error.what());

@@ -11581,7 +11581,7 @@
     },
     {
       "id": "OG-648",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "A lost Vulkan device or an out-of-date swapchain ends the program; recreate instead.",
       "notes": "From OG-640's review (read in code, not run). Needs vulkan.cpp."
     },
@@ -11703,7 +11703,7 @@
       "id": "OG-668",
       "status": "IN_PROGRESS",
       "description": "CityRender does not draw the blood splash (four empty MeleeNpc bodies and restartBloodSplashTimeline; original 0x2f30d5).",
-      "notes": "From OG-656 review (port/build/reviews/OG-656/review/review.md). Needs city_view.*, maybe vulkan.cpp."
+      "notes": "From OG-656 review (port/build/reviews/OG-656/review/review.md). Needs city_view.*, maybe vulkan.cpp. Delivered (port/build/reviews/OG-668/), in review. OG-696 needs OG-696-followup-vulkan.patch. Accepted in review (port/build/reviews/OG-668/review/), waiting for BATCH256."
     },
     {
       "id": "OG-669",
@@ -11743,7 +11743,7 @@
     },
     {
       "id": "OG-675",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Car fire looks different in the two city modes: the session submits vertex colour (4,0,0) and it is invisible; CityRender uses the static material colour, bright, with dark squares around the quads in one frame. Prove from the ARM which colour reaches the GPU, and make both right. Also correct the wrong address 0x2a2f5d in vulkan.cpp's incomplete particle record error.",
       "notes": "From OG-663 review (port/build/reviews/OG-663/review/review.md, screenshots). See SKY.md on base word 4."
     },
@@ -11767,13 +11767,13 @@
     },
     {
       "id": "OG-679",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "A menu sound still playing when a game starts would be cut off after about a quarter of a second (the menu's separate SoundManager feeds the device only while the menu runs). Check against the original and fix.",
-      "notes": "From OG-665 (port/build/reviews/OG-665/notes.md). Read from code, not reproduced. Needs vulkan.cpp or main.cpp. Low priority."
+      "notes": "From OG-665 (port/build/reviews/OG-665/notes.md). Read from code, not reproduced. Needs vulkan.cpp or main.cpp. Low priority. Delivered (port/build/reviews/OG-714/), in review. Accepted in review (port/build/reviews/OG-714/review/), waiting for BATCH255. Landed in BATCH255."
     },
     {
       "id": "OG-680",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender: scripts 19 and 31 show a blurred wall for many frames in their closing scenes. Find whether the camera is where the original puts it.",
       "notes": "From OG-671 review (port/build/reviews/OG-671/review/review.md, screenshots). Not caused by OG-671: script 19 without a car shows the same."
     },
@@ -11841,7 +11841,7 @@
       "id": "OG-691",
       "status": "IN_PROGRESS",
       "description": "CityRender, script 36: pairs of wheels are drawn without a car.",
-      "notes": "From OG-579: screenshots there; the base before it does the same. Compare with OG-670 (session: body missing because of the spawn type)."
+      "notes": "From OG-579: screenshots there; the base before it does the same. Compare with OG-670 (session: body missing because of the spawn type). Delivered (port/build/reviews/OG-668/), in review. OG-696 needs OG-696-followup-vulkan.patch. Accepted in review (port/build/reviews/OG-668/review/), waiting for BATCH256."
     },
     {
       "id": "OG-692",
@@ -11871,7 +11871,7 @@
       "id": "OG-696",
       "status": "IN_PROGRESS",
       "description": "CityRender: a surviving officer who flees against his own car is drawn up to about 2 m away from his shadow and position, and goes through the car.",
-      "notes": "From the OG-689 review (port/build/reviews/OG-689/review/screenshots/survivor_against_his_car.png). Not run on the base. Needs city_view.cpp or vulkan.cpp."
+      "notes": "From the OG-689 review (port/build/reviews/OG-689/review/screenshots/survivor_against_his_car.png). Not run on the base. Needs city_view.cpp or vulkan.cpp. Delivered (port/build/reviews/OG-668/), in review. OG-696 needs OG-696-followup-vulkan.patch. Accepted in review (port/build/reviews/OG-668/review/), waiting for BATCH256."
     },
     {
       "id": "OG-697",
@@ -11923,9 +11923,9 @@
     },
     {
       "id": "OG-705",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "No page or button of the in-game menus can be operated by keyboard or gamepad (pause pages, options, the quit question, shop, bribe, car rental and side mission dialogs); Back and Menu do not close the quit question. The original has touch only there. Add Windows navigation in one shared body for both city modes.",
-      "notes": "From the OG-677 review (port/build/reviews/OG-677/review/review.md, CONTROLS.md). Implemented: port/build/reviews/OG-705/, in review."
+      "notes": "From the OG-677 review (port/build/reviews/OG-677/review/review.md, CONTROLS.md). Implemented: port/build/reviews/OG-705/, in review. Accepted in review (port/build/reviews/OG-705/review/), waiting for BATCH255. Landed in BATCH255."
     },
     {
       "id": "OG-706",
@@ -11947,7 +11947,7 @@
     },
     {
       "id": "OG-709",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender: when the player uses the doors of a level car, they move with CityRender's own clip instead of the shared RetailVehicle door functions that SpawnPoint cars use since OG-546.",
       "notes": "From the OG-546 notes (port/build/reviews/OG-546/notes.md)."
     },
@@ -11955,43 +11955,79 @@
       "id": "OG-710",
       "status": "IN_PROGRESS",
       "description": "Retail session: opening the door of a traffic car can end the game with \"Character::positionInVehicle 0x2f4a79: Character +188 is NULL\" (initializeDriver, world_host_gs3d.cpp). The car kept a driver who had been disabled far away; his flag 0x800 was cleared later, so he was not replaced. Who clears the flag, and what the original does, is not traced.",
-      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7035, frame 5574. HIGHEST priority: ordinary play."
+      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7035, frame 5574. HIGHEST priority: ordinary play. Delivered (port/build/reviews/OG-710/), in review. Accepted in review (port/build/reviews/OG-710/review/), waiting for BATCH256."
     },
     {
       "id": "OG-711",
       "status": "IN_PROGRESS",
       "description": "Retail session: the player dies one frame after the arrest scene begins; scripts 90 and 91 overwrite each other's dialogue (opcode 56) and the cinematic never ends.",
-      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7033 from frame 434; the death was forced by the probe. The original was not checked."
+      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Soak seed 7033 from frame 434; the death was forced by the probe. The original was not checked. Delivered (port/build/reviews/OG-710/), in review. Accepted in review (port/build/reviews/OG-710/review/), waiting for BATCH256. Fixes the retail session only; CityRender has its own update path, see OG-720."
     },
     {
       "id": "OG-712",
       "status": "IN_PROGRESS",
       "description": "Retail session: ActorGetOut 'Player' (opcode 39) while he is on foot without a vehicle reports the original's NULL dereference. Used in the cutscenes of scripts 5, 53, 59, 62 and 64: find out whether the player can reach one of them on foot.",
-      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings)."
+      "notes": "From the OG-706 notes (port/build/reviews/OG-706/notes.md, findings). Delivered (port/build/reviews/OG-710/), in review. Accepted in review (port/build/reviews/OG-710/review/), waiting for BATCH256."
     },
     {
       "id": "OG-713",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "CityRender: when the player enters a car whose door is already open and whose driver is inside, the port goes from +372 2 to 12, the original skips from 1 to 3. The fix belongs in retail_player.* or its host.",
       "notes": "From the OG-546 review (port/build/reviews/OG-546/review/review.md). Never happened in 10 open-door entries of the soaks."
     },
     {
       "id": "OG-714",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Menus: the text of the About page is drawn as square glyphs. Find out which font and characters the original uses there.",
-      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md)."
+      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md). Delivered (port/build/reviews/OG-714/), in review. Accepted in review (port/build/reviews/OG-714/review/), waiting for BATCH255. Landed in BATCH255."
     },
     {
       "id": "OG-715",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Menus: long question texts are cut off at the top of the dialogue. Compare with the original text layout.",
-      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md)."
+      "notes": "From the OG-705 notes (port/build/reviews/OG-705/notes.md). Delivered (port/build/reviews/OG-714/), in review. Accepted in review (port/build/reviews/OG-714/review/), waiting for BATCH255. Landed in BATCH255."
     },
     {
       "id": "OG-716",
       "status": "TODO",
       "description": "Retail session, script 57 commands 106 and 107: if the player kills YakuzaA_00 while he runs to his marker, the wait never ends and the mission does not fail. By the review this is the original's own dead end; the way out is the pause menu. To decide: keep and document it, or deviate.",
       "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md."
+    },
+    {
+      "id": "OG-717",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: the car repair question and the weapon shop are the port's own raster panels with their own key path, not the original's swf menus; one Enter or gamepad A pays a repair at once. Use the shared menus of the retail session (GSCarRepair, ServiceWeaponShop and what belongs to them) and MenuKeyNavigation.",
+      "notes": "From the OG-705 review (port/build/reviews/OG-705/review/review.md)."
+    },
+    {
+      "id": "OG-718",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: in the Player's car enter, exit and pull-out clips the body waits at the door while the picture moves, up to 1.1 m. Cause: the door action's own placement, not the root motion of OG-696.",
+      "notes": "From OG-668 notes. Belongs with OG-709 (shared RetailVehicle door functions)."
+    },
+    {
+      "id": "OG-719",
+      "status": "DONE",
+      "description": "Menus by keyboard and gamepad: with OPENGANGSTAR_OG705_SOAK=8173:1500 and --menu-keys-smoke-test --retail-session the run ends with \"a finger stayed on the screen with nothing held\". Find the cause; fix the game or the soak.",
+      "notes": "From the OG-714 review (port/build/reviews/OG-714/review/review.md); fails the same on OG-705 alone. To be fixed before OG-705 lands. The soak was wrong, not the game: it never released a key held while a menu opened. Fixed with a stricter check (port/build/reviews/OG-719/), in BATCH255. Landed in BATCH255."
+    },
+    {
+      "id": "OG-720",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: a second failure during a failure scene (arrest, death, mission failure) hangs both scenes, in both orders, if the player does not tap before the second caption. OG-711 fixed only the retail session.",
+      "notes": "From the OG-710 review (port/build/reviews/OG-710/review/review.md). Where failureFlags is cleared, rewind the scripts and lock the older scene. Needs vulkan.cpp and retail_mission_production.*."
+    },
+    {
+      "id": "OG-721",
+      "status": "IN_PROGRESS",
+      "description": "Retail session, script 65 command 17 (WaitForStop 'Player') never ends when a turn is still running as ActorWalkTo starts: the turn ends with clip 165 and overwrites the walk clip (0x305460 to 0x30547c), the walking flag stays set (flags240 = 0x8002).",
+      "notes": "From the OG-710 review, soak seed 7111. The original has the same code; find out whether ordinary play reaches it."
+    },
+    {
+      "id": "OG-722",
+      "status": "IN_PROGRESS",
+      "description": "CityRender: explosion damage still takes the player at the ground instead of about 95 cm above it (57 health lost at 650 cm, the original gives 49). One line in appendExplosionWorldVictims and one in the script 36 smoke in vulkan.cpp, to land together.",
+      "notes": "From the OG-668 review (port/build/reviews/OG-668/review/review.md), open point 1."
     }
   ],
   "orchestrator_resources": [
