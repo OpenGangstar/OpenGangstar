@@ -563,7 +563,13 @@ struct Contacts final : RetailContactHost {
     void playerOnObjectKilled(RetailPhysicsOwnerState &) override { unbound("contact killed"); }
     void playHorn(RetailPhysicsOwnerState &) override { unbound("contact horn (Vehicle::playHorn unported)"); }
     void explode(RetailPhysicsOwnerState &, bool) override { unbound("contact explode"); }
-    void collision(RetailPhysicsOwnerState &, RetailContactVector, int) override { unbound("contact collision"); }
+    std::uint32_t collisions = 0; // OG-756: contacts of the vehicle that reached Vehicle::collision
+    void collision(RetailPhysicsOwnerState &o, RetailContactVector impact, int type) override {
+        if (!vehicleOwner || &o != &vehicleOwner->ownerIdentity())
+            unbound("contact collision");
+        ++collisions;
+        vehicleOwner->collision({impact.x, impact.y, impact.z}, type);
+    }
     void raisePlayerEvent4() override { unbound("contact player event"); }
 };
 
@@ -3073,6 +3079,577 @@ Counts run() {
 }
 } // namespace og175
 
+// ---- OG-756: what a contact costs a car. ContactListener::Add 0x320351 and Vehicle::collision 0x313385 run in one piece
+// (port/build/reviews/OG-756/arm/og756_chain.py, unicorn, the retail ARM code of both; GetFront / GetRight are the words
+// below, read from this rig, and SoundManager::playEx, recordDamage and lrand48 are recorded end points) against
+// RetailContactListener::Add over RetailVehicle::collision: walls (no owner), props, other cars, NPCs and the player.
+namespace og756 {
+#include "retail_vehicle_og756_original.inc"
+
+struct Chain final : RetailContactHost {
+    RetailVehicle &car;
+    RetailPhysicsOwnerState player{8, 0, 0, 0};
+    RetailContactCharacterState hit{&player, 0}; // a Character that a car has hit already: hitByCar is not reached
+    RetailContactVehicleState otherCar{0, false, 0, nullptr, 0};
+    explicit Chain(RetailVehicle &v) : car(v) {}
+    [[noreturn]] static void unbound() { throw std::logic_error("OG-756: an unexpected contact host call"); }
+    bool mine(RetailPhysicsOwnerState &o) { return &o == &car.ownerIdentity(); }
+    RetailContactNpcState &npc(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactVehicleState &vehicle(RetailPhysicsOwnerState &o) override { return mine(o) ? car.contactState() : otherCar; }
+    RetailContactRocketState &rocket(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactCharacterState &character(RetailPhysicsOwnerState &) override { return hit; }
+    RetailPhysicsOwnerState *playerOwner() override { return &player; }
+    RetailPhysicsOwnerState *playerVehicle() override { return nullptr; }
+    RetailContactVector position(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactVector front(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactVector right(RetailPhysicsOwnerState &) override { unbound(); }
+    float speed(RetailPhysicsOwnerState &) override { return car.getSpeedKmh(); }
+    bool dead(RetailPhysicsOwnerState &) override { return false; }
+    bool dying(RetailPhysicsOwnerState &) override { return false; }
+    std::int32_t health(RetailPhysicsOwnerState &) override { unbound(); }
+    std::int32_t metatype(RetailPhysicsOwnerState &) override { return 0; }
+    RetailContactVector destination(RetailPhysicsOwnerState &) override { unbound(); }
+    void setDestination(RetailPhysicsOwnerState &, RetailContactVector, int) override { unbound(); }
+    void runToLocationBase(RetailPhysicsOwnerState &, RetailContactVector) override { unbound(); }
+    void setTarget(RetailPhysicsOwnerState &, RetailPhysicsOwnerState &) override { unbound(); }
+    void hitByCar(RetailPhysicsOwnerState &, int, float, RetailPhysicsOwnerState &) override { unbound(); }
+    void lockPlayerControls() override { unbound(); }
+    void playerOnObjectKilled(RetailPhysicsOwnerState &) override { unbound(); }
+    void playHorn(RetailPhysicsOwnerState &) override { unbound(); }
+    void explode(RetailPhysicsOwnerState &, bool) override { unbound(); }
+    void collision(RetailPhysicsOwnerState &o, RetailContactVector v, int type) override {
+        if (mine(o))
+            car.collision({v.x, v.y, v.z}, type);
+    }
+    void raisePlayerEvent4() override { unbound(); }
+};
+
+// The Hummer of the OG-108 scenarios (turned by 30 degrees) with the damage factor and the kind of the row's car.
+std::unique_ptr<Rig> carRig(std::int32_t factor, std::int32_t kind, std::int32_t maxHealth = 0) {
+    const OriginalScenario &s = originalScenarios[1];
+    auto rig = std::make_unique<Rig>();
+    rig->metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+    auto &record = rig->metatypes.records[s.metatype];
+    record.type = 3;
+    record.name = s.name;
+    record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+    rig->terrain.kind = 0;
+    for (int i = 0; i < 5; ++i) {
+        rig->terrain.heightmap[i] = true;
+        rig->terrain.normal[i] = {0, 0, 1};
+    }
+    rig->factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                    {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+    rig->host.loadBoundaries = false;
+    rig->host.nodes = 1u << nodeId(Node::shadow);
+    rig->vehicle = std::make_shared<RetailVehicle>(rig->level, rig->physics.world, rig->host);
+    rig->physics.contacts.vehicleOwner = rig->vehicle.get();
+    auto definition = definitionOf(s);
+    definition.vehicleWords[(208 - 72) / 4] = factor;
+    definition.vehicleWords[(72 - 72) / 4] = kind;
+    if (maxHealth)
+        definition.vehicleWords[(156 - 72) / 4] = maxHealth;
+    rig->vehicle->load(definition, 3, rig->factory);
+    return rig;
+}
+
+std::size_t rows(bool printAxes) {
+    std::size_t compared = 0;
+    for (const auto &c : cars) {
+        auto rig = carRig(c.factor, c.kind);
+        RetailVehicle &v = *rig->vehicle;
+        DamageMorph morph;
+        v.bindDamageMorph(morph.morph);
+        const auto front = v.getFront(), right = v.getRight();
+        if (printAxes) {
+            for (const auto &axis : {front, right})
+                std::printf("0x%08x,0x%08x,0x%08x\n", bits(axis[0]), bits(axis[1]), bits(axis[2]));
+            return 0;
+        }
+        for (int i = 0; i < 3; ++i)
+            require(bits(front[i]) == axes[0][i] && bits(right[i]) == axes[1][i],
+                    "OG-756: the axes of the rig's car are not those the original ran with");
+        Chain chain(v);
+        RetailContactListener listener(chain);
+        for (std::size_t n = 0; n < std::size(contacts); ++n) {
+            const Contact &r = contacts[n];
+            if (r.car != &c - cars)
+                continue;
+            const auto label = [&](const char *what) {
+                return std::string("OG-756 contact ") + std::to_string(n) + ": " + what + " differs from the original";
+            };
+            RetailVehicleControls controls;
+            controls.speed = number(r.speed);
+            v.applyControls(controls);
+            v.aiFlags() = r.flags;
+            v.setHealth(r.health);
+            v.presetInitWordsForTest(false, {bool(r.wheels & 1), bool(r.wheels & 2), bool(r.wheels & 4), bool(r.wheels & 8)}, 0,
+                                     false, 0.0f);
+            for (std::size_t i = 0; i < 2; ++i)
+                morph.morph->storeCarDamageWeight(i, number(r.weights[i]));
+            morph.morph->prepare(0, 0);
+            rig->host.playerCar = r.player ? &v : nullptr;
+            rig->host.rand = r.random;
+            rig->log.clear();
+            RetailPhysicsOwnerState other{r.category, 0, 0, 0};
+            RetailPhysicsBodyData mineData{&v.ownerIdentity(), std::nullopt, {0, 200, 0, 0}, false};
+            RetailPhysicsBodyData otherData{r.category < 0 ? nullptr : &other, std::nullopt, {0, 200, 0, 0}, false};
+            b2World world(rig->physics.bounds(), b2Vec2(0.0f, 0.0f), true);
+            const auto shape = [&](RetailPhysicsBodyData *data) {
+                b2BodyDef body;
+                body.userData = data;
+                b2CircleDef circle;
+                circle.radius = 0.5f;
+                return world.CreateBody(&body)->CreateShape(&circle);
+            };
+            b2Shape *const mine = shape(&mineData), *const its = shape(&otherData);
+            b2ContactPoint point{};
+            point.shape1 = r.second ? its : mine;
+            point.shape2 = r.second ? mine : its;
+            point.velocity.Set(number(r.velocity[0]), number(r.velocity[1]));
+            point.normal.Set(number(r.normal[0]), number(r.normal[1]));
+            listener.Add(&point);
+            require(v.getHealth() == r.healthAfter, label("health"));
+            require(bits(v.state().impactSpeed) == r.impact, label("the impact speed (+0x80)"));
+            require(v.stopFlags() == r.flags511, label("+0x1ff"));
+            require(v.aiFlags() == r.flagsAfter, label("+0x158"));
+            std::uint32_t wheels = 0;
+            for (std::size_t i = 0; i < 4; ++i) {
+                wheels |= std::uint32_t(v.wheelContacts()[i]) << i;
+                require(bits(v.wheelVelocity()[i]) == r.wheelVelocity[i], label("a wheel's kick"));
+            }
+            require(wheels == r.wheelsAfter, label("the wheel contacts"));
+            for (std::size_t i = 0; i < 2; ++i)
+                require(bits(morph.weight(i)) == r.weightsAfter[i], label("a damage weight"));
+            require(morph.morph->carPreparationArmed() == bool(r.dirty), label("the deformation's gate"));
+            std::int32_t recorded = -1, sound = -1;
+            const auto &log = rig->log;
+            for (std::size_t i = 0; i < log.size();) {
+                if (log[i] == 59) recorded = std::int32_t(log[i + 1]), i += 2;
+                else if (log[i] == 41) sound = std::int32_t(log[i + 1]), i += 4;
+                else if (log[i] == 43) i += 2;
+                else throw std::runtime_error(label("a host call"));
+            }
+            require(recorded == r.recorded, label("recordDamage"));
+            require(sound == r.sound, label("the sound"));
+            ++compared;
+        }
+    }
+    return compared;
+}
+
+// The same through the physics: a car at full throttle against a standing wall loses health by the speed it hits with, and
+// nothing more while it stands there and pushes.
+struct Drive {
+    std::int32_t lost = 0;
+    float fastest = 0;
+};
+Drive intoAWall() {
+    auto rig = carRig(13107, 0); // 0.2
+    RetailVehicle &v = *rig->vehicle;
+    auto playerObject = std::make_shared<RetailLevelObject>(rig->level);
+    rig->host.playerIdentity = playerObject.get();
+    v.setDriver(playerObject.get(), &rig->physics.contacts.playerOwnerState);
+    rig->host.playerCar = &v;
+    struct Vehicles final : RetailWorldVehicles {
+        RetailVehicle &v;
+        explicit Vehicles(RetailVehicle &x) : v(x) {}
+        std::size_t size() const override { return 1; }
+        void updateFrame(std::size_t, std::int32_t) override {}
+        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
+        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
+    } vehicles{v};
+    const auto front = v.getFront();
+    const auto from = v.getPosition();
+    RetailPhysicsBodyData wallData{};
+    wallData.heightsCm = {-100000.0f, 100000.0f, 0.0f, 0.0f};
+    b2BodyDef body;
+    body.userData = &wallData;
+    body.position.Set((from[0] + front[0] * 3000.0f) / 100.0f, (from[1] + front[1] * 3000.0f) / 100.0f);
+    body.angle = std::atan2(front[1], front[0]);
+    b2Body *const wall = rig->physics.world.CreateBody(&body);
+    b2PolygonDef box;
+    box.SetAsBox(1.0f, 20.0f);
+    wall->CreateShape(&box);
+    RetailWorldStepState state;
+    RetailWorldUpdate update(rig->physics.world, state);
+    const std::int32_t health = v.getHealth();
+    Drive result;
+    std::int32_t expected = 0;
+    std::uint32_t hits = 0;
+    for (int frame = 0; frame < 900; ++frame) {
+        const b2Vec2 velocity = v.body()->GetLinearVelocity();
+        RetailVehicleControls c;
+        c.speed = velocity.Length();
+        c.direction = 1;
+        c.driveForce = v.tuning().forwardForce;
+        c.flags = 1;
+        v.applyControls(c);
+        const std::int32_t before = v.getHealth();
+        const std::uint32_t seen = rig->physics.contacts.collisions;
+        state.accumulatorSeconds = 0;
+        update.advance(17, vehicles);
+        v.step();
+        if (rig->physics.contacts.collisions == seen)
+            require(v.getHealth() == before, "OG-756: a car loses health without a contact");
+        else if (rig->physics.contacts.collisions == seen + 1) {
+            const float speed = v.state().impactSpeed;
+            result.fastest = std::max(result.fastest, speed);
+            const std::int32_t damage = speed > 10.0f ? std::int32_t(v.tuning().damageFactor * (speed / 100.0f) * 90.0f) : 0;
+            expected += damage;
+            require(before - v.getHealth() == damage, "OG-756: a contact does not cost damageFactor * km/h / 100 * 90");
+            ++hits;
+        }
+        result.lost = health - v.getHealth();
+    }
+    require(hits > 0 && result.fastest > 10.0f && expected > 0, "OG-756: the car did not reach the wall at speed");
+    rig->physics.world.DestroyBody(wall);
+    return result;
+}
+} // namespace og756
+
+// Review of OG-756: contacts with both cars, with Characters who are hit for the first time and with sensors, the way from
+// smoke to the explosion, and Vehicle::applyDamage, each against the retail code (retail_vehicle_og756_review_original.inc).
+namespace og756review {
+#include "retail_vehicle_og756_review_original.inc"
+
+constexpr std::size_t inputs = 28, perCar = 13, calls = 10;
+
+struct Pair final : RetailContactHost {
+    std::array<Rig *, 2> rigs;
+    std::array<std::uint32_t, 2> ids;
+    RetailPhysicsOwnerState other{0, 0, 0, 0}, player{8, 0, 0, 0}, earlier{3, 0, 0, 0};
+    RetailContactCharacterState character_{nullptr, 0};
+    RetailContactNpcState npc_{0, false, 0, {0, 0, 0}};
+    RetailPhysicsOwnerState *seat = nullptr;
+    std::int32_t characterHealth = 0;
+    std::uint32_t random = 0;
+    Log events;
+    Pair(Rig &a, Rig &b, std::uint32_t ia, std::uint32_t ib) : rigs{&a, &b}, ids{ia, ib} {}
+    [[noreturn]] static void unbound() { throw std::logic_error("OG-756 review: an unexpected contact host call"); }
+    int indexOf(RetailPhysicsOwnerState &o) {
+        for (int i = 0; i < 2; ++i)
+            if (&rigs[i]->vehicle->ownerIdentity() == &o)
+                return i;
+        return -1;
+    }
+    RetailVehicle &car(RetailPhysicsOwnerState &o) {
+        const int i = indexOf(o);
+        if (i < 0)
+            unbound();
+        return *rigs[i]->vehicle;
+    }
+    RetailContactNpcState &npc(RetailPhysicsOwnerState &) override { return npc_; }
+    RetailContactVehicleState &vehicle(RetailPhysicsOwnerState &o) override { return car(o).contactState(); }
+    RetailContactRocketState &rocket(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactCharacterState &character(RetailPhysicsOwnerState &) override { return character_; }
+    RetailPhysicsOwnerState *playerOwner() override { return &player; }
+    RetailPhysicsOwnerState *playerVehicle() override { return seat; }
+    RetailContactVector axis(RetailPhysicsOwnerState &, int i) { // the Characters of the original run stand as the cars do
+        return {number(og756::axes[i][0]), number(og756::axes[i][1]), number(og756::axes[i][2])};
+    }
+    RetailContactVector position(RetailPhysicsOwnerState &) override { unbound(); }
+    RetailContactVector front(RetailPhysicsOwnerState &o) override {
+        return axis(o, 0);
+    }
+    RetailContactVector right(RetailPhysicsOwnerState &o) override {
+        return axis(o, 1);
+    }
+    float speed(RetailPhysicsOwnerState &o) override { return car(o).getSpeedKmh(); }
+    bool dead(RetailPhysicsOwnerState &o) override { return indexOf(o) >= 0 && car(o).isDead(); }
+    bool dying(RetailPhysicsOwnerState &) override { return false; }
+    std::int32_t health(RetailPhysicsOwnerState &) override { return characterHealth; }
+    std::int32_t metatype(RetailPhysicsOwnerState &) override { return 0; }
+    RetailContactVector destination(RetailPhysicsOwnerState &) override { unbound(); }
+    void setDestination(RetailPhysicsOwnerState &, RetailContactVector, int) override { unbound(); }
+    void runToLocationBase(RetailPhysicsOwnerState &, RetailContactVector) override { unbound(); }
+    void setTarget(RetailPhysicsOwnerState &, RetailPhysicsOwnerState &) override { events.push_back(0x60000000u); }
+    void hitByCar(RetailPhysicsOwnerState &, int direction, float amount, RetailPhysicsOwnerState &) override {
+        events.push_back(0x40000000u | std::uint32_t(direction));
+        events.push_back(bits(amount));
+    }
+    void lockPlayerControls() override { events.push_back(0x50000000u); }
+    void playerOnObjectKilled(RetailPhysicsOwnerState &) override { events.push_back(0x70000000u); }
+    void playHorn(RetailPhysicsOwnerState &o) override { events.push_back(0x80000000u | ids[std::size_t(indexOf(o))]); }
+    void explode(RetailPhysicsOwnerState &, bool) override { unbound(); }
+    void raisePlayerEvent4() override { unbound(); }
+    void collision(RetailPhysicsOwnerState &o, RetailContactVector v, int type) override {
+        const auto i = std::size_t(indexOf(o));
+        events.push_back(0x10000000u | (ids[i] << 8) | (std::uint32_t(type) & 0xffu));
+        Rig &rig = *rigs[i];
+        rig.log.clear();
+        rig.host.rand = random;
+        rig.vehicle->collision({v.x, v.y, v.z}, type);
+        random = rig.host.rand;
+        for (std::size_t k = 0; k < rig.log.size();) {
+            if (rig.log[k] == 59) events.push_back(0x20000000u | rig.log[k + 1]), k += 2;
+            else if (rig.log[k] == 41) events.push_back(0x30000000u | rig.log[k + 1]), k += 4;
+            else if (rig.log[k] == 43) k += 2;
+            else throw std::runtime_error("OG-756 review: a host call of Vehicle::collision that the original does not make");
+        }
+    }
+};
+
+struct Counts {
+    std::size_t contacts = 0, bothDamaged = 0, damages = 0, frames = 0;
+};
+
+std::size_t contactRows(Counts &counts) {
+    struct Car {
+        std::unique_ptr<Rig> rig;
+        std::unique_ptr<DamageMorph> morph;
+    };
+    std::vector<Car> cars;
+    for (const auto &c : reviewCars) {
+        cars.push_back({og756::carRig(c[0], c[1]), std::make_unique<DamageMorph>()});
+        cars.back().rig->vehicle->bindDamageMorph(cars.back().morph->morph);
+    }
+    static_assert(std::size(reviewContacts[0]) == inputs + 2 * perCar + 1 + calls);
+    for (const auto &r : reviewContacts) {
+        const auto fail = [&](const std::string &what) {
+            throw std::runtime_error("OG-756 review contact " + std::to_string(counts.contacts) + ": " + what +
+                                     " differs from the original");
+        };
+        const std::int32_t kind = std::int32_t(r[0]);
+        const std::array<std::size_t, 2> index{r[1], r[2]};
+        Pair host(*cars[index[0]].rig, *cars[index[1]].rig, r[1], r[2]);
+        const std::array<RetailVehicle *, 2> v{host.rigs[0]->vehicle.get(), host.rigs[1]->vehicle.get()};
+        host.seat = r[10] ? &v[r[10] - 1]->ownerIdentity() : nullptr;
+        host.random = r[11];
+        host.character_ = {r[12] ? &host.earlier : nullptr, r[14]};
+        host.characterHealth = std::int32_t(r[13]);
+        auto playerObject = std::make_shared<RetailLevelObject>(host.rigs[0]->level);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const std::uint32_t *q = r + 16 + 6 * i;
+            RetailVehicleControls controls;
+            controls.speed = number(q[0]);
+            v[i]->applyControls(controls);
+            v[i]->aiFlags() = q[1];
+            v[i]->setHealth(std::int32_t(q[3]));
+            v[i]->presetInitWordsForTest(false, {bool(q[2] & 1), bool(q[2] & 2), bool(q[2] & 4), bool(q[2] & 8)}, 0, false, 0.0f);
+            auto &morph = *cars[index[i]].morph->morph;
+            morph.storeCarDamageWeight(0, number(q[4]));
+            morph.storeCarDamageWeight(1, number(q[5]));
+            morph.prepare(0, 0);
+            host.rigs[i]->host.playerCar = r[10] == i + 1 ? v[i] : nullptr;
+            v[i]->contactState().turnSoundPlaying = false;
+            v[i]->contactState().driver = r[15] && i == 0 ? &host.player : nullptr;
+        }
+        host.other.levelCategory = kind;
+        RetailPhysicsOwnerState *const theirs = kind == -1  ? nullptr
+                                                : kind == 3 ? &v[1]->ownerIdentity()
+                                                : kind == 8 ? &host.player
+                                                            : &host.other;
+        RetailPhysicsBodyData mineData{&v[0]->ownerIdentity(), std::nullopt, {0, 200, 0, 0}, false};
+        RetailPhysicsBodyData otherData{theirs, std::nullopt, {0, 200, 0, 0}, false};
+        b2World world(host.rigs[0]->physics.bounds(), b2Vec2(0.0f, 0.0f), true);
+        const auto shape = [&](RetailPhysicsBodyData *data, bool sensor) {
+            b2BodyDef body;
+            body.userData = data;
+            b2CircleDef circle;
+            circle.radius = 0.5f;
+            circle.isSensor = sensor;
+            return world.CreateBody(&body)->CreateShape(&circle);
+        };
+        b2Shape *const mine = shape(&mineData, r[4] != 0), *const its = shape(&otherData, r[5] != 0);
+        b2ContactPoint point{};
+        point.shape1 = r[3] ? its : mine;
+        point.shape2 = r[3] ? mine : its;
+        point.velocity.Set(number(r[6]), number(r[7]));
+        point.normal.Set(number(r[8]), number(r[9]));
+        RetailContactListener listener(host);
+        listener.Add(&point);
+        const std::uint32_t *after = r + inputs;
+        std::array<bool, 2> damaged{};
+        for (std::size_t i = 0; i < 2; ++i, after += perCar) {
+            const std::string who = i ? "car B: " : "car A: ";
+            damaged[i] = after[0] != r[16 + 6 * i + 3];
+            if (std::uint32_t(v[i]->getHealth()) != after[0]) fail(who + "health");
+            // +0x80 is written by a contact only; without one it holds the previous row's value in both programs.
+            if (bits(v[i]->state().impactSpeed) != after[1]) fail(who + "the impact speed (+0x80)");
+            if (v[i]->stopFlags() != after[2]) fail(who + "+0x1ff");
+            if (v[i]->aiFlags() != after[3]) fail(who + "+0x158");
+            std::uint32_t wheels = 0;
+            for (std::size_t k = 0; k < 4; ++k) {
+                wheels |= std::uint32_t(v[i]->wheelContacts()[k]) << k;
+                if (bits(v[i]->wheelVelocity()[k]) != after[5 + k]) fail(who + "a wheel's kick");
+            }
+            if (wheels != after[4]) fail(who + "the wheel contacts");
+            const auto &morph = *cars[index[i]].morph;
+            if (bits(morph.weight(0)) != after[9] || bits(morph.weight(1)) != after[10]) fail(who + "a damage weight");
+            if (morph.morph->carPreparationArmed() != bool(after[11])) fail(who + "the deformation's gate");
+            if (std::uint32_t(v[i]->contactState().sensorContactCount) != after[12]) fail(who + "the sensor count (+0x310)");
+        }
+        counts.bothDamaged += damaged[0] && damaged[1];
+        if (host.events.size() != *after || !std::equal(host.events.begin(), host.events.end(), after + 1))
+            fail("the calls or their order");
+        for (std::size_t i = 0; i < 2; ++i)
+            v[i]->contactState().driver = nullptr;
+        ++counts.contacts;
+    }
+    return counts.contacts;
+}
+
+void damageRows(Counts &counts) {
+    auto rig = og756::carRig(13107, 0);
+    RetailVehicle &v = *rig->vehicle;
+    auto player = std::make_shared<RetailLevelObject>(rig->level), other = std::make_shared<RetailLevelObject>(rig->level);
+    for (const auto &r : reviewDamage) {
+        rig->host.playerIdentity = r[2] ? player.get() : nullptr;
+        if (std::uint32_t(r[0]) & 4u) // the only bit of +4 that is read; stopDriving sets it, startDriving clears it
+            v.stopDriving();
+        else
+            v.startDriving();
+        v.setDriver(r[1] == 1 ? player.get() : r[1] == 2 ? other.get() : nullptr, nullptr);
+        v.setHealth(std::int32_t(r[3]));
+        v.applyDamage(std::int32_t(r[4]));
+        require(v.getHealth() == r[5], "OG-756 review: applyDamage differs from the original");
+        ++counts.damages;
+    }
+    v.setDriver(nullptr, nullptr);
+}
+
+void stageRows(Counts &counts) {
+    for (const auto &scenario : reviewStages) {
+        auto rig = og756::carRig(13107, 0, scenario.maxHealth);
+        RetailVehicle &v = *rig->vehicle;
+        if (!scenario.named) // as a car that a SpawnPoint puts on the street
+            v.releaseName();
+        require(v.getMaxHealth() == scenario.maxHealth, "OG-756 review: the car's greatest health");
+        v.setHealth(scenario.maxHealth);
+        rig->host.nodes = scenario.nodes;
+        auto playerObject = std::make_shared<RetailLevelObject>(rig->level);
+        rig->host.playerIdentity = playerObject.get();
+        for (const auto &frame : scenario.frames) {
+            const auto fail = [&](const char *what) {
+                throw std::runtime_error("OG-756 review stage frame " + std::to_string(counts.frames) + ": " + what +
+                                         " differs from the original");
+            };
+            if (frame.in[0] != -1000000)
+                v.setHealth(frame.in[0]);
+            rig->host.channel = frame.in[2];
+            if (frame.in[3])
+                v.postExplosion();
+            rig->log.clear();
+            v.update(frame.in[1]);
+            const auto s = v.state();
+            const std::array<std::uint32_t, 7> after{std::uint32_t(v.getHealth()), std::uint32_t(v.contactState().rocketContactWord924),
+                                                     s.skidSoundPlaying, s.damageTexture, s.exploding, std::uint32_t(s.fadeTimer),
+                                                     v.flags() & 0x800u};
+            constexpr const char *names[]{"health", "+924", "+793", "+420", "+900", "+960", "+4 bit 0x800"};
+            for (std::size_t i = 0; i < after.size(); ++i)
+                if (after[i] != frame.after[i])
+                    fail(names[i]);
+            auto expected = frame.calls.begin();
+            auto from = rig->log.begin();
+            if (expected != frame.calls.end() && *expected == 900u) { // Vehicle::explode, whose own calls OG-109 compares
+                ++expected;
+                from = std::find(rig->log.begin(), rig->log.end(), 65u);
+                if (from == rig->log.end() || std::find(from, rig->log.end(), 66u) == rig->log.end())
+                    fail("the explosion");
+                from = std::search(from, rig->log.end(), expected, frame.calls.end());
+            }
+            if (std::size_t(rig->log.end() - from) < std::size_t(frame.calls.end() - expected) ||
+                !std::equal(expected, frame.calls.end(), from))
+                fail("the calls or their order");
+            ++counts.frames;
+        }
+    }
+}
+
+// Collisions alone, through the physics: a car driven against a wall again and again smokes below 0.3 of its health, burns at 0
+// and explodes when it has burnt for 5 seconds. Nothing but contacts takes health from it.
+struct Wreck {
+    int hits = 0, smokeHealth = 0, burnt = 0;
+};
+Wreck wreck() {
+    auto rig = og756::carRig(13107, 0);
+    RetailVehicle &v = *rig->vehicle;
+    rig->host.nodes = 63;
+    auto playerObject = std::make_shared<RetailLevelObject>(rig->level);
+    rig->host.playerIdentity = playerObject.get();
+    v.setDriver(playerObject.get(), &rig->physics.contacts.playerOwnerState);
+    rig->host.playerCar = &v;
+    v.startDriving();
+    struct Vehicles final : RetailWorldVehicles {
+        RetailVehicle &v;
+        explicit Vehicles(RetailVehicle &x) : v(x) {}
+        std::size_t size() const override { return 1; }
+        void updateFrame(std::size_t, std::int32_t elapsed) override { v.update(elapsed); }
+        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
+        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
+    } vehicles{v};
+    const auto front = v.getFront(), from = v.getPosition();
+    RetailPhysicsBodyData wallData{};
+    wallData.heightsCm = {-100000.0f, 100000.0f, 0.0f, 0.0f};
+    b2BodyDef body;
+    body.userData = &wallData;
+    body.position.Set((from[0] + front[0] * 3000.0f) / 100.0f, (from[1] + front[1] * 3000.0f) / 100.0f);
+    body.angle = std::atan2(front[1], front[0]);
+    b2Body *const wall = rig->physics.world.CreateBody(&body);
+    b2PolygonDef box;
+    box.SetAsBox(1.0f, 20.0f);
+    wall->CreateShape(&box);
+    RetailWorldStepState state;
+    RetailWorldUpdate update(rig->physics.world, state);
+    const auto has = [&](std::uint32_t code) { return std::find(rig->log.begin(), rig->log.end(), code) != rig->log.end(); };
+    const Log smoke{21u, nodeId(Node::repairGlass), 1u}, fire{21u, nodeId(Node::repairLight), 1u};
+    const auto shows = [&](const Log &row) { return std::search(rig->log.begin(), rig->log.end(), row.begin(), row.end()) != rig->log.end(); };
+    const b2Vec2 start = v.body()->GetPosition();
+    const float angle = v.body()->GetAngle();
+    const float dx = front[0], dy = front[1];
+    Wreck result;
+    int elapsedDead = 0;
+    for (int frame = 0; frame < 20000; ++frame) {
+        if (frame % 120 == 0 && v.getHealth() > 0) { // back to the start, at 25 m/s towards the wall
+            v.body()->SetXForm(start, angle);
+            v.body()->SetLinearVelocity(b2Vec2(dx * 25.0f, dy * 25.0f));
+            v.body()->SetAngularVelocity(0.0f);
+        }
+        if (v.getHealth() > 0)
+            v.accelerate(1.0f);
+        rig->log.clear();
+        const std::int32_t before = v.getHealth();
+        const auto seen = rig->physics.contacts.collisions;
+        state.accumulatorSeconds = 0;
+        update.advance(17, vehicles);
+        if (rig->physics.contacts.collisions == seen)
+            require(v.getHealth() == before || v.state().exploding, "OG-756 review: health lost without a contact");
+        else if (v.getHealth() < before)
+            ++result.hits;
+        // Update runs before the physics of a frame, so it saw `before`.
+        const bool dead = before <= 0, low = float(before) / float(v.getMaxHealth()) < 0.3f;
+        require(shows(fire) == dead, "OG-756 review: the fire does not follow the health");
+        require(shows(smoke) == low, "OG-756 review: the smoke does not follow the health");
+        if (low && !result.smokeHealth)
+            result.smokeHealth = before;
+        if (dead)
+            elapsedDead += 17;
+        if (has(65u)) {
+            result.burnt = elapsedDead;
+            require(has(66u) && v.state().exploding && v.getHealth() == 0, "OG-756 review: the explosion");
+            break;
+        }
+        require(!v.state().exploding, "OG-756 review: exploding without the explosion's calls");
+    }
+    require(result.hits > 3 && result.smokeHealth > 0 && result.burnt > 4999 && result.burnt <= 4999 + 17,
+            "OG-756 review: collisions alone did not take the car through smoke and fire to the explosion: " + std::to_string(result.hits) +
+                " hits, health " + std::to_string(v.getHealth()) + ", smoke at " + std::to_string(result.smokeHealth) + ", fire " +
+                std::to_string(elapsedDead) + " ms");
+    rig->physics.world.DestroyBody(wall);
+    return result;
+}
+
+Counts run() {
+    Counts counts;
+    contactRows(counts);
+    require(counts.bothDamaged > 40, "OG-756 review: the contacts that cost both cars health");
+    damageRows(counts);
+    stageRows(counts);
+    return counts;
+}
+} // namespace og756review
+
 int main(int argc, char **argv) {
     try {
         if (argc == 3 && std::string(argv[1]) == "--dump-assets") {
@@ -3088,8 +3665,22 @@ int main(int argc, char **argv) {
             run109(originalScenarios109[std::stoi(argv[2])], true);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--og756-axes") {
+            og756::rows(true);
+            return 0;
+        }
         contracts();
         og252();
+        const std::size_t contactRows = og756::rows(false);
+        const og756::Drive wall = og756::intoAWall();
+        std::cout << "OG-756 ContactListener::Add into Vehicle::collision matched original execution: " << contactRows
+                  << " contacts; a car driven into a wall: hit at " << wall.fastest << " km/h, " << wall.lost << " health lost.\n";
+        const auto review = og756review::run();
+        const auto wrecked = og756review::wreck();
+        std::cout << "OG-756 review: " << review.contacts << " more contacts (" << review.bothDamaged << " cost both cars health), "
+                  << review.damages << " applyDamage rows and " << review.frames << " Vehicle::Update stage frames matched; "
+                  << wrecked.hits << " collisions alone wrecked a car: smoke at " << wrecked.smokeHealth << ", exploded after "
+                  << wrecked.burnt << " ms of fire.\n";
         const auto og175Counts = og175::run();
         const std::size_t disableRows = og308::run();
         og336UnboundDisable();

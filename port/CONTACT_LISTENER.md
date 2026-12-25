@@ -215,3 +215,9 @@ Its output is `tests/world_host_contacts_original.inc` (592 rows). `world_host_c
 and sends the Player's identity through the session listener. Retail Vehicles have no
 `CreateBody` identity yet: OG-196's `CreateBody` stops at the K08 `SetMaterialType` blocker. So
 the retail sensor count is reported as not reached instead of being written by hand.
+
+## Add into Vehicle::collision (OG-756)
+
+Which contacts damage a car, and by how much, is compared with the original in one piece, from `ContactListener::Add` to the
+health: VEHICLE.md "What a collision costs a car (OG-756)". `retail_physics_test` replays 700 random pairs of bodies through
+`ContactFilter::ShouldCollide` (`tests/retail_physics_og756_original.inc`).

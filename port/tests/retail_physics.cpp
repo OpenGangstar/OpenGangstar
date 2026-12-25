@@ -1,6 +1,7 @@
 #include "retail_physics.h"
 
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <iomanip>
 #include <memory>
@@ -634,6 +635,76 @@ void dumpLivePolicyReference() {
     }
 }
 
+#include "retail_physics_og756_original.inc"
+
+// Review of OG-756: ShouldCollide of random pairs against the retail 0x31dc7d (filters, node boxes and heights, the terrain's
+// rectangle, the player's and the characters' bounds, jump states and jump surfaces, in both orders of the bodies).
+void checkOriginalPairs()
+{
+    const auto number = [](std::uint32_t bits) { float value; std::memcpy(&value, &bits, 4); return value; };
+    std::size_t index = 0, jumps = 0, allowed = 0;
+    for (const auto& row : originalPairs) {
+        struct Side final : RetailPhysicsOwnerReads, RetailPhysicsNodeReads {
+            RetailPhysicsOwnerState owner{0, 0, 0, 0};
+            RetailPhysicsBodyData data{nullptr, std::nullopt, {0, 0, 0, 0}, false};
+            float position = 0, root = 0;
+            RetailPhysicsZBounds box{0, 0};
+            const RetailPhysicsOwnerState& ownerIdentity() const override { return owner; }
+            float getPositionZCm() const override { return position; }
+            float storedRootHeightCm() const override { return root; }
+            RetailPhysicsZBounds transformedBoundingBoxCm() const override { return box; }
+        };
+        std::shared_ptr<Side> sides[2]{std::make_shared<Side>(), std::make_shared<Side>()};
+        b2World world{bounds(), b2Vec2(0, 0), true};
+        b2Shape* shapes[2];
+        const RetailPhysicsOwnerState* player = nullptr;
+        constexpr std::size_t perSide = 21;
+        static_assert(std::size(originalPairs[0]) == 2 * perSide + 2);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const std::uint32_t* q = row + perSide * i;
+            const std::uint32_t* f = q + 8;
+            Side& side = *sides[i];
+            if (q[3]) {
+                side.owner.levelCategory = std::int32_t(q[3]);
+                side.owner.currentJumpState = std::int32_t(q[7]);
+                side.data.owner = &side.owner;
+                side.data.liveOwner = sides[i];
+                if (q[3] == 8) player = &side.owner;
+            }
+            side.position = number(f[0]); side.root = number(f[1]);
+            side.box = {number(f[2]), number(f[3])};
+            if (q[4]) side.data.liveNode = sides[i];
+            side.data.heightsCm = {number(f[4]), number(f[5]), number(f[6]), number(f[7])};
+            side.data.jumpSurface = q[6] != 0;
+            b2BodyDef definition;
+            definition.userData = q[5] ? &side.data : nullptr;
+            definition.position.Set(number(f[8]), number(f[9]));
+            definition.angle = number(f[10]);
+            b2Body* body = world.CreateBody(&definition);
+            b2CircleDef circle;
+            circle.radius = 0.3f; circle.density = 1.0f;
+            circle.filter = shapeFilter(uint16(q[0]), uint16(q[1]), int16(std::int32_t(q[2])));
+            shapes[i] = body->CreateShape(&circle);
+            body->SetMassFromShapes();
+            body->SetLinearVelocity(b2Vec2(number(f[11]), number(f[12])));
+        }
+        std::int32_t jumped = -1;
+        RetailContactFilter filter{RetailContactFilter::PlayerLookup([&] { return player; }),
+                                   [&](RetailPhysicsOwnerState& owner, b2Shape& shape) {
+            const int i = &owner == &sides[0]->owner ? 0 : 1;
+            require(jumped < 0 && &shape == shapes[1 - i], "SetCurrentJumpShape gets the other body's surface once");
+            jumped = i;
+        }};
+        const bool result = filter.ShouldCollide(shapes[0], shapes[1]);
+        if (result != (row[2 * perSide] != 0) || jumped != std::int32_t(row[2 * perSide + 1]))
+            throw std::runtime_error("ShouldCollide pair " + std::to_string(index) + " differs from the original");
+        ++index; jumps += jumped >= 0; allowed += result;
+    }
+    require(jumps > 20 && allowed > 50, "The pairs reach the jump surfaces and the contacts that are allowed");
+    std::cout << "ShouldCollide matched original execution: " << index << " pairs, " << allowed << " collide, " << jumps
+              << " start a jump.\n";
+}
+
 }
 
 int main(int argc, char** argv)
@@ -651,6 +722,7 @@ int main(int argc, char** argv)
         checkOverlappingCars();
         checkLiveDispatch();
         checkLiveBindingErrors();
+        checkOriginalPairs();
         if (argc == 2 && std::string(argv[1]) == "--live-dump") dumpLivePolicyReference();
         std::cout << "Retail native collision filter gates, height boundaries, jump callbacks, and world contacts passed.\n";
     } catch (const std::exception& error) {

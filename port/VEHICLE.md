@@ -5081,3 +5081,46 @@ and a despawned car's Vehicle is not used again.
 
 Tests: tests/world_host_npc.cpp (`absentDriver`, the driver despawned before and after the car, a pooled car, and the door of a car
 whose driver is absent) and tests/world_host_npc_combat_binding.cpp (an absent driver is nobody to throw out).
+
+## What a collision costs a car (OG-756)
+
+The port and the original agree. `ContactListener::Add` 0x320351 calls `Vehicle::collision` 0x313385 for each car of a new
+contact, whatever is on the other side: a wall (type -1), a prop, another car (3), an NPC (5) or the player on foot (8).
+A contact that only persists costs nothing.
+
+1. The impact is the contact's relative velocity along its normal, so a car that slides along a wall is hardly hit.
+2. Its length / 1000 * 3600 is the impact in km/h (+128). At 10 km/h or less nothing more happens.
+3. `amount` = damage factor (Structs::Car +208, 0.2 to 0.4 in the cars met so far) * km/h / 100.
+4. Except against people, `amount` is added to the front or rear deformation weight (at most 1), and
+   `int(amount * 90)` is taken from the health. Against people both are 0.
+5. A car whose four wheels are on the ground gets a kick on its springs. Above 10 km/h there is a sound, heard only for the
+   player's car or when the player is hit.
+
+There is no exception for mission cars, for scripts or for the invulnerable player: those belong to `Vehicle::applyDamage`
+0x30a2e1 (shots and explosions). The health falls below 0 too. The stages that follow (glass and smoke below 0.3 of the
+health, fire and the explosion 5 seconds after 0) are `Vehicle::Update`'s, OG-109.
+
+An ordinary car (500 health, factor 0.2) loses 9 at 50 km/h and 18 at 100 km/h, so it takes many hits to destroy one.
+
+The automated runs of script 86 (drive badly) showed 500 health all the time because of the check itself:
+`ScriptCheck::keepMissionObjects` (session_script_checks.cpp) refills a car that `ProtectCar` (70) names every 10 frames, so
+that traffic cannot fail the mission. Without the refill the same run goes from 500 to 374. The script does not depend on
+it: opcode 86 takes 5 of its 1000 points for each health lost between two updates, and a health that goes up costs nothing.
+MISSIONS.md "OG-748" says what the refill leaves unproven.
+
+`retail_vehicle_test` replays 360 contacts that the original ran through both functions in one piece
+(`tests/retail_vehicle_og756_original.inc`, written by `port/build/reviews/OG-756/arm/og756_chain.py`), and drives a car into
+a wall through Box2D: each contact costs exactly the formula, and standing at the wall costs nothing.
+
+The review added rows of its own (`tests/retail_vehicle_og756_review_original.inc`, written by
+`port/build/reviews/OG-756/review/arm/review_oracle.py`), all from the original's code in unicorn:
+
+- 280 contacts with both cars of a car-to-car contact, speeds around the limits 10, 30 and 60 km/h, both orders of the bodies,
+  sensors, and people who are hit for the first time (`hitByCar`, its direction, the target and the control lock);
+- `Vehicle::applyDamage`: it takes health only if +4 bit 2 is set (nobody drives the car) or if the driver is the player;
+- `Vehicle::Update` up to `CheckDestination`: smoke, fire, the 5 seconds, the explosion, and the wreck that fades in 3 seconds
+  if the car has no name.
+
+A last case drives a car into a wall until it is a wreck: 36 collisions, smoke at 139 of 500, fire at 0, the explosion after
+5 seconds of fire, and nothing but contacts takes health from it. `retail_physics_test` compares 700 random pairs with
+`ContactFilter::ShouldCollide` 0x31dc7d.

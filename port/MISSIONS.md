@@ -3826,6 +3826,12 @@ code 0 means that the script ran to its end, that the scripts it unlocks run and
   by the button at its door, targets lose their health by `applyDamage`, the wanted level comes from the manager's own
   setter, photographs are taken with the camera weapon through its sight, and menus, captions and the failure screen are
   answered by touches and keys. The player's health is kept up, except where a case asks for his death.
+- What the mission protects is kept up too: every 10 frames `ScriptCheck::keepMissionObjects` gives the living object of a
+  ProtectNPC (69), ProtectCar (70) or SetUsUpTheBomb (74) of the script its full health, so that traffic cannot fail the
+  mission. So a check does not show that such a car or person survives the way through the city, and a log that shows the
+  health of such a car says nothing about collisions (OG-756). "Drive badly" (86) is staged with `applyDamage`, not with
+  collisions.
+  With the refill switched off all 121 checks still pass, and only the run of script 0 changes (it ends three frames earlier).
 - The stages follow the opcodes, not the scripts: no script has code of its own.
 - The simulation runs on the smoke clock (33 ms a frame), so a run repeats: the same stages, frames and digest. The digest
   covers the positions of all enabled objects, the script position and every eighth drawn frame.
