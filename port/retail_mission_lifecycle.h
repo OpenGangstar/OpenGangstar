@@ -9,7 +9,8 @@
 // execution (tests/retail_mission_lifecycle.cpp). Every world callee is a host method that names
 // its original callee; there are no defaults.
 
-#include "city_assets.h"
+#include "game_assets.h"
+#include "script_program.h"
 #include "retail_mission.h"
 
 #include <array>

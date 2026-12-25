@@ -1,5 +1,6 @@
 #include "retail_height.h"
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 #include <cstring>
 #ifdef _MSC_VER
 #include <crtdbg.h>
@@ -608,13 +609,11 @@ void edgesInsideStep() {
 }
 void retailAssets(const std::filesystem::path& root, bool dump, bool initializationDump) {
     ResourceFileSystem resources(root);
-    const auto city = loadCityAssets(resources);
-    CityAnimationLibraries libraries(resources);
-    const auto opening = loadCityOpening(resources, city, RetailLanguage::english, libraries);
-    require(opening.heightMap.meshes.size() == 1 && !opening.navigation.buffers.empty(),
+    const auto ground = loadRetailGround(resources);
+    require(ground.heightMap.meshes.size() == 1 && !ground.navigation.buffers.empty(),
             "Original decoded height inputs");
-    const auto& mesh = opening.heightMap.meshes.front();
-    RetailHeightTerrain terrain(mesh, opening.navigation);
+    const auto& mesh = ground.heightMap.meshes.front();
+    RetailHeightTerrain terrain(mesh, ground.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
     RetailHeightController height(terrain, world, 2);
     size_t checked = 0;
@@ -667,7 +666,7 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
                 const auto& state = point.state(1);
                 require(state.cached == p && terrain.generation() == generation,
                         "Every retail point record preserves cache/query generation");
-                const auto& candidates = opening.navigation.buffers[b].overlaps[off / 3];
+                const auto& candidates = ground.navigation.buffers[b].overlaps[off / 3];
                 std::optional<CityNavigation::TriangleRef> first;
                 size_t chosen = 0;
                 for (size_t i = 0; i < candidates.size(); ++i) {
@@ -704,15 +703,15 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
         // Read actual serialized SMesh bounds from the retained BRES bytes. This
         // test proves their equality with the old vertex-extrema-only boundary;
         // the production decoder is not extended or replaced by this test.
-        const auto& bytes = opening.heightMap.bytes;
+        const auto& bytes = ground.heightMap.bytes;
         const auto word = [&](size_t at) {
             require(at + 4 <= bytes.size(), "Retained BRES metadata range");
             uint32_t value; std::memcpy(&value, bytes.data() + at, 4); return value;
         };
         auto actualNode = sceneNode(mesh);
         size_t meshes = 0;
-        for (size_t i = 0; i < word(opening.heightMap.rootOffset + 76); ++i) {
-            const auto geometry = word(opening.heightMap.rootOffset + 80) + i * 16;
+        for (size_t i = 0; i < word(ground.heightMap.rootOffset + 76); ++i) {
+            const auto geometry = word(ground.heightMap.rootOffset + 80) + i * 16;
             if (word(geometry + 8) != 0) continue;
             const auto storedMesh = word(geometry + 12);
             for (size_t k = 0; k < 6; ++k)
@@ -722,7 +721,7 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
         }
         require(meshes == 1, "One actual serialized height mesh");
         size_t sourceInstances = 0;
-        for (const auto& node : opening.heightMap.nodes)
+        for (const auto& node : ground.heightMap.nodes)
             for (const auto& geometry : node.geometry)
                 if (geometry.sourcePath.empty() && geometry.meshName == mesh.name) {
                     require(node.parent == -1 && node.rotation == std::array<float, 4>{0, 0, 0, 1} &&
@@ -734,7 +733,7 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
         require(sourceInstances == 1, "One actual source-height node instance");
         // This fixture supplies the source placement explicitly. It does not
         // claim that GS3DStuff's complete scene-loading hierarchy is bound.
-        RetailHeightTerrain sourceScene(actualNode, opening.navigation);
+        RetailHeightTerrain sourceScene(actualNode, ground.navigation);
         size_t sceneChecks = 0;
         for (size_t b = 0; b < mesh.buffers.size(); ++b)
             for (size_t off : {size_t(0), mesh.buffers[b].indices.size() - 3}) {
@@ -814,7 +813,7 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
     b2AABB expanded = bounds();
     expanded.upperBound.x = 2500;
     b2World geometryWorld(expanded, b2Vec2(0, 0), true);
-    RetailHeightTerrain geometryTerrain(mesh, opening.navigation);
+    RetailHeightTerrain geometryTerrain(mesh, ground.navigation);
     RetailHeightController geometry(geometryTerrain, geometryWorld);
     size_t fullShapes = 0, fullMax = 0;
     for (size_t b = 0; b < mesh.buffers.size(); ++b)

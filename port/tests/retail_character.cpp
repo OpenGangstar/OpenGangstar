@@ -1988,6 +1988,7 @@ void checkedDomains() {
         bare.setName("Obj");
         bare.metatype();
         require(rejected([&] { bare.RetailCharacter::update(16); }), "Update without PhysicAttributes rejects (NULL deref)");
+        require(rejected([&] { bare.checkDestination(); }), "CheckDestination without PhysicAttributes rejects (NULL deref)");
     }
 }
 

@@ -143,7 +143,8 @@
 // application owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
-#include "city_assets.h"
+#include "game_assets.h"
+#include "navigation_loader.h"
 #include "filesystem.h"
 #include "retail_achievements.h"
 #include "retail_actor_animation_host.h"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bres_scene.h"
 #include "retail_skinning.h"
 
 #include <memory>

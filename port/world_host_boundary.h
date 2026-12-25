@@ -55,7 +55,7 @@
 // boundary and RetailSessionHost own; the renderer reads skyBoxNode(), sunGlowNode(), trailMeshes(),
 // the driver state and takeBulletTraceDraws() instead.
 
-#include "city_assets.h"
+#include "game_assets.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "retail_billboard.h"

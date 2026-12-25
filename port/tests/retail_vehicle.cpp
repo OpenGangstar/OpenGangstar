@@ -17,7 +17,8 @@
 #include "retail_actor_deformation.h"
 #include "retail_deformation.h"
 
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
 #include "filesystem.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"

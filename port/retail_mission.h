@@ -1,6 +1,7 @@
 #pragma once
 
-#include "city_assets.h"
+#include "game_assets.h"
+#include "script_program.h"
 #include "retail_player_object_word.h"
 #include "retail_save.h"
 #include "retail_side_mission.h"

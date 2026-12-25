@@ -7,7 +7,7 @@
 // owned here. Every world effect goes through RetailScriptHost. SCRIPT_VM.md
 // holds the opcode table and the evidence.
 
-#include "city_assets.h"
+#include "script_program.h"
 #include "retail_save.h"
 #include "retail_script_error.h"
 

@@ -1,4 +1,6 @@
 #include "retail_skinning.h"
+#include "bres_mesh.h"
+#include "bres_scene.h"
 #include "filesystem.h"
 
 #include <algorithm>
@@ -278,24 +280,14 @@ void unit(bool emit) {
 }
 void retail(const std::filesystem::path &root, bool emit) {
     ResourceFileSystem files(root);
-    CityAssets requests;
-    for (uint8_t i = 0; i < 2; ++i) {
-        CitySpawnMetatype entry{};
-        entry.name = "reference-resource-load";
-        entry.objectType = 5;
-        entry.model = i ? "./char_pthug_jail.bdae" : "./char_pthug.bdae";
-        requests.spawnMetatypes.emplace(i, std::move(entry));
-    }
-    // Existing public loader invokes the same authoritative skin decoder. The
-    // synthetic loader request is not a claim about the Player's runtime category.
-    CityAnimationLibraries libraries(files);
-    const auto actors = loadCitySpawnActors(files, requests, libraries);
+    // The two models of the Player, with the authoritative skin decoder of the actor models.
     size_t checked = 0;
-    for (const auto &[id, actor] : actors)
-        for (const auto &skin : actor.skins) {
-            const auto mesh = std::find_if(actor.model.meshes.begin(), actor.model.meshes.end(),
+    for (const char *name : {"./char_pthug.bdae", "./char_pthug_jail.bdae"}) {
+        const auto model = loadCityScene(files, name);
+        for (const auto &skin : loadCityActorSkins(model)) {
+            const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
                                            [&](const auto &m) { return m.name == skin.meshName; });
-            require(mesh != actor.model.meshes.end(), "Actual decoded skin source mesh");
+            require(mesh != model.meshes.end(), "Actual decoded skin source mesh");
             for (size_t phase = 0; phase < 3; ++phase) {
                 Fixture f;
                 f.mesh = *mesh;
@@ -325,9 +317,10 @@ void retail(const std::filesystem::path &root, bool emit) {
                                 "Actual supplied skin data processes finitely");
                 checked += f.end - f.first;
                 if (emit)
-                    dump(f, actor.model.path + "/final-cache-fixture-" + std::to_string(phase));
+                    dump(f, model.path + "/final-cache-fixture-" + std::to_string(phase));
             }
         }
+    }
     require(checked == 2363,
             "All405/396 supplied vertices and partial ranges checked with3 final-cache fixtures");
     std::cout << checked

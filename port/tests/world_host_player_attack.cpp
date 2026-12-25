@@ -16,7 +16,7 @@
 
 #include "world_host_player_attack.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_factions.h"
 #include "retail_weapon.h"
 #include "retail_weapon_manager.h"

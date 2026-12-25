@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "bres_animation.h"
 
 #include <array>
 #include <cstddef>
@@ -110,7 +110,7 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform&, const CityAnimat
     int32_t relativeMs, RetailAnimationInterpolation = RetailAnimationInterpolation::linear);
 
 // OG-538: the clip cut of a decoded library: the one reader the CityAssets clip loader
-// (readClipIndexed, city_assets.cpp) delegates to (OG-589). The original has no per-clip track filter:
+// (readClipIndexed, bres_animation.cpp) delegates to (OG-589). The original has no per-clip track filter:
 // CColladaDatabase::constructAnimator() 0x297c51 adds every non-NULL constructAnimation(i) 0x297c3d /
 // 0x297495 track of the library to the CSceneNodeAnimator (addAnimationTrack 0x2af67d, the loop at
 // 0x297cc4..0x297cf6), and the clip (SLibraryAnimationClips) only bounds the timeline. So a clip channel

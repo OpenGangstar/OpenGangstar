@@ -7,7 +7,7 @@
 // and every explicit-throw boundary.
 #include "world_host_npc_vehicle.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_vehicle.h"
 #include "world_session_strict_hosts.h"

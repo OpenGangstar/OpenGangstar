@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "bres_animation.h"
 #include "retail_actor_scene.h"
 #include "retail_timeline.h"
 

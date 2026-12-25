@@ -9,7 +9,8 @@
 // rows and checks every K21 method's binding to its native owner or its other-cluster dependency.
 #include "world_host_ai.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_character.h"
 #include "retail_events.h"

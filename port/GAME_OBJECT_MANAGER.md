@@ -14,7 +14,7 @@ a required creator interface. See "Boundaries".
 | `LoadSpawnPoints(const char*)` 0x315c61 | `loadSpawnPoints(path, bytes)` |
 | `Load(char*)` 0x315d41 | `load(path, bytes)` |
 | `Structs::*::Read` 0x3150b1..0x315674 | `Retail*Record` readers, over `CityDataStream` |
-| `DataStream` ReadInt, ReadAndAllocateString, ReadBoolean, Peek4, Tell, Seek | `CityDataStream` (in `city_assets`) |
+| `DataStream` ReadInt, ReadAndAllocateString, ReadBoolean, Peek4, Tell, Seek | `CityDataStream` (in `metatype_loader`) |
 
 `SpawnGameObject` 0x315a15 is ported by OG-136 as `spawnGameObject(index)`
 (WORLD_LOAD.md): the wrapper, `Add(object, selector)`, then the name delete.
@@ -138,7 +138,7 @@ does a short read there.
 
 ## Changes outside this module (minimal)
 
-* `city_assets.h/.cpp`: new `CityDataStream`, the original DataStream cursor
+* `metatype_loader.h/.cpp`: new `CityDataStream`, the original DataStream cursor
   over one whole stream image. It reuses the private bounded `CityDataReader` and
   the one `readBasicObject` (`readGameObjectBasic`). The result is a single
   GameObjectBasic decoder, not a second raw parser. Existing functions are

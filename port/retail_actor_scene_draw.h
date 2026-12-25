@@ -59,7 +59,7 @@
 // Unported branches throw: an ordinary mesh node over a morph resource, a material type whose registered renderer has
 // no city Vulkan path, a skin node with no RetailActorDeformationPipeline and ReadOnlyMaterials (+0x154). OG-402: the skin's 0x2b27ca transform branches (skinning disabled, no process buffers) are ported.
 
-#include "city_view.h"
+#include "world_static_batches.h"
 #include "retail_material_renderer.h"
 #include "retail_scene_manager.h"
 

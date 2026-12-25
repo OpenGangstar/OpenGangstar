@@ -328,7 +328,7 @@ decoded and zero opened-image decode failures.
 ### Renderer texture loads and decode failure (OG-133)
 
 `prepareCityTextures` in `vulkan.cpp` loads each city texture through
-`loadCityBresTexture` (`city_assets.h`). That function calls
+`loadCityBresTexture` (`bres_texture.h`). That function calls
 `openRetailBresImage` with the owning BRES path, so it follows the
 `CResFileManager::updateExternalResources` (`0x2adb90`) order: first
 `getFileDir(bres) + "/" + name`, then the bare name. The owning BRES comes from

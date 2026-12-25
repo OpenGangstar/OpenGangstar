@@ -12,7 +12,8 @@
 // Vehicle::onCameraEnter's default station over the retail RadioStation catalogue.
 #include "world_host_camera.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "filesystem.h"
 #include "retail_actor_graph.h"
 #include "retail_audio.h"

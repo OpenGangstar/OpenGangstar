@@ -11,7 +11,7 @@
 // The original statics (s_spawnPoints, s_spawnPool, s_spawnedCops,
 // s_spawnMetatypes, s_metatypesCount, s_metatypesSpawnCst and the six spawn
 // centers) are ONE RetailSpawnPointSystem owned by the world. See SPAWN_POINT.md.
-#include "city_assets.h"
+#include "navigation_loader.h"
 #include "retail_game_object_manager.h"
 #include "retail_level_object.h"
 #include "retail_randomizer.h"

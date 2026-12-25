@@ -14,7 +14,9 @@
 // (port/build/reviews/OG-326/og326_oracle.py, 129 cases), run over loaded Vehicles and a RetailAchievementState.
 #include "world_host_player_script.h"
 
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_achievements.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_physics.h"

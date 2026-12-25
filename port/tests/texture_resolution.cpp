@@ -1,6 +1,6 @@
 // Original BRES image path resolution and texture signature routing (OG-104).
 #include "IFileStream.h"
-#include "city_assets.h"
+#include "bres_texture.h"
 #include "filesystem.h"
 #include "texture.h"
 

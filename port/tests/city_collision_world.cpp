@@ -1,4 +1,5 @@
 // city_collision_test (OG-448 split): collision and walls, ground, navigation, spawning, scenes, materials, particles.
+#include "bres_texture.h"
 #include "city_collision_fixture.h"
 #include "retail_vehicle.h" // OG-659: retailVehicleMultiply
 

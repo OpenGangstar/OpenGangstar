@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "navigation_loader.h"
 #include "retail_physics.h"
 
 #include <array>

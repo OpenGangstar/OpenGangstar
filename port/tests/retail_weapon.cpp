@@ -1,5 +1,6 @@
 #include "retail_weapon.h"
 #include "filesystem.h"
+#include "game_assets.h"
 #include "retail_integer.h"
 
 #include <iostream>

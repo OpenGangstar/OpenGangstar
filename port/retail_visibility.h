@@ -11,6 +11,7 @@
 // See VISIBILITY.md for the evidence, the original-execution comparison and the
 // parts of the world graph that remain a documented reconstruction.
 
+#include "game_assets.h"
 #include "retail_billboard.h"
 #include "retail_scene.h"
 

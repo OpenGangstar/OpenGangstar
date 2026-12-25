@@ -19,7 +19,9 @@
 #include "world_host_controls.h"
 #include "world_host_controls_foot.h"
 
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_animation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"

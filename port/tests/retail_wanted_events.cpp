@@ -22,7 +22,7 @@
 //    manager changes.
 #include "retail_session.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_ai.h"
 #include "retail_character.h"

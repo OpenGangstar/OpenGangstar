@@ -1,6 +1,6 @@
 # Original actor animation catalog and binding
 
-OG036 adds indexed original animation selection/root binding around the verified `retail_animation` clock and sampler. It consumes authoritative decoded source metadata from `city_assets`; there is no second BRES metadata reader, animation clock, skeleton sampler, average movement speed or hardcoded walk/run clip replacement. It supplies a required host contract for actual runtime animator/root/shadow/mesh operations. A source CityNode index is never presented as an actual live node pointer.
+OG036 adds indexed original animation selection/root binding around the verified `retail_animation` clock and sampler. It consumes authoritative decoded source metadata from `bres_animation`; there is no second BRES metadata reader, animation clock, skeleton sampler, average movement speed or hardcoded walk/run clip replacement. It supplies a required host contract for actual runtime animator/root/shadow/mesh operations. A source CityNode index is never presented as an actual live node pointer.
 
 ## Original asset and ID evidence
 

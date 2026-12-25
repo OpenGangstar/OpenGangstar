@@ -1,5 +1,6 @@
 #include "retail_random_position.h"
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 #include "retail_scene.h"
 
 #include <cstring>
@@ -331,19 +332,17 @@ void ownershipAndErrors() {
 }
 void retail(const std::filesystem::path &path, bool dump) {
     ResourceFileSystem files(path);
-    const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    RetailHeightSceneBinding scene(std::move(opening.heightMap));
+    auto ground = loadRetailGround(files);
+    RetailHeightSceneBinding scene(std::move(ground.heightMap));
     const auto &node = scene.globalHeightmap();
-    RetailHeightTerrain terrain(node, opening.navigation);
+    RetailHeightTerrain terrain(node, ground.navigation);
     Random random;
     RetailRandomPosition query(terrain, random);
     std::size_t checked = 0, emitted = 0;
     bool geometry = false;
     for (int mode : {0, 1})
         for (std::size_t b = 0; b < node.mesh->buffers.size(); ++b) {
-            const auto &materials = opening.navigation.materialBuffers;
+            const auto &materials = ground.navigation.materialBuffers;
             if (mode == 0 && b != materials[1] && b != materials[2])
                 continue;
             if (mode == 1 && b != materials[0] && b != materials[4])
@@ -366,7 +365,7 @@ void retail(const std::filesystem::path &path, bool dump) {
                     if (!geometry) {
                         Fixture exportData;
                         exportData.mesh = *node.mesh;
-                        exportData.nav = opening.navigation;
+                        exportData.nav = ground.navigation;
                         std::cout << "retail-data ";
                         dumpCase(exportData, node.absoluteTranslationCm,
                                  {std::uint16_t(b), std::uint16_t(off)}, {}, mode, position, random, result,

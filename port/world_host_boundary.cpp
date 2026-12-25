@@ -2,6 +2,7 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "bres_texture.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene_draw.h"

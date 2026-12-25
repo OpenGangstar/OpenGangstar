@@ -6,7 +6,7 @@
 // RetailGameObjectManagerLists, the metatype catalogue and RetailScenePoolManager.
 // See GAME_OBJECT_MANAGER.md.
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_game_object_list.h"
 #include "retail_level_object.h"
 

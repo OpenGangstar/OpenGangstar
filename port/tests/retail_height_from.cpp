@@ -1,4 +1,5 @@
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 #include "retail_height.h"
 #include "retail_scene.h"
 
@@ -293,12 +294,10 @@ void bodyOwnership() {
 }
 void retail(const std::filesystem::path &path, bool dump) {
     ResourceFileSystem files(path);
-    const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    RetailHeightSceneBinding scene(std::move(opening.heightMap));
+    auto ground = loadRetailGround(files);
+    RetailHeightSceneBinding scene(std::move(ground.heightMap));
     const auto &node = scene.globalHeightmap();
-    RetailHeightTerrain terrain(node, opening.navigation);
+    RetailHeightTerrain terrain(node, ground.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
     RetailHeightController c(terrain, world, 2);
     for (std::size_t s = 0; s < 2; ++s) {
@@ -306,7 +305,7 @@ void retail(const std::filesystem::path &path, bool dump) {
         c.setGroundState(s, false);
     }
     if (dump)
-        geometry(*node.mesh, opening.navigation, node.absoluteTranslationCm);
+        geometry(*node.mesh, ground.navigation, node.absoluteTranslationCm);
     std::size_t count = 0, enumerated = 0;
     for (std::size_t b = 0; b < node.mesh->buffers.size(); ++b)
         for (std::size_t off = 0; off < node.mesh->buffers[b].indices.size(); off += 3) {

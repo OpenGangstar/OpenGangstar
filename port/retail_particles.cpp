@@ -1,5 +1,7 @@
 #include "retail_particles.h"
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "bres_scene.h"
+#include "retail_animation.h"
 
 #include <cmath>
 #include <cstring>
@@ -318,4 +320,25 @@ void RetailParticleSystem::renderData(const std::array<float, 16>& m, uint32_t m
         for (const auto index : pattern) indices.push_back(static_cast<uint16_t>(index + base));
         base = static_cast<uint16_t>(base + 4);
     }
+}
+
+RetailParticleSystem cityParticleSystem(const CityScene& scene)
+{
+    RetailParticleSystem system(retailParticleSettings(scene, 0));
+    // prepareMaterial 0x2ac8f5 looks the material's diffuse color animation up by name
+    // (getAnimation 0x2973a9); the retail particle scenes carry at most one.
+    std::vector<CityColorAnimationTrack> diffuse;
+    for (auto& track : readCityColorAnimationTracks(scene))
+        if (track.sourceUid == "__irrlicht_Diffuse_color") diffuse.push_back(std::move(track));
+    if (diffuse.size() > 1) throw std::runtime_error("Particle scene has more than one diffuse color track.");
+    if (!diffuse.empty()) {
+        // getValue copies the word at *(SAnimation+0x20) before writing the key bytes. A relocated
+        // word is a runtime heap address, which is not reproducible here (OG-132).
+        if (diffuse.front().baseRelocated)
+            throw std::runtime_error("Particle color track base word is a runtime address.");
+        system.diffuseColorTrack = [track = std::move(diffuse.front())](int32_t timeMs, int32_t, uint32_t) {
+            return sampleRetailColorTrack(track, timeMs, true, track.baseWord).color;
+        };
+    }
+    return system;
 }

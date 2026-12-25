@@ -21,7 +21,9 @@
 
 #include "Box2D.h"
 #include "filesystem.h"
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"

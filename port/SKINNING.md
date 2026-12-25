@@ -216,7 +216,7 @@ on how any Vulkan driver handles such positions either; that behaviour was not v
 hardware.
 
 Instead, one deterministic rule stands in for that undefined handling:
-`cityAppendDrawnTriangles` (city_view.h). It leaves every triangle with a nonfinite vertex
+`cityAppendDrawnTriangles` (world_static_batches.h). It leaves every triangle with a nonfinite vertex
 position out of the index stream. Both actor draw paths use it:
 
 * city_view's `appendScene`, for every actor mesh, against the rest-pose stream. The zero

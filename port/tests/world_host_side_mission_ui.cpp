@@ -13,7 +13,7 @@
 
 #include "IFileStream.h"
 #include "TouchScreenBase.h"
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "filesystem.h"
 #include "menu_runtime_fx.h"
 #include "retail_achievements.h"

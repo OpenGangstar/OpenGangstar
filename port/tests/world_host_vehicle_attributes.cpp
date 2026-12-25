@@ -8,7 +8,8 @@
 // scenario frames (tests/retail_vehicle.cpp), which match the original Vehicle execution.
 #include "world_host_vehicle_attributes.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_game_object_list.h"
 #include "retail_scene_pool.h"

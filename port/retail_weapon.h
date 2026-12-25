@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 
 #include <array>
 #include <cstdint>

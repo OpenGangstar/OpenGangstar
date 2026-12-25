@@ -295,7 +295,7 @@ std::uint32_t RetailColladaAnimator::colorBaseWord(const CityColorAnimationTrack
         track, static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(library->image->data())));
 }
 
-// OG-389: the name-keyed library owner is the CityAnimationLibraries base (city_assets.cpp).
+// OG-389: the name-keyed library owner is the CityAnimationLibraries base (bres_animation.cpp).
 RetailColladaAnimatorDatabase::RetailColladaAnimatorDatabase(FileSystemBase &resources)
     : CityAnimationLibraries(resources) {}
 

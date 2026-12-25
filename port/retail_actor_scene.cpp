@@ -5,7 +5,7 @@
 #include "retail_actor_resource.h"
 #include "retail_morph.h"
 #include "retail_visibility.h"
-#include "city_particles.h"
+#include "retail_particles.h"
 
 #include <algorithm>
 #include <cmath>

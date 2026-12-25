@@ -6,7 +6,7 @@
 #include "retail_retro_effect.h"
 
 #include "IFileStream.h"
-#include "city_assets.h"
+#include "bres_texture.h"
 #include "filesystem.h"
 #include "retail_hud.h"
 #include "retail_random48.h"

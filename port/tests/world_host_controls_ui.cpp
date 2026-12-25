@@ -15,7 +15,9 @@
 #include "world_host_controls_ui.h"
 
 #include "IFileStream.h"
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "filesystem.h"
 #include "retail_actor_animation.h"
 #include "retail_actor_graph.h"

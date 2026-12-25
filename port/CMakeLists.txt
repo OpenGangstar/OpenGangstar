@@ -99,8 +99,20 @@ if(MSVC)
 endif()
 
 add_library(opengangstar_assets STATIC
+    asset_reader.cpp
+    bres_animation.cpp
+    bres_material.cpp
+    bres_mesh.cpp
+    bres_particles.cpp
+    bres_reader.cpp
+    bres_scene.cpp
+    bres_texture.cpp
     city_assets.cpp
     city_particles.cpp
+    game_assets.cpp
+    metatype_loader.cpp
+    navigation_loader.cpp
+    script_program.cpp
     retail_animation.cpp
     retail_actor_animation.cpp
     retail_skinning.cpp
@@ -128,7 +140,10 @@ target_link_libraries(opengangstar_assets PRIVATE ole32 shell32 uuid windowscode
 add_executable(gangstar-wch
     application_input.cpp
     application_input_smoke.cpp
+    application_world.cpp
+    session_frame_renderer.cpp
     session_script_checks.cpp
+    session_smokes.cpp
     error_report.cpp
     city_car_arrest_smoke.cpp
     city_spy_target_smoke.cpp
@@ -143,9 +158,13 @@ add_executable(gangstar-wch
     menu_swf.cpp
     private_desktop.cpp
     startup_logo.cpp
+    startup_loop.cpp
     vulkan.cpp
+    vulkan_device.cpp
     vulkan_recovery.cpp
     window_pause.cpp
+    world_material_pipelines.cpp
+    world_static_batches.cpp
     ${city_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
@@ -534,7 +553,8 @@ if(BUILD_TESTING)
     add_executable(city_collision_test tests/city_collision.cpp tests/city_collision_world.cpp
         tests/city_collision_script.cpp tests/city_collision_fight.cpp tests/city_collision_lock.cpp
         tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp
-        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp)
+        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp session_smokes.cpp
+        world_static_batches.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
     # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
@@ -546,7 +566,8 @@ if(BUILD_TESTING)
 
     # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive. OG-425: the drive model
     # (turn at rest, steering curve, acceleration, braking, top speed) of the retail opening car.
-    add_executable(city_vehicle_steering_test tests/city_vehicle_steering.cpp city_view.cpp win32_touch.cpp
+    add_executable(city_vehicle_steering_test tests/city_vehicle_steering.cpp city_view.cpp
+        world_static_batches.cpp win32_touch.cpp
         "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
     target_compile_definitions(city_vehicle_steering_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(city_vehicle_steering_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
@@ -732,6 +753,13 @@ if(BUILD_TESTING)
     add_test(NAME retail_script_vm COMMAND retail_script_vm_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_script_vm_assets COMMAND retail_script_vm_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+        # OG-746: the camera commands of every retail script (tests/retail_script_vm.cpp is compiled in).
+        add_executable(retail_script_vm_cameras_test tests/retail_script_vm_cameras.cpp)
+        target_link_libraries(retail_script_vm_cameras_test PRIVATE opengangstar_assets)
+        if(MSVC)
+            target_compile_options(retail_script_vm_cameras_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+        endif()
+        add_test(NAME retail_script_vm_cameras_assets COMMAND retail_script_vm_cameras_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
     # OG-180: mission cinematic entrances derived from the retail scripts.
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
@@ -909,7 +937,7 @@ endif()
 # OG-140 PlayerTest car-interaction state machine (+372); the Script VM adapter reads it.
 target_sources(opengangstar_assets PRIVATE retail_player.cpp)
 if(BUILD_TESTING)
-    add_executable(retail_player_test tests/retail_player.cpp city_view.cpp)
+    add_executable(retail_player_test tests/retail_player.cpp city_view.cpp world_static_batches.cpp)
     target_link_libraries(retail_player_test PRIVATE opengangstar_assets opengangstar_physics)
     if(MSVC)
         target_compile_options(retail_player_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
@@ -1382,14 +1410,16 @@ if(MSVC)
     set_source_files_properties(retail_actor_scene_draw.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
 endif()
 if(BUILD_TESTING)
-    add_executable(retail_actor_scene_draw_test tests/retail_actor_scene_draw.cpp city_view.cpp)
+    add_executable(retail_actor_scene_draw_test tests/retail_actor_scene_draw.cpp city_view.cpp
+        world_static_batches.cpp)
     target_link_libraries(retail_actor_scene_draw_test PRIVATE opengangstar_physics opengangstar_assets)
     add_test(NAME retail_actor_scene_draw COMMAND retail_actor_scene_draw_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_actor_scene_draw_assets COMMAND retail_actor_scene_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
     # OG-231 particle/force/light/billboard nodes of RetailActorScene.
-    add_executable(retail_actor_scene_particles_test tests/retail_actor_scene_particles.cpp city_view.cpp)
+    add_executable(retail_actor_scene_particles_test tests/retail_actor_scene_particles.cpp city_view.cpp
+        world_static_batches.cpp)
     target_link_libraries(retail_actor_scene_particles_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)
         target_compile_options(retail_actor_scene_particles_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
@@ -1557,7 +1587,7 @@ endif()
 
 # OG-185 city_view actor draw inputs against RetailActorScene and its deformation pipeline (SKINNING.md).
 if(BUILD_TESTING)
-    add_executable(city_actor_canonical_test tests/city_actor_canonical.cpp city_view.cpp)
+    add_executable(city_actor_canonical_test tests/city_actor_canonical.cpp city_view.cpp world_static_batches.cpp)
     target_link_libraries(city_actor_canonical_test PRIVATE opengangstar_physics opengangstar_assets)
     add_test(NAME city_actor_canonical COMMAND city_actor_canonical_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
@@ -1567,7 +1597,7 @@ endif()
 
 # OG-238 the material flag 16 (GL_FOG) producers of the city_view surfaces and the vehicle effects (FOG.md).
 if(BUILD_TESTING)
-    add_executable(city_fog_producers_test tests/city_fog_producers.cpp city_view.cpp)
+    add_executable(city_fog_producers_test tests/city_fog_producers.cpp city_view.cpp world_static_batches.cpp)
     target_link_libraries(city_fog_producers_test PRIVATE opengangstar_physics opengangstar_assets)
     add_test(NAME city_fog_producers COMMAND city_fog_producers_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
@@ -1693,9 +1723,10 @@ if(MSVC)
     set_source_files_properties(world_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
 endif()
 if(BUILD_TESTING)
-    # OG-286: city_view.cpp for the session-fed CityStaticBatches (the renderer's static city) comparison.
+    # OG-286: world_static_batches.cpp for the session-fed CityStaticBatches (the renderer's static city).
     # OG-385: the application MenuManager is the production MenuRuntime over newmenu.swf (as world_host_menu_test).
-    add_executable(retail_world_session_test tests/world_session.cpp city_view.cpp menu_runtime.cpp menu_font.cpp
+    add_executable(retail_world_session_test tests/world_session.cpp
+        world_static_batches.cpp menu_runtime.cpp menu_font.cpp
         menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
     target_include_directories(retail_world_session_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
     target_link_libraries(retail_world_session_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
@@ -1707,7 +1738,8 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_world_session_assets COMMAND retail_world_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
         # OG-676: the same rig (tests/world_session.cpp is compiled in): a session that ends after a receiver's error.
-        add_executable(retail_session_event_error_test tests/world_session_event_error.cpp city_view.cpp menu_runtime.cpp
+        add_executable(retail_session_event_error_test tests/world_session_event_error.cpp
+            world_static_batches.cpp menu_runtime.cpp
             menu_font.cpp menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
         target_include_directories(retail_session_event_error_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
         target_link_libraries(retail_session_event_error_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC
@@ -1748,7 +1780,8 @@ endif()
 # OG-431: CityRender's armed-combat scenes (city_combat_draw.h: the NPC Weapon scenes in the hand nodes, the muzzle
 # flashes, the BulletTraceManager impacts / trace surface and the HitWarning layers), compiled into gangstar-wch.
 if(BUILD_TESTING)
-    add_executable(city_combat_draw_test tests/city_combat_draw.cpp city_combat_draw.cpp city_view.cpp)
+    add_executable(city_combat_draw_test tests/city_combat_draw.cpp city_combat_draw.cpp city_view.cpp
+        world_static_batches.cpp)
     target_link_libraries(city_combat_draw_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
     if(MSVC)
         target_compile_options(city_combat_draw_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
@@ -1761,7 +1794,8 @@ endif()
 
 # OG-490: CityRender's GameObjectManager Items and Character blood puddles (city_items.h), compiled into gangstar-wch.
 if(BUILD_TESTING)
-    add_executable(city_items_test tests/city_items.cpp city_items.cpp city_combat_draw.cpp city_view.cpp)
+    add_executable(city_items_test tests/city_items.cpp city_items.cpp city_combat_draw.cpp city_view.cpp
+        world_static_batches.cpp)
     target_link_libraries(city_items_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
     if(MSVC)
         target_compile_options(city_items_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
@@ -2112,9 +2146,9 @@ if(BUILD_TESTING)
     add_test(NAME world_host_android_stubs COMMAND world_host_android_stubs_test)
 endif()
 
-# OG-680: every script scene's cameras against the scripts and the static city, and the camera of the car exit.
+# OG-680: every script scene's cameras against the scripts and the static city.
 if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-    add_executable(cinematic_cameras_test tests/cinematic_cameras.cpp city_view.cpp)
+    add_executable(cinematic_cameras_test tests/cinematic_cameras.cpp)
     target_link_libraries(cinematic_cameras_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
     add_test(NAME cinematic_cameras_assets COMMAND cinematic_cameras_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
 endif()

@@ -79,7 +79,7 @@ OG-389: one decoded owner per load / session. Character::bindAnimation 0x2f23fd
 names the library once, `./anim_ingame.bdae` (.rodata 0x41bcb0, passed to
 `CColladaDatabase::constructAnimator` 0x298069 at 0x2f241c), and
 `CResFileManager::load` 0x2aec78 keeps each loaded resource once by name.
-`CityAnimationLibraries` (city_assets.h) is that name-keyed owner; its
+`CityAnimationLibraries` (bres_animation.h) is that name-keyed owner; its
 `library(name)` is NULL for a missing file, `require(name)` stops with the loader's
 "Missing city asset" error, and the decode runs on the first request.
 `RetailColladaAnimatorDatabase` is a `CityAnimationLibraries`, so the DefaultFactory
@@ -171,7 +171,7 @@ exception: `cityParticleClip`.
 0x297cc4..0x297cf6 calls `constructAnimation(i)` 0x297c3d for every root+16
 SAnimation and hands each non-NULL track to `addAnimationTrack` 0x2af67d. The
 clip records (root+28/+32) only bound the timeline. `readClipIndexed`
-(city_assets.cpp) still keeps the four transform classes (1/4/5/10) only.
+(bres_animation.cpp) still keeps the four transform classes (1/4/5/10) only.
 
 `cutRetailAnimationClip` (retail_animation.h) is the shared cut that reader
 should delegate to. It keeps every class whose keys are floats, in library
@@ -214,7 +214,7 @@ Every consumer of these scenes reads the dropped tracks another way today:
 So no scene renders differently yet. Two follow-ups are open, in files outside
 OG-538's ownership:
 
-- city_assets.cpp: make `readClipIndexed` delegate to `cutRetailAnimationClip`,
+- bres_animation.cpp: make `readClipIndexed` delegate to `cutRetailAnimationClip`,
   and give `bindCityAnimationTracks` the cut's binding rule (a CFloat channel
   binds to the node holding its emitter, not a node of the emitter's name).
   Today it rebinds by node name only, so a CFloat channel of a catalog cut with
@@ -226,7 +226,7 @@ OG-538's ownership:
 
 This closes the first follow-up of OG-538 and supersedes its "current cut" wording.
 
-- `readClipIndexed` (city_assets.cpp) delegates to `cutRetailAnimationClip`; its
+- `readClipIndexed` (bres_animation.cpp) delegates to `cutRetailAnimationClip`; its
   own four-class copy is deleted. Every CityAssets clip (actors, doors,
   highlights, checkpoints, effects, the actor catalogue) now holds each library
   track but the material colour ones.

@@ -1,5 +1,5 @@
 #include "filesystem.h"
-#include "city_assets.h"
+#include "script_program.h"
 #include "city_view.h"
 #include "retail_audio.h"
 #include "retail_radio.h"

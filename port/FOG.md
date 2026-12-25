@@ -97,7 +97,7 @@ SetMaterialTypeCondition calls; the new construction fixtures in
 `tests/retail_batch_grid_fixtures.inc` / `tests/retail_batch_grid.cpp` come from that run
 (BATCH_GRID.md, OG-237).
 
-CityStaticBatches (city_view) resolves the billboard mesh surfaces from the decoded materials
+CityStaticBatches (world_static_batches) resolves the billboard mesh surfaces from the decoded materials
 itself, not from the stream. `vulkan.cpp` applies the same `retailLoadCityPartMaterialFlags` to
 them after construction and checks that every batch surface already carries flag 16.
 

@@ -16,7 +16,8 @@
 // mission pays nothing. With --assets the retail scripts are checked to be that case: root script 20
 // starts mission 3 and ends with UnlockScript(32) and no MissionOver; script 32 has no MissionStart
 // and its child script 9 has the MissionOver.
-#include "city_assets.h"
+#include "game_assets.h"
+#include "script_program.h"
 #include "filesystem.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_save.h"

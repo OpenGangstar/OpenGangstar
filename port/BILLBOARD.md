@@ -3,7 +3,7 @@
 `retail_billboard.h/.cpp` is a renderer-independent port of the billboard scene
 nodes that retail data instantiates. Nothing in it draws. Each operation returns
 the values the original stores on the node or passes to the video driver.
-Since OG-144, `CityStaticBatches` (city_view) uses `RetailCustomBillboard` to draw the
+Since OG-144, `CityStaticBatches` (world_static_batches) uses `RetailCustomBillboard` to draw the
 city billboards (see "Production use").
 
 Original reference: `libsanangeles.so` (the OG-118 and MATERIAL_STATE ELF).

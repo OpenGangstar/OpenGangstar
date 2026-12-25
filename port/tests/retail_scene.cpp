@@ -1,5 +1,7 @@
 #include "retail_scene.h"
+#include "bres_animation.h"
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 #ifdef _MSC_VER
 #include <crtdbg.h>
 #include <cstdlib>
@@ -414,10 +416,8 @@ void retail(const std::filesystem::path& root, bool emit) {
             };
         dumpNode(binding->root(), "root");
     }
-    const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    RetailHeightTerrain terrain(global, opening.navigation);
+    const auto ground = loadRetailGround(files);
+    RetailHeightTerrain terrain(global, ground.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
     std::vector<RetailHeightPoint> queries{{0, 0, 0},
                                            {0, 0, 999999},

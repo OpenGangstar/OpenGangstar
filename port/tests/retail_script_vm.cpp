@@ -3,6 +3,7 @@
 // and ScriptManager::freezeRunningScripts/unlockFrozenScripts from the retail
 // libsanangeles.so under unicorn (see SCRIPT_VM.md, Evidence).
 #include "retail_script_vm.h"
+#include "city_assets.h"
 #include "filesystem.h"
 #include "retail_mission.h"
 

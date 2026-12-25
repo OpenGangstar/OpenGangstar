@@ -19,7 +19,8 @@
 
 #include "world_host_rocket.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "filesystem.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_heading.h"

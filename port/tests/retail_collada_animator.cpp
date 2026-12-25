@@ -19,13 +19,17 @@
 //       applyAnimationValues 0x2af335 under unicorn).
 #include "retail_collada_animator.h"
 
+#include "bres_scene.h"
 #include "filesystem.h"
+#include "game_assets.h"
+#include "metatype_loader.h"
 #include "retail_actor_animation_host.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_animation.h"
 #include "retail_billboard.h"
+#include "retail_player.h"
 #include "retail_scene_pool.h"
 
 #include <algorithm>
@@ -1018,72 +1022,77 @@ void sharedLibraryFailure() {
     require(stopped, "The Character globals stop on a missing anim_ingame.bdae with the loader's error");
 }
 
-// Retail: the renderer load's consumers (the opening, the SpawnPoint actors and cars) and the Character
-// globals over one owner: anim_ingame.bdae is opened for exactly one decode (the owner's open check and
-// its read), and every consumer holds the same library instance / key arrays.
+// Retail: the readers of the session over one owner: the Character globals, one animator per Character as
+// Character::bindAnimation constructs it, and the clips of the Player, of every SpawnPoint pedestrian and of the car
+// seats. anim_ingame.bdae is opened for exactly one decode (the owner's open check and its read), and every reader holds
+// the same library instance / key arrays.
 void sharedActorLibrary(const std::filesystem::path &directory) {
     ResourceFileSystem disk(directory);
     CountingFiles files(disk);
     RetailColladaAnimatorDatabase database(files);
     const auto city = loadCityAssets(files);
-    const auto opening = loadCityOpening(files, city, RetailLanguage::english, database);
-    const auto spawn = loadCitySpawnActors(files, city, database);
-    std::map<std::uint8_t, const CityActor *> spawnActors;
-    for (const auto &[id, actor] : spawn)
-        spawnActors.emplace(id, &actor);
-    const auto player = std::find_if(opening.actors.begin(), opening.actors.end(),
-                                     [](const CityActor &actor) { return actor.name == "Player"; });
-    require(player != opening.actors.end(), "The opening's Player");
-    const auto cars = loadCitySpawnCars(files, city, spawnActors, player->model, database);
     RetailActorAnimationGlobals globals(database);
-    require(files.actorLibraryOpens == 2,
-            "anim_ingame.bdae decoded once for the opening, spawn actors, spawn cars and Character globals (opens: " +
-                std::to_string(files.actorLibraryOpens) + ")");
     const auto &library = database.require(retailActorAnimationResource);
     require(globals.library() == library && database.library(retailActorAnimationResource) == library,
             "The Character globals hold the owner's library instance");
-    require(files.actorLibraryOpens == 2, "Asking the owner again does not decode again");
-    sharesLibraryKeys(opening.walk, *library, "opening move_walk");
-    sharesLibraryKeys(opening.run, *library, "opening move_run");
-    size_t actorClips = 0;
-    for (const auto &actor : opening.actors)
-        for (const auto &animation : actor.animations) {
-            sharesLibraryKeys(animation.first, *library, actor.name + " " + animation.first.name);
-            sharesLibraryKeys(animation.loop, *library, actor.name + " " + animation.loop.name);
-            ++actorClips;
-        }
-    require(actorClips > 0, "The opening's scripted actor clips");
-    size_t pedestrians = 0;
-    for (const auto &[id, actor] : spawn)
-        if (actor.fightIdle) {
-            sharesLibraryKeys(*actor.fightIdle, *library, actor.name + " move_idle");
-            sharesLibraryKeys(*actor.pursuitWalk, *library, actor.name + " move_walk");
+    // Every channel of the clip that the reader cuts shares the owner's keys, and the clip moves a node of the model.
+    const auto shares = [&](const CityScene &model, const char *name) {
+        const auto clip = readClip(*database.require(retailActorAnimationResource), &model, name);
+        sharesLibraryKeys(clip, *library, model.path + " " + name);
+        require(std::any_of(clip.channels.begin(), clip.channels.end(),
+                            [](const CityAnimationChannel &channel) { return channel.node.has_value(); }),
+                model.path + " " + name + ": no channel is bound to the model");
+    };
+    const auto character = [&](const std::string &name) {
+        const auto animator = database.constructAnimator(retailActorAnimationResource);
+        require(animator && &animator->source() == library.get(), name + ": its animator plays the owner's library");
+    };
+    const auto player = loadCityScene(files, "./char_pthug.bdae");
+    character("Player");
+    for (const char *name : {"move_walk", "move_run"})
+        shares(player, name);
+    size_t pedestrians = 0, cars = 0;
+    for (const auto &[id, definition] : city.spawnMetatypes) {
+        if (definition.objectType == 5) {
+            const auto model = loadCityScene(files, definition.model);
+            character(definition.name);
+            shares(model, "move_idle");
+            shares(model, "move_walk");
             ++pedestrians;
+        } else if (definition.objectType == 3) {
+            // The Player's clips for this car: Vehicle::isLowVehicle over the Car text +108.
+            const auto vehicle = readCityVehicleDefinition(city.metatypes.records.at(id));
+            const bool low = retailVehicleEnterAnimIsLow(vehicle.textFields.at(108));
+            shares(player, low ? "car_seated_idle_low" : "car_seated_idle_hi");
+            shares(player, low ? "car_enter_car_low_left" : "car_enter_car_hi_left");
+            shares(player, low ? "car_enter_car_low_right" : "car_enter_car_hi_right");
+            ++cars;
         }
-    require(pedestrians > 0 && !cars.empty(), "SpawnPoint pedestrians and cars");
-    for (const auto &[id, car] : cars) {
-        require(car.seated && car.clips, "A SpawnPoint car's player clips");
-        sharesLibraryKeys(*car.seated, *library, car.actor.name + " seated");
-        for (const auto &side : *car.clips)
-            sharesLibraryKeys(side.enter, *library, car.actor.name + " enter");
     }
+    require(pedestrians > 0 && cars > 0, "SpawnPoint pedestrians and cars");
     for (const auto &clip : globals.catalog().clips())
         for (const auto &channel : clip.channels)
             require(std::any_of(library->tracks.begin(), library->tracks.end(),
                                 [&](const auto &track) { return &track.keys[0] == &channel.keys[0]; }),
                     "Character catalogue clip " + clip.name + " shares the owner's keys");
-    // The opening's checkpoint and objective highlight clips come from the same owner's one library per scene.
-    require(opening.checkpoint && opening.checkpoint->animation, "The opening checkpoint's animation");
-    const auto checkpointLibrary = database.library(opening.checkpoint->model.path);
-    require(checkpointLibrary != nullptr, "The checkpoint scene's library is held by the load's owner");
-    sharesLibraryKeys(*opening.checkpoint->animation, *checkpointLibrary, "opening checkpoint");
-    require(opening.vehicleObjective.has_value(), "The WaitStolen highlight");
-    const auto highlightLibrary = database.library(opening.vehicleObjective->model.path);
-    require(highlightLibrary != nullptr, "The highlight scene's library is held by the load's owner");
-    sharesLibraryKeys(opening.vehicleObjective->animation, *highlightLibrary, "WaitStolen highlight");
-    std::cout << "OG-389 shared anim_ingame.bdae: 1 decode for " << actorClips << " opening actor clips, "
-              << pedestrians << " pedestrians, " << cars.size() << " cars and " << globals.catalog().clips().size()
-              << " catalogue clips\n";
+    require(files.actorLibraryOpens == 2,
+            "anim_ingame.bdae decoded once for the Character globals, the Player, the pedestrians and the car seats (opens: " +
+                std::to_string(files.actorLibraryOpens) + ")");
+    // A checkpoint's and a highlight's clip and animator (Highlights.array: LevelObject::showHighlight's car arrow) come
+    // from the same owner's one library per scene.
+    for (const char *path : {"./checkpoint_arrow.bdae", "./target_car.bdae"}) {
+        const auto scene = loadCityScene(files, path);
+        const auto before = files.opened(path);
+        const auto clip = readClip(*database.require(path), &scene, "AUTO_SceneAnims_Range");
+        const auto sceneLibrary = database.library(path);
+        const auto animator = database.constructAnimator(path);
+        require(sceneLibrary != nullptr && animator && &animator->source() == sceneLibrary.get(),
+                std::string(path) + ": the clip and the animator read the owner's library");
+        require(files.opened(path) == before + 2, std::string(path) + ": one library decode");
+        sharesLibraryKeys(clip, *sceneLibrary, path);
+    }
+    std::cout << "OG-389 shared anim_ingame.bdae: 1 decode for the Player, " << pedestrians << " pedestrians, " << cars
+              << " cars and " << globals.catalog().clips().size() << " catalogue clips\n";
 }
 
 // OG-393 (synthetic): the door library and effect clip readers stop on a missing resource with the
@@ -1139,57 +1148,45 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
     // No door library is opened by anything else of the load (it is not a scene or texture name).
     for (const auto &path : doorPaths)
         require(files.opened(path) == 0, "Door library " + path + " is not opened before the vehicles load");
-    const auto opening = loadCityOpening(files, city, RetailLanguage::english, database);
-    const auto spawn = loadCitySpawnActors(files, city, database);
-    std::map<std::uint8_t, const CityActor *> spawnActors;
-    for (const auto &[id, actor] : spawn)
-        spawnActors.emplace(id, &actor);
-    const auto player = std::find_if(opening.actors.begin(), opening.actors.end(),
-                                     [](const CityActor &actor) { return actor.name == "Player"; });
-    require(player != opening.actors.end(), "The opening's Player");
-    const auto cars = loadCitySpawnCars(files, city, spawnActors, player->model, database);
-    size_t doorReaders = 0, loadedDoorLibraries = 0;
-    for (const auto &[id, car] : cars)
-        for (size_t side = 0; side < 2; ++side)
-            doorReaders += !spawnDoors.at(id)[side].empty();
-    for (const auto &path : doorPaths) {
-        const auto count = files.opened(path);
-        require(count == 0 || count == 2, "Door library " + path + " decoded once for the opening and spawn cars (opens: " +
-                                              std::to_string(count) + ")");
-        loadedDoorLibraries += count == 2;
-    }
-    // The spawn cars' door clips are cut from the owner's one library of their record's name.
-    for (const auto &[id, car] : cars)
-        for (size_t side = 0; side < 2; ++side) {
-            const auto &path = spawnDoors.at(id)[side];
+    // Every vehicle record reads its door clips from the owner and binds them to its own model.
+    size_t doorReaders = 0, placedDoorClips = 0;
+    std::map<std::string, CityScene> models;
+    const auto readDoors = [&](const std::string &name, const std::string &model, const std::array<std::string, 2> &paths) {
+        size_t read = 0;
+        for (const auto &path : paths) {
             if (path.empty())
                 continue;
+            auto clips = loadCityDoorClips(database, path);
             const auto library = database.library(path);
-            require(library != nullptr && files.opened(path) == 2, "The load's owner holds door library " + path);
-            for (const auto &clip : car.actor.doorClips[side])
-                sharesLibraryKeys(clip, *library, car.actor.name + " door " + clip.name);
+            require(library != nullptr && files.opened(path) == 2,
+                    "Door library " + path + " decoded once by the load's owner (opens: " +
+                        std::to_string(files.opened(path)) + ")");
+            const auto [scene, inserted] = models.try_emplace(model);
+            if (inserted)
+                scene->second = loadCityScene(files, model);
+            bindCityAnimationTracks(clips, scene->second);
+            require(!clips.empty() && clips.size() == library->clips.size(),
+                    name + ": not every clip of door library " + path);
+            for (const auto &clip : clips)
+                sharesLibraryKeys(clip, *library, name + " door " + clip.name);
+            read += clips.size();
+            ++doorReaders;
         }
-    // The opening's placed car's door clips share one of the owner's door libraries.
-    require(opening.vehicleActor.has_value(), "The opening vehicle");
-    const auto &vehicle = opening.actors.at(*opening.vehicleActor);
-    size_t openingDoorClips = 0;
-    for (const auto &side : vehicle.doorClips)
-        for (const auto &clip : side) {
-            const bool shared = std::any_of(doorPaths.begin(), doorPaths.end(), [&](const std::string &path) {
-                if (files.opened(path) != 2)
-                    return false;
-                const auto library = database.library(path);
-                return std::all_of(clip.channels.begin(), clip.channels.end(), [&](const CityAnimationChannel &channel) {
-                    return std::any_of(library->tracks.begin(), library->tracks.end(), [&](const auto &track) {
-                        return !track.keys.empty() && &track.keys[0] == &channel.keys[0];
-                    });
-                });
-            });
-            require(!clip.channels.empty() && shared, "Opening vehicle door clip " + clip.name + " shares an owner library");
-            ++openingDoorClips;
-        }
-    require(openingDoorClips > 0 && doorReaders > loadedDoorLibraries,
+        return read;
+    };
+    size_t cars = 0;
+    for (const auto &[id, paths] : spawnDoors) {
+        const auto &definition = city.spawnMetatypes.at(id);
+        readDoors(definition.name, definition.model, paths);
+        ++cars;
+    }
+    for (const auto &district : city.districts)
+        for (const auto &vehicle : district.vehicles)
+            placedDoorClips += readDoors(vehicle.name, vehicle.model, doors(vehicle));
+    require(cars > 0 && placedDoorClips > 0 && !doorPaths.empty() && doorReaders > doorPaths.size(),
             "The load's door readers outnumber its door libraries");
+    for (const auto &path : doorPaths)
+        require(files.opened(path) == 2, "Door library " + path + " decoded once for every vehicle");
     // The renderer's three vehicle effect scenes (prepareVehicleEffects): their clips come from the owner,
     // and a second reader of the same scene (another pooled instance) decodes nothing again.
     size_t effectChannels = 0;
@@ -1215,9 +1212,9 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
         std::cout << name << ": " << first.channels.size() << " clip channels\n";
     }
     require(effectChannels > 0, "The effect clips have channels cut from the owner's libraries");
-    std::cout << "OG-393 shared vehicle libraries: " << loadedDoorLibraries << " door libraries decoded once for "
-              << doorReaders << " spawn car door readers and " << openingDoorClips
-              << " opening door clips; 3 effect libraries decoded once\n";
+    std::cout << "OG-393 shared vehicle libraries: " << doorPaths.size() << " door libraries decoded once for "
+              << doorReaders << " door readers (" << cars << " spawn cars, " << placedDoorClips
+              << " door clips of the placed vehicles); 3 effect libraries decoded once\n";
 }
 } // namespace
 

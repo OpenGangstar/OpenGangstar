@@ -62,7 +62,7 @@ Point shortPosition(const RetailMeshCollisionPositions &p, std::uint16_t index) 
 }
 
 // ---------------------------------------------------------------- native mesh views
-// The decoded CColladaMeshBuffer of an ordinary CColladaMesh (city_assets.cpp decodeMesh): its
+// The decoded CColladaMeshBuffer of an ordinary CColladaMesh (bres_mesh.cpp readMesh): its
 // S3DVertexComponentArrays position component is type 6 (the loader rejects any other) over the
 // shared vertex stream, its indices the SMeshBuffer's 16-bit list.
 class SourceBuffer final : public RetailMeshCollisionBuffer {
@@ -123,7 +123,7 @@ class SkinProxyBuffer final : public RetailMeshCollisionBuffer {
     }
     RetailMeshCollisionPositions positions() const override {
         RetailMeshCollisionPositions out;
-        out.type = 6; // the loader admits only float positions (city_assets.cpp decodeMesh)
+        out.type = 6; // the loader admits only float positions (bres_mesh.cpp readMesh)
         if (!current.positionsPresent())
             return out; // NULL position pointer
         const auto &stream = current.streams().currentPositions;

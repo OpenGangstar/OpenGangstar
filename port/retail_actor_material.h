@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "bres_material.h"
 
 #include <array>
 #include <cstddef>

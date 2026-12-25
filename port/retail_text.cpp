@@ -1,10 +1,10 @@
 // Original StringManager (StringManager.cpp 0x34b2c5..0x34c085). This file owns the
 // string tables: readRetailStrings is their only decoder, and loadPackSheet's text
 // transform, id resolution and formatAmount follow it. The style records are
-// decoded only by CityDataStream (city_assets.cpp); this file adds their framing.
+// decoded only by CityDataStream (metatype_loader.h); this file adds their framing.
 #include "retail_text.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "FileSystemBase.h"
 #include "IFileStream.h"
 

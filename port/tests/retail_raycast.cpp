@@ -7,6 +7,7 @@
 //                                                    og271_oracle.py compare)
 #include "retail_raycast.h"
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 #include "retail_scene.h"
 
 #include <cmath>
@@ -510,12 +511,10 @@ template <class T> void array(std::ostream &o, const T &values) {
 }
 void retail(const std::filesystem::path &path, bool dump) {
     ResourceFileSystem files(path);
-    const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    RetailHeightSceneBinding scene(std::move(opening.heightMap));
+    auto ground = loadRetailGround(files);
+    RetailHeightSceneBinding scene(std::move(ground.heightMap));
     const auto &node = scene.globalHeightmap();
-    RetailHeightTerrain terrain(node, opening.navigation);
+    RetailHeightTerrain terrain(node, ground.navigation);
     b2World world(worldBounds(), b2Vec2(0, 0), true);
     RetailHeightController controller(terrain, world);
     const auto &mesh = *node.mesh;
@@ -536,19 +535,19 @@ void retail(const std::filesystem::path &path, bool dump) {
             array(std::cout, mesh.buffers[b].indices);
         }
         std::cout << "],\"lanes\":[";
-        for (std::size_t b = 0; b < opening.navigation.buffers.size(); ++b) {
+        for (std::size_t b = 0; b < ground.navigation.buffers.size(); ++b) {
             std::cout << (b ? ",[" : "[");
             for (std::size_t e = 0; e < 8; ++e) {
                 if (e)
                     std::cout << ',';
-                array(std::cout, opening.navigation.buffers[b].neighbors[e]);
+                array(std::cout, ground.navigation.buffers[b].neighbors[e]);
             }
             std::cout << ']';
         }
         std::cout << "],\"overlaps\":[";
-        for (std::size_t b = 0; b < opening.navigation.buffers.size(); ++b) {
+        for (std::size_t b = 0; b < ground.navigation.buffers.size(); ++b) {
             std::cout << (b ? ",[" : "[");
-            const auto &lists = opening.navigation.buffers[b].overlaps;
+            const auto &lists = ground.navigation.buffers[b].overlaps;
             for (std::size_t t = 0; t < lists.size(); ++t) {
                 std::cout << (t ? ",[" : "[");
                 for (std::size_t k = 0; k < lists[t].size(); ++k)
@@ -568,7 +567,7 @@ void retail(const std::filesystem::path &path, bool dump) {
     std::size_t rows = 0, hits = 0;
     for (std::size_t b = 0; b < mesh.buffers.size(); ++b) {
         const auto &indices = mesh.buffers[b].indices;
-        if (b >= opening.navigation.buffers.size())
+        if (b >= ground.navigation.buffers.size())
             continue;
         for (std::size_t off = 0; off + 2 < indices.size(); off += 3 * 31) {
             std::array<Point, 3> v;

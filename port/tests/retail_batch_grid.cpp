@@ -1,5 +1,6 @@
 #include "retail_batch_grid.h"
-#include "city_assets.h"
+#include "bres_texture.h"
+#include "game_assets.h"
 #include "filesystem.h"
 #include "retail_visibility.h"
 

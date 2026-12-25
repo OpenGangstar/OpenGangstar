@@ -1,7 +1,7 @@
 # Sky box, sun and material color tracks (OG-132)
 
 `retail_sky.h/.cpp` ports the game's `CustomSkyBoxSceneNode` and the two sun billboards.
-`city_assets` decodes the Collada material color tracks and `retail_animation` samples and
+`bres_animation` decodes the Collada material color tracks and `retail_animation` samples and
 applies them. Original reference: `libsanangeles.so`, SHA-256
 `b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`.
 
@@ -254,7 +254,7 @@ negative control reported exactly 1.
   texture are not wired into vulkan.cpp. Shader mode 28 supports the disabled stage.
 - **Particles:** resolved by OG-160. The former `sampleCityDiffuseColor` path differed from
   the original track bytes on all five particle colour tracks (for example `p_smoke` at
-  1,516 of 3,334 integer milliseconds). `city_particles` now feeds the particle
+  1,516 of 3,334 integer milliseconds). `retail_particles` now feeds the particle
   DiffuseColorTrack through `sampleRetailColorTrack`, matching the original
   `CAnimationTrackEx::getValue` 0x28e5f9 consumer (see PARTICLES.md).
 - **Car-light RGB:** the RGB of the car-light current color is address-dependent and is not

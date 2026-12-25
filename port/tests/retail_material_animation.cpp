@@ -2,7 +2,7 @@
 // `--dump <file>` writes the inputs and native results the original-execution oracle replays;
 // `--assets <dir>` adds every retail material color track (all 359 BRES files are scanned).
 #include "retail_animation.h"
-#include "city_particles.h"
+#include "bres_animation.h"
 #include "filesystem.h"
 
 #include <algorithm>

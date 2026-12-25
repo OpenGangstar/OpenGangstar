@@ -9,7 +9,8 @@
 #include "menu_runtime.h"
 #include "menu_runtime_fx.h"
 
-#include "city_assets.h"
+#include "game_assets.h"
+#include "script_program.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 #include "menu_swf.h"

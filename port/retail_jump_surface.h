@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game_assets.h"
 #include "retail_physics.h"
 #include "retail_scene.h"
 

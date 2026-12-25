@@ -9,7 +9,8 @@
 //                                              (og197_oracle.py's second argument)
 #include "world_host_vehicle_physics.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"

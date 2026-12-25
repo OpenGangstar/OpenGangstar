@@ -1,5 +1,4 @@
 #include "retail_steering.h"
-#include "city_vehicle_physics.h"
 #include "retail_height.h"
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
@@ -448,63 +447,73 @@ void checkCharacterCheckDestination()
     }
 }
 
-// OG-612: CityCharacterBody's b2Body accessor (PlayerTest +184) and its CheckDestination over the shared steering body.
-void checkCityCharacterBodyCheckDestination()
+// OG-612 / OG-615: CheckDestination over a real Character body (RetailActorPhysics, the collisionBody of every session
+// Character) in PhysicAttributes::s_world: the query as RetailCharacter::checkDestination makes it, with GetPosition's Z
+// stored into the owner and the index of the PhysicAttributes (group - 1). tests/retail_character.cpp calls
+// RetailCharacter::checkDestination itself and checks that wiring.
+void checkCharacterBodyCheckDestination()
 {
-    auto mesh = std::make_unique<CityMesh>();
+    CityMesh mesh;
     for (const auto& corner : std::vector<std::array<float, 3>>{{-2000, -2000, 0}, {2000, -2000, 0}, {2000, 2000, 0}, {-2000, 2000, 0}})
-        mesh->positions.push_back(corner);
-    mesh->buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
-    auto arrays = std::make_unique<CityNavigation>();
-    arrays->buffers.resize(3);
-    for (auto& buffer : arrays->buffers) {
-        const auto count = &buffer == &arrays->buffers[2] ? 2u : 0u;
+        mesh.positions.push_back(corner);
+    mesh.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
+    CityNavigation arrays;
+    arrays.buffers.resize(3);
+    for (auto& buffer : arrays.buffers) {
+        const auto count = &buffer == &arrays.buffers[2] ? 2u : 0u;
         buffer.roadFlags.assign(count, 0);
         for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
             buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
         buffer.overlaps.resize(count);
     }
-    arrays->cliffVertexKeys.assign(mesh->positions.size() * 2, 0);
+    arrays.cliffVertexKeys.assign(mesh.positions.size() * 2, 0);
     RetailPhysicsOwnerState wallOwner{7, 0, 0, 0};
     std::list<RetailPhysicsBodyData> records;
-    auto vehicles = std::make_unique<CityVehicleWorld>();
-    auto world = std::make_unique<b2World>(bounds(-1000, -1000, 1000, 1000), b2Vec2(0, 0), true);
-    auto height = std::make_unique<RetailHeightTerrain>(*mesh, *arrays);
+    RetailPhysicsOwnerState playerOwner{8, 0, 0, 0}, npcOwner{5, 0, 0, 0};
+    b2World world(bounds(-1000, -1000, 1000, 1000), b2Vec2(0, 0), true);
+    RetailHeightTerrain height(mesh, arrays);
     const std::array<float, 3> start{0, 0, 550};
-    auto player = std::make_unique<CityCharacterBody>(*vehicles, *world, *height, true, start, nullptr);
+    RetailActorPhysics player(height, world, playerOwner);
+    player.initialize(start, RetailPhysicsZBounds{450, 650}, &playerOwner);
+    const auto checkDestination = [&](const std::array<float, 3>& position, const std::array<float, 3>& destination,
+                                      std::array<float, 3>& adjusted) {
+        player.ownerState().positionZCm = position[2];
+        const RetailSteeringActor steering{player.ownerState(), b2Vec2(position[0], position[1]),
+                                           player.heightController().groupIndex() - 1};
+        const auto result = retailCheckDestination(player.physicsWorld(), steering,
+                                                   {destination[0], destination[1], destination[2]});
+        adjusted = {result.adjustedCm.x, result.adjustedCm.y, result.adjustedCm.z};
+        return result.reachable;
+    };
 
-    // collisionBody: the body carrying the player's Box2DUserInfo owner, at the pose; still the body without collisions.
-    auto* body = player->collisionBody();
-    require(body != nullptr, "CityCharacterBody::collisionBody gave no b2Body for a live player.");
+    // body: the body carrying the player's Box2DUserInfo owner, at the pose; still the body without collisions.
+    auto* body = player.body();
+    require(body != nullptr, "RetailActorPhysics::body gave no b2Body for a live player.");
     const auto* data = static_cast<const RetailPhysicsBodyData*>(body->GetUserData());
-    require(data && data->owner == &player->owner() && body->GetPosition().x == 0 && body->GetPosition().y == 0,
-            "CityCharacterBody::collisionBody is not the body of the player's Box2DUserInfo owner.");
+    require(data && data->owner == &playerOwner && body->GetPosition().x == 0 && body->GetPosition().y == 0,
+            "RetailActorPhysics::body is not the body of the player's Box2DUserInfo owner.");
     size_t owned = 0;
-    for (auto* b = world->GetBodyList(); b; b = b->GetNext()) {
+    for (auto* b = world.GetBodyList(); b; b = b->GetNext()) {
         const auto* d = static_cast<const RetailPhysicsBodyData*>(b->GetUserData());
-        if (d && d->owner == &player->owner()) {
+        if (d && d->owner == &playerOwner) {
             ++owned;
-            require(b == body, "OG-602's owner search finds a body other than collisionBody.");
+            require(b == body, "OG-602's owner search finds another body than RetailActorPhysics::body.");
         }
     }
     require(owned == 1, "The player's owner must carry exactly one body.");
-    player->removeCollisions();
-    require(player->collisionBody() == body, "removeCollisions must keep the player's collisionBody.");
-    player->resetCollisions();
+    player.removeCollisions();
+    require(player.body() == body, "removeCollisions must keep the player's body.");
+    player.resetCollisions();
 
-    // Group 0: no PhysicAttributes (+0x18 NULL), the original faults; the port throws.
+    // Every Character body has its PhysicAttributes: the group is their pool index + 1 and never 0. A Character without
+    // them stops in RetailCharacter::requirePhysics (tests/retail_character.cpp).
     std::array<float, 3> adjusted{-1, -1, -1};
-    bool threw = false;
-    try {
-        player->checkDestination(start, {1000, 0, 550}, adjusted);
-    } catch (const std::logic_error&) {
-        threw = true;
-    }
-    require(threw, "CheckDestination without PhysicAttributes must throw, not invent a pool index.");
-    player->setGroupIndex(3); // PhysicAttributes pool index 2
+    const auto group = static_cast<std::int16_t>(player.heightController().groupIndex());
+    require(group > 0 && player.savedFilter().groupIndex == group,
+            "The body's group must be its PhysicAttributes pool index + 1.");
 
     // Clear: reachable, adjusted = destination. The player's own circle at the start is skipped (its owner).
-    require(player->checkDestination(start, {1000, 0, 550}, adjusted) &&
+    require(checkDestination(start, {1000, 0, 550}, adjusted) &&
                 adjusted == std::array<float, 3>{1000, 0, 550},
             "A clear CheckDestination of the player is not reachable with adjusted = destination.");
 
@@ -514,7 +523,7 @@ void checkCityCharacterBodyCheckDestination()
         b2BodyDef definition;
         definition.position.Set(x, 0);
         definition.userData = &records.back();
-        auto* w = world->CreateBody(&definition);
+        auto* w = world.CreateBody(&definition);
         b2PolygonDef shape;
         shape.SetAsBox(.5f, 2.f);
         shape.filter.categoryBits = 0;
@@ -523,35 +532,33 @@ void checkCityCharacterBodyCheckDestination()
         w->CreateShape(&shape);
         return w;
     };
-    auto* own = wall(3.5f, 3);
+    auto* own = wall(3.5f, group);
     // GetPosition's Z (550) is inside the wall's 500..600: blocked at its x = 3 m face (first ray, y = +0.5 m); the
     // adjusted point is the corner (3, 2) m plus the category-8 margin (0.5 m) + 50 cm along centre-to-corner.
-    require(!player->checkDestination(start, {1000, 0, 550}, adjusted),
+    require(!checkDestination(start, {1000, 0, 550}, adjusted),
             "The player's CheckDestination missed a category-0 wall of its PhysicAttributes group at its own height.");
     near(adjusted[0], 300.f - 100.f * (.5f / std::sqrt(4.25f)), "Player CheckDestination adjusted X (wall corner).");
     near(adjusted[1], 200.f + 100.f * (2.f / std::sqrt(4.25f)), "Player CheckDestination adjusted Y (wall corner).");
     near(adjusted[2], 550.f, "Player CheckDestination adjusted Z.");
     // GetPosition's Z is canGoToPoint's start height: from 0 cm the segment meets the wall at 165 cm (fraction 0.3), under it.
-    require(player->checkDestination({0, 0, 0}, {1000, 0, 550}, adjusted) &&
+    require(checkDestination({0, 0, 0}, {1000, 0, 550}, adjusted) &&
                 adjusted == std::array<float, 3>{1000, 0, 550},
             "CheckDestination ignored GetPosition's Z (the wall is above the segment from 0 cm).");
-    world->DestroyBody(own);
+    world.DestroyBody(own);
     // A category-0 shape of another group is not a candidate.
-    auto* other = wall(3.5f, 4);
-    require(player->checkDestination(start, {1000, 0, 550}, adjusted),
+    auto* other = wall(3.5f, static_cast<std::int16_t>(group + 1));
+    require(checkDestination(start, {1000, 0, 550}, adjusted),
             "A category-0 wall of another PhysicAttributes group blocked the player's CheckDestination.");
-    world->DestroyBody(other);
+    world.DestroyBody(other);
 
     // Another Character (an NPC body, category 4) in the way: owner category 5, adjusted = its centre + 125 cm aside.
-    auto npc = std::make_unique<CityCharacterBody>(*vehicles, *world, *height, false, std::array<float, 3>{500, 30, 550},
-                                                   nullptr);
-    npc->setVertical(550, 0, 450, 650);
-    require(!player->checkDestination(start, {1000, 0, 550}, adjusted),
+    npcOwner.positionZCm = 550;
+    RetailActorPhysics npc(height, world, npcOwner);
+    npc.initialize({500, 30, 550}, RetailPhysicsZBounds{450, 650}, &playerOwner);
+    require(!checkDestination(start, {1000, 0, 550}, adjusted),
             "The player's CheckDestination missed an NPC body in the way.");
     near(adjusted[0], 500.f, "NPC-adjusted CheckDestination X.");
     near(adjusted[1], 30.f - 125.f, "NPC-adjusted CheckDestination Y (first ray: + perpendicular * 125).");
-    npc.reset();
-    player.reset();
 }
 
 }
@@ -568,7 +575,7 @@ int main(int argc, char** argv)
         checkLaterRejectedScratch();
         checkVehicleAndFailures();
         checkCharacterCheckDestination();
-        checkCityCharacterBodyCheckDestination();
+        checkCharacterBodyCheckDestination();
         if (argc==3 && std::string(argv[1])=="--assets") liveRetailNodes(argv[2]);
         std::cout << "Retail native steering geometry, overloads, query ordering, heights and binding errors passed.\n";
     } catch (const std::exception& error) {

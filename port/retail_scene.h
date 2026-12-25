@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "bres_scene.h"
 #include "retail_height.h"
 
 #include <array>

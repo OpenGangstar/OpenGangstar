@@ -1248,7 +1248,8 @@ CITY_FILES = ('vulkan.cpp', 'city_')
 SESSION_FILES = ('world_host_', 'world_session')
 # Library classes that only the CityRender start builds. assign_paths() exits when a session source names one.
 CITY_ONLY = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
-             ('retail_mission.cpp', 'RetailMissionScriptHost'), ('retail_mission_car_explosion.cpp', 'Host')}
+             ('retail_mission.cpp', 'RetailMissionScriptHost'), ('retail_mission_car_explosion.cpp', 'Host'),
+             ('world_static_batches.cpp', 'CityVisibilityHost')}
 
 
 def assign_paths(P):
@@ -1453,7 +1454,9 @@ NATIVE_KINDS = ('real', 'empty', 'recorded')
 # OG-183: library classes that serve only the CityRender start (Continue's ScriptManager::loadGame over the Windows
 # checkpoint, retailCheckpointLoadGame in retail_mission.cpp). They are counted with the CityRender application
 # bodies, never as the session's routing.
-CITY_LIB = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld')}
+# CityVisibilityHost is the scene host of the city's CityStaticBatches::update; it goes with CityRender (OG-746).
+CITY_LIB = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
+            ('world_static_batches.cpp', 'CityVisibilityHost')}
 # OG-641: port-side adapters over the CityRender playback's words, not original interfaces. RetailWorldSession must not
 # bind them: it answers the same original calls on its own objects, in the production body named for each method
 # (WORLD_LOAD.md "OG-641"). Their status is `adapter`, not `unbound`: nothing is missing. assemble() exits unless
@@ -2047,7 +2050,7 @@ cl('K22', 'Spawn points (RetailSpawnPointHost, RetailSpawnPointActor)', ['port/w
 cl('K23', 'Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost)', [
     'port/world_host_contacts.h', 'port/world_host_contacts.cpp', 'port/world_host_visibility.h',
     'port/world_host_visibility.cpp (OG-200: production, composed by RetailWorldSession)'], ['K01'],
-   'city_view CityVisibilityHost is the duplicate implementation.', progress='OG-200: done; K15 / K18 / K20 parts, collision bodies strict')
+   'world_static_batches CityVisibilityHost is the duplicate implementation.', progress='OG-200: done; K15 / K18 / K20 parts, collision bodies strict')
 cl('K24', 'Camera host: vehicle / FPS / touch / listener / shake callees', [
     'port/world_host_camera.h', 'port/world_host_camera.cpp (OG-202: production, composed by RetailWorldSession into RetailPlayerCameraHost)'],
    ['K09', 'K12'], 'RetailPlayerCameraHost throws these; city_view CityCameraHost answers them over the approximate playback.',
@@ -2719,7 +2722,7 @@ def callee_status(x):
 
 APP_DUP = {
     'RetailCameraHost': 'city_view.cpp CityCameraHost (approximate playback)',
-    'RetailVisibilityHost': 'city_view.cpp CityVisibilityHost',
+    'RetailVisibilityHost': 'world_static_batches.cpp CityVisibilityHost',
     'RetailPlayerHost': 'vulkan.cpp CityPlayerCarHost / CityRender::scriptPlayerCar',
     'RetailMissionHost': 'vulkan.cpp CityMissionHost / CityRender::mission, missionHost',
     'RetailMissionManagerHost': 'vulkan.cpp CityMissionHost / CityRender::missionManager',

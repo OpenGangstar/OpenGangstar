@@ -14,7 +14,7 @@
 #include "world_host_gs3d.h"
 #include "world_host_visibility.h"
 
-#include "city_assets.h"
+#include "game_assets.h"
 #include "filesystem.h"
 #include "retail_character.h"
 #include "retail_jump_surface.h"

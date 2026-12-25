@@ -206,7 +206,7 @@ Unsupported cases throw instead of approximating:
 ## Production integration (OG-138)
 
 `vulkan.cpp` now draws the static city through this pass and the batch grid
-(BATCH_GRID.md). `CityStaticBatches` (city_view) owns both. At load it builds
+(BATCH_GRID.md). `CityStaticBatches` (world_static_batches) owns both. At load it builds
 `retailVisibilityCityWorld`, the compile stream, `RetailBatchGrid`,
 `RetailVisibilityOctTree(roots, 20)` and one `RetailCustomBillboard` for each
 `CustomBillboardSceneNode` root. Each presented frame then runs the original
@@ -296,7 +296,7 @@ order:
     `distantDraws`;
   - the smoke-test distant check.
 
-  The city_assets loader, owned elsewhere, still decodes
+  The game_assets loader, owned elsewhere, still decodes
   `CityDistrict::lowDetailScene`. No renderer code reads it.
 
   OG-517: `CLowResCitySceneManager` has no instance in the original, so the
@@ -327,8 +327,8 @@ order:
   `CitySurface::lodLimit` and `lodAlternative`, the appended LOD levels 1+, and
   the per-surface distance tests. AddXRef keeps level 0 and drops the
   LODSceneNode, so `computeLODLevel` never runs for city xrefs (see LOD above).
-  All of them are deleted. `readCityLodGroup` and `usableLodModels` remain in
-  city_assets as decoders.
+  All of them are deleted. `readCityLodGroup` (bres_scene) and `usableLodModels`
+  (game_assets) remain as decoders.
 
 ### Validation
 
@@ -426,7 +426,7 @@ order:
   other transform or box call on those nodes between load steps 3 and 4.
 - **Buffer 0 vertex count (OG-279b).** The walk's `getMeshBuffer(0)->getVertexCount() == 4` test
   (0x2de03c..) is CColladaMeshBuffer::getVertexCount 0x2a1679: the SMesh's +4 count when SMesh+0 is
-  non-zero, which city_assets requires (one interleaved stream shared by every buffer). So the
+  non-zero, which bres_mesh requires (one interleaved stream shared by every buffer). So the
   marker's `positions.size()` is buffer 0's count; getPosition 0x2a1785 indexes the same stream and
   getIndices 0x2a1795 is buffer 0's, so a multi-buffer marker builds its Plane from buffer 0.
 
@@ -435,7 +435,7 @@ built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESN
 a call that `updateVisibility` never makes (it passes ESNT_UNKNOWN: the call at 0x2ddbfc). The host rejects
 that call instead of inventing a visibility flag for the BulletTraceManager.
 
-**Duplicate for OG-151.** `city_view.cpp` `CityVisibilityHost` duplicates this host
+**Duplicate for OG-151.** `world_static_batches.cpp` `CityVisibilityHost` duplicates this host
 for the city viewer, and `vulkan.cpp` drives it through `CityStaticBatches`. It differs from the
 production host:
 

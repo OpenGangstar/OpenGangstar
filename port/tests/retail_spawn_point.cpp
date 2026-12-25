@@ -7,6 +7,8 @@
 // original ARM execution captured by port/build/reviews/OG-117/og117_spawn.py
 // (numeric fixtures below). `--dump <json>` writes the frame inputs the oracle
 // replays; `--trace <file>` writes the native trace lines.
+#include "game_assets.h"
+#include "retail_ground_fixture.h"
 #include "retail_spawn_point.h"
 
 #include "filesystem.h"
@@ -551,9 +553,8 @@ void retail(const std::filesystem::path &root, const std::filesystem::path &dump
             const std::filesystem::path &tracePath) {
     ResourceFileSystem files(root);
     const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    World world(city.metatypes, opening.navigation);
+    const auto ground = loadRetailGround(files);
+    World world(city.metatypes, ground.navigation);
     auto &system = world.system;
     std::size_t prisonStart = 0;
     for (const auto &district : city.districts) {
@@ -719,8 +720,8 @@ void retail(const std::filesystem::path &root, const std::filesystem::path &dump
         for (std::size_t d = 0; d < city.districts.size(); ++d)
             out << (d ? "," : "") << "\"" << city.districts[d].objectsPath << "\"";
         out << "],\"roads\":[";
-        for (std::size_t b = 0; b < opening.navigation.buffers.size(); ++b)
-            out << (b ? "," : "") << "\"" << hexBytes(opening.navigation.buffers[b].roadFlags) << "\"";
+        for (std::size_t b = 0; b < ground.navigation.buffers.size(); ++b)
+            out << (b ? "," : "") << "\"" << hexBytes(ground.navigation.buffers[b].roadFlags) << "\"";
         out << "],\"frames\":[";
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             const auto &in = inputs[i];

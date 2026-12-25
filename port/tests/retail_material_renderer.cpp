@@ -2,7 +2,7 @@
 // The fixture is og168_oracle.py's execution of the original createMaterialRenderers 0x2d00e1,
 // addMaterialRenderer 0x2c28cd, the render_handler_irrlicht name search 0x3cb8d4, two
 // GS3DStuff::load stage-0 registrations and every renderer's onSetMaterial / onUnsetMaterial.
-#include "city_assets.h"
+#include "bres_material.h"
 #include "retail_material_renderer.h"
 #include "retail_sky.h"
 

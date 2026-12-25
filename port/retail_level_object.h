@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_character_target.h"
 #include "retail_game_object_list.h"
 #include "retail_scene.h"

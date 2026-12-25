@@ -1,4 +1,4 @@
-#include "city_assets.h"
+#include "bres_scene.h"
 #include "filesystem.h"
 #include "retail_skinning.h"
 

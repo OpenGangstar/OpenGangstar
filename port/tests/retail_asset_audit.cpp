@@ -453,21 +453,25 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
               << " with default radio stations, " << invalidVehicles << " invalid station indices, "
               << missingVehicleModels << " unresolved model or door animation references)\n";
     if (const std::unique_ptr<IFileStream> scripts(assets.openResource("ScriptChapterStartup.array")); scripts) {
-        CityAnimationLibraries libraries(assets);
-        const auto opening = loadCityOpening(assets, city, RetailLanguage::english, libraries);
-        if (opening.vehicleActor) {
-            const auto& vehicle = opening.actors.at(*opening.vehicleActor);
-            std::cout << "Opening vehicle " << vehicle.name;
-            if (vehicle.radioStation) std::cout << " uses radio station " << *vehicle.radioStation;
-            std::cout << '\n';
-            for (size_t side = 0; side < vehicle.doorClips.size(); ++side) {
-                const auto& clips = vehicle.doorClips[side];
-                const auto open = std::find_if(clips.begin(), clips.end(),
-                    [](const CityAnimationClip& clip) { return clip.name == "car_open_door"; });
-                if (open == clips.end() || std::none_of(open->channels.begin(), open->channels.end(),
-                    [](const CityAnimationChannel& channel) { return channel.node.has_value(); }))
-                    throw std::runtime_error("Opening vehicle has no bound door opening clip.");
-            }
+        // The placed car that script 17 makes the Player steal: its record, its radio station and its door clips.
+        constexpr const char* openingVehicle = "aLincoln_00";
+        const CityVehicleDefinition* vehicle = nullptr;
+        for (const auto& district : city.districts)
+            for (const auto& placed : district.vehicles)
+                if (placed.name == openingVehicle) vehicle = &placed;
+        if (!vehicle) throw std::runtime_error("The level data has no placed car " + std::string(openingVehicle));
+        std::cout << "Opening vehicle " << openingVehicle;
+        if (vehicle->radioStation) std::cout << " uses radio station " << *vehicle->radioStation;
+        std::cout << '\n';
+        const auto model = loadCityScene(assets, vehicle->model);
+        for (const auto offset : {132, 172}) {
+            auto clips = loadCityDoorClips(doorLibraryOwner, vehicle->textFields.at(offset));
+            bindCityAnimationTracks(clips, model);
+            const auto open = std::find_if(clips.begin(), clips.end(),
+                [](const CityAnimationClip& clip) { return clip.name == "car_open_door"; });
+            if (open == clips.end() || std::none_of(open->channels.begin(), open->channels.end(),
+                [](const CityAnimationChannel& channel) { return channel.node.has_value(); }))
+                throw std::runtime_error("Opening vehicle has no bound door opening clip.");
         }
     }
     std::cout << doorClips << " clips decoded across " << doorLibraries.size() << " vehicle door libraries ("

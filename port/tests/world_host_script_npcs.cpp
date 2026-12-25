@@ -13,7 +13,9 @@
 // (tests/world_host_player_attack_original.inc "goToVehicle" sections, port/build/reviews/OG-276/og276_oracle.py).
 #include "world_host_script_npcs.h"
 
-#include "city_assets.h"
+#include "bres_scene.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_character.h"

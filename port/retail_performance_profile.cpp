@@ -1,6 +1,6 @@
 #include "retail_performance_profile.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
 #include "retail_world_load.h"
 
 #include <stdexcept>

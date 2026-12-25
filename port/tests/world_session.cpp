@@ -18,7 +18,7 @@
 #include "world_session.h"
 
 #include "IFileStream.h"
-#include "city_view.h"
+#include "world_static_batches.h"
 #include "filesystem.h"
 #include "retail_batch_grid.h"
 #include "retail_fog.h"
@@ -52,6 +52,7 @@
 #include "world_host_wanted.h"
 #include "world_host_script_flow.h"
 #include "world_session_strict_hosts.h"
+#include "scene_camera_records.h"
 #include "session_test_support.h"
 
 #include <algorithm>
@@ -2262,63 +2263,136 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
                  "updateVisibility completes over the pooled spawns (OG-339)\n";
 }
 
-// OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4
-// visibility world, batch stream, compiled grid and OctTreeAABB) against the City path that vulkan.cpp
-// builds today (CityStaticBatches over its own step-4 build of the same decoded city, 480 wide like the
-// rig's sWindowWidth), and the K02 fog / sky box / sun glow against the renderer's own constructions
-// (vulkan.cpp prepareCitySky and render->fog).
+// The GS3DStuff::updateVisibility 0x2dd7e1 host of a static city scene after load step 4: BuildRootNodes hid every root,
+// SetVisibility(city, true) showed the city again and the billboard roots stay hidden. There are no dynamic objects, spawn
+// points or collision bodies behind it.
+class StaticCityVisibility final : public RetailVisibilityHost {
+  public:
+    StaticCityVisibility(const RetailVisibilityWorld &world, const std::vector<std::uint32_t> &registered)
+        : graph(world.graph), detached(world.graph.size()), shown(world.graph.size() + 1, true), lights(world.lights) {
+        for (const auto node : registered)
+            detached.at(node) = true;
+        for (const auto node : world.roots.billboardNodes)
+            shown.at(node) = false;
+    }
+    std::uint32_t type(std::uint32_t node) const override {
+        return node == bulletManager() ? retailVisibilityUnknownType : graph.at(node).type;
+    }
+    bool visible(std::uint32_t node) const override { return shown.at(node); }
+    void setVisible(std::uint32_t node, bool value) override { shown.at(node) = value; }
+    std::vector<std::uint32_t> children(std::uint32_t node) const override {
+        std::vector<std::uint32_t> result;
+        if (node != bulletManager())
+            for (const auto child : graph.at(node).children)
+                if (!detached[child])
+                    result.push_back(child);
+        return result;
+    }
+    void updateSpawnPoint(std::int32_t, std::uint32_t) override {}
+    void destroyCollisionBodies(std::int32_t) override {}
+    void createCollisionBodies(std::int32_t) override {}
+    RetailVisibilityDynamic dynamicScene() override {
+        RetailVisibilityDynamic scene;
+        scene.bulletManager = bulletManager();
+        scene.lights = lights;
+        return scene;
+    }
+
+  private:
+    std::uint32_t bulletManager() const { return static_cast<std::uint32_t>(graph.size()); } // GS3DStuff::s_bulletManager
+    const std::vector<RetailVisibilityGraphNode> &graph;
+    std::vector<bool> detached, shown; // compiled by compileBatch and detached (CleanParents); ISceneNode::IsVisible
+    std::vector<std::uint32_t> lights;
+};
+
+// OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4 visibility world,
+// batch stream, compiled grid and OctTreeAABB). Its summary, vertices, indices, surfaces and batch records are pinned: the
+// numbers are those of CityRender's own build of the same city, which this test compared with the session's byte by byte
+// until OG-746. The frames of the opening smoke's camera are checked against the digests of the original's execution. The
+// K02 fog / sky box / sun glow are compared with the renderer's own constructions (vulkan.cpp prepareCitySky, render->fog).
 void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     const auto &city = *session.city();
-    CityDrawData cityDraw, sessionDraw;
-    CityStaticBatches cityPath(city, cityDraw, 480);
+    WorldDrawData sessionDraw;
     CityStaticBatches fed(city, *session.visibilityWorld(), *session.batchStream(), *session.batchGrid(),
                           *session.octTree(), sessionDraw);
-    require(!cityPath.sessionFed() && fed.sessionFed(), "OG-286: the City path and the session-fed instance");
-    const auto &a = cityPath.summary();
+    require(fed.sessionFed(), "OG-286: the session-fed instance");
     const auto &b = fed.summary();
-    require(a.streamDraws == b.streamDraws && a.registeredNodes == b.registeredNodes && a.filteredNodes == b.filteredNodes &&
-                a.filteredDraws == b.filteredDraws && a.textures == b.textures && a.batches == b.batches &&
-                a.opaqueBatches == b.opaqueBatches && a.segments == b.segments && a.vertices == b.vertices &&
-                a.droppedDraws == b.droppedDraws && a.billboardRoots == b.billboardRoots &&
-                a.customBillboards == b.customBillboards && a.octreeNodes == b.octreeNodes &&
-                a.reflectionBatches == b.reflectionBatches && a.missingSecondCoordinates == b.missingSecondCoordinates &&
-                a.billboardMeshNodes == b.billboardMeshNodes && a.billboardSurfaces == b.billboardSurfaces &&
-                a.billboardVertices == b.billboardVertices,
-            "OG-286: the session-fed static city summary equals the City path's");
+    const std::vector<std::size_t> numbers{b.streamDraws, b.registeredNodes, b.filteredNodes, b.filteredDraws, b.textures,
+                                           b.batches, b.opaqueBatches, b.segments, b.vertices, b.droppedDraws,
+                                           b.billboardRoots, b.customBillboards, b.octreeNodes, b.reflectionBatches,
+                                           b.missingSecondCoordinates, b.billboardMeshNodes, b.billboardSurfaces,
+                                           b.billboardVertices};
+    const std::vector<std::size_t> expectedNumbers{1354, 969, 414, 414, 33, 715, 701, 1354, 258240, 0, 801, 801, 2193, 0, 0, 801, 1108, 9268};
+    const auto list = [](const std::vector<std::size_t> &values) {
+        std::string text;
+        for (const auto value : values)
+            text += (text.empty() ? "" : ", ") + std::to_string(value);
+        return text;
+    };
+    require(numbers == expectedNumbers, "OG-286: the session-fed static city summary changed: " + list(numbers));
     require(b.batches == session.batchGrid()->batches().size() &&
                 b.octreeNodes == static_cast<std::size_t>(session.octTree()->nodeCount()),
             "OG-286: the session-fed summary counts the session's grid and tree");
     std::cout << "OG-286 static city: " << b.streamDraws << " compile draws, " << b.batches << " batches (" << b.opaqueBatches
               << " opaque), " << b.segments << " segments, " << b.vertices << " vertices, " << b.octreeNodes
-              << " octree nodes, " << b.billboardMeshNodes << " billboard mesh nodes; session-fed == City path\n";
-    const auto sameVertices = [&] {
-        return cityDraw.vertices.size() == sessionDraw.vertices.size() &&
-               std::memcmp(cityDraw.vertices.data(), sessionDraw.vertices.data(),
-                           cityDraw.vertices.size() * sizeof(CityVertex)) == 0;
+              << " octree nodes, " << b.billboardMeshNodes << " billboard mesh nodes\n";
+    // FNV-1a over the words that the renderer reads, field by field (no padding).
+    const auto hashBytes = [](std::uint64_t &h, const void *data, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i)
+            h = (h ^ static_cast<const unsigned char *>(data)[i]) * 0x100000001b3ull;
     };
-    require(sameVertices() && cityDraw.indices == sessionDraw.indices &&
-                cityDraw.surfaces.size() == sessionDraw.surfaces.size() && cityPath.firstSurface() == fed.firstSurface() &&
-                cityPath.endSurface() == fed.endSurface() && cityPath.indexCapacity() == fed.indexCapacity(),
-            "OG-286: the session-fed batch and billboard vertices, indices and surface ranges equal the City path's");
-    for (std::size_t i = 0; i < cityDraw.surfaces.size(); ++i) {
-        const auto &x = cityDraw.surfaces[i];
-        const auto &y = sessionDraw.surfaces[i];
-        require(x.firstIndex == y.firstIndex && x.indexCount == y.indexCount && x.texture == y.texture &&
-                    x.tintAndCutoff == y.tintAndCutoff && x.materialMode == y.materialMode &&
-                    x.additionalTextures == y.additionalTextures && x.primaryStreamPresent == y.primaryStreamPresent &&
-                    x.material.has_value() == y.material.has_value() &&
-                    (!x.material || std::memcmp(&*x.material, &*y.material, sizeof(RetailMaterialState)) == 0) &&
-                    x.node && y.node && x.node->origin == y.node->origin,
-                "OG-286: static city surface " + std::to_string(i) + " differs between the session feed and the City path");
+    const auto hash = [&](std::uint64_t &h, const auto &value) {
+        static_assert(std::has_unique_object_representations_v<std::decay_t<decltype(value)>> ||
+                      std::is_floating_point_v<std::decay_t<decltype(value)>>);
+        hashBytes(h, &value, sizeof value);
+    };
+    const auto text = [&](std::uint64_t &h, const std::string &value) {
+        hash(h, value.size());
+        hashBytes(h, value.data(), value.size());
+    };
+    constexpr std::uint64_t basis = 0xcbf29ce484222325ull;
+    static_assert(sizeof(CityVertex) % sizeof(float) == 0);
+    std::uint64_t vertexDigest = basis, surfaceDigest = basis, batchDigest = basis;
+    hashBytes(vertexDigest, sessionDraw.vertices.data(), sessionDraw.vertices.size() * sizeof(CityVertex));
+    hash(vertexDigest, sessionDraw.vertices.size());
+    for (const auto index : sessionDraw.indices)
+        hash(vertexDigest, index);
+    for (std::size_t i = 0; i < sessionDraw.surfaces.size(); ++i) {
+        const auto &surface = sessionDraw.surfaces[i];
+        require(surface.node != nullptr, "OG-286: static city surface " + std::to_string(i) + " has no node");
+        hash(surfaceDigest, surface.firstIndex);
+        hash(surfaceDigest, surface.indexCount);
+        text(surfaceDigest, surface.texture);
+        for (const float value : surface.tintAndCutoff)
+            hash(surfaceDigest, value);
+        hash(surfaceDigest, static_cast<std::uint32_t>(surface.materialMode));
+        for (const auto &name : surface.additionalTextures)
+            text(surfaceDigest, name);
+        hash(surfaceDigest, static_cast<std::uint8_t>(surface.primaryStreamPresent));
+        hash(surfaceDigest, static_cast<std::uint8_t>(surface.material.has_value()));
+        if (surface.material)
+            hashBytes(surfaceDigest, &*surface.material, sizeof(RetailMaterialState));
+        for (const float value : surface.node->origin)
+            hash(surfaceDigest, value);
     }
-    require(cityPath.batches().size() == fed.batches().size(), "OG-286: the session-fed batch record count equals the City path's");
-    for (std::size_t i = 0; i < cityPath.batches().size(); ++i) {
-        const auto &x = cityPath.batches()[i];
-        const auto &y = fed.batches()[i];
-        require(x.surface == y.surface && x.firstVertex == y.firstVertex && x.indexRegion == y.indexRegion &&
-                    x.indexCapacity == y.indexCapacity && x.opaque == y.opaque,
-                "OG-286: batch record " + std::to_string(i) + " differs");
+    for (const auto &batch : fed.batches()) {
+        for (const std::uint64_t value : {std::uint64_t(batch.surface), std::uint64_t(batch.firstVertex),
+                                          std::uint64_t(batch.indexRegion), std::uint64_t(batch.indexCapacity),
+                                          std::uint64_t(batch.opaque)})
+            hash(batchDigest, value);
     }
+    const auto hex = [](std::uint64_t value) {
+        std::ostringstream out;
+        out << "0x" << std::hex << value;
+        return out.str();
+    };
+    const std::vector<std::size_t> ranges{sessionDraw.vertices.size(), sessionDraw.indices.size(), sessionDraw.surfaces.size(),
+                                          fed.firstSurface(), fed.endSurface(), fed.indexCapacity(), fed.batches().size()};
+    const std::vector<std::size_t> expectedRanges{267508, 9684, 1823, 0, 1823, 354105, 715};
+    require(ranges == expectedRanges, "OG-286: the session-fed vertex, index and surface ranges changed: " + list(ranges));
+    require(vertexDigest == 0x854a36a75aa51301ull && surfaceDigest == 0x5cccc373e77f962ull && batchDigest == 0x925851abfef58a97ull,
+            "OG-286: the session-fed vertices, surfaces or batch records changed: " + hex(vertexDigest) + ", " +
+                hex(surfaceDigest) + ", " + hex(batchDigest));
     // The opening smoke camera (vulkan.cpp openingCameraBits, retail_batch_grid fixture `opening148`: the
     // original CBatchGridSceneNode::OnRegisterSceneNode / render execution gave 0x51cf5fe1673f877f).
     const auto word = [](std::uint32_t bits) {
@@ -2333,41 +2407,58 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     require(camera.fovRadians == word(0x3f5f66f3) && camera.nearValue == word(0x42480000) &&
                 camera.farValue == word(0x460ca000),
             "OG-286: the opening camera's CameraManager projection words");
-    // OG-378: the City path's root parent (city_view.cpp cityStaticBatchesRootParent: identity, 0x40 clear, byte
-    // clear) is the session's root as its walks leave it after load step 4.
-    {
-        const auto &root = session.graph().root();
-        require(root.absolute() == retailSceneIdentity && !(root.transformFlags() & 0x40u) && !root.absoluteIdentityHint(),
-                "OG-378: the scene manager root after load step 4 is the identity, 0x40 clear, identity byte clear");
-    }
-    require(cityPath.cameraStoredPosition() == RetailCameraNode{}.position,
-            "OG-378: before its first root walk the City path's camera +0x24 is addCameraSceneNode's (0,0,0)");
+    // OG-378: the parent of the city's root children is the session's scene manager root as its walks leave it after load
+    // step 4.
+    const auto &sceneRoot = session.graph().root();
+    require(sceneRoot.absolute() == retailSceneIdentity && !(sceneRoot.transformFlags() & 0x40u) &&
+                !sceneRoot.absoluteIdentityHint(),
+            "OG-378: the scene manager root after load step 4 is the identity, 0x40 clear, identity byte clear");
+    RetailCityScene::RootParent rootParent;
+    rootParent.absolute = sceneRoot.absolute();
+    rootParent.changed = false;
+    rootParent.identity = sceneRoot.absoluteIdentityHint();
+    // A second city scene for the opening camera: the session's own scene and visibility pass follow the session's camera
+    // and are left alone. It is built as RetailWorldSession builds its own (loadCityPart per part, buildWorld, the compile's
+    // CleanParents), and the walk below is the scene manager's (animateBillboardRoot per billboard root).
+    RetailCityScene openingScene(city);
+    for (std::size_t part = 0; part < city.districts.size(); ++part)
+        openingScene.loadPart(part);
+    const auto openingWorld = openingScene.buildWorld(rootParent);
+    const auto openingStream = retailBatchCityStream(city, openingWorld, 480);
+    openingScene.detachCompiled(openingStream.registeredNodes);
+    require(openingStream.registeredNodes == session.batchStream()->registeredNodes,
+            "OG-286: the second city scene compiles the session's nodes");
+    RetailVisibilityOctTree openingTree(openingWorld.roots.roots, 20);
+    StaticCityVisibility openingHost(openingWorld, openingStream.registeredNodes);
+    RetailVisibilityPass openingPass(openingTree);
+    // OG-378: before the first root walk the camera's +0x24 is addCameraSceneNode's (0,0,0).
+    auto cameraStored = RetailCameraNode{}.position;
+    require(cameraStored == RetailCameraVector{0, 0, 0}, "OG-378: addCameraSceneNode's camera stands at (0,0,0)");
+    constexpr std::array<std::uint64_t, 2> billboardDigests{0xcab2da3304c2d6eeull, 0xb49111fe1d69cbbbull};
     std::vector<CityVertex> firstPose;
     // The session's grid has drawn no frame (the session composes no scene draw: GS3DStuff::draw is only Lock::render).
     for (std::uint32_t tick = 1; tick <= 2; ++tick) {
-        const auto &cityFrame = cityPath.update(camera, tick, 0, cityDraw.vertices.data());
-        // OG-378: the City path's root walk ran CustomBillboardSceneNode::OnAnimate on its own RetailCityScene (the
-        // one owner): each shown one ran CRootSceneNode::OnAnimate with this tick, and the camera's +0x24 follows.
-        const auto &scene = cityPath.cityScene();
+        const auto &visibility = openingPass.update(openingHost, retailVisibilityFrustum(camera).boundingBox, 0);
+        const auto view = [&] { return RetailCityScene::BillboardCamera{cameraStored, camera.target}; };
+        for (std::size_t i = 0; i < openingScene.billboardRootCount(); ++i)
+            openingScene.animateBillboardRoot(i, tick, rootParent, openingHost, view);
+        cameraStored = camera.position; // the camera's own OnAnimate, a later root child
+        // OG-378: each shown CustomBillboardSceneNode ran CRootSceneNode::OnAnimate with this tick.
         std::size_t shown = 0, walked = 0;
-        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i) {
-            const auto *billboard = scene.customBillboard(i);
+        for (std::size_t i = 0; i < openingScene.billboardRootCount(); ++i) {
+            const auto *billboard = openingScene.customBillboard(i);
             if (!billboard || !billboard->visible())
                 continue;
             ++shown;
-            const auto node = scene.exportedNode(scene.billboardRootNode(i));
+            const auto node = openingScene.exportedNode(openingScene.billboardRootNode(i));
             walked += node.rootTime == tick && node.absolute.has_value();
         }
-        require(shown > 0 && shown == cityFrame.animatedBillboards && walked == shown &&
-                    cityPath.cameraStoredPosition() == camera.position,
-                "OG-378: the City path's billboard OnAnimate state is its RetailCityScene's (" + std::to_string(walked) +
-                    "/" + std::to_string(shown) + " shown roots walked at tick " + std::to_string(tick) + ")");
-        // The session-fed draw takes the City pass's frame and the City path's scene (this check compares the two
-        // draws for one camera; the session's own row-16 pass completes since OG-279b, tested above): the drawAll
-        // half (the session grid's OnRegisterSceneNode / render, the billboard mesh nodes at the scene's stored
-        // matrices; no OnAnimate of its own).
-        const auto &fedFrame = fed.draw(*cityFrame.visibility, cityPath.cityScene(), camera, tick,
-                                        sessionDraw.vertices.data());
+        // The drawAll half (the session grid's OnRegisterSceneNode / render, the billboard mesh nodes at the scene's
+        // stored matrices; no OnAnimate of its own).
+        const auto &fedFrame = fed.draw(visibility, openingScene, camera, tick, sessionDraw.vertices.data());
+        require(shown > 0 && walked == shown && fedFrame.animatedBillboards == shown,
+                "OG-378: the billboard OnAnimate state is the RetailCityScene's (" + std::to_string(walked) + "/" +
+                    std::to_string(shown) + " shown roots walked at tick " + std::to_string(tick) + ")");
         std::size_t draws = 0, indices = 0;
         for (const auto &registration : fedFrame.batches->registrations)
             for (const auto &d : registration.draws) {
@@ -2375,31 +2466,30 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
                 indices += d.indices.size();
             }
         std::cout << "OG-286 opening camera tick " << tick << ": session grid " << fedFrame.batches->registrations.size()
-                  << " registrations, " << draws << " batch draws, " << indices << " indices, digest 0x" << std::hex
-                  << fedFrame.drawListDigest << "; City path digest 0x" << cityFrame.drawListDigest
-                  << ", renderables digest 0x" << fedFrame.renderableDigest << std::dec << " ("
+                  << " registrations, " << draws << " batch draws, " << indices << " indices, digest "
+                  << hex(fedFrame.drawListDigest) << ", renderables digest " << hex(fedFrame.renderableDigest) << " ("
                   << fedFrame.visibility->renderables.size() << "), " << fedFrame.billboardDraws.size()
-                  << " billboard draws, " << fedFrame.animatedBillboards << " billboards animated\n";
-        require(cityFrame.drawListDigest == 0x51cf5fe1673f877full && fedFrame.drawListDigest == cityFrame.drawListDigest,
+                  << " billboard draws, digest " << hex(fedFrame.billboardDigest) << ", " << fedFrame.animatedBillboards
+                  << " billboards animated\n";
+        require(fedFrame.drawListDigest == 0x51cf5fe1673f877full,
                 "OG-286: the session grid's opening frame is the original-oracle draw list 0x51cf5fe1673f877f");
         // The opening smoke test's visibility renderables (52 entries, City pass) for the same camera.
-        require(cityFrame.renderableDigest == 0xd60522cc22989876ull && fedFrame.renderableDigest == cityFrame.renderableDigest &&
-                    fedFrame.animatedBillboards == cityFrame.animatedBillboards &&
-                    fedFrame.billboardDraws.size() == cityFrame.billboardDraws.size() &&
-                    fedFrame.posedVertices == cityFrame.posedVertices && sameVertices(),
-                "OG-286: the session-fed draw registers and poses what the City path does");
-        require(fedFrame.batches != cityFrame.batches, "OG-286: the session-fed frame is the session grid's, not the City path's");
-        for (std::size_t i = 0; i < fedFrame.billboardDraws.size(); ++i)
-            require(fedFrame.billboardDraws[i].surface == cityFrame.billboardDraws[i].surface &&
-                        fedFrame.billboardDraws[i].transparent == cityFrame.billboardDraws[i].transparent,
-                    "OG-286: billboard draw " + std::to_string(i) + " differs");
+        require(fedFrame.renderableDigest == 0xd60522cc22989876ull && fedFrame.visibility->renderables.size() == 52,
+                "OG-286: the pass's renderables are the opening smoke test's");
+        // The billboard mesh nodes in registration order: node, stored matrix, posed vertices, surface and transparency.
+        const std::vector<std::size_t> billboards{fedFrame.animatedBillboards, fedFrame.billboardDraws.size(),
+                                                  fedFrame.posedVertices.size()};
+        require(billboards == std::vector<std::size_t>{24, 11, 6} &&
+                    fedFrame.billboardDigest == billboardDigests[tick - 1],
+                "OG-286: the session-fed draw registers or poses other billboards: " + list(billboards) + ", " +
+                    hex(fedFrame.billboardDigest));
         // OG-378: the first walk's shown billboards faced the camera's stored (0,0,0); the second faces the camera.
+        require(!fedFrame.posedVertices.empty(), "OG-378: the opening camera's frame poses billboard mesh nodes");
         if (tick == 1) {
-            firstPose = cityDraw.vertices;
+            firstPose = sessionDraw.vertices;
         } else {
-            require(!cityFrame.posedVertices.empty(), "OG-378: the opening camera's second frame poses billboard mesh nodes");
-            const auto &[first, count] = cityFrame.posedVertices.front();
-            require(std::memcmp(&firstPose[first], &cityDraw.vertices[first], count * sizeof(CityVertex)) != 0,
+            const auto &[first, count] = fedFrame.posedVertices.front();
+            require(std::memcmp(&firstPose[first], &sessionDraw.vertices[first], count * sizeof(CityVertex)) != 0,
                     "OG-378: the second walk reads the camera +0x24 the first walk's camera OnAnimate stored");
         }
     }
@@ -2436,7 +2526,7 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
         require(frame.animatedBillboards == shown && unchanged,
                 "OG-378: the session-fed draw reads the session scene's OnAnimate state and runs none of its own");
     }
-    // The session-fed instance never runs a visibility pass of its own, and only the City path has CityVisibilityHost.
+    // The session-fed instance never runs a visibility pass of its own.
     require(rejection([&] { fed.update(camera, 3, 0); }).find("GS3DStuff::updateVisibility 0x2dd7e1") != std::string::npos &&
                 rejection([&] { fed.cityVisibilityHost(); }).find("K23") != std::string::npos &&
                 rejection([&] { fed.cityScene(); }).find("RetailWorldSession::cityScene()") != std::string::npos &&
@@ -2445,7 +2535,7 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     {
         auto stream = *session.batchStream();
         stream.draws.pop_back();
-        CityDrawData scratch;
+        WorldDrawData scratch;
         require(rejection([&] {
                     CityStaticBatches wrong(city, *session.visibilityWorld(), stream, *session.batchGrid(),
                                             *session.octTree(), scratch);
@@ -2515,9 +2605,9 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
 
 // OG-325: the session's step-6 terrain is the s_heightmap node CreateNeighborTris 0x31cc69 retained
 // (0x31ccdc), with its loaded absolute translation, which the height queries add to every vertex
-// (getAbsolutePosition vt+0xb8 at 0x31b502). Its GetHeight equals the city view's walking terrain
-// (prepareCityView's heightmap triangles, placed by the full scene transform) at retail points.
-void retailSessionTerrainMatchesCityView(RetailWorldSession &session, Application &app) {
+// (getAbsolutePosition vt+0xb8 at 0x31b502). Its GetHeight is the height of the heightmap mesh's own triangles at that
+// translation.
+void retailSessionTerrainHeights(RetailWorldSession &session) {
     const auto *binding = session.heightmapBinding();
     auto *terrain = session.terrain();
     require(binding && terrain && &terrain->heightmapNode() == &binding->globalHeightmap(),
@@ -2528,44 +2618,81 @@ void retailSessionTerrainMatchesCityView(RetailWorldSession &session, Applicatio
     require(node.absoluteTranslationCm == expected &&
                 std::equal(node.absoluteTranslationCm.begin(), node.absoluteTranslationCm.end(), absolute.begin() + 12),
             "OG-325: s_heightmap (ground_height01-mesh) carries its loaded absolute translation, not a zero placement");
-    const auto *city = session.city();
-    require(city != nullptr, "OG-325: the step-3 city assets");
-    // OG-389: the session's one anim_ingame.bdae owner serves the Character globals and this opening load.
+    // OG-389: the session's one anim_ingame.bdae owner serves the Character globals.
     require(session.animation().library() == session.animatorDatabase().require(retailActorAnimationResource),
             "OG-389: the Character globals hold the session database's one decoded anim_ingame.bdae");
-    const auto opening = loadCityOpening(app.files, *city, RetailLanguage::english, session.animatorDatabase());
-    require(opening.followCameraMs.has_value(), "OG-325: the retail opening builds the city view's walking terrain");
-    const auto view = prepareCityView(*city, opening);
-    const auto &ground = view.terrain.ground;
-    const auto &refs = view.terrain.groundNavigation;
-    require(!ground.empty() && ground.size() == refs.size(),
-            "OG-325: every city-view heightmap triangle has its navigation (buffer, offset)");
     RetailHeightController controller(*terrain, session.physics().world(), 1);
-    std::size_t compared = 0;
+    std::size_t compared = 0, triangle = 0;
     float worst = 0;
-    for (std::size_t i = 0; i < ground.size(); i += 61) {
-        const auto &[a, b, c] = ground[i];
-        const float area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if (!(area > 0))
-            continue; // The interior-height query domain of the retail height tests.
-        RetailHeightPoint p{};
-        for (std::size_t k = 0; k < 3; ++k)
-            p[k] = (a[k] + b[k] + c[k]) * (1.0f / 3.0f);
-        const auto hit = view.terrain.groundContact(p, i, 1, 1);
-        require(hit.has_value(), "OG-325: the city view has ground under its own triangle centroid");
-        controller.initializeSelected(0, refs[i], p);
-        const float h = controller.height(p, 0, false);
-        const float difference = std::abs(h - hit->height);
-        worst = std::max(worst, difference);
-        require(h != RetailHeightController::noHeight && difference <= 0.05f,
-                "OG-325: session GetHeight " + std::to_string(h) + " equals the city view's " +
-                    std::to_string(hit->height) + " at (" + std::to_string(p[0]) + ", " + std::to_string(p[1]) +
-                    ") (triangle " + std::to_string(i) + ")");
-        ++compared;
+    for (std::size_t buffer = 0; buffer < node.mesh->buffers.size(); ++buffer) {
+        const auto &indices = node.mesh->buffers[buffer].indices;
+        for (std::size_t offset = 0; offset + 2 < indices.size(); offset += 3, ++triangle) {
+            if (triangle % 61)
+                continue;
+            const auto &a = node.mesh->positions[indices[offset]];
+            const auto &b = node.mesh->positions[indices[offset + 1]];
+            const auto &c = node.mesh->positions[indices[offset + 2]];
+            const float area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (!(area > 0))
+                continue; // The interior-height query domain of the retail height tests.
+            RetailHeightPoint p{};
+            for (std::size_t k = 0; k < 3; ++k)
+                p[k] = (a[k] + b[k] + c[k]) * (1.0f / 3.0f) + expected[k];
+            // The triangle's plane at the point itself: the float centroid can stand beside the real one, and on a steep
+            // triangle that changes the height.
+            std::array<std::array<double, 3>, 3> v{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                v[0][k] = a[k] + expected[k];
+                v[1][k] = b[k] + expected[k];
+                v[2][k] = c[k] + expected[k];
+            }
+            const auto cross = [&](std::size_t from, std::size_t to) {
+                return (v[to][0] - v[from][0]) * (p[1] - v[from][1]) - (v[to][1] - v[from][1]) * (p[0] - v[from][0]);
+            };
+            const double weights[3] = {cross(1, 2), cross(2, 0), cross(0, 1)};
+            const float plane = float((weights[0] * v[0][2] + weights[1] * v[1][2] + weights[2] * v[2][2]) /
+                                      (weights[0] + weights[1] + weights[2]));
+            controller.initializeSelected(
+                0, {static_cast<std::uint16_t>(buffer), static_cast<std::uint16_t>(offset)}, p);
+            const float h = controller.height(p, 0, false);
+            const float difference = std::abs(h - plane);
+            worst = std::max(worst, difference);
+            require(h != RetailHeightController::noHeight && difference <= 0.05f,
+                    "OG-325: session GetHeight " + std::to_string(h) + " is not the heightmap's " + std::to_string(plane) +
+                        " at (" + std::to_string(p[0]) + ", " + std::to_string(p[1]) + ") (buffer " +
+                        std::to_string(buffer) + ", offset " + std::to_string(offset) + ")");
+            ++compared;
+        }
     }
     require(compared >= 100, "OG-325: enough sampled retail heightmap triangles");
-    std::cout << "OG-325: session terrain heights equal the city view's at " << compared
+    std::cout << "OG-325: session terrain heights equal the heightmap mesh's at " << compared
               << " retail points (max |difference| " << worst << " cm)\n";
+}
+
+// OG-680: SceneCamera::Load 0x334fe9: every SceneCamera of the loaded level has the position and the look-at words of its
+// level record, and every record gave a SceneCamera (the first of its name).
+void retailSceneCameras(RetailWorldSession &session, RetailGameObjectManager &manager) {
+    const auto records = sceneCameraRecords(*session.city());
+    std::set<std::string> loaded;
+    for (std::int32_t list = 0; list < 3; ++list)
+        for (auto *entry = manager.lists().first(list); entry; entry = entry->next()) {
+            const auto *object = dynamic_cast<RetailSceneCameraObject *>(entry);
+            if (!object)
+                continue;
+            require(object->name() != nullptr, "OG-680: a SceneCamera without a name");
+            const std::string name = object->name();
+            const auto found = records.find(name);
+            require(found != records.end(), "OG-680: no level record of SceneCamera " + name);
+            const auto &camera = object->sceneCamera();
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                require(camera.position[axis] == float(found->second.eye[axis]) &&
+                            camera.lookAt[axis] == float(found->second.target[axis]),
+                        "OG-680: " + name + ": position or look-at differs from its level record");
+            loaded.insert(name);
+        }
+    require(!records.empty() && loaded.size() == records.size(),
+            "OG-680: " + std::to_string(loaded.size()) + " SceneCameras of " + std::to_string(records.size()) + " records");
+    std::cout << "OG-680: " << loaded.size() << " SceneCameras equal their level records\n";
 }
 
 // OG-372: Application::Quit 0x2d4cd1 tears the world down whatever GS3DStuff::load reached: popState while the
@@ -3943,7 +4070,7 @@ void retail(const std::filesystem::path &directory) {
     require(once(6, "loadArrays", [&] { f.loadArrays("./nav_mesh_arrays.bin"); }) && session->terrain() &&
                 session->navigation().buffers.size() == session->heightmapScene()->meshes.front().buffers.size(),
             "Step 6: LoadArrays builds the navigation and the terrain context");
-    retailSessionTerrainMatchesCityView(*session, *app);
+    retailSessionTerrainHeights(*session);
     // LoadArrays 0x319ed5: the eight MATERIAL_TYPE_* words from the retail file, read by every consumer.
     const auto &types = session->materialTypes();
     std::cout << "  MATERIAL_TYPE road..deathWater =";
@@ -4254,6 +4381,7 @@ void retail(const std::filesystem::path &directory) {
                 app->hud.minimap().tracked.size() == (lastCompleted < 10 ? trackedBefore + 52 : trackedBefore) &&
                 app->hud.minimap().tracked.size() >= 52,
             "Step 10: Item +88 and MiniMap::registerForMapTracking over the loaded Items");
+    retailSceneCameras(*session, manager); // OG-680
     // The K28 world statements of resetGame after missionIdle (retailScriptManagerResetGame), called
     // directly in order on the session's script game (the two WantedLevelManager statements are the
     // session's ScriptManager's, OG-171): each runs on its native owner or stops at a dependency.
@@ -5124,9 +5252,45 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         }
         // Out again: CDrivingControlHandler's exit press. (retailSeatedTeardown, OG-661, ends the session
         // with the Player in a car.)
-        player->stopDriving(RetailPlayerCarState::exitDoor, true);
-        for (int i = 0; i < 600 && (player->carState().carState || (player->flags240() & 0x400u)); ++i)
+        // OG-680: PlayerTest::stopDriving 0x304701 puts the Player in the seat before updateCarInteraction's enterMode(0,
+        // player, 0.3): FollowCamera::init reads the seat, not the place where the Player got in. The camera stays at the
+        // car, follows without a jump and ends at the Player.
+        const auto flat = [](const auto &a, const auto &b) { return std::hypot(a[0] - b[0], a[1] - b[1]); };
+        const auto exitCamera = [&]() -> const RetailCameraManager & { return app->camera; };
+        const auto carAt = car->getPosition();
+        const bool exitLeft = !left; // both doors are tried: in on one side, out on the other
+        const auto *exitDoor = exitLeft ? car->pooledScene().leftDoor : car->pooledScene().rightDoor;
+        require(exitDoor && exitCamera().mode == 2, label + "OG-680: the seated Player has the vehicle camera");
+        const auto &door = exitDoor->absolute();
+        const auto seat = retailCharacterSeatPosition(exitLeft, car->isLowVehicle(), {door[12], door[13], door[14]},
+                                                      car->getRight(), car->getFront());
+        player->stopDriving(RetailPlayerCarState::exitDoor, exitLeft);
+        std::optional<RetailCameraVector> followTarget;
+        auto lookAt = exitCamera().node.target;
+        float exitJump = 0, exitReach = 0;
+        const auto watchExit = [&] {
+            const auto &camera = exitCamera();
+            if (camera.mode == 0 && !followTarget) followTarget = camera.targetTransition.end;
+            exitJump = std::max(exitJump, flat(camera.node.target, lookAt));
+            exitReach = std::max(exitReach, flat(camera.node.position, carAt));
+            lookAt = camera.node.target;
+        };
+        watchExit();
+        for (int i = 0; i < 600 && (player->carState().carState || (player->flags240() & 0x400u)); ++i) {
             frame();
+            watchExit();
+        }
+        std::cout << label << "OG-680: exit camera's first follow target "
+                  << (followTarget ? flat(*followTarget, seat) : -1.f) << " cm from the seat, at most " << exitJump
+                  << " cm per frame, at most " << exitReach << " cm from the car\n";
+        require(followTarget && flat(*followTarget, seat) < 1, label + "OG-680: the exit's follow camera looks at the seat");
+        require(exitJump < 60 && exitReach < 1500, label + "OG-680: the exit camera jumps or leaves the car");
+        // The clip's root motion carried the Player out of the seat, and the camera with it.
+        const auto stood = player->getPosition();
+        std::cout << label << "OG-680: out of the seat by " << flat(stood, seat) << " cm, the camera looks "
+                  << flat(exitCamera().node.target, stood) << " cm beside the Player\n";
+        require(flat(stood, seat) > 50 && flat(exitCamera().node.target, stood) < 1,
+                label + "OG-680: the exit camera does not follow the Player out of the seat");
         require(!player->carState().carState && !player->carState().vehicle && !car->driverObject(),
                 label + "the Player left the car");
         std::cout << label << "metatype " << static_cast<int>(car->cachedMetatype()) << " stolen, driver " << driver->metatype()

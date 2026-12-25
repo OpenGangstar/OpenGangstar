@@ -1,5 +1,6 @@
 #include "retail_actor_floor.h"
 #include "filesystem.h"
+#include "retail_ground_fixture.h"
 
 #include <cmath>
 #include <cstring>
@@ -121,12 +122,10 @@ void synthetic(bool dump)
 void retail(const std::filesystem::path& directory)
 {
     ResourceFileSystem files(directory);
-    const auto city = loadCityAssets(files);
-    CityAnimationLibraries libraries(files);
-    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
-    RetailHeightSceneBinding binding(std::move(opening.heightMap));
+    auto ground = loadRetailGround(files);
+    RetailHeightSceneBinding binding(std::move(ground.heightMap));
     const auto& global = binding.globalHeightmap();
-    RetailHeightTerrain terrain(global, opening.navigation);
+    RetailHeightTerrain terrain(global, ground.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
     RetailActorScene actor(loadRetailActorSceneSource(files, "char_pthug.bdae"));
     size_t checked = 0;

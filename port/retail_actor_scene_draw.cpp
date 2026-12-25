@@ -142,7 +142,7 @@ struct Builder {
     {
         const auto& indices = geometry.buffers.at(buffer).indices;
         const auto firstIndex = static_cast<uint32_t>(list.indices.size());
-        // OG-185: the shared nonfinite-vertex triangle rule (city_view.h cityAppendDrawnTriangles,
+        // OG-185: the shared nonfinite-vertex triangle rule (world_static_batches.h cityAppendDrawnTriangles,
         // SKINNING.md "Zero-weight vertices"), the same one city_view's appendScene applies.
         const auto count = cityAppendDrawnTriangles(list.indices, indices, base, firstVertex, endVertex,
             [&](size_t index) -> const Vec3& { return list.vertices.at(base + (index - firstVertex)).position; });

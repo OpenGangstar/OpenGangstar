@@ -13,7 +13,9 @@
 // ScriptManager rows over the retail Script table (loadCityScriptProgram).
 #include "world_host_vehicle_world.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
+#include "script_program.h"
 #include "filesystem.h"
 #include "retail_achievements.h"
 #include "retail_actor_graph.h"

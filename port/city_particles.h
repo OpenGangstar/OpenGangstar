@@ -30,13 +30,6 @@ struct CityParticleFrame {
 
 // The node AbsoluteTransformation as an Irrlicht CMatrix4 (M[4 * axis + component], origin at 12..14).
 std::array<float, 16> cityParticleWorld(const CityParticleFrame& frame);
-// The retail system for the scene's first emitter. When the scene carries the
-// "__irrlicht_Diffuse_color" track, the DiffuseColorTrack hook is bound (prepareMaterial binds it
-// in the original), which also enables the color model's per-particle initialisation. The hook
-// is the original CAnimationTrackEx::getValue(SAnimation const&, int, void*, int&, bool) 0x28e5f9
-// that applyPColor 0x2a77bd calls through track vt+0x3c (OG-160): the OG-132 color-track sampler
-// at the passed integer ms with interpolation on; the frame hint is an output only.
-RetailParticleSystem cityParticleSystem(const CityScene& scene);
 // An emitter parameter animation (CFloat track, constructAnimation 0x297495) as the original
 // CAnimationTrack::applyValue(int, void*, bool) 0x28dc6d writes it at integer timeMs, or
 // `authored` when the emitter has no track for the parameter (OG-160).

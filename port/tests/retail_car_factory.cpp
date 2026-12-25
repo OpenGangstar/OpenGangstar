@@ -1,5 +1,5 @@
 #include "retail_actor_deformation.h"
-#include "city_assets.h"
+#include "game_assets.h"
 #include "filesystem.h"
 
 #include <algorithm>

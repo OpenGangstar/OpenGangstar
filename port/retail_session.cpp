@@ -1,6 +1,7 @@
 #include "retail_session.h"
 
-#include "city_assets.h"
+#include "game_assets.h"
+#include "script_program.h"
 #include "retail_ai.h"
 #include "retail_character.h"
 

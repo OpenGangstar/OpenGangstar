@@ -1,6 +1,7 @@
 // OG-172: the RetailActorScene draw list (retail_actor_scene_draw.h) against its original
 // render contract (synthetic) and against the existing city_view actor draw inputs (--assets).
 #include "retail_actor_scene_draw.h"
+#include "city_view.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"

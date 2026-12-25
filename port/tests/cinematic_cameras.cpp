@@ -1,24 +1,28 @@
-// OG-680: the cameras of every script scene in CityRender, and the camera while the player leaves a car.
+// OG-680: the cameras of the script scenes, played by the CameraManager of the session.
 //
-// 1. Every CamSet (opcode 12, Script::executeCommand 0x33b5a4: setSceneCamera(findObject(name)), enterMode(3, 0,
-//    argument2 / 1000.0f)) of a CityRender scene is compared with the script decoded independently by the Script VM decoder
-//    (PlayScript children included): which SceneCamera, in which order, with which transition. The SceneCamera's position
-//    and look-at words are read here from the retail level records (SceneCamera::Load 0x334fe9), not from city_assets.
-// 2. The production timeline (CityCameraTimeline and CameraManager) runs over every scene: each frame's eye and look-at
-//    must be the straight line between the two script cameras at the transition's progress, then the script camera.
+// 1. The CamSets (opcode 12, Script::executeCommand 0x33b5a4: setSceneCamera(findObject(name)), enterMode(3, 0,
+//    argument2 / 1000.0f)) of every script are taken from the Script VM decoder (PlayScript children included): which
+//    SceneCamera, in which order, with which transition. The SceneCamera's position and look-at words are read here from
+//    the retail level records (SceneCamera::Load 0x334fe9); tests/world_session.cpp compares the session's SceneCameras
+//    with the same words, and tests/retail_script_vm_cameras.cpp runs the commands through RetailScriptVm.
+// 2. RetailCameraManager runs over every scene: each frame's eye and look-at must be the straight line between the two
+//    script cameras at the transition's progress, then the script camera. A camera that comes before the end of the
+//    transition starts at the previous script camera.
 // 3. Every one of those frames is tested against the static city: no triangle may cut the pyramid from the eye to the
 //    near plane, and a scene whose eye does not see its look-at point is reported. The script cameras for which the retail
 //    data does that itself are pinned below.
-// 4. PlayerTest::stopDriving puts the player in the seat before the follow camera is entered.
+//
+// The camera while the Player leaves a car is checked in tests/world_session.cpp (retailStealOccupiedCar).
 //
 // --trace <file>...: the near-plane test of part 3 over the frames of an OPENGANGSTAR_OG680_TRACE log (see CAMERA.md).
-#include "city_assets.h"
-#include "city_view.h"
 #include "filesystem.h"
-#include "retail_character.h"
-#include "retail_random48.h"
+#include "game_assets.h"
+#include "retail_batch_grid.h"
+#include "retail_camera.h"
 #include "retail_script_vm.h"
-#include "retail_vehicle.h"
+#include "retail_visibility.h"
+#include "scene_camera_records.h"
+#include "script_program.h"
 
 #include <algorithm>
 #include <array>
@@ -56,20 +60,28 @@ float distance(const Vec& a, const Vec& b) { return std::sqrt(dot(sub(a, b), sub
 // The static city's triangles in a 1000 cm grid.
 class Walls {
 public:
-    explicit Walls(const CityDrawData& draw)
+    // The meshes that the static batches are compiled from, at their stored absolute matrices.
+    explicit Walls(const CityAssets& city)
     {
-        for (size_t s = 0; s < draw.districtSurfaceCount; ++s) {
-            const auto& surface = draw.surfaces[s];
-            for (size_t i = surface.firstIndex; i + 2 < size_t(surface.firstIndex) + surface.indexCount; i += 3) {
-                std::array<Vec, 3> t{};
-                for (size_t k = 0; k < 3; ++k) t[k] = draw.vertices[draw.indices[i + k]].position;
-                const auto id = triangles.size();
-                triangles.push_back(t);
-                const auto lo = cell(std::min({t[0][0], t[1][0], t[2][0]}), std::min({t[0][1], t[1][1], t[2][1]}));
-                const auto hi = cell(std::max({t[0][0], t[1][0], t[2][0]}), std::max({t[0][1], t[1][1], t[2][1]}));
-                for (int x = lo.first; x <= hi.first; ++x)
-                    for (int y = lo.second; y <= hi.second; ++y) cells[{x, y}].push_back(id);
-            }
+        const auto world = retailVisibilityCityWorld(city);
+        for (const auto node : retailBatchCityStream(city, world, 480).registeredNodes) {
+            const auto& binding = world.meshBindings.at(node);
+            const auto& m = binding.absolute;
+            for (const auto& buffer : binding.mesh->buffers)
+                for (size_t i = 0; i + 2 < buffer.indices.size(); i += 3) {
+                    std::array<Vec, 3> t{};
+                    for (size_t k = 0; k < 3; ++k) {
+                        const auto& p = binding.mesh->positions.at(buffer.indices[i + k]);
+                        for (size_t axis = 0; axis < 3; ++axis)
+                            t[k][axis] = p[0] * m[axis] + p[1] * m[4 + axis] + p[2] * m[8 + axis] + m[12 + axis];
+                    }
+                    const auto id = triangles.size();
+                    triangles.push_back(t);
+                    const auto lo = cell(std::min({t[0][0], t[1][0], t[2][0]}), std::min({t[0][1], t[1][1], t[2][1]}));
+                    const auto hi = cell(std::max({t[0][0], t[1][0], t[2][0]}), std::max({t[0][1], t[1][1], t[2][1]}));
+                    for (int x = lo.first; x <= hi.first; ++x)
+                        for (int y = lo.second; y <= hi.second; ++y) cells[{x, y}].push_back(id);
+                }
         }
         require(triangles.size() > 10000, "the static city has too few triangles");
     }
@@ -144,91 +156,6 @@ private:
 
 constexpr float screenAspect = 569.f / 320.f; // OG-508: the device screen
 
-struct Named {
-    std::string name;
-    const std::vector<CityCameraMove>* cameras = nullptr;
-    std::optional<uint32_t> followMs;
-    uint32_t followTransitionMs = 0;
-    std::optional<CityMissionCinematic::ScriptEntrance> entrance;
-};
-
-using Route = CityPostFightScene::MissionCheckpoint;
-std::vector<Named> routeScenes(const Route& route)
-{
-#define SCENE(member) {#member, &Route::member}
-    static const std::vector<std::pair<const char*, const CityMissionCinematic Route::*>> scenes = {
-        SCENE(cinematic), SCENE(pierCinematic), SCENE(weaponShopCinematic), SCENE(lcClosingCinematic), SCENE(postLcIntro),
-        SCENE(postLcAmbush), SCENE(postLcTail), SCENE(postLcConfrontation), SCENE(postLcPhone), SCENE(postLcFightIntro),
-        SCENE(locoNextIntro), SCENE(locoCooperIntro), SCENE(cooperNextIntro), SCENE(cooperNextArrival),
-        SCENE(cooperNextClosing), SCENE(brawlNextIntro), SCENE(basketballArrival), SCENE(basketballClosing),
-        SCENE(postBasketballIntro), SCENE(postBasketballAmbush), SCENE(postBasketballBriefing), SCENE(repairArrival),
-        SCENE(deliveryClosing), SCENE(elToroIntro), SCENE(elToroArrival), SCENE(elToroInterlude), SCENE(elToroDeparture),
-        SCENE(elToroClosing), SCENE(vanMissionIntro), SCENE(vanBriefing), SCENE(vanArrival), SCENE(vanReentryBriefing),
-        SCENE(vanSecondArrival), SCENE(vanProtectionApproach), SCENE(vanHandshake), SCENE(vanHandshakeBriefing),
-        SCENE(vanThirdArrival), SCENE(vanPoliceReveal), SCENE(vanEscapeDebrief), SCENE(vanFourthArrival), SCENE(vanClosing),
-        SCENE(script19Intro), SCENE(script19Arrival), SCENE(script19Interlude), SCENE(script19SecondDebrief),
-        SCENE(script19Closing), SCENE(script20Intro), SCENE(script20Arrival), SCENE(script20Interlude), SCENE(script20Retreat),
-        SCENE(script20Closing), SCENE(script32Intro), SCENE(script33Intro), SCENE(script33RaceIntro), SCENE(script33Closing),
-        SCENE(script36Intro), SCENE(script36Arrival), SCENE(script36Debrief), SCENE(script36Reinforcements),
-        SCENE(script36Closing)};
-#undef SCENE
-    std::vector<Named> out;
-    for (const auto& [name, member] : scenes) {
-        const auto& s = route.*member;
-        out.push_back({name, &s.cameras, s.followCameraMs, s.followCameraTransitionMs, s.entrance});
-    }
-    return out;
-}
-
-// SceneCamera records (type 7) of the retail level data: name -> position and look-at words.
-struct SceneCameraWords {
-    std::array<int32_t, 3> eye{}, target{};
-};
-std::map<std::string, SceneCameraWords> sceneCameraRecords(const CityAssets& city)
-{
-    std::map<std::string, SceneCameraWords> out;
-    for (const auto& district : city.districts) {
-        const auto& bytes = district.objects;
-        size_t at = 0;
-        const auto word = [&](size_t offset) {
-            require(offset + 4 <= bytes.size(), "SceneCamera record past the level data's end");
-            uint32_t bits = 0; // big-endian words
-            for (size_t i = 0; i < 4; ++i) bits = bits << 8 | uint8_t(bytes[offset + i]);
-            int32_t value = 0;
-            std::memcpy(&value, &bits, 4);
-            return value;
-        };
-        const auto count = word(at);
-        at += 4;
-        for (int32_t i = 0; i < count; ++i) {
-            const auto size = size_t(word(at));
-            size_t p = at + 4;
-            at = p + size;
-            if (word(p) != 7) continue;
-            p += 4;
-            const auto text = [&] {
-                const auto length = size_t(word(p));
-                require(p + 4 + length <= bytes.size(), "SceneCamera string past the level data's end");
-                std::string value(reinterpret_cast<const char*>(bytes.data()) + p + 4, length);
-                while (!value.empty() && value.back() == '\0') value.pop_back();
-                p += 4 + length;
-                return value;
-            };
-            const auto name = text();
-            p += 16;
-            text();
-            text();
-            p += 4;
-            SceneCameraWords camera;
-            for (auto& v : camera.eye) v = word(p), p += 4;
-            p += 25 + 12; // rotation, scale, boolean; far, FOV and near, which SceneCamera::Load does not use
-            for (auto& v : camera.target) v = word(p), p += 4;
-            out.emplace(name, camera);
-        }
-    }
-    return out;
-}
-
 struct ScriptCamera {
     size_t script, command;
     bool follow;
@@ -247,85 +174,39 @@ void flatten(const std::vector<std::vector<RetailScriptCommand>>& scripts, size_
     }
 }
 
-// PlayerTest::stopDriving 0x304701 -> updateCarInteraction case 6 -> enterMode(0, player, 0.3): FollowCamera::init reads the
-// seat, not the place where the player got in.
-void testCarExit(const CityOpening& opening, const CityTerrain& terrain)
-{
-    require(opening.vehicleActor && opening.vehicleCharacterClips, "the opening has no player car");
-    const Vec carAt{-57925, -27621, 771.57f}, boarded{-52617.9f, -20761, 753.5f};
-    const auto& actor = opening.actors.at(*opening.vehicleActor);
-    for (const size_t side : {size_t(0), size_t(1)}) {
-        CityPlayback playback;
-        playback.player = CityPlayerPose{boarded, 90};
-        playback.vehicle = CityVehiclePose{carAt, 90};
-        playback.vehicle->occupied = true;
-        playback.vehicle->buttonExitSide = side;
-        CityCameraWorld camera;
-        RetailRandom48 random;
-        camera.random = &random;
-        const CityCameraScene scene{opening, terrain, playback};
-        cityCameraLoad(camera, scene, false);
-        cityCameraEnterMode(camera, scene, 2, CityCameraWorld::vehicle, 0, 0);
-        cityCameraUpdate(camera, scene, 16);
-        cityCameraUpdate(camera, scene, 16);
-        const auto driving = camera.manager.node.position;
-        require(distance(driving, carAt) < 1500, "the vehicle camera is not at the car");
-        cityCameraEnterMode(camera, scene, 0, CityCameraWorld::player, 0.3f, 0);
-        // Vehicle GetRight / GetFront at 90 degrees, and the door dummy in the car's model.
-        const auto name = std::string(retailVehicleDoorNodeUid(side == 0));
-        const auto node = std::find_if(actor.model.nodes.begin(), actor.model.nodes.end(),
-                                       [&](const CityNode& n) { return n.name == name; });
-        require(node != actor.model.nodes.end(), "the car has no " + name);
-        const Vec local = node->translation; // the dummy hangs on the car's root
-        const Vec door{carAt[0] - local[1], carAt[1] + local[0], carAt[2]};
-        const auto end = camera.manager.targetTransition.end;
-        Vec best{};
-        float error = 1e9f;
-        for (const bool low : {false, true}) { // isLowVehicle: 111 / 11 or 118 / 21
-            const auto seat = retailCharacterSeatPosition(side == 0, low, door, {0, -1, 0}, {1, 0, 0});
-            const float d = std::hypot(end[0] - seat[0], end[1] - seat[1]);
-            if (d < error) error = d, best = seat;
-        }
-        std::cout << "exit side " << side << ": follow target (" << end[0] << ", " << end[1] << ", " << end[2]
-                  << "), original seat (" << best[0] << ", " << best[1] << "), " << error << " cm apart\n";
-        require(error < 1, "the exit's follow camera does not look at the seat");
-        for (int frame = 0; frame < 25; ++frame) {
-            if (frame == 1) { // CityPlayback::drive starts the exit in the same frame, after the camera calls
-                playback.player = CityPlayerPose{{carAt[0], carAt[1] + (side ? -210.f : 210.f), carAt[2]}, 90};
-                playback.vehicle->occupied = false;
-                playback.vehicle->doorAction = CityVehiclePose::DoorAction{side, true, 0};
-            }
-            const auto before = camera.manager.node.target;
-            cityCameraUpdate(camera, scene, 16);
-            require(distance(camera.manager.node.position, carAt) < 1500, "the exit camera leaves the car");
-            if (frame > 1)
-                require(distance(camera.manager.node.target, before) < 60, "the exit camera jumps in frame " + std::to_string(frame));
-            if (playback.vehicle->doorAction) playback.vehicle->doorAction->elapsedMs += 16;
-        }
-        // At the clip's end the camera has followed the clip's root motion out of the seat (the player's scene yaw is the
-        // car's minus 90 degrees, 0 here).
-        const auto& clip = (*opening.vehicleCharacterClips)[side].exit;
-        const auto root = std::find_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel& c) {
-            return c.transform == CityAnimationTransform::translation && c.target == "Bip01-node";
-        });
-        require(root != clip.channels.end(), "the exit clip has no root track");
-        playback.vehicle->doorAction->elapsedMs = clip.durationMs;
-        cityCameraUpdate(camera, scene, 16);
-        const auto& out = camera.manager.node.target;
-        const auto key = [&](double ms) { // the last key at or before the time; the clip starts and ends on keys
-            const auto next = std::find_if(root->keys.begin(), root->keys.end(),
-                                           [&](const CityAnimationKey& k) { return k.timeMs > ms; });
-            require(next != root->keys.begin(), "the exit clip starts before its root track");
-            return std::prev(next)->value;
-        };
-        const auto first = key(root->clipStartMs), last = key(double(root->clipStartMs) + clip.durationMs);
-        const Vec moved{last[0] - first[0], last[1] - first[1], 0};
-        std::cout << "exit clip root motion (" << moved[0] << ", " << moved[1] << "), camera moved (" << out[0] - end[0] << ", "
-                  << out[1] - end[1] << ")\n";
-        require(std::hypot(moved[0], moved[1]) > 50 && std::hypot(out[0] - end[0] - moved[0], out[1] - end[1] - moved[1]) < 1,
-                "the exit camera does not follow the clip's root motion");
-    }
-}
+// Mode 3 reads no object, no height and no input.
+class SceneCameraHost final : public RetailCameraHost {
+public:
+    size_t listeners = 0;
+    RetailCameraVector position(RetailCameraObject) override { none(); }
+    RetailCameraVector front(RetailCameraObject) override { none(); }
+    RetailCameraVector right(RetailCameraObject) override { none(); }
+    bool hasSceneNode(RetailCameraObject) override { none(); }
+    RetailCameraVector sceneNodeZAxis(RetailCameraObject) override { none(); }
+    float heightAboveGround(RetailCameraObject) override { none(); }
+    RetailCameraVector cameraOffset(RetailCameraObject) override { none(); }
+    void setCameraOffset(RetailCameraObject, const RetailCameraVector&) override { none(); }
+    float followPhysicsHeight(RetailCameraObject, const RetailCameraVector&) override { none(); }
+    RetailCameraObject playerTarget(RetailCameraObject) override { none(); }
+    int32_t velocityDirection(RetailCameraObject) override { none(); }
+    float speed(RetailCameraObject) override { none(); }
+    RetailCameraVector basisX(RetailCameraObject) override { none(); }
+    RetailCameraVector basisY(RetailCameraObject) override { none(); }
+    RetailCameraVehicleSettings vehicleSettings(RetailCameraObject) override { none(); }
+    void vehicleCameraEnter(RetailCameraObject) override { none(); }
+    void fpsEnter(RetailCameraObject) override { none(); }
+    void fpsExit(RetailCameraObject) override { none(); }
+    bool menuConsumedCursors() override { none(); }
+    std::vector<RetailCameraTouchPoint> touchPoints() override { none(); }
+    void rotatePlayer(float) override { none(); }
+    void setListener(const RetailCameraVector&, const RetailCameraVector&, const RetailCameraVector&) override { ++listeners; }
+    int32_t lrand48() override { none(); }
+    float cameraShakeTimer() override { none(); }
+    void setCameraShakeTimer(float) override { none(); }
+
+private:
+    [[noreturn]] static void none() { throw std::logic_error("a script camera reads an owner that mode 3 does not have"); }
+};
 
 int trace(const Walls& walls, int count, char** files)
 {
@@ -368,173 +249,135 @@ int trace(const Walls& walls, int count, char** files)
     return 0;
 }
 
-void testScenes(const CityOpening& opening, const CityAssets& city, const CityTerrain& terrain, const Walls& walls,
-                const std::vector<std::vector<RetailScriptCommand>>& scripts)
+// The script cameras between two CamDefaults (opcode 13) of a script with its children.
+struct Scene {
+    std::string name;
+    std::vector<ScriptCamera> cameras;
+};
+std::vector<Scene> scriptScenes(const std::vector<std::vector<RetailScriptCommand>>& scripts)
+{
+    std::set<size_t> children;
+    for (const auto& script : scripts)
+        for (const auto& command : script)
+            if (command.opcode == 1) children.insert(size_t(command.number(1)));
+    std::vector<Scene> scenes;
+    std::set<std::pair<size_t, size_t>> covered;
+    const auto add = [&](size_t script) {
+        std::vector<ScriptCamera> commands;
+        flatten(scripts, script, 0, 0, commands);
+        Scene scene;
+        const auto finish = [&] {
+            if (!scene.cameras.empty()) scenes.push_back(std::move(scene));
+            scene = {};
+        };
+        for (const auto& command : commands) {
+            if (command.follow) {
+                finish();
+                continue;
+            }
+            if (scene.cameras.empty())
+                scene.name = "script " + std::to_string(script) + " from " + std::to_string(command.script) + ":" +
+                             std::to_string(command.command);
+            scene.cameras.push_back(command);
+            covered.insert({command.script, command.command});
+        }
+        finish();
+    };
+    for (size_t script = 0; script < scripts.size(); ++script)
+        if (!children.count(script)) add(script);
+    size_t camSets = 0;
+    for (size_t script = 0; script < scripts.size(); ++script)
+        for (size_t i = 0; i < scripts[script].size(); ++i)
+            if (scripts[script][i].opcode == 12) {
+                ++camSets;
+                require(covered.count({script, i}) == 1, "CamSet of no scene: script " + std::to_string(script) + " command " +
+                                                             std::to_string(i) + ' ' + scripts[script][i].text(1));
+            }
+    std::cout << camSets << " CamSets in " << scripts.size() << " scripts, " << scenes.size() << " scenes\n";
+    return scenes;
+}
+
+void testScenes(const CityAssets& city, const Walls& walls, const std::vector<std::vector<RetailScriptCommand>>& scripts)
 {
     const auto records = sceneCameraRecords(city);
-    for (const auto& [name, shot] : opening.namedCameras) {
-        const auto found = records.find(name);
-        require(found != records.end(), "no SceneCamera record " + name);
-        for (size_t i = 0; i < 3; ++i)
-            require(shot.eye[i] == float(found->second.eye[i]) && shot.target[i] == float(found->second.target[i]),
-                    name + ": position or look-at differs from its level record");
-    }
-
-    const auto& route = *opening.payphone->postFight.nextCheckpoint;
-    size_t shots = 0, frames = 0, follows = 0;
+    size_t shots = 0, frames = 0;
     std::map<std::string, size_t> cuts, blocked;
-    std::set<std::pair<size_t, size_t>> consumed;
-    std::set<size_t> routeScripts;
-    auto scenes = routeScenes(route);
-    const auto routeCount = scenes.size();
-    // The opening, the payphone call and the scene after its fight have no derived entrance. Their CamSets are found in the
-    // scripts instead: the longest run from the next camera on, until every camera has its command (the opening plays the
-    // loading scene's script and then script 17).
-    std::deque<std::vector<CityCameraMove>> parts;
-    const auto locate = [&](const std::string& name, const std::vector<CityCameraMove>& cameras) {
-        require(!cameras.empty(), name + ": no cameras");
-        for (size_t from = 0; from < cameras.size();) {
-            size_t longest = 0;
-            CityMissionCinematic::ScriptEntrance entrance{};
-            for (size_t script = 0; script < scripts.size(); ++script)
-                for (size_t first = 0; first < scripts[script].size(); ++first) {
-                    if (scripts[script][first].opcode != 12) continue;
-                    std::vector<ScriptCamera> commands;
-                    flatten(scripts, script, first, 0, commands);
-                    size_t matched = 0;
-                    for (const auto& command : commands) {
-                        if (command.follow) continue;
-                        if (from + matched == cameras.size()) break;
-                        const auto record = records.find(command.name);
-                        const auto& move = cameras[from + matched];
-                        bool same = record != records.end() && move.durationMs == uint32_t(std::max(command.transitionMs, 0));
-                        for (size_t axis = 0; same && axis < 3; ++axis)
-                            same = move.second.eye[axis] == float(record->second.eye[axis]) &&
-                                   move.second.target[axis] == float(record->second.target[axis]);
-                        if (!same) break;
-                        ++matched;
-                    }
-                    if (matched <= longest) continue;
-                    longest = matched;
-                    entrance.script = uint32_t(script);
-                    entrance.firstCommand = uint32_t(first);
-                }
-            require(longest > 0, name + ": camera " + std::to_string(from) + " is in no script");
-            parts.emplace_back(cameras.begin() + std::ptrdiff_t(from), cameras.begin() + std::ptrdiff_t(from + longest));
-            scenes.push_back({name + " " + std::to_string(from), &parts.back(), {}, 0, entrance});
-            from += longest;
-        }
-    };
-    locate("opening", opening.cameras);
-    locate("payphone call", opening.payphone->cinematicCameras);
-    locate("after the payphone fight", opening.payphone->postFight.cameras);
-    for (const auto& scene : scenes) {
-        if (!scene.entrance) {
-            require(scene.cameras->empty(), scene.name + ": cameras without a script entrance");
-            continue;
-        }
-        routeScripts.insert(scene.entrance->script);
-        std::vector<ScriptCamera> commands;
-        flatten(scripts, scene.entrance->script, scene.entrance->firstCommand, 0, commands);
-        size_t at = 0;
-        std::vector<Vec> eyes;
-        std::string report;
-        std::optional<int32_t> defaulted;
-        std::vector<std::string> names;
-        for (const auto& move : *scene.cameras) {
-            while (at < commands.size() && commands[at].follow) defaulted = commands[at++].transitionMs;
-            require(at < commands.size(), scene.name + ": more cameras than its script has CamSets");
-            const auto& command = commands[at++];
-            const auto found = records.find(command.name);
-            require(found != records.end(), scene.name + ": no SceneCamera " + command.name);
-            for (size_t i = 0; i < 3; ++i)
-                require(move.second.eye[i] == float(found->second.eye[i]) && move.second.target[i] == float(found->second.target[i]),
-                        scene.name + ": the CamSet at script " + std::to_string(command.script) + " command " +
-                            std::to_string(command.command) + " is not " + command.name);
-            require(move.durationMs == uint32_t(std::max(command.transitionMs, 0)),
-                    scene.name + ": " + command.name + " has another transition than its script");
-            names.push_back(command.name);
-            consumed.insert({command.script, command.command});
-            report += " " + command.name + "@" + std::to_string(move.startMs) + "+" + std::to_string(move.durationMs);
-        }
-        shots += names.size();
-        if (at < commands.size() && commands[at].follow) defaulted = commands[at].transitionMs;
-        std::cout << scene.name << " script " << scene.entrance->script << ' ' << scene.entrance->firstCommand << ":" << report
-                  << "; CamDefault " << (scene.followMs ? std::to_string(*scene.followMs) + "+" + std::to_string(scene.followTransitionMs) : "-")
-                  << (defaulted ? ", script's " + std::to_string(*defaulted) : ", script has none") << '\n';
-        if (scene.followMs) {
-            ++follows;
-            require(defaulted && uint32_t(std::max(*defaulted, 0)) == scene.followTransitionMs,
-                    scene.name + ": CamDefault transition differs from the script");
-        }
-        // stepCityCamera's CamDefault at 0 ms for a scene without followCameraMs stands for no script command.
-        require(size_t(&scene - scenes.data()) >= routeCount || !defaulted || scene.followMs, scene.name + ": the script's CamDefault is not decoded");
-        if (names.empty()) continue;
-
-        CityPlayback playback;
-        playback.player = CityPlayerPose{(*scene.cameras)[0].second.target, 0};
-        CityCameraWorld camera;
-        RetailRandom48 random;
-        camera.random = &random;
-        const CityCameraScene view{opening, terrain, playback};
-        cityCameraLoad(camera, view, true);
-        cityCameraUpdate(camera, view, 0);
-        CityCameraTimeline timeline;
-        const auto& moves = *scene.cameras;
-        const double endMs = moves.back().startMs + moves.back().durationMs + 100.;
-        size_t current = 0;
-        Vec fromEye{}, fromTarget{};
-        double entered = 0;
-        bool any = false;
-        constexpr double step = 20;
-        for (double ms = 0; ms <= endMs; ms += step) {
-            const auto previousEye = camera.manager.node.position, previousTarget = camera.manager.node.target;
-            timeline.advance(camera, view, &moves, moves, std::nullopt, 0, ms);
-            while (current < moves.size() && moves[current].startMs <= ms) {
+    const auto vec = [](const std::array<int32_t, 3>& words) { return Vec{float(words[0]), float(words[1]), float(words[2])}; };
+    for (const auto& scene : scriptScenes(scripts)) {
+        // `share`: the part of each transition that runs before the next CamSet. The whole one also holds the camera for
+        // 100 ms and looks for walls; the half one checks where the next transition starts.
+        for (const double share : {1., .5}) {
+            const bool whole = share == 1;
+            SceneCameraHost host;
+            RetailCameraManager manager;
+            manager.node.setFarValue(9000.0f); // GS3DStuff::load step 5 (literal 0x2e01b8)
+            for (size_t shot = 0; shot < scene.cameras.size(); ++shot) {
+                const auto& command = scene.cameras[shot];
+                const auto found = records.find(command.name);
+                require(found != records.end(), scene.name + ": no SceneCamera " + command.name);
+                const auto camera = RetailSceneCamera::load(vec(found->second.eye), found->second.target);
+                require(camera.position == vec(found->second.eye) && camera.lookAt == vec(found->second.target),
+                        command.name + ": SceneCamera::Load does not keep the record's words");
                 // enterMode's `from` is the current camera's: the previous script camera, whatever the transition reached.
-                fromEye = any ? moves[current - 1].second.eye : previousEye;
-                fromTarget = any ? moves[current - 1].second.target : previousTarget;
-                entered = ms;
-                any = true;
-                ++current;
+                Vec fromEye = manager.position(), fromTarget = manager.lookAt();
+                if (shot) {
+                    const auto& previous = records.at(scene.cameras[shot - 1].name);
+                    require(fromEye == vec(previous.eye) && fromTarget == vec(previous.target),
+                            scene.name + ": " + command.name + " does not start at the previous script camera");
+                }
+                manager.setSceneCamera(camera);
+                manager.enterMode(host, 3, retailCameraNull, command.transitionMs / 1000.0f, 0);
+                const double transition = std::max(command.transitionMs, 0);
+                const double end = whole ? transition + 100. : transition * share;
+                constexpr double step = 20;
+                for (double ms = 0; ms < end; ms += step) {
+                    manager.update(host, float(step));
+                    ++frames;
+                    const float part = transition > 0 ? float(std::min(1., (ms + step) / transition)) : 1.f;
+                    const auto eye = add(fromEye, mul(sub(camera.position, fromEye), part));
+                    const auto target = add(fromTarget, mul(sub(camera.lookAt, fromTarget), part));
+                    const auto& node = manager.node;
+                    require(manager.mode == 3 && distance(node.position, eye) < 1 && distance(node.target, target) < 1,
+                            scene.name + ": " + command.name + " off the script's line at " + std::to_string(ms) + " ms by " +
+                                std::to_string(distance(node.position, eye)) + " / " +
+                                std::to_string(distance(node.target, target)) + " cm");
+                    // CameraManager's own projection: SceneCamera::Load 0x334fe9 leaves the record's FOV, near and far unread.
+                    require(std::abs(node.fov - 0.872665f) < 1e-5f && node.nearValue == 50.f && node.farValue == 9000.f,
+                            scene.name + ": the projection is not 50 degrees, 50 to 9000 cm");
+                    // The way to a scene's first camera starts at the follow camera, which is not here.
+                    if (!whole || (!shot && part < 1)) continue;
+                    if (walls.cutsNearPlane(node.position, node.target, node.fov, node.nearValue, screenAspect))
+                        ++cuts[command.name];
+                    if (const auto wall = walls.hit(node.position, node.target); wall && *wall < 0.95f) ++blocked[command.name];
+                }
+                shots += whole;
             }
-            cityCameraUpdate(camera, view, step);
-            if (!any) continue;
-            ++frames;
-            const auto& move = moves[current - 1];
-            const float t = move.durationMs ? float(std::min(1., (ms + step - entered) / move.durationMs)) : 1.f;
-            const auto eye = add(fromEye, mul(sub(move.second.eye, fromEye), t));
-            const auto target = add(fromTarget, mul(sub(move.second.target, fromTarget), t));
-            const auto& node = camera.manager.node;
-            require(camera.manager.mode == 3 && distance(node.position, eye) < 1 && distance(node.target, target) < 1,
-                    scene.name + ": camera off the script's line at " + std::to_string(ms) + " ms by " +
-                        std::to_string(distance(node.position, eye)) + " / " + std::to_string(distance(node.target, target)) + " cm");
-            // CameraManager's own projection: SceneCamera::Load 0x334fe9 leaves the record's FOV, near and far unread.
-            require(std::abs(node.fov - 0.872665f) < 1e-5f && node.nearValue == 50.f && node.farValue == 9000.f,
-                    scene.name + ": the projection is not 50 degrees, 50 to 9000 cm");
-            const auto& name = names[current - 1];
-            if (walls.cutsNearPlane(node.position, node.target, node.fov, node.nearValue, screenAspect)) ++cuts[scene.name + " " + name];
-            if (const auto t2 = walls.hit(node.position, node.target); t2 && *t2 < 0.95f) ++blocked[scene.name + " " + name];
+            require(!whole || host.listeners > 0, scene.name + ": the finished camera never moved the sound listener");
         }
-        require(current == moves.size(), scene.name + ": a CamSet never ran");
     }
-    std::cout << shots << " CamSets, " << follows << " CamDefaults, " << frames << " frames, " << walls.count() << " triangles\n";
-    for (const auto script : routeScripts)
-        for (size_t i = 0; i < scripts[script].size(); ++i)
-            if (scripts[script][i].opcode == 12 && !consumed.count({script, i}))
-                std::cout << "CamSet of no CityRender scene: script " << script << " command " << i << ' ' << scripts[script][i].text(1) << '\n';
+    std::cout << shots << " script cameras played, " << frames << " frames, " << walls.count() << " triangles\n";
     // Frames in which the original's own camera (its SceneCamera records on its own line) has the static city inside the
     // near plane's pyramid. Everything else must be clear.
     const std::set<std::string> originalCuts{
-        "basketballArrival SceneCamera_c2m601", "basketballArrival SceneCamera_c2m604",
-        "postBasketballAmbush SceneCamera_C2M704", "script36Closing SceneCamera_C3M2_10"};
+        "SceneCamera_C2M703", "SceneCamera_C2M704", "SceneCamera_C3M11_01B", "SceneCamera_C3M11_01D",
+        "SceneCamera_C3M11_07A", "SceneCamera_C3M11_07B", "SceneCamera_C3M11_08A", "SceneCamera_C3M11_08B",
+        "SceneCamera_C3M2_10", "SceneCamera_C3M4_06B", "SceneCamera_C3M5_03A", "SceneCamera_C3M5_03B",
+        "SceneCamera_C3M6_04C", "SceneCamera_C3M8_13B", "SceneCamera_C3M8_14", "SceneCamera_C4M5_G1B",
+        "SceneCamera_C4M6_05B", "SceneCamera_C5M0_05", "SceneCamera_C5M2_04", "SceneCamera_C5M3_08B",
+        "SceneCamera_C6M3_M_04B", "SceneCamera_C6M3_M_10", "SceneCamera_C6M3_Y_18", "SceneCamera_C6M4_M_02B",
+        "SceneCamera_C6M4_Y_08A", "SceneCamera_C6M4_Y_08B", "SceneCamera_C6M5_M_05B", "SceneCamera_C6M6_M_02",
+        "SceneCamera_C6M6_M_10", "SceneCamera_C6M6_Y_06", "SceneCamera_C6M7_Y_17B", "SceneCamera_C7M5_06",
+        "SceneCamera_c2m601", "SceneCamera_c2m604", "SceneCamera_c7m1_03", "SceneCamera_c7m4_01",
+        "SceneCamera_c7m4_02", "SceneCamera_zomb02"};
     std::set<std::string> found;
+    std::string names;
     for (const auto& [name, n] : cuts) {
         std::cout << "near plane in the static city: " << name << " " << n << " frames\n";
         found.insert(name);
+        names += " " + name;
     }
     for (const auto& [name, n] : blocked) std::cout << "look-at point hidden by the static city: " << name << " " << n << " frames\n";
-    require(found == originalCuts, "the scene cameras inside the static city changed");
+    require(found == originalCuts, "the scene cameras inside the static city changed:" + names);
 }
 } // namespace
 
@@ -544,14 +387,9 @@ int main(int argc, char** argv)
         require(argc >= 3 && std::string(argv[1]) == "--assets", "usage: cinematic_cameras_test --assets <root> [--trace <file>...]");
         ResourceFileSystem files(argv[2]);
         const auto city = loadCityAssets(files);
-        CityAnimationLibraries libraries(files);
-        const auto opening = std::make_unique<CityOpening>(loadCityOpening(files, city, RetailLanguage::english, libraries));
-        require(opening->payphone && opening->payphone->postFight.nextCheckpoint, "retail route missing");
-        const auto draw = std::make_unique<CityDrawData>(prepareCityView(city, *opening));
-        const Walls walls(*draw);
+        const Walls walls(city);
         if (argc > 4 && std::string(argv[3]) == "--trace") return trace(walls, argc - 4, argv + 4);
-        testScenes(*opening, city, draw->terrain, walls, decodeRetailScriptProgram(loadCityScriptProgram(files)));
-        testCarExit(*opening, draw->terrain);
+        testScenes(city, walls, decodeRetailScriptProgram(loadCityScriptProgram(files)));
         std::cout << "cinematic_cameras_test passed\n";
         return 0;
     } catch (const std::exception& error) {

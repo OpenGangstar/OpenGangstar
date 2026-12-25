@@ -236,7 +236,7 @@ Inputs and endpoints:
   BuildRootNodes returns the same 801 billboard roots in the same order.
 - **Endpoints.** Soft-float, libm, libc and allocator PLT entries. A recording video driver
   (`getMaterialRenderer` returns the real renderer objects). One fake ITexture per image uri
-  (SImage+8, as `city_assets`). A fake file system. Application/device getters for
+  (SImage+8, as `bres_texture`). A fake file system. Application/device getters for
   BuildRootNodes.
 - **Not modelled.** Lights (they draw nothing) and any game-object scene node that exists
   before step 4.
@@ -398,7 +398,7 @@ The culling-disabled universe path is ported but was not exercised by the oracle
 ## Shared file changes
 
 - `retail_visibility.h/.cpp`: `RetailVisibilityWorld::meshBindings` exports, per graph node, the mesh, scene, instance and absolute matrix that the graph already computed. This is read-only extra output.
-- `city_assets.h/.cpp`: `CityMesh::raw` records the stream offsets and types the decoder already reads, plus each SMeshBuffer range and box. The original component arrays point at these.
+- `bres_mesh.h/.cpp`: `CityMesh::raw` records the stream offsets and types the decoder already reads, plus each SMeshBuffer range and box. The original component arrays point at these.
 
 ## OG-138 changes and production use
 
@@ -446,7 +446,7 @@ regenerated construction digest and 38 frame digests.
 
 ### Production use
 
-`CityStaticBatches` (city_view) builds the stream and grid once at load:
+`CityStaticBatches` (world_static_batches) builds the stream and grid once at load:
 
 - **Batch surfaces.** For each batch, it appends one CitySurface built from the
   batch SMaterial:
@@ -522,7 +522,7 @@ Not switched:
   done: precise blockers", table A).
 - The session's `updateVisibility` stops at the `CreateStaticBodies` 0x2ddf79 bodies over the
   retail world (OG-279), so the test draws the session grid with the City pass's visibility frame.
-- `CityVisibilityHost` (city_view) agrees with the K23 host on the step-4 graph (type, IsVisible,
+- `CityVisibilityHost` (world_static_batches) agrees with the K23 host on the step-4 graph (type, IsVisible,
   children; tests/world_session.cpp K23 section). It differs outside it: its `dynamicScene` has
   only the lights and the bullet manager (no sky box, sun glow, objects, Player, Lock or impact
   nodes), and its spawn-point and collision-body callees do nothing. Its renderables are therefore

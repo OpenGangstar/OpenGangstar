@@ -87,7 +87,7 @@ never reached.
   with both fopen strings and the referencing BRES. The audit still exits 1. That
   exit records the data gap and is not hidden.
 - At runtime (OG-133), `vulkan.cpp` loads each texture through
-  `loadCityBresTexture` (`city_assets.h`), which calls `openRetailBresImage` with
+  `loadCityBresTexture` (`bres_texture.h`), which calls `openRetailBresImage` with
   the first owning BRES path. A missing file logs `Missing city texture <name>`;
   a file that opens but does not decode logs `Could not load texture <attempt>`
   for each failed attempt, continues to the plain-name attempt like the

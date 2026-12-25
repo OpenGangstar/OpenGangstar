@@ -57,7 +57,7 @@ struct RetailActorBillboardCamera {
 };
 
 // collada::CParticleSystemSceneNode (CColladaFactory::createParticleSystem 0x29cfe5, 0x1bc bytes)
-// over the existing irr::ps port (retail_particles.h / city_particles.h, PARTICLES.md).
+// over the existing irr::ps port (retail_particles.h, PARTICLES.md).
 class RetailActorParticleSystem {
 public:
   RetailActorParticleSystem(const RetailActorParticleSystem &) = delete;

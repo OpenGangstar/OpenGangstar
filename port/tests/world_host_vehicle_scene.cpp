@@ -7,7 +7,9 @@
 #include "world_host_vehicle_scene.h"
 
 #include "IFileStream.h"
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"

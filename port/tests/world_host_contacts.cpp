@@ -28,7 +28,8 @@
 #include "world_host_contacts.h"
 #include "world_host_visibility.h"
 
-#include "city_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_audio.h"
 #include "retail_batch_grid.h"

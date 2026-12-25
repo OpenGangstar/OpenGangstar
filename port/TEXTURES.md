@@ -2,7 +2,7 @@
 
 The session numbers SMaterial texture words in the order CTextureManager::getTexture was first asked for each name
 (`RetailTextureIdentities`, world_host_boundary.h; HUD.md "OG-535"): the compile stream's table first (OG-144's
-first-use stand-in), then every other name in the process's texture load order (`cityTextureLoads`, city_assets.h).
+first-use stand-in), then every other name in the process's texture load order (`cityTextureLoads`, bres_texture.h).
 This file records where that order comes from in the original, and how the port builds it.
 
 Listings: port/build/reviews/OG-582/arm (`llvm-objdump -d -C --mcpu=arm1136jf-s`, libsanangeles.so b322b642...).
@@ -68,7 +68,7 @@ low_city_02, are compile-table names. The other 12 do not open. So only the firs
 
 ### The port since OG-582
 
-The city's BRES decodes report nothing while loadCityAssets runs. `recordCityAssetsTextureLoads` (city_assets.h) then
+The city's BRES decodes report nothing while loadCityAssets runs. `recordCityAssetsTextureLoads` (bres_texture.h) then
 reports them in the original's order, as above (only the load order moves: cityImageOwners and the OG-583
 cityBresTextureLoaded results are still recorded at decode, in decode order):
 - each part's table;

@@ -16,6 +16,7 @@
 #include "world_host_boundary.h"
 
 #include "IFileStream.h"
+#include "bres_texture.h"
 #include "filesystem.h"
 #include "retail_material_renderer.h"
 #include "retail_player_object.h"

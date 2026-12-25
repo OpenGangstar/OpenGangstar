@@ -7,7 +7,9 @@
 // and requires the original rows, the native owners' state and the explicit-throw boundaries.
 #include "world_host_player_vehicle.h"
 
-#include "city_assets.h"
+#include "bres_animation.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"

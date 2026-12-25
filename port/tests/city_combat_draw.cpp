@@ -3,7 +3,7 @@
 // NPC Weapon scenes in the hand node (LevelObject::Load + Weapon::Load), the muzzle flash visibility window
 // (drawMuzzleFlash 0x330311, WepaonAnimCallback 0x3302fd), the trace and impact scenes in the draw list.
 
-#include "city_assets.h"
+#include "game_assets.h"
 #include "city_combat_draw.h"
 #include "filesystem.h"
 #include "retail_actor_scene.h"

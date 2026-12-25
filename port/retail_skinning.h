@@ -1,6 +1,6 @@
 #pragma once
 
-#include "city_assets.h"
+#include "bres_mesh.h"
 #include "retail_vertex_streams.h"
 
 #include <array>

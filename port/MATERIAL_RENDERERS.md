@@ -148,7 +148,7 @@ Every class except UNSUPPORTED calls `setBasicRenderStates` (services vt+0x23c).
 
 ## Vulkan mapping
 
-* `cityMaterialModeSupported` and `cityMaterialTransparent` (`city_assets.cpp`) now come from
+* `cityMaterialModeSupported` and `cityMaterialTransparent` (`bres_material.cpp`) now come from
   the registry: a built-in id whose class has the city path, and that class's `isTransparent`.
   They return the same values as before for every id. The test checks ids 0..63.
 * `vulkan.cpp` creates `city.materialPipelines[type]` for each supported built-in type. Each
