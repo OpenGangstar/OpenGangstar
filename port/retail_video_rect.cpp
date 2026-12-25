@@ -41,15 +41,15 @@ std::array<RetailDriver2DVertex, 4> retailDriverColorRectangleQuad(const RetailD
 }
 
 // ---------------------------------------------------------------- RetailVideoDriver2D
-void RetailVideoDriver2D::beginScene2D(Image &frame, const RetailDriver2DScreen &screen)
+void RetailVideoDriver2D::beginScene2D(RetailDriver2DTarget frame, const RetailDriver2DScreen &screen)
 {
-    target = &frame;
+    target = frame;
     size = screen;
     world = RetailSpriteGlobals::identity; // beginScene2D 0x2c9400: setTransform(ETS_WORLD, identity)
     texture0 = RetailSpriteGlobals::identity; // 0x2c949e: setTransform(ETS_TEXTURE_0, identity)
 }
 
-Image &RetailVideoDriver2D::screen(const char *caller)
+RetailDriver2DTarget RetailVideoDriver2D::screen(const char *caller)
 {
     if (!target)
         throw std::logic_error(std::string(caller) + ": a 2D draw outside Application::_Draw 0x2d4fe1's "
@@ -67,7 +67,7 @@ void RetailVideoDriver2D::draw2DImage(const Image &texture, const std::array<std
                                       const std::array<std::int32_t, 4> &source, std::uint32_t color,
                                       bool useAlphaChannel, const char *caller)
 {
-    auto &frame = screen(caller);
+    const auto frame = screen(caller);
     const auto powerOfTwo = [](std::uint32_t n) { return n && !(n & (n - 1)); };
     if (!powerOfTwo(texture.width) || !powerOfTwo(texture.height) ||
         std::uint64_t(texture.width) * texture.height != texture.bgra.size())
@@ -91,7 +91,7 @@ void RetailVideoDriver2D::draw2DImage(const Image &texture, const std::array<std
 void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
                                           const std::array<std::int32_t, 4> *clip, const char *caller)
 {
-    auto &frame = screen(caller);
+    const auto frame = screen(caller);
     const auto rectangle = retailDriverColorRectangle(color, pos, clip);
     // set2DTexture(NULL, false), set2DUseVertexAlpha(alpha != 0xff): no texture, material 0x1a or SOLID.
     retailDriver2DDrawQuad(nullptr, retailDriverColorRectangleQuad(rectangle), rectangle.vertexAlpha, world, ortho,

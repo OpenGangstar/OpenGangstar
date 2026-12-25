@@ -513,7 +513,7 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   was created against, and compatibility requires identical subpass dependencies (VUID-vkCmdDraw-renderPass-02684).
   `citySubpassDependencies(finalLayout)` is the one definition: one incoming dependency (external to subpass 0, color
   output and early fragment tests), plus an outgoing one to the transfer stage when the color target ends in
-  TRANSFER_SRC_OPTIMAL (the session frame's readback). `prepareCityTargets` builds its pass from it and records the
+  TRANSFER_SRC_OPTIMAL (the session frame's readback until OG-752; its target now ends in COLOR_ATTACHMENT_OPTIMAL). `prepareCityTargets` builds its pass from it and records the
   layout in `CityMaterialPipelines::targetLayout`. The opening smoke's material pixel proof
   (`verifyCityMaterialPixels`) draws with the swapchain pass's pipelines into its own offscreen pass; before OG-445
   that pass had no dependencies, so every proof draw (64 per opening-smoke run, every matrix checkpoint included)
@@ -548,21 +548,17 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   the smoke the glow is the frame's last draw (depthRange, PROJECTION, VIEW, batch draws, mesh draws, depthRange(1, 1),
   sky, depthRange(0, 0.8), glow), so it reaches endScene's flush; the earlier flush points are not exercised there.
   OG-286c: a drawMeshBuffer submits the pending draws first (below), where OG-286b threw.
-* **Output.** The frame is rendered offscreen at the surface's size (OG-740, below), cleared as _Draw clears (black, depth 1), read back
-  into the frame with alpha forced opaque (the EGL surface has no alpha), and the 2D layers paint over it.
-  OPENGANGSTAR_FRAME_DUMP writes the latest one as `menu_session_3d.bmp`.
-  **Known limitation (OG-286b review):** the readback is a synchronous CPU round trip on every switch-on frame (one
-  submission, `vkQueueWaitIdle`, a picture-sized copy into host-cached memory, then the CPU 2D layers and the usual
-  frame upload). It matches the switch-on path's CPU-composed 2D frame (`present` uploads the CPU image each frame) and
-  costs little at the 480 x 320 screen (the whole SessionFrameRenderer::render, command build included, measured median
-  0.57 ms, p95 0.74 ms over the smoke's 369 frames, Release), but it is a stand-in: composing the 2D layers on the GPU over
-  the 3D target (no readback) is the target design once the switch-on 2D layers draw through Vulkan. The switch-off
-  CityRender path is unaffected (it renders straight into the swapchain).
+* **Output.** The frame is rendered into the session's picture (`SessionPicture`, vulkan.cpp), at the surface's size (OG-740,
+  below), cleared as _Draw clears (black, depth 1). OG-752: the picture stays on the graphics device. The 2D layers are drawn
+  over the scene in the same command buffer (HUD.md "The 2D layers on the graphics device"), and the picture is copied to
+  the window in the same submission. Until then every frame was read back, painted on by the CPU and uploaded again.
+  OPENGANGSTAR_FRAME_DUMP reads the picture back in automated runs: `menu_session_3d.bmp` is the latest scene without the 2D
+  layers, `menu_session.bmp` the whole frame. The switch-off CityRender path renders straight into the swapchain.
 * **Size (OG-740).** The original draws the scene and every 2D layer on the whole surface: `nativeResize` 0x2d1420 and
   `CCommonGLDriver::setViewPort` 0x2c636d set `glViewport` to sWindowWidth x sWindowHeight (854 x 480). The device
   screen (569 x 320) is only the size the 2D projection is made from (beginScene2D 0x2c9400), so the original itself
   magnifies all of its 2D by 1.5, with GL_LINEAR texels at the surface's resolution. The port does the same:
-  `sessionPictureSize` (vulkan.cpp) is the size of the 3D picture and of the CPU picture the layers are painted on, and
+  `sessionPictureSize` (vulkan.cpp) is the size of the picture that the scene and the layers are drawn into, and
   `RetailVideoDriver2D::beginScene2D` takes the device screen as the projection's size. Every 2D coordinate, touch region
   and the camera's aspect stay the device screen's. `OPENGANGSTAR_OG740_DEVICE_SIZE=1` (diagnostic only) draws at
   569 x 320 as before.
@@ -648,7 +644,7 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below). OG-407:
   the probe is retired (the smoke's natural frames now draw actor mesh and skin records, below) and
   `setActorCullingProbe` is removed; actor registration always answers CSceneManager::isCulled.
-* **Still open.** The readback (above) is still a CPU round trip. (OG-663: CParticleSystemSceneNode::render 0x2ab179 is
+* **Still open.** Nothing of the readback: OG-752 removed it (above). (OG-663: CParticleSystemSceneNode::render 0x2ab179 is
   drawn, NPC.md "OG-663".) (OG-515: the drawAll sorts with an actor entry are ported, HUD.md
   "OG-515".)
 
@@ -710,7 +706,7 @@ Map::draw rasterised through the HUD's RetailVideoDriver2D; HUD.md, MINIMAP.md),
   * the HUD: the only switch-on HUD frame with the MiniMap in updates 401 to 686 is update 587's (script 94's
     UnlockScript(17) frame, under script 17's FadeOut on screen): 18 HUD draw commands (the RetailHudDrawList
     ApplicationWorld::lastHudDraw rasterised, FNV-1a over every command field) 0x2510b75b690d3d5a. The HUD layer's
-    pixels sit over the GPU's 3D readback, so the smoke pins its draw list and tests/retail_video_rect.cpp pins its
+    pixels sit over the GPU's 3D scene, so the smoke pins its draw list and tests/retail_video_rect.cpp pins its
     rasterisation.
 * **The probe is retired.** These natural frames draw actor mesh and skin records through the switch-on frame, so
   OG-286c's actor probe frame (update 401 with `setActorCullingProbe`) and the probe itself are removed.

@@ -1221,8 +1221,8 @@ driving element, so it keeps the stand-in too.
 - **Vulkan HUD ignores s_global_transform (OG-337).** `presentCity` draws the HUD from its own `city_*`
   textures with `city.sampler` (LINEAR / REPEAT) at its own placements. It does not apply Init's
   (-0.375, -0.375) translation, and it does not use `RetailHud::draw(frame, spriteGlobals)`. Only the startup
-  logo and the loading screen go through the CPU 2D quad path (`retailDriverDraw2DImage`), which reproduces
-  the translation and the GL_LINEAR filtering.
+  logo, the loading screen and the retail session go through the driver's 2D quad path (`retailDriverDraw2DImage`), which
+  reproduces the translation and the GL_LINEAR filtering.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing
   convention for AnimObject. It is not a measured Application update rate.
 
@@ -1992,3 +1992,68 @@ A saved game restores the context too.
 
 CityRender never draws the film. It has no Player context (`playerContextWord()` is 0) and its script host's
 `playerSwitchContext` throws, so scripts 46 to 51 stop there before the film matters.
+
+## The 2D layers on the graphics device
+
+OG-752. The original draws the 3D scene and then every 2D layer with GL on one surface. So does the retail session now, with
+Vulkan. Before, it read the scene back, painted the layers on the CPU and uploaded the result.
+
+**The path.** One frame's 2D is one list, `SessionUiDraws` (session_ui_draws.h), in the order of `Application::_Draw`
+0x2d4fe1: loading screen, HUD with the map image and the retro effect, `StateMachine::draw2d`, the failure, ScriptManager
+(fade, bars, texts, skip button), the menus. Two kinds of draw go into it:
+
+- `RetailDriver2DQuad` (retail_sprite_globals.h): the driver's 2D quads (`draw2DImage` 0x2c5a91, `draw2DRectangle`, `drawQuads`
+  0x2c5b3c) with the vertices, the world and texture matrices, the colours and the material that the port already computed.
+  `RetailDriver2DTarget` lets the same drawing code record into the list or paint an `Image`.
+- Triangles with an affine texture map: what the GameSWF render handler draws (menu_raster.cpp), with its masks.
+
+`SessionUiRenderer` (session_ui_renderer.h, shaders/session_ui.*) draws the list. `SessionPicture` (vulkan.cpp) owns the
+picture: `SessionFrameRenderer::record` draws the scene into it, `SessionUiRenderer::record` the list over it, and a copy to the
+swapchain image follows, all in one submission. Nothing is read back.
+
+**What is the original's.**
+
+| | Original | Here |
+| --- | --- | --- |
+| order | one draw call after the other | the order of the list; draws are joined only when no state lies between them |
+| blending | `glBlendFunc` of the material renderer | the same factors in the pipeline; the surface has no alpha, a destination alpha is 1 |
+| projection | `buildProjectionMatrixOrtho` 0x2c4641 over the 569 x 320 device screen, viewport the whole surface | the same matrix product per corner, on the picture's size |
+| filtering | GL_LINEAR, GL_REPEAT (`ITexture::ITexture` 0x2b81a5); GameSWF below | computed in the fragment shader from the texels, with full precision |
+| clipping | `CNullDriver::clip` 0x2c0a85 cuts the quad | the same function, before the quad is recorded |
+| GameSWF masks | stencil | stencil |
+
+**GameSWF's filters.** `bitmap_info_ogl::layout` 0x3caa71 makes the ITexture of a bitmap that GameSWF made itself (glyphs, the
+bitmaps inside the SWF) and sets it to GL_NEAREST. The exported bitmaps are other textures: `substitute_bitmap_character`
+0x3b5cb5 gives them the texture of `SwfTextureLoader` 0x2e60e9 with `set_texture` 0x3ca15d. `layout` returns at once when a
+texture is there, so they keep GL_LINEAR. The port drew all of them with GL_NEAREST before. `render_handler_irrlicht::draw_bitmap`
+0x3cd750 puts the four corners of a glyph on whole pixels of the 480 x 320 stage (`(int(twips) + 10) / 20 * 20`); the port left
+that out. Both show in every menu, by at most half a stage pixel.
+
+**Textures.** The pixels of all 2D textures lie in one storage buffer. `Image::identity` tells the renderer whether it has
+them. The buffer starts with 16 MB, grows when one frame needs more, and otherwise gives up what was drawn longest ago.
+
+**The CPU rasteriser** (session_ui_reference.h) draws nothing in the game any more. It is needed for:
+
+- `session_ui_renderer` (tests/session_ui_renderer.cpp), which compares the device with it draw kind by draw kind, and
+  `session_ui_renderer_validation`, the same under `VK_LAYER_KHRONOS_validation`;
+- `OPENGANGSTAR_UI_COMPARE=<n>` (automated runs only), which compares every layer of every n-th frame of a run
+  (`SessionUiCompare`). It ends the run when a pixel lies outside the tolerance below;
+- the tests of the retail 2D code (`retail_video_rect`, `retail_retro_effect`, `retail_loading_screen`, `startup_logo`, the
+  menu tests), which pin its pixels without a graphics device;
+- the smokes that compare two menu pictures (`MenuRuntime::draw`), and CityRender's texts (`MenuRuntime::drawTexts`) until
+  CityRender goes.
+
+**The tolerance** (`sessionUiCheck`). It is worked out for every pixel. Nothing outside it is let through.
+
+- *Rounding.* Both sides store a byte after every draw and may round the same value to different sides: 1 step of 255. The next
+  draw keeps a part of the difference below it: `1 - alpha` in a normal blend, nothing under an opaque draw, all of it under an
+  additive one (`RetailRoundingSteps`). A GPU may also round the source's colour and alpha to bytes before it blends them, which is
+  less than 1 step (the test measures 0.69 on a RTX 5070). An opaque draw, and the first transparent one over an exact pixel, may
+  therefore be 1 step off, and only further transparent ones over it more.
+- *Edges and texel borders.* A pixel whose centre lies within 1/128 pixel of a turned edge, or whose sample lies within 1/2048
+  texel of a GL_NEAREST border, may fall on either side. The reference is then drawn again with these edges and borders moved
+  just past the pixel in each direction, and the device's colour has to lie within what these pictures show. The edges of
+  rectangles are not among them: they are decided exactly on both sides.
+
+`session_ui_renderer` also draws lists with one fault each (blend, filter, half a pixel, half a texel, a clip, the order, a mask, a
+colour, a draw left out) and fails when the comparison accepts one.

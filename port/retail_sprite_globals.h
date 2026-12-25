@@ -244,7 +244,152 @@ struct RetailDriver2DScreen {
     std::int32_t width = 0, height = 0;
 };
 
-// drawQuads 0x2c5b3c's quad (retailDriver2DQuad's vertex order) rasterised into target under the world matrix and
+// OG-752: one drawQuads 0x2c5b3c call with the driver's state: what the session's renderer draws on the graphics device
+// (session_ui_draws.h) and retailDriver2DRasterize on the CPU.
+struct RetailDriver2DQuad {
+    enum class Material { solid, alpha, additive }; // SOLID, 2D_ALPHA 0x1a, type 13 (GL_SRC_ALPHA, GL_ONE)
+    const Image *texture = nullptr;                 // its pixels stay as they are until the frame has been drawn
+    std::array<RetailDriver2DVertex, 4> corners{};  // retailDriver2DQuad's order
+    Material material = Material::solid;
+    std::array<float, 16> world = RetailSpriteGlobals::identity;
+    std::array<float, 16> textureMatrix = RetailSpriteGlobals::identity;
+    RetailDriver2DScreen screen;
+
+    // A rectangle along the picture's rows in one colour. Which pixels it covers is computed (retailDriver2DCover), so a GPU
+    // and the CPU reference agree on every one. The corners of any other quad go through the GPU's own rasteriser.
+    bool wholePixels() const {
+        return world[1] == 0.0f && world[4] == 0.0f && corners[0].color == corners[1].color &&
+               corners[0].color == corners[2].color && corners[0].color == corners[3].color;
+    }
+};
+
+// OG-752: by how many steps of 255 a GPU's picture may differ from the CPU reference at each pixel. Both store a byte after
+// every draw and may round the same value to different sides: 1 step. The next draw keeps the share `kept` of what differed below
+// it: nothing under an opaque draw, all of it under an additive one. A GPU may also round the source's colour and alpha to bytes
+// before it blends them (a RTX 5070 does): half a step of the colour's share, 1 - kept, and half a step of what the alpha weighs.
+// The test session_ui_renderer holds the device to it.
+struct RetailRoundingSteps {
+    static double blended(double kept) { return 1.0 - 0.5 * std::min(kept, 1.0); }
+    std::vector<std::uint8_t> steps;
+    void drawn(std::size_t pixel, double kept) {
+        // The bytes of two values that differ by d differ by floor(d) + 1 at most.
+        const double differ = steps[pixel] * kept + (kept > 0 ? blended(kept) : 1.0 / 16);
+        steps[pixel] = static_cast<std::uint8_t>(std::min(255.0, differ + 1.0));
+    }
+};
+
+// Where a quad lands on a picture of width x height pixels: the driver's projection and viewport over its world matrix.
+struct RetailDriver2DMapping {
+    double width, height;
+    std::array<float, 16> projection;
+    double a, b, c, d, moveX, moveY; // the world matrix's M0, M4, M1, M5, M12, M13
+    double determinant;
+
+    RetailDriver2DMapping(const RetailDriver2DQuad &quad, std::uint32_t pictureWidth, std::uint32_t pictureHeight)
+        : width(pictureWidth), height(pictureHeight),
+          projection(quad.screen.width && quad.screen.height
+                         ? retailDriver2DProjection(quad.screen.width, quad.screen.height)
+                         : retailDriver2DProjection(static_cast<std::int32_t>(pictureWidth),
+                                                    static_cast<std::int32_t>(pictureHeight))),
+          a(quad.world[0]), b(quad.world[4]), c(quad.world[1]), d(quad.world[5]), moveX(quad.world[12]),
+          moveY(quad.world[13]), determinant(a * d - b * c) {}
+
+    // Window coordinates of a quad corner (OpenGL's y points up: image row j's centre is height - (j + 0.5)).
+    std::array<double, 2> window(double x, double y) const {
+        const double wx = a * x + b * y + moveX, wy = c * x + d * y + moveY;
+        return {(double(projection[0]) * wx + projection[12] + 1.0) * width / 2.0,
+                (double(projection[5]) * wy + projection[13] + 1.0) * height / 2.0};
+    }
+    // A window coordinate's place on the screen before the world matrix's translation.
+    double screenX(double windowX) const { return ((2.0 * windowX / width - 1.0) - projection[12]) / projection[0] - moveX; }
+    double screenY(double windowY) const { return ((2.0 * windowY / height - 1.0) - projection[13]) / projection[5] - moveY; }
+    // The quad's (dest) coordinates of a place of the picture, in pixels from its top left corner.
+    std::array<double, 2> place(double x, double y) const {
+        const double sx = screenX(x), sy = screenY(height - y);
+        return {(d * sx - b * sy) / determinant, (a * sy - c * sx) / determinant};
+    }
+};
+
+// The quad's four corners on the picture, in pixels from its top left corner.
+inline std::array<std::array<double, 2>, 4> retailDriver2DWindowCorners(const RetailDriver2DQuad &quad, std::uint32_t width,
+                                                                        std::uint32_t height) {
+    const RetailDriver2DMapping map(quad, width, height);
+    std::array<std::array<double, 2>, 4> out;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto window = map.window(quad.corners[i].x, quad.corners[i].y);
+        out[i] = {window[0], map.height - window[1]};
+    }
+    return out;
+}
+
+// The texture coordinates (before the texture matrix) at a place of the quad.
+inline std::array<double, 2> retailDriver2DTexturePlace(const RetailDriver2DQuad &quad, double x, double y) {
+    const double x1 = quad.corners[3].x, y1 = quad.corners[3].y, x2 = quad.corners[0].x, y2 = quad.corners[0].y;
+    const double u1 = quad.corners[3].u, v1 = quad.corners[3].v, u2 = quad.corners[0].u, v2 = quad.corners[0].v;
+    return {u1 + (x - x1) * (u2 - u1) / (x2 - x1), v1 + (y - y1) * (v2 - v1) / (y2 - y1)};
+}
+
+// The pixels (left, top, right, bottom; the last two excluded) whose centres a quad covers that the world matrix neither
+// turns nor shears.
+inline std::array<std::int64_t, 4> retailDriver2DCover(const RetailDriver2DQuad &quad, std::uint32_t width,
+                                                       std::uint32_t height) {
+    const RetailDriver2DMapping map(quad, width, height);
+    const auto &q = quad.corners;
+    const double left = std::min(q[3].x, q[0].x), right = std::max(q[3].x, q[0].x);
+    const double top = std::min(q[3].y, q[0].y), bottom = std::max(q[3].y, q[0].y);
+    const auto range = [](double from, double to, std::uint32_t limit, const auto &inside) {
+        auto first = static_cast<std::int64_t>(std::clamp(std::floor(std::min(from, to)) - 1.0, 0.0, double(limit)));
+        auto last = static_cast<std::int64_t>(std::clamp(std::ceil(std::max(from, to)) + 1.0, 0.0, double(limit)));
+        while (first < last && !inside(first))
+            ++first;
+        while (last > first && !inside(last - 1))
+            --last;
+        return std::array<std::int64_t, 2>{first, last};
+    };
+    const auto from = map.window(left, top), to = map.window(right, bottom);
+    const auto columns = range(from[0], to[0], width, [&](std::int64_t column) {
+        const double x = (map.d * map.screenX(double(column) + 0.5)) / map.determinant;
+        return x >= left && x < right;
+    });
+    const auto rows = range(map.height - from[1], map.height - to[1], height, [&](std::int64_t row) {
+        const double y = (map.a * map.screenY(double(std::int64_t(height) - 1 - row) + 0.5)) / map.determinant;
+        return y >= top && y < bottom;
+    });
+    return {columns[0], rows[0], columns[1], rows[1]};
+}
+
+inline void retailDriver2DRasterize(const RetailDriver2DQuad &quad, Image &target, RetailRoundingSteps *rounding = nullptr);
+
+// Takes the quads that are drawn on the graphics device.
+struct RetailDriver2DQuads {
+    virtual void add(const RetailDriver2DQuad &quad) = 0;
+
+  protected:
+    ~RetailDriver2DQuads() = default;
+};
+
+// Where the driver's 2D draws go: the frame's list for the graphics device, or an Image that they are rasterised into at once
+// (the tests, and the reference that the device's picture is compared with).
+class RetailDriver2DTarget {
+  public:
+    RetailDriver2DTarget(Image &image) : image(&image) {}
+    RetailDriver2DTarget(RetailDriver2DQuads &quads) : quads(&quads) {}
+    bool valid() const {
+        return quads || (image->width && image->height && std::uint64_t(image->width) * image->height == image->bgra.size());
+    }
+    void draw(const RetailDriver2DQuad &quad) const {
+        if (quads)
+            quads->add(quad);
+        else
+            retailDriver2DRasterize(quad, *image);
+    }
+
+  private:
+    Image *image = nullptr;
+    RetailDriver2DQuads *quads = nullptr;
+};
+
+// drawQuads 0x2c5b3c's quad (retailDriver2DQuad's vertex order) drawn into target under the world matrix and
 // beginScene2D's projection, with the material above: a NULL texture takes the interpolated vertex colour as the
 // fragment, a texture is sampled (GL_LINEAR, GL_REPEAT) and MODULATEd by it; blend is material 0x1a (SRC_ALPHA /
 // ONE_MINUS_SRC_ALPHA on all four channels), else the fragment replaces the pixel (SOLID). The vertex colours are
@@ -261,9 +406,11 @@ struct RetailDriver2DScreen {
 // `textureMatrix` is the driver's ETS_TEXTURE_0 (retailTextureMatrixCoordinates): a fragment's interpolated (u, v) is
 // mapped through it before the sample (the matrix is affine, so mapping the interpolated coordinate equals
 // interpolating the mapped vertex coordinates); the identity leaves (u, v) as they are.
-inline void retailDriver2DDrawQuad(const Image *texture, const std::array<RetailDriver2DVertex, 4> &quad, bool blend,
-                                   const std::array<float, 16> &world,
-                                   const std::optional<std::int32_t> &orthoOrientation, Image &target,
+// OG-752: `material` may also be the retro effect's additive one, destination + source * source alpha
+// (retail_retro_effect.h).
+inline void retailDriver2DDrawQuad(const Image *texture, const std::array<RetailDriver2DVertex, 4> &quad,
+                                   RetailDriver2DQuad::Material material, const std::array<float, 16> &world,
+                                   const std::optional<std::int32_t> &orthoOrientation, RetailDriver2DTarget target,
                                    const char *function,
                                    const std::array<float, 16> &textureMatrix = RetailSpriteGlobals::identity,
                                    const RetailDriver2DScreen &screen = {}) {
@@ -274,31 +421,73 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
         throw std::logic_error("CCommonGLDriver::applyMatricesChanges 0x2c8556: the rotated 2D projection of ortho "
                                "orientation " +
                                std::to_string(*orthoOrientation) + " is not ported.");
-    if (!target.width || !target.height || std::uint64_t(target.width) * target.height != target.bgra.size())
+    if (!target.valid())
         throw std::logic_error(std::string(function) + ": invalid render target.");
     if (world[3] != 0.0f || world[7] != 0.0f || world[15] != 1.0f || world[2] != 0.0f || world[6] != 0.0f)
         throw std::logic_error(std::string(function) + ": a world matrix (setTransform(ETS_WORLD)) with a "
                                                        "perspective row or a depth varying over the quad is not "
                                                        "ported.");
-    const auto projection =
-        screen.width && screen.height
-            ? retailDriver2DProjection(screen.width, screen.height)
-            : retailDriver2DProjection(static_cast<std::int32_t>(target.width), static_cast<std::int32_t>(target.height));
-    // z' = M14 (the vertices' z is 0); a projected depth M10 * z' + M14 outside [-1, 1] is clipped away.
+    // z' = M14 (the vertices' z is 0); a projected depth M10 * z' + M14 outside [-1, 1] is clipped away. Neither depends on
+    // the projection's size.
+    const auto projection = retailDriver2DProjection(2, 2);
     const double depth = double(projection[10]) * world[14] + projection[14];
     if (depth < -1.0 || depth > 1.0)
         return;
-    const double a = world[0], b = world[4], c = world[1], d = world[5];
-    const double determinant = a * d - b * c;
-    if (determinant == 0.0)
+    if (double(world[0]) * world[5] - double(world[4]) * world[1] == 0.0)
         return;
-    const double x1 = quad[3].x, y1 = quad[3].y, x2 = quad[0].x, y2 = quad[0].y;
-    if (x1 == x2 || y1 == y2)
+    if (quad[3].x == quad[0].x || quad[3].y == quad[0].y)
         return;
-    const double u1 = quad[3].u, v1 = quad[3].v, u2 = quad[0].u, v2 = quad[0].v;
-    if (!std::isfinite(u1) || !std::isfinite(v1) || !std::isfinite(u2) || !std::isfinite(v2))
+    if (!std::isfinite(quad[3].u) || !std::isfinite(quad[3].v) || !std::isfinite(quad[0].u) || !std::isfinite(quad[0].v))
         throw std::logic_error(std::string(function) + ": a texture coordinate that is not finite (CNullDriver::clip "
                                                        "0x2c0a85 divided by a zero extent) is not ported.");
+    if (texture && (!texture->width || !texture->height ||
+                    std::uint64_t(texture->width) * texture->height != texture->bgra.size()))
+        throw std::logic_error(std::string(function) + ": an invalid texture.");
+    target.draw({texture, quad, material, world, textureMatrix, screen});
+}
+inline void retailDriver2DDrawQuad(const Image *texture, const std::array<RetailDriver2DVertex, 4> &quad, bool blend,
+                                   const std::array<float, 16> &world,
+                                   const std::optional<std::int32_t> &orthoOrientation, RetailDriver2DTarget target,
+                                   const char *function,
+                                   const std::array<float, 16> &textureMatrix = RetailSpriteGlobals::identity,
+                                   const RetailDriver2DScreen &screen = {}) {
+    retailDriver2DDrawQuad(texture, quad, blend ? RetailDriver2DQuad::Material::alpha : RetailDriver2DQuad::Material::solid,
+                           world, orthoOrientation, target, function, textureMatrix, screen);
+}
+
+// A quad that retailDriver2DDrawQuad passed on, on the CPU: the picture that the original's GL draws would leave, exact but
+// for the last rounding of each channel (above). `rounding`, when it is given, has the picture's size and takes the draw in.
+inline void retailDriver2DRasterize(const RetailDriver2DQuad &drawn, Image &target, RetailRoundingSteps *rounding) {
+    if (drawn.material == RetailDriver2DQuad::Material::additive) {
+        // Over a black, transparent screen SRC_ALPHA / ONE_MINUS_SRC_ALPHA leaves round(255 * source * source alpha), the
+        // term GL_SRC_ALPHA adds. The destination is a whole number of 255ths, so adding it afterwards rounds once, like
+        // the other 2D draws.
+        Image added{target.width, target.height, std::vector<std::uint32_t>(target.bgra.size(), 0u)};
+        auto term = drawn;
+        term.material = RetailDriver2DQuad::Material::alpha;
+        RetailRoundingSteps drawnHere;
+        if (rounding)
+            drawnHere.steps.resize(target.bgra.size());
+        retailDriver2DRasterize(term, added, rounding ? &drawnHere : nullptr);
+        for (std::size_t i = 0; i < target.bgra.size(); ++i) {
+            if (rounding && drawnHere.steps[i])
+                rounding->drawn(i, 1.0);
+            const auto more = added.bgra[i], pixel = target.bgra[i];
+            std::uint32_t sum = 0;
+            for (unsigned shift = 0; shift < 32; shift += 8)
+                sum |= std::min(255u, ((pixel >> shift) & 255u) + ((more >> shift) & 255u)) << shift;
+            target.bgra[i] = sum;
+        }
+        return;
+    }
+    const auto *texture = drawn.texture;
+    const auto &quad = drawn.corners;
+    const bool blend = drawn.material == RetailDriver2DQuad::Material::alpha;
+    const auto &textureMatrix = drawn.textureMatrix;
+    const RetailDriver2DMapping map(drawn, target.width, target.height);
+    const double a = map.a, b = map.b, c = map.c, d = map.d, determinant = map.determinant;
+    const double x1 = quad[3].x, y1 = quad[3].y, x2 = quad[0].x, y2 = quad[0].y;
+    const double u1 = quad[3].u, v1 = quad[3].v, u2 = quad[0].u, v2 = quad[0].v;
     const double left = std::min(x1, x2), right = std::max(x1, x2), top = std::min(y1, y2), bottom = std::max(y1, y2);
     // Corner colours, channel c of Image::bgra in [0, 1]: p00 (x1, y1) vertex 3, p10 (x2, y1) vertex 1, p01 (x1, y2)
     // vertex 2, p11 (x2, y2) vertex 0.
@@ -313,14 +502,8 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
     const bool uniform = quad[0].color == quad[1].color && quad[0].color == quad[2].color &&
                          quad[0].color == quad[3].color;
     const double width = target.width, height = target.height;
-    // Window coordinates of a quad corner (OpenGL's y points up: image row j's centre is height - (j + 0.5)).
-    const auto window = [&](double x, double y) {
-        const double wx = a * x + b * y + world[12], wy = c * x + d * y + world[13];
-        return std::array<double, 2>{(double(projection[0]) * wx + projection[12] + 1.0) * width / 2.0,
-                                     (double(projection[5]) * wy + projection[13] + 1.0) * height / 2.0};
-    };
     double minX = width, maxX = 0, minY = height, maxY = 0;
-    for (const auto &point : {window(x1, y1), window(x2, y1), window(x1, y2), window(x2, y2)}) {
+    for (const auto &point : {map.window(x1, y1), map.window(x2, y1), map.window(x1, y2), map.window(x2, y2)}) {
         minX = std::min(minX, point[0]);
         maxX = std::max(maxX, point[0]);
         minY = std::min(minY, point[1]);
@@ -350,9 +533,15 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
             ++whole;
         return static_cast<std::uint32_t>(std::clamp(whole, 0, 255));
     };
+    // A fragment with this alpha goes over the pixel.
+    const auto count = [&](const std::uint32_t &pixel, double alpha) {
+        if (rounding)
+            rounding->drawn(static_cast<std::size_t>(&pixel - target.bgra.data()), blend ? 1.0 - alpha : 0.0);
+    };
     const auto write = [&](std::uint32_t &pixel, const std::array<double, 4> &fragment) {
         std::uint32_t written = 0;
         const double rest = 1.0 - fragment[3];
+        count(pixel, fragment[3]);
         for (unsigned channel = 0; channel < 4; ++channel) {
             const double value = blend ? fragment[channel] * fragment[3] + unit[(pixel >> (8 * channel)) & 255u] * rest
                                        : fragment[channel];
@@ -409,6 +598,7 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
             return _mm_mul_pd(sum, _mm_loadu_pd(color.data() + first));
         };
         __m128d low = filtered(0), high = filtered(2);
+        count(pixel, _mm_cvtsd_f64(_mm_unpackhi_pd(high, high)));
         if (blend) {
             const auto cover = _mm_unpackhi_pd(high, high), rest = _mm_sub_pd(_mm_set1_pd(1.0), cover);
             low = _mm_add_pd(_mm_mul_pd(low, cover), _mm_mul_pd(channels(pixel, 0), rest));
@@ -425,14 +615,8 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
         pixel = static_cast<std::uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(bytes, bytes)));
     };
     // The fragment centre's place on the screen before the world matrix's translation, and the picture's row.
-    const auto screenX = [&](std::int64_t column) {
-        const double windowX = double(column) + 0.5;
-        return ((2.0 * windowX / width - 1.0) - projection[12]) / projection[0] - world[12];
-    };
-    const auto screenY = [&](std::int64_t glRow) {
-        const double windowY = double(glRow) + 0.5;
-        return ((2.0 * windowY / height - 1.0) - projection[13]) / projection[5] - world[13];
-    };
+    const auto screenX = [&](std::int64_t column) { return map.screenX(double(column) + 0.5); };
+    const auto screenY = [&](std::int64_t glRow) { return map.screenY(double(glRow) + 0.5); };
     const auto rowOf = [&](std::int64_t glRow) {
         return target.bgra.data() + static_cast<std::size_t>(std::int64_t(target.height) - 1 - glRow) * target.width;
     };
@@ -495,10 +679,11 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
         if (!texture) {
             for (const auto &column : columns) {
                 auto &pixel = row[column.index];
-                if (uniform)
+                if (uniform) {
+                    count(pixel, p00[3]);
                     pixel = flat[0][pixel & 255u] | flat[1][(pixel >> 8) & 255u] | flat[2][(pixel >> 16) & 255u] |
                             flat[3][pixel >> 24];
-                else
+                } else
                     write(pixel, vertexColor(column.x, y));
             }
             continue;
@@ -526,7 +711,7 @@ inline void retailDriver2DDrawQuad(const Image *texture, const std::array<Retail
 // retailDriver2DDrawQuad refuses. textureMatrix is the driver's ETS_TEXTURE_0 (OG-407).
 inline void retailDriverDraw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                                     const std::array<float, 16> &world,
-                                    const std::optional<std::int32_t> &orthoOrientation, Image &target,
+                                    const std::optional<std::int32_t> &orthoOrientation, RetailDriver2DTarget target,
                                     const std::optional<std::array<std::uint32_t, 4>> &colors = std::nullopt,
                                     const std::array<float, 16> &textureMatrix = RetailSpriteGlobals::identity,
                                     const RetailDriver2DScreen &screen = {}) {

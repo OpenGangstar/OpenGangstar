@@ -59,10 +59,10 @@ class RetailVideoDriver2D {
     // beginScene2D 0x2c9400: the view, world and texture matrices are the identity; the draws go into `frame`. OG-740:
     // `frame` is the surface the original's glViewport covers and `screen` the size of its projection (the device screen,
     // GetScreenDimensions); a zero screen is a frame of the screen's own size (RetailDriver2DScreen).
-    void beginScene2D(Image &frame, const RetailDriver2DScreen &screen = {});
+    void beginScene2D(RetailDriver2DTarget frame, const RetailDriver2DScreen &screen = {});
     // endScene2D: no further 2D draw until the next beginScene2D.
-    void endScene2D() { target = nullptr; }
-    bool inScene2D() const { return target != nullptr; }
+    void endScene2D() { target.reset(); }
+    bool inScene2D() const { return target.has_value(); }
     const RetailDriver2DScreen &screenSize() const { return size; }
 
     // setTransform(ETS_WORLD, matrix) (vt+0x3c).
@@ -115,9 +115,9 @@ class RetailVideoDriver2D {
                  const Image *mapTexture = nullptr);
 
   private:
-    Image &screen(const char *caller);
+    RetailDriver2DTarget screen(const char *caller);
     const std::int32_t &ortho; // the application driver's +0x4bc (RetailVideoDriverOrientation::ortho)
-    Image *target = nullptr;
+    std::optional<RetailDriver2DTarget> target;
     RetailDriver2DScreen size;
     std::array<float, 16> world = RetailSpriteGlobals::identity;
     std::array<float, 16> texture0 = RetailSpriteGlobals::identity; // ETS_TEXTURE_0 (OG-407)

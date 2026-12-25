@@ -1,16 +1,47 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 class FileSystemBase;
 class IFileStream;
 
 enum class TextureBaseFormat { rgb, rgba };
+
+// OG-752: which pixels an Image holds, for the copy that a graphics device keeps of them (session_ui_renderer.h). Every new
+// or copied Image has a number of its own and a move hands it on, so a number never comes back with other pixels. Writing
+// into bgra does not change it: an Image that has been drawn is not written into.
+class ImageIdentity {
+public:
+    ImageIdentity() : number(next()) {}
+    ImageIdentity(const ImageIdentity&) : number(next()) {}
+    ImageIdentity(ImageIdentity&& other) noexcept : number(std::exchange(other.number, next())) {}
+    ImageIdentity& operator=(const ImageIdentity&)
+    {
+        number = next();
+        return *this;
+    }
+    ImageIdentity& operator=(ImageIdentity&& other) noexcept
+    {
+        number = std::exchange(other.number, next());
+        return *this;
+    }
+    uint64_t value() const { return number; }
+
+private:
+    static uint64_t next() noexcept
+    {
+        static std::atomic<uint64_t> last{0};
+        return ++last;
+    }
+    uint64_t number;
+};
 
 struct Image {
     uint32_t width;
@@ -20,6 +51,7 @@ struct Image {
     std::vector<Image> mipLevels;
     // Original upload base format under default driver options 0x12. BGRA storage is separate.
     TextureBaseFormat baseFormat = TextureBaseFormat::rgba;
+    ImageIdentity identity{};
 };
 
 // Decode BMP (BI_RGB 1/4/8/16/24/32-bit or RLE4/RLE8), PNG, IJG 6b JPEG (RGB/grayscale),

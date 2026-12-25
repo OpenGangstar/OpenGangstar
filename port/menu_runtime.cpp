@@ -5,6 +5,7 @@
 #include "menu_font.h"
 #include "retail_device_screen.h"
 #include "menu_raster.h"
+#include "session_ui_reference.h"
 #include "filesystem.h"
 #include "gameswf_ext.h"
 #include "retail_achievements.h"
@@ -893,33 +894,45 @@ bool MenuRuntime::takeExitRequest()
 
 namespace {
 // OG-705: three pixels in the green of the menu's money text between two black ones, which stands out from every button.
-void drawFocusFrame(Image& image, const MenuKeyNavigation& keys)
+// Its pixels are those of a 480 high picture, larger ones on a larger window.
+void drawFocusFrame(SessionUiDraws& draws, const MenuKeyNavigation& keys)
 {
     const auto area = keys.frame();
     if (!area) return;
     auto frame = *area; // on the device screen, which the picture may be larger than
     for (size_t side = 0; side < frame.size(); ++side)
-        frame[side] *= side % 2 ? static_cast<float>(image.height) / static_cast<float>(screenHeight)
-                                : static_cast<float>(image.width) / static_cast<float>(screenWidth);
-    const int width = static_cast<int>(image.width), height = static_cast<int>(image.height);
+        frame[side] *= side % 2 ? static_cast<float>(draws.height()) / static_cast<float>(screenHeight)
+                                : static_cast<float>(draws.width()) / static_cast<float>(screenWidth);
+    const int step = std::max(1, static_cast<int>(std::lround(draws.height() / 480.0)));
     const int left = static_cast<int>(frame[0]), top = static_cast<int>(frame[1]);
-    const int right = static_cast<int>(frame[2]), bottom = static_cast<int>(frame[3]);
+    const int right = static_cast<int>(frame[2]) + 1, bottom = static_cast<int>(frame[3]) + 1;
     for (int ring = 0; ring < 5; ++ring) {
         // From three pixels outside the button to one inside it.
-        const int l = left - 3 + ring, t = top - 3 + ring, r = right + 3 - ring, b = bottom + 3 - ring;
+        const int out = (3 - ring) * step;
+        const int l = left - out, t = top - out, r = right + out, b = bottom + out;
+        if (r - l < 2 * step || b - t < 2 * step) continue;
         const uint32_t color = ring == 0 || ring == 4 ? 0xff000000u : 0xffc0ff00u;
-        for (int y = std::max(t, 0); y <= std::min(b, height - 1); ++y)
-            for (int x = std::max(l, 0); x <= std::min(r, width - 1); ++x)
-                if (x == l || x == r || y == t || y == b)
-                    image.bgra[static_cast<size_t>(y) * image.width + static_cast<size_t>(x)] = color;
+        draws.fillRectangle(l, t, r, t + step, color);
+        draws.fillRectangle(l, b - step, r, b, color);
+        draws.fillRectangle(l, t + step, l + step, b - step, color);
+        draws.fillRectangle(r - step, t + step, r, b - step, color);
     }
 }
 }
 
+void MenuRuntime::record(SessionUiDraws& draws)
+{
+    runtime->renderer.record(*runtime->root.get_ptr(), draws);
+    drawFocusFrame(draws, runtime->keys);
+}
+
 Image MenuRuntime::draw(const Image& background)
 {
-    auto image = runtime->renderer.draw(*runtime->root.get_ptr(), background);
-    drawFocusFrame(image, runtime->keys);
+    SessionUiDraws draws;
+    draws.begin(background.width, background.height, std::nullopt);
+    record(draws);
+    auto image = background;
+    sessionUiRasterize(draws, image);
     return image;
 }
 
@@ -1049,9 +1062,10 @@ int MenuRuntime::textGlyphs(int32_t slot) const
 
 Image MenuRuntime::drawTexts()
 {
-    auto image = runtime->renderer.drawOverlay(*runtime->root.get_ptr(), screenWidth, screenHeight);
-    drawFocusFrame(image, runtime->keys);
-    return image;
+    SessionUiDraws draws;
+    draws.begin(screenWidth, screenHeight, std::nullopt);
+    record(draws);
+    return sessionUiRasterizeLayer(draws);
 }
 
 void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine)

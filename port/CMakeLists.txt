@@ -27,6 +27,16 @@ foreach(stage vert frag)
         DEPENDS "${source}" VERBATIM)
     list(APPEND city_shaders "${output}")
 endforeach()
+# OG-752: the session's 2D layers (session_ui_renderer.cpp).
+set(session_ui_shaders)
+foreach(stage vert frag)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/session_ui.${stage}")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/session_ui_${stage}.inc")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${GLSLC}" --target-env=vulkan1.0 -O -mfmt=c "${source}" -o "${output}"
+        DEPENDS "${source}" VERBATIM)
+    list(APPEND session_ui_shaders "${output}")
+endforeach()
 # The port builds against the original sources at the superproject's pinned
 # gangstar-wch commit. When the submodule checkout has moved past that pin (for
 # example while decompilation continues there), export the pinned src/game tree
@@ -129,6 +139,7 @@ add_library(opengangstar_assets STATIC
     retail_sprite.cpp
     retail_minimap.cpp
     retail_mission.cpp
+    session_ui_reference.cpp
     texture.cpp
     vorbis_audio.cpp
     "${WCH_SOURCE}/persistence/FileSystemBase.cpp"
@@ -157,6 +168,8 @@ add_executable(gangstar-wch
     menu_runtime.cpp
     menu_swf.cpp
     private_desktop.cpp
+    session_ui_compare.cpp
+    session_ui_renderer.cpp
     startup_logo.cpp
     startup_loop.cpp
     vulkan.cpp
@@ -166,6 +179,7 @@ add_executable(gangstar-wch
     world_material_pipelines.cpp
     world_static_batches.cpp
     ${city_shaders}
+    ${session_ui_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
 # vulkan.cpp exceeds the COFF section limit in Debug builds (C1128).
@@ -188,6 +202,18 @@ if(BUILD_TESTING)
     target_compile_definitions(vulkan_recovery_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES)
     target_include_directories(vulkan_recovery_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${VULKAN_HEADERS}")
     add_test(NAME vulkan_recovery COMMAND vulkan_recovery_test)
+
+    # OG-752: every kind of 2D draw on the graphics device against the CPU reference, without a window. The second run has the
+    # validation layer on.
+    add_executable(session_ui_renderer_test tests/session_ui_renderer.cpp session_ui_renderer.cpp vulkan_recovery.cpp
+        ${session_ui_shaders})
+    target_compile_features(session_ui_renderer_test PRIVATE cxx_std_17)
+    target_compile_definitions(session_ui_renderer_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES)
+    target_include_directories(session_ui_renderer_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}"
+        "${VULKAN_HEADERS}")
+    target_link_libraries(session_ui_renderer_test PRIVATE opengangstar_assets)
+    add_test(NAME session_ui_renderer COMMAND session_ui_renderer_test)
+    set_tests_properties(session_ui_renderer PROPERTIES SKIP_REGULAR_EXPRESSION "OG-752 skip: ")
     # OG-749: the desktop of an automated run's own.
     add_executable(private_desktop_test tests/private_desktop.cpp private_desktop.cpp)
     target_compile_features(private_desktop_test PRIVATE cxx_std_17)
@@ -2946,10 +2972,17 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
             "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/recovery-${mode}" "-DMODE=${recovery_mode}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        # OG-752: every 25th frame's 2D layers are also compared with the CPU reference (HUD.md "The 2D layers on the
+        # graphics device"), at the window's other sizes too; here and in the two tests below.
         set_tests_properties(vulkan_recovery_validation_${mode} PROPERTIES
-            ENVIRONMENT "OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
+            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=25;OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
+    # OG-752: the renderer's test under the validation layer (it takes no arguments and ignores the script's).
+    add_test(NAME session_ui_renderer_validation COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:session_ui_renderer_test>"
+        "-DASSETS=none" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/session-ui-renderer" "-DMODE=--quick"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(session_ui_renderer_validation PROPERTIES SKIP_REGULAR_EXPRESSION "OG-(445|752) skip: ")
     # OG-677: the same start, played by the keyboard and then by pad states: skip, walk, fight, aim, pause and drive
     # (CONTROLS.md "Keyboard and gamepad").
     add_test(NAME retail_session_keys COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
@@ -2958,6 +2991,7 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         "-DMODE=--session-keys-smoke-test --retail-session"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_keys PROPERTIES
+        ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=100"
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-705: the menus by keyboard and gamepad, in the retail session and on CityRender's bribe; OG-717: also by
     # mouse and touch in CityRender's weapon shop and repair question (CONTROLS.md "The menus by keyboard and gamepad").
@@ -2972,6 +3006,7 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
             "-DMODE=${mode_options}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
         set_tests_properties(menu_keys_${mode} PROPERTIES
+            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=150"
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
     # OG-724: the window loses the focus, is minimised, locked and put to sleep in every state the run reaches, by messages

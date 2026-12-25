@@ -34,6 +34,7 @@
 // The quad is 854 x 480 units on every screen: the original has no other size here, and never scales it.
 
 #include "retail_random_position.h"
+#include "retail_sprite_globals.h"
 #include "texture.h"
 
 #include <array>
@@ -96,7 +97,7 @@ class RetailRetroEffect {
     // The same over the application's owners: `menus` the MenuManager's widgets, `driver` the 2D state between
     // beginScene2D and endScene2D, `ortho` its orientation (+0x4bc) and `frame` the screen it draws into.
     void draw2d(const RetailHudElement &element, RetailMenuFX &menus, RetailRandomPositionSource &random,
-                const RetailVideoDriver2D &driver, std::int32_t ortho, Image &frame) const;
+                const RetailVideoDriver2D &driver, std::int32_t ortho, RetailDriver2DTarget frame) const;
 
   private:
     std::optional<Image> image;
@@ -108,4 +109,4 @@ class RetailRetroEffect {
 // coverage and the texel filter are retailDriver2DDrawQuad's (retail_sprite_globals.h).
 void retailRetroEffectAddImage(const Image &texture, const std::array<std::int32_t, 2> &position,
                                const std::array<std::int32_t, 4> &source, std::uint32_t color,
-                               const RetailVideoDriver2D &driver, std::int32_t ortho, Image &frame);
+                               const RetailVideoDriver2D &driver, std::int32_t ortho, RetailDriver2DTarget frame);

@@ -91,7 +91,7 @@ const Image &RetailApplicationLoadingScreen::atlas() const {
     return *texture;
 }
 
-void RetailApplicationLoadingScreen::rasterize(Image &target,
+void RetailApplicationLoadingScreen::rasterize(RetailDriver2DTarget target,
                                                const std::optional<std::int32_t> &orthoOrientation,
                                                const RetailDriver2DScreen &screen) const {
     const auto &list = lastDraw();

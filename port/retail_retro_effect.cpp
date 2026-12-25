@@ -124,7 +124,7 @@ void RetailRetroEffect::draw2d(const RetailHudElement &element, RetailRetroEffec
 
 void RetailRetroEffect::draw2d(const RetailHudElement &element, RetailMenuFX &menus,
                                RetailRandomPositionSource &random, const RetailVideoDriver2D &driver,
-                               std::int32_t ortho, Image &frame) const
+                               std::int32_t ortho, RetailDriver2DTarget frame) const
 {
     struct Host final : RetailRetroEffectHost {
         const RetailRetroEffect &effect;
@@ -132,9 +132,9 @@ void RetailRetroEffect::draw2d(const RetailHudElement &element, RetailMenuFX &me
         RetailRandomPositionSource &random;
         const RetailVideoDriver2D &driver;
         std::int32_t ortho;
-        Image &frame;
+        RetailDriver2DTarget frame;
         Host(const RetailRetroEffect &e, RetailMenuFX &m, RetailRandomPositionSource &r, const RetailVideoDriver2D &d,
-             std::int32_t o, Image &f)
+             std::int32_t o, RetailDriver2DTarget f)
             : effect(e), menus(m), random(r), driver(d), ortho(o), frame(f) {}
         std::int32_t widgetCount() override { return menus.widgetCount(); }
         bool widgetPresent(std::int32_t index) override { return menus.widget(index) != nullptr; }
@@ -160,28 +160,18 @@ void RetailRetroEffect::draw2d(const RetailHudElement &element, RetailMenuFX &me
 // ---------------------------------------------------------------- the additive quad
 void retailRetroEffectAddImage(const Image &texture, const std::array<std::int32_t, 2> &position,
                                const std::array<std::int32_t, 4> &source, std::uint32_t color,
-                               const RetailVideoDriver2D &driver, std::int32_t ortho, Image &frame)
+                               const RetailVideoDriver2D &driver, std::int32_t ortho, RetailDriver2DTarget frame)
 {
     if (!driver.inScene2D())
         throw std::logic_error(std::string(drawName) + ": a 2D draw outside beginScene2D / endScene2D.");
     // draw2DImage 0x2c474e..0x2c4770: the destination has the source's size.
     const std::array<std::int32_t, 4> dest{position[0], position[1], position[0] + std::abs(source[2] - source[0]),
                                            position[1] + std::abs(source[3] - source[1])};
-    // Over a black, transparent screen the shared rasteriser's SRC_ALPHA / ONE_MINUS_SRC_ALPHA leaves
-    // round(255 * source * source alpha), the term GL_SRC_ALPHA adds. The destination is a whole number of 255ths, so
-    // adding it afterwards rounds once, like the other 2D draws.
-    Image added{frame.width, frame.height, std::vector<std::uint32_t>(frame.bgra.size(), 0u)};
     retailDriver2DDrawQuad(&texture,
                            retailDriver2DQuad(dest, source, static_cast<std::int32_t>(texture.width),
                                               static_cast<std::int32_t>(texture.height), false,
                                               {color, color, color, color}),
-                           true, driver.worldTransform(), ortho, added, "CCommonGLDriver::draw2DImage 0x2c470d",
+                           RetailDriver2DQuad::Material::additive, driver.worldTransform(), ortho, frame,
+                           "CCommonGLDriver::draw2DImage 0x2c470d",
                            driver.textureTransform(), driver.screenSize());
-    for (std::size_t i = 0; i < frame.bgra.size(); ++i) {
-        const auto term = added.bgra[i], pixel = frame.bgra[i];
-        std::uint32_t sum = 0;
-        for (unsigned shift = 0; shift < 32; shift += 8)
-            sum |= std::min(255u, ((pixel >> shift) & 255u) + ((term >> shift) & 255u)) << shift;
-        frame.bgra[i] = sum;
-    }
 }

@@ -21,12 +21,12 @@ fail. The game used to end with the VkResult. It now gets the picture back and g
 | `vkCreateDevice` | device lost, initialization failed, out of memory | `openDevice` |
 | `vkCreateSwapchainKHR` | device lost, surface lost, window in use, initialization failed, out of memory | `createSwapchain` |
 | `vkAcquireNextImageKHR` | suboptimal, out of date, surface lost, device lost, full screen lost, out of memory | `beginFrame` |
-| `vkQueueSubmit` | device lost, out of memory | `finishFrame`, `submitAndWait` (texture uploads, the 3D frame of the retail session) |
+| `vkQueueSubmit` | device lost, out of memory | `finishFrame`, `submitAndWait` (texture uploads) |
 | `vkQueuePresentKHR` | as the acquisition | `finishFrame` |
 | `vkQueueWaitIdle`, `vkDeviceWaitIdle` | device lost, out of memory | `finishFrame`, `submitAndWait`, the menu text layer; the ones before a destruction ignore it |
 
-All presenting paths end in `beginFrame` and `finishFrame`: `present` for the logo, the intro movie, the splash, the main
-menu, the loading screens and the retail session, and `presentCity` for CityRender.
+All presenting paths end in `beginFrame` and `finishFrame`: `present` for the logo, the intro movie, the splash and the main
+menu, `SessionPicture::show` for the retail session (OG-752), and `presentCity` for CityRender.
 
 ## A frame
 
@@ -81,7 +81,10 @@ The device is rebuilt, because everything on it has a source in memory or in the
 - the HUD, caption and portrait textures keep their pixels (`CityTexture::source`);
 - the geometry is `CityRender::vertices` and `CityRender::indices`, with the last pose of everything that moves;
 - the retail session's `SessionFrameRenderer` is built again from the session, with the driver state that lasts from frame
-  to frame.
+  to frame;
+- `SessionPicture` makes its picture and the 2D renderer's objects again, and the next frame's draws upload the textures they
+  need: a draw names its pixels in memory. When only the surface or the window's size changed, the picture and the
+  framebuffers over it are made again and the pipelines, the geometry and the textures stay.
 
 The pictures after it are the same to the last byte as without the loss (`vulkan_recovery` below). It takes about a second.
 

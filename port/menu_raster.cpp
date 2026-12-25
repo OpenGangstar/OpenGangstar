@@ -2,13 +2,14 @@
 
 #include "gameswf_ext.h"
 #include "retail_material_renderer.h"
+#include "session_ui_reference.h"
 
 #include "base/image.h"
 #include "gameswf/gameswf_root.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -18,18 +19,27 @@ using namespace gameswf;
 
 class Bitmap final : public bitmap_info {
 public:
-    explicit Bitmap(Image pixels) : image(std::move(pixels))
+    Bitmap(Image pixels, bool linear) : image(std::make_shared<Image>(std::move(pixels))), linear(linear)
     {
-        for (auto& pixel : image.bgra)
+        for (auto& pixel : image->bgra)
             pixel = (pixel & 0xff00ff00u) | ((pixel & 0xffu) << 16) | ((pixel >> 16) & 0xffu);
     }
-    int get_width() const override { return static_cast<int>(image.width); }
-    int get_height() const override { return static_cast<int>(image.height); }
+    int get_width() const override { return static_cast<int>(image->width); }
+    int get_height() const override { return static_cast<int>(image->height); }
     int get_bpp() const override { return 4; }
-    unsigned char* get_data() const override { return reinterpret_cast<unsigned char*>(image.bgra.data()); }
+    unsigned char* get_data() const override { return reinterpret_cast<unsigned char*>(image->bgra.data()); }
+    // The texture as the original's GL draws it: with the fill's wrap (fill_style::apply 0x3caeb1), and GL_NEAREST when
+    // bitmap_info_ogl::layout 0x3caa71 makes the ITexture (it stores 0 to its +0x24 and +0x25, table 0x412f6c). layout
+    // leaves a texture alone that set_texture 0x3ca15d gave the bitmap, and that one keeps ITexture::ITexture 0x2b81a5's
+    // GL_LINEAR. The SessionUiTexture keeps the pixels alive.
+    SessionUiTexture texture(bool repeat) const
+    {
+        return {image->bgra.data(), image->width, image->height, image->identity.value(), false, linear, repeat, image};
+    }
 
 private:
-    mutable Image image;
+    std::shared_ptr<Image> image;
+    const bool linear;
 };
 
 Bitmap* copyBitmap(int width, int height, const unsigned char* bytes, int pitch, unsigned channels)
@@ -46,46 +56,13 @@ Bitmap* copyBitmap(int width, int height, const unsigned char* bytes, int pitch,
                           (uint32_t(pixel[0]) << 16) | (uint32_t(pixel[1]) << 8) | pixel[2];
         }
     }
-    return new Bitmap(std::move(image));
+    return new Bitmap(std::move(image), false);
 }
 
-struct Vertex {
-    point screen;
-    point uv;
-};
-
-float edge(point a, point b, point p)
-{
-    return (b.m_x - a.m_x) * (p.m_y - a.m_y) - (b.m_y - a.m_y) * (p.m_x - a.m_x);
 }
 
-bool topLeft(point a, point b)
-{
-    return a.m_y > b.m_y || (a.m_y == b.m_y && a.m_x < b.m_x);
-}
-
-// The glBlendFunc factor of one 8-bit channel (s: source channel, a: source alpha, d: destination
-// channel). The raster's frame is opaque, so the destination alpha is 255.
-uint32_t blendFactor(uint32_t factor, uint32_t s, uint32_t a, uint32_t d)
-{
-    switch (factor) {
-    case 0: return 0;           // GL_ZERO
-    case 1: return 255;         // GL_ONE
-    case 0x300: return s;       // GL_SRC_COLOR
-    case 0x301: return 255 - s; // GL_ONE_MINUS_SRC_COLOR
-    case 0x302: return a;       // GL_SRC_ALPHA
-    case 0x303: return 255 - a; // GL_ONE_MINUS_SRC_ALPHA
-    case 0x304: return 255;     // GL_DST_ALPHA
-    case 0x305: return 0;       // GL_ONE_MINUS_DST_ALPHA
-    case 0x306: return d;       // GL_DST_COLOR
-    case 0x307: return 255 - d; // GL_ONE_MINUS_DST_COLOR
-    default:
-        throw std::runtime_error("The GameSWF raster has no blend factor " + std::to_string(factor));
-    }
-}
-}
-
-gameswf::bitmap_info* makeMenuBitmap(Image image) { return new Bitmap(std::move(image)); }
+// substitute_bitmap_character 0x3b5cb5 gives the exported bitmap SwfTextureLoader 0x2e60e9's texture (set_texture).
+gameswf::bitmap_info* makeMenuBitmap(Image image) { return new Bitmap(std::move(image), true); }
 
 struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_blend_mode_handler {
     struct Fill {
@@ -114,18 +91,17 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
     // glBlendFunc state (GL's initial ONE, ZERO), kept across draws and frames like the context's.
     uint32_t glBlendSrc = 1, glBlendDst = 0;
 
-    Image frame{};
+    SessionUiDraws* draws = nullptr; // the frame's list, while a movie is displayed
     gameswf::matrix matrix;
     gameswf::cxform transform;
     Fill fill;
     Fill line;
     float lineWidth = 1;
     float left = 0, top = 0, sx = 1, sy = 1;
-    std::vector<std::vector<unsigned char>> masks;
+    unsigned openMasks = 0; // of this movie, the one that is being written among them
     bool writingMask = false;
-    bool overlay = false;
 
-    gameswf::bitmap_info* create_bitmap_info_empty() override { return new Bitmap({0, 0, {}}); }
+    gameswf::bitmap_info* create_bitmap_info_empty() override { return new Bitmap({0, 0, {}}, false); }
     gameswf::bitmap_info* create_bitmap_info_alpha(int w, int h, unsigned char* data) override
     { return copyBitmap(w, h, data, w, 1); }
     gameswf::bitmap_info* create_bitmap_info_rgb(image::rgb* im) override
@@ -138,13 +114,16 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
     {
         left = x0;
         top = y0;
-        sx = x1 > x0 ? frame.width / (x1 - x0) : 0;
-        sy = y1 > y0 ? frame.height / (y1 - y0) : 0;
-        masks.clear();
-        writingMask = false;
+        sx = x1 > x0 ? draws->width() / (x1 - x0) : 0;
+        sy = y1 > y0 ? draws->height() / (y1 - y0) : 0;
         material.type = retailGameSwfNormalMaterialType; // begin_display 0x3cc5dc..0x3cc5f0
     }
-    void end_display() override {}
+    void end_display() override { closeMasks(); }
+    void closeMasks()
+    {
+        if (writingMask) end_submit_mask();
+        for (; openMasks; --openMasks) draws->endMask();
+    }
     // render_handler_irrlicht::set_blend_mode 0x3cadd5 (from sprite_instance::display).
     void gameloft_set_blend_mode(int mode) override
     {
@@ -179,21 +158,26 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
     bool test_stencil_buffer(const gameswf::rect&, Uint8) override { return true; }
     void begin_submit_mask() override
     {
-        masks.emplace_back(frame.bgra.size());
+        ++openMasks;
         writingMask = true;
         material.type = 0; // SOLID for the mask pass (0x3cc9b0..0x3cc9c0)
     }
     void end_submit_mask() override
     {
+        if (writingMask) draws->maskWritten();
         writingMask = false;
         material.type = retailGameSwfNormalMaterialType; // 0x3cd0cc..0x3cd0dc
     }
     void disable_mask() override
     {
-        if (!masks.empty()) masks.pop_back();
+        if (writingMask) end_submit_mask();
+        if (openMasks) {
+            --openMasks;
+            draws->endMask();
+        }
         // 0x3ccf98: only while an outer mask stays active does the handler redraw it and select
         // type 25 (0x3ccff0); the outermost disable keeps the current type.
-        if (!masks.empty()) material.type = retailGameSwfNormalMaterialType;
+        if (openMasks) material.type = retailGameSwfNormalMaterialType;
     }
 
     void fill_style_disable(int side) override { if (side == 0) fill = {}; }
@@ -215,17 +199,44 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
         return {(stage.m_x - left) * sx, (stage.m_y - top) * sy};
     }
 
+    // Starts a draw with the current state; false when there is nothing to see of it. A colour draw goes through s_material's
+    // renderer; the mask pass writes coverage only.
+    bool begin(const Fill& style, bool colorTransform)
+    {
+        if (writingMask) {
+            draws->beginTriangles({}, {}, true);
+            return true;
+        }
+        const auto blend = blendOf(style.bitmap != nullptr);
+        SessionUiDraws::Fill out;
+        out.multiply = {style.color.m_r / 255.f, style.color.m_g / 255.f, style.color.m_b / 255.f, style.color.m_a / 255.f};
+        if (style.bitmap) {
+            if (style.bitmap->get_width() <= 0 || style.bitmap->get_height() <= 0) return false;
+            // Every bitmap_info is made here (create_bitmap_info_*, makeMenuBitmap).
+            out.texture = static_cast<const Bitmap*>(style.bitmap)->texture(style.wrap == WRAP_REPEAT);
+            if (colorTransform)
+                for (int channel = 0; channel < 4; ++channel) {
+                    out.multiply[channel] *= transform.m_[channel][0];
+                    out.add[channel] = transform.m_[channel][1] / 255.f;
+                }
+        }
+        out.premultiply = blend.stage1Combine;
+        draws->beginTriangles(std::move(out), {blend.src, blend.dst});
+        return true;
+    }
     void triangles(const void* coords, int count, bool strip)
     {
+        if (count < 3 || !begin(fill, true)) return;
         const auto* xy = static_cast<const int16_t*>(coords);
         const auto vertex = [&](int i) {
             point local{float(xy[2*i]), float(xy[2*i+1])};
             point uv;
             if (fill.bitmap) fill.uv.transform(&uv, local);
-            return Vertex{screen(matrix, local), uv};
+            const auto at = screen(matrix, local);
+            return SessionUiDraws::Point{at.m_x, at.m_y, uv.m_x, uv.m_y};
         };
         for (int i = 2; i < count; i += strip ? 1 : 3)
-            triangle(vertex(i-2), vertex(i-1), vertex(i), fill, true);
+            draws->triangle(vertex(i-2), vertex(i-1), vertex(i));
     }
     void draw_mesh_strip(const void* coords, int count) override { triangles(coords, count, true); }
     void draw_triangle_list(const void* coords, int count) override { triangles(coords, count, false); }
@@ -233,6 +244,7 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
     {
         const auto* xy = static_cast<const int16_t*>(coords);
         const float half = std::max(.5f, lineWidth * (sx + sy) / 4);
+        if (count < 2 || !begin(line, false)) return;
         for (int i = 1; i < count; ++i) {
             const auto a = screen(matrix, {float(xy[2*i-2]), float(xy[2*i-1])});
             const auto b = screen(matrix, {float(xy[2*i]), float(xy[2*i+1])});
@@ -240,10 +252,10 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
             const float length = std::hypot(dx, dy);
             if (!(length > 0)) continue;
             const float x = -dy * half / length, y = dx * half / length;
-            const Vertex p{{a.m_x+x,a.m_y+y},{}}, q{{a.m_x-x,a.m_y-y},{}};
-            const Vertex r{{b.m_x+x,b.m_y+y},{}}, s{{b.m_x-x,b.m_y-y},{}};
-            triangle(p, q, r, line, false);
-            triangle(q, s, r, line, false);
+            const SessionUiDraws::Point p{a.m_x+x,a.m_y+y}, q{a.m_x-x,a.m_y-y};
+            const SessionUiDraws::Point r{b.m_x+x,b.m_y+y}, s{b.m_x-x,b.m_y-y};
+            draws->triangle(p, q, r);
+            draws->triangle(q, s, r);
         }
     }
 
@@ -252,109 +264,52 @@ struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_b
     {
         if (!bitmap) return;
         const float w = float(bitmap->get_width()), h = float(bitmap->get_height());
-        const Vertex a{screen(m, {p.m_x_min,p.m_y_min}),{tex.m_x_min*w,tex.m_y_min*h}};
-        const Vertex b{screen(m, {p.m_x_max,p.m_y_min}),{tex.m_x_max*w,tex.m_y_min*h}};
-        const Vertex c{screen(m, {p.m_x_min,p.m_y_max}),{tex.m_x_min*w,tex.m_y_max*h}};
-        const Vertex d{screen(m, {p.m_x_max,p.m_y_max}),{tex.m_x_max*w,tex.m_y_max*h}};
+        point one, right, below;
+        m.transform(&one, {p.m_x_min, p.m_y_min});
+        m.transform(&right, {p.m_x_max, p.m_y_min});
+        m.transform(&below, {p.m_x_min, p.m_y_max});
+        const point last{right.m_x + below.m_x - one.m_x, right.m_y + below.m_y - one.m_y};
+        // render_handler_irrlicht::draw_bitmap 0x3cd96c..0x3cd9b0: every corner goes to a whole pixel of the stage (20 twips).
+        const auto whole = [](float twips) { return float((int(twips) + 10) / 20 * 20); };
+        const auto corner = [&](point stage, float u, float v) {
+            return SessionUiDraws::Point{(whole(stage.m_x) - left) * sx, (whole(stage.m_y) - top) * sy, u*w, v*h};
+        };
+        const auto a = corner(one, tex.m_x_min, tex.m_y_min);
+        const auto b = corner(right, tex.m_x_max, tex.m_y_min);
+        const auto c = corner(below, tex.m_x_min, tex.m_y_max);
+        const auto d = corner(last, tex.m_x_max, tex.m_y_max);
         const Fill glyph{tint, bitmap};
-        triangle(a, b, c, glyph, false);
-        triangle(b, d, c, glyph, false);
+        if (!begin(glyph, false)) return;
+        draws->triangle(a, b, c);
+        draws->triangle(b, d, c);
     }
 
-    void triangle(Vertex a, Vertex b, Vertex c, const Fill& style, bool colorTransform)
+    void display(gameswf::root& movie, SessionUiDraws& list)
     {
-        float area = edge(a.screen, b.screen, c.screen);
-        if (!(std::isfinite)(area) || area == 0) return;
-        if (area < 0) {
-            std::swap(b, c);
-            area = -area;
-        }
-        const auto bounds = [](float p, float q, float r, uint32_t limit) {
-            return std::array<int, 2>{
-                int(std::clamp(std::floor(std::min({p,q,r})),0.f,float(limit))),
-                int(std::clamp(std::ceil(std::max({p,q,r})),0.f,float(limit)))};
-        };
-        const auto x = bounds(a.screen.m_x,b.screen.m_x,c.screen.m_x,frame.width);
-        const auto y = bounds(a.screen.m_y,b.screen.m_y,c.screen.m_y,frame.height);
-        const bool ea = topLeft(b.screen,c.screen), eb = topLeft(c.screen,a.screen), ec = topLeft(a.screen,b.screen);
-        // A colour draw goes through s_material's renderer; the mask pass writes coverage only.
-        Blend blend{0x302, 0x303, false};
-        if (!writingMask) {
-            blend = blendOf(style.bitmap != nullptr);
-            if (overlay && (blend.src != 0x302 || blend.dst != 0x303 || blend.stage1Combine))
-                throw std::runtime_error("A GameSWF blend mode other than normal reached the in-game text layer, whose "
-                                         "straight-alpha composition cannot represent it (MATERIAL_RENDERERS.md)");
-        }
-        for (int py = y[0]; py < y[1]; ++py) {
-            for (int px = x[0]; px < x[1]; ++px) {
-                const point p(px + .5f, py + .5f);
-                const float wa = edge(b.screen,c.screen,p), wb = edge(c.screen,a.screen,p), wc = edge(a.screen,b.screen,p);
-                if (wa < 0 || wb < 0 || wc < 0 || (!wa && !ea) || (!wb && !eb) || (!wc && !ec)) continue;
-                const size_t index = size_t(py) * frame.width + px;
-                if (!masks.empty()) {
-                    if (writingMask) { masks.back()[index] = 1; continue; }
-                    if (std::any_of(masks.begin(), masks.end(), [index](const auto& mask) { return !mask[index]; }))
-                        continue;
-                }
-
-                auto color = style.color;
-                if (style.bitmap) {
-                    const int w = style.bitmap->get_width(), h = style.bitmap->get_height();
-                    const auto* data = style.bitmap->get_data();
-                    if (!data || w <= 0 || h <= 0 || style.bitmap->get_bpp() != 4) continue;
-                    const auto sample = [&](float v, int extent) {
-                        if (!(std::isfinite)(v)) return 0;
-                        if (style.wrap == WRAP_REPEAT) {
-                            v = std::fmod(v, float(extent));
-                            if (v < 0) v += extent;
-                        }
-                        return int(std::clamp(v, 0.f, float(extent-1)));
-                    };
-                    const auto u = sample((a.uv.m_x*wa+b.uv.m_x*wb+c.uv.m_x*wc)/area,w);
-                    const auto v = sample((a.uv.m_y*wa+b.uv.m_y*wb+c.uv.m_y*wc)/area,h);
-                    const auto* src = data + (size_t(v)*w+u)*4;
-                    color = gameswf::rgba(src[0]*color.m_r/255,src[1]*color.m_g/255,
-                                          src[2]*color.m_b/255,src[3]*color.m_a/255);
-                    if (colorTransform) color = transform.transform(color);
-                }
-                auto& target = frame.bgra[index];
-                if (overlay) {
-                    // Source over a transparent layer: straight (non-premultiplied) colour and coverage.
-                    const uint32_t ta = target >> 24, sa = color.m_a;
-                    const uint32_t oa = sa + (ta * (255 - sa) + 127) / 255;
-                    if (!oa) continue;
-                    const auto over = [&](uint32_t channel, unsigned shift) {
-                        const uint32_t below = ((target >> shift) & 255) * ta * (255 - sa) / 255;
-                        return ((channel * sa + below + oa / 2) / oa) << shift;
-                    };
-                    target = (oa << 24) | over(color.m_r, 16) | over(color.m_g, 8) | over(color.m_b, 0);
-                    continue;
-                }
-                // GL_TEXTURE1 COMBINE (GameSWF modes 3, 4, 13 with a texture): (rgb * a, a).
-                const uint32_t sa = color.m_a;
-                const auto source = [&](uint32_t channel) {
-                    return blend.stage1Combine ? (channel * sa + 127) / 255 : channel;
-                };
-                const auto mix = [&](uint32_t channel, unsigned shift) {
-                    const uint32_t s = source(channel), d = (target >> shift) & 255;
-                    const uint32_t sum = s * blendFactor(blend.src, s, sa, d) + d * blendFactor(blend.dst, s, sa, d);
-                    return std::min<uint32_t>(255, (sum + 127) / 255) << shift;
-                };
-                target = 0xff000000u | mix(color.m_r,16) | mix(color.m_g,8) | mix(color.m_b,0);
-            }
-        }
+        struct During {
+            Renderer& renderer;
+            ~During() { renderer.draws = nullptr; }
+        } during{*this};
+        draws = &list;
+        openMasks = 0;
+        writingMask = false;
+        movie.display();
     }
 };
 
 MenuRaster::MenuRaster() : renderer(std::make_unique<Renderer>()) { gameswf::set_render_handler(renderer.get()); }
 MenuRaster::~MenuRaster() { gameswf::set_render_handler(nullptr); }
 
+void MenuRaster::record(gameswf::root& movie, SessionUiDraws& draws) { renderer->display(movie, draws); }
+
 Image MenuRaster::draw(gameswf::root& movie, const Image& background)
 {
-    renderer->frame = background;
-    renderer->overlay = false;
-    movie.display();
-    return std::move(renderer->frame);
+    SessionUiDraws draws;
+    draws.begin(background.width, background.height, std::nullopt);
+    record(movie, draws);
+    auto frame = background;
+    sessionUiRasterize(draws, frame);
+    return frame;
 }
 
 RetailMaterialRendererRegistry& MenuRaster::materialRenderers()
@@ -369,9 +324,8 @@ const std::shared_ptr<RetailMaterialRenderer>& MenuRaster::gameSwfMaterialRender
 
 Image MenuRaster::drawOverlay(gameswf::root& movie, uint32_t width, uint32_t height)
 {
-    renderer->frame = Image{width, height, std::vector<uint32_t>(size_t(width) * height)};
-    renderer->overlay = true;
-    movie.display();
-    renderer->overlay = false;
-    return std::move(renderer->frame);
+    SessionUiDraws draws;
+    draws.begin(width, height, std::nullopt);
+    record(movie, draws);
+    return sessionUiRasterizeLayer(draws);
 }

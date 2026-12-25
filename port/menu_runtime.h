@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 
+class SessionUiDraws;
 class ResourceFileSystem;
 class RetailAudio;
 class RetailMaterialRenderer;
@@ -60,6 +61,9 @@ public:
     bool canContinue() const;
     // Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5 requested by Menus::MainMenu::Update.
     bool takeExitRequest();
+    // The movie and the frame round the button that the keys are on, over the list's picture (OG-752).
+    void record(SessionUiDraws& draws);
+    // The same on the CPU, over `background`, for the tests and smokes.
     Image draw(const Image& background);
     // Whether a menu state left a request that the take* calls have not taken.
     bool hasPendingRequest() const;
@@ -85,7 +89,7 @@ public:
     bool textVisible(int32_t slot) const;
     int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
     // OG-705: this menu by keyboard and gamepad. The owner gives it the keys and, in the game, puts its fingers on the
-    // touch screen; navigate does the latter on the main menu. draw and drawTexts paint its frame.
+    // touch screen; navigate does the latter on the main menu. record, draw and drawTexts paint its frame.
     MenuKeyNavigation& keys();
     // The in-game texts over a transparent layer the size of the device screen (OG-508).
     Image drawTexts();

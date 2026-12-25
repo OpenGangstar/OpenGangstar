@@ -80,6 +80,8 @@
 #include "world_host_player_vehicle.h" // OG-608: retailPlayerSceneRotationFromVehicle (PlayerTest::stopDriving's setRotation)
 #include "world_host_save.h"          // OG-395: RetailApplication::preferences (RetailWorldPreferences)
 #include "world_host_script_manager.h" // OG-491: retailScriptManagerAnimationOver (the failure cutscene's bars)
+#include "session_ui_compare.h"     // OG-752
+#include "session_ui_renderer.h"    // OG-752: the 2D layers on the graphics device
 #include "retail_device_screen.h"   // OG-508: the device screen (2D, touch, camera ray, HUD)
 #include "IFileStream.h"
 
@@ -4100,9 +4102,10 @@ uint32_t citySubpassDependencies(VkImageLayout finalLayout, std::array<VkSubpass
     dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
     dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    // OG-286b review: a transfer-source target (the session frame's readback) is copied after the pass; the outgoing
-    // dependency orders the color writes and the final layout transition before that copy (the swapchain pass keeps
-    // its single dependency: presentation waits on the submission's semaphore).
+    // OG-286b review: a transfer-source target is copied after the pass; the outgoing dependency orders the color writes
+    // and the final layout transition before that copy (the swapchain pass keeps its single dependency: presentation waits
+    // on the submission's semaphore). OG-752: the session frame's target stays a color attachment for the 2D layers, whose
+    // pass waits for it (SessionUiRenderer).
     if (finalLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) return 1;
     dependencies[1].srcSubpass = 0;
     dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
@@ -4114,7 +4117,8 @@ uint32_t citySubpassDependencies(VkImageLayout finalLayout, std::array<VkSubpass
 }
 
 // OG-286b: the depth image, the render pass and one framebuffer per color image (`finalLayout` is the color
-// attachment's layout after the pass: the swapchain's present layout, or the session frame's transfer source).
+// attachment's layout after the pass: the swapchain's present layout, or the color attachment that the session frame's
+// 2D layers go on drawing on).
 void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D size, const std::vector<VkImage>& images,
                         VkImageLayout finalLayout)
 {
@@ -4192,7 +4196,8 @@ void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
 
 // OG-286b: which of the city pipelines one frame needs (prepareCityPipeline). The fog is GS3DStuff::load step 12's
 // driver fog (city.vert / city.frag specialization constants). dynamicViewport: the viewport is set per draw (the
-// switch-on frame's glDepthRangef calls, CCommonGLDriver::setDepthRange 0x2c50d9).
+// switch-on frame's glDepthRangef calls, CCommonGLDriver::setDepthRange 0x2c50d9), and the scissor each frame (OG-752: the
+// pipelines stay when the picture gets another size).
 struct CityPipelineOptions {
     const RetailVideoDriverFog* fog = nullptr;
     bool vehicleExterior = false, sky = false, overlay = false, dynamicViewport = false;
@@ -4281,9 +4286,9 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 1;
     blend.pAttachments = &attachment;
-    const VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT};
+    const VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 1;
+    dynamic.dynamicStateCount = 2;
     dynamic.pDynamicStates = dynamicStates;
     const VkPushConstantRange constants[]{
         {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128}
@@ -20980,9 +20985,118 @@ CityCameraMatrix sessionFrameCamera(const RetailSceneMatrix& view, const RetailS
     return rows;
 }
 
+// OG-752 (HUD.md "The 2D layers on the graphics device"): the session's picture, which stays on the graphics device: the 3D
+// scene (SessionFrameRenderer) and the 2D layers (SessionUiRenderer) are drawn into one image, which is copied to the window
+// in the same submission. Nothing is read back, but for the run's own pictures (OPENGANGSTAR_FRAME_DUMP) and the comparison
+// with the CPU reference (OPENGANGSTAR_UI_COMPARE).
+struct SessionPicture final : VulkanOwner {
+    explicit SessionPicture(Vulkan& vk) : vk(vk) { vk.owners.push_back(this); }
+    ~SessionPicture()
+    {
+        vk.owners.erase(std::find(vk.owners.begin(), vk.owners.end(), this));
+        if (vk.device) VK_CALL(vkDeviceWaitIdle)(vk.device);
+        ui.destroy();
+        compare.report();
+    }
+    void releaseTargets() override {} // the picture is an image of its own
+    void buildTargets() override
+    {
+        const auto size = sessionPictureSize();
+        const auto now = ui.extent();
+        if (now.width == size.width && now.height == size.height && format == vk.info.imageFormat) return;
+        format = VK_FORMAT_UNDEFINED; // until it is made
+        ui.resize(size, vk.info.imageFormat);
+        format = vk.info.imageFormat;
+        ++generation;
+    }
+    void releaseDevice() override
+    {
+        ui.destroy();
+        format = VK_FORMAT_UNDEFINED;
+    }
+    void rebuildDevice() override
+    {
+        ui.create({vk.get, vk.instance, vk.gpu, vk.device});
+        buildTargets();
+    }
+
+    // Starts the frame's list of 2D draws, over what `clear` says (BGRA).
+    SessionUiDraws& begin(uint32_t clear)
+    {
+        draws.begin(ui.extent().width, ui.extent().height, clear);
+        return draws;
+    }
+    // Draws and shows the frame: `scene`, when there is one, records the 3D scene's pass into the picture instead of the
+    // clear. `dump` names the picture for OPENGANGSTAR_FRAME_DUMP (none: it is not written).
+    void show(const std::function<void(VkCommandBuffer)>& scene, const char* dump);
+
+    Vulkan& vk;
+    SessionUiRenderer ui;
+    SessionUiDraws draws;
+    SessionUiCompare compare;
+    VkFormat format = VK_FORMAT_UNDEFINED; // the swapchain's that the picture was made for
+    uint64_t generation = 0;               // counts the pictures that were made
+    const bool dumps = std::getenv("OPENGANGSTAR_FRAME_DUMP") != nullptr;
+};
+
+void SessionPicture::show(const std::function<void(VkCommandBuffer)>& scene, const char* dump)
+{
+    if (scene) draws.setClear(std::nullopt);
+    ui.prepare(draws);
+    const bool compares = compare.wanted(), dumped = dumps && dump;
+    using Readback = SessionUiRenderer::Readback;
+    const auto readback = compares || (dumped && scene) ? Readback::layers : dumped ? Readback::picture : Readback::none;
+    const auto index = beginFrame(vk);
+    if (!vk.imageAcquired) { // OG-648
+        finishFrame(vk, index, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        ui.finished(false);
+        return;
+    }
+    const auto command = vk.command;
+    if (scene) scene(command);
+    ui.record(command, draws, readback);
+
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    barrier.image = vk.images.at(index);
+    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                                  nullptr, 1, &barrier);
+    const auto size = ui.extent(), window = vk.info.imageExtent;
+    VkImageBlit blit{};
+    blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {int32_t(size.width), int32_t(size.height), 1};
+    blit.dstOffsets[1] = {int32_t(window.width), int32_t(window.height), 1};
+    const bool same = size.width == window.width && size.height == window.height;
+    VK_CALL(vkCmdBlitImage)(command, ui.picture(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, barrier.image, barrier.newLayout, 1,
+                            &blit, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = barrier.newLayout;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0,
+                                  nullptr, 1, &barrier);
+    finishFrame(vk, index, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    ui.finished(vk.frameDrawn);
+    if (!vk.frameDrawn) return;
+    if (dumped) {
+        if (scene) dumpMenuImage(ui.snapshot(0), (std::string(dump) + "_3d").c_str());
+        dumpMenuImage(ui.snapshot(ui.snapshots() - 1), dump);
+    }
+    if (compares)
+        compare.frame(ui, draws, [](const Image& picture, const std::string& name) {
+            auto file = "ui_" + name;
+            std::replace(file.begin(), file.end(), ' ', '_');
+            dumpMenuImage(picture, file.c_str());
+        });
+}
+
 class SessionFrameRenderer final : public CityMaterialPipelines {
   public:
-    SessionFrameRenderer(Vulkan& context, FileSystemBase& assets, RetailWorldSession& session, VkExtent2D size);
+    SessionFrameRenderer(Vulkan& context, FileSystemBase& assets, RetailWorldSession& session, const SessionPicture& picture);
     ~SessionFrameRenderer();
     struct Result {
         bool drawn = false;
@@ -20992,10 +21106,14 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
         size_t batchDraws = 0, cityMeshDraws = 0, actorMeshDraws = 0, actorSkinDraws = 0, vertexDraws = 0,
                bulletTraceDraws = 0;
     };
-    // Takes this frame's records and, when it has any, renders them into `frame` (the screen, its size).
-    Result render(Image& frame);
+    // Takes this frame's records and, when it has any, puts what `record` draws where the device reads it. Before the
+    // frame's command buffer is begun: a texture that is drawn for the first time is uploaded with a submission of its own.
+    Result prepare();
+    // The pass that draws them into the picture: `prepare` drew something.
+    void record(VkCommandBuffer into) const;
+    // The picture was made again, with another size or format.
+    void target();
     const RetailWorldSession& owner() const { return session; }
-    VkExtent2D size() const { return extent; }
     // OG-648: the GL state the driver's calls leave between frames, for the renderer of the next device.
     struct DriverState {
         const RetailWorldSession* owner = nullptr;
@@ -21037,14 +21155,17 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
 
     FileSystemBase& assets;
     RetailWorldSession& session;
-    VkExtent2D extent;
+    const SessionPicture& picture;
+    uint64_t pictureGeneration = 0; // the one `frames` was made for
+    VkFormat pipelineFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent{};
+    // The frame that `prepare` made.
+    std::vector<CityCameraMatrix> cameras;
+    std::vector<Command> commands;
+    VkDeviceSize dynamicVertexBytes = 0, actorIndexOffset = 0;
     RetailVideoDriverFog fog;
     CityDrawData draw;
     std::unique_ptr<CityStaticBatches> batches;
-    VkImage color = VK_NULL_HANDLE;
-    VkDeviceMemory colorMemory = VK_NULL_HANDLE;
-    VkBuffer readback = VK_NULL_HANDLE;
-    VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
     VkBuffer geometry = VK_NULL_HANDLE; // draw.vertices (posed in place) then draw.indices
     VkDeviceMemory geometryMemory = VK_NULL_HANDLE;
     CityVertex* vertices = nullptr;
@@ -21068,8 +21189,8 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
 };
 
 SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& files, RetailWorldSession& owner,
-                                           VkExtent2D size)
-    : CityMaterialPipelines(context), assets(files), session(owner), extent(size)
+                                           const SessionPicture& picture)
+    : CityMaterialPipelines(context), assets(files), session(owner), picture(picture)
 {
     auto& vk = context;
     auto& boundary = session.boundary();
@@ -21103,41 +21224,7 @@ SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& file
     prepareCityMaterialTextures(*this, assets, driverTextureSets);
     driverSetsLeft = driverTextureSets;
 
-    // The offscreen color target, read back into the frame after the pass.
-    constexpr auto format = VK_FORMAT_B8G8R8A8_UNORM;
-    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    image.imageType = VK_IMAGE_TYPE_2D;
-    image.format = format;
-    image.extent = {extent.width, extent.height, 1};
-    image.mipLevels = 1;
-    image.arrayLayers = 1;
-    image.samples = VK_SAMPLE_COUNT_1_BIT;
-    image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    check(VK_CALL(vkCreateImage)(vk.device, &image, nullptr, &color), "vkCreateImage (session frame)");
-    VkMemoryRequirements requirements{};
-    VK_CALL(vkGetImageMemoryRequirements)(vk.device, color, &requirements);
-    colorMemory = allocate(vk, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    check(VK_CALL(vkBindImageMemory)(vk.device, color, colorMemory, 0), "vkBindImageMemory (session frame)");
-    prepareCityTargets(*this, format, extent, {color}, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    CityPipelineOptions options;
-    options.fog = &fog;
-    options.sky = true;
-    options.dynamicViewport = true;
-    options.vehicleExterior = true; // OG-651: the culled pipelines (materialPipelines[type][1], a trail's type 25)
-    options.withoutDepthTest = true;
-    prepareCityPipeline(*this, extent, options);
-    // Few places draw without the depth test, so every pipeline is checked here.
-    for (uint32_t type = 0; type < materialPipelines.size(); ++type) {
-        const auto mode = static_cast<CityMaterialMode>(type);
-        if (!cityMaterialModeSupported(mode)) continue;
-        for (const uint32_t off : {0u, 0x200u, 0x80u, 0x280u}) {
-            if ((off & 0x80u) && !cityMaterialTransparent(mode)) continue;
-            RetailMaterialState material;
-            material.flags &= ~off;
-            materialPipeline(mode, material);
-        }
-    }
-    buffer(readback, readbackMemory, VkDeviceSize(extent.width) * extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    target();
 
     // The static geometry: every vertex CityStaticBatches appended (the billboard ranges are posed per draw), then
     // the billboard surfaces' u32 indices. Host visible: the poses are written in place before each submission.
@@ -21157,8 +21244,7 @@ SessionFrameRenderer::~SessionFrameRenderer()
     auto& vk = context;
     VK_CALL(vkDeviceWaitIdle)(vk.device);
     if (geometryMemory && vertices) VK_CALL(vkUnmapMemory)(vk.device, geometryMemory);
-    for (auto [handle, memory] : {std::pair{geometry, geometryMemory}, std::pair{dynamic, dynamicMemory},
-                                  std::pair{readback, readbackMemory}}) {
+    for (auto [handle, memory] : {std::pair{geometry, geometryMemory}, std::pair{dynamic, dynamicMemory}}) {
         if (handle) VK_CALL(vkDestroyBuffer)(vk.device, handle, nullptr);
         if (memory) VK_CALL(vkFreeMemory)(vk.device, memory, nullptr);
     }
@@ -21168,13 +21254,38 @@ SessionFrameRenderer::~SessionFrameRenderer()
     }
     // The current texturePool is CityMaterialPipelines'.
     for (auto pool : fullTexturePools) VK_CALL(vkDestroyDescriptorPool)(vk.device, pool, nullptr);
-    // The framebuffer and the color view (CityMaterialPipelines') go after this image; nothing uses them in between.
-    for (auto frame : frames) VK_CALL(vkDestroyFramebuffer)(vk.device, frame, nullptr);
-    for (auto view : colorViews) VK_CALL(vkDestroyImageView)(vk.device, view, nullptr);
-    frames.clear();
-    colorViews.clear();
-    if (color) VK_CALL(vkDestroyImage)(vk.device, color, nullptr);
-    if (colorMemory) VK_CALL(vkFreeMemory)(vk.device, colorMemory, nullptr);
+}
+
+void SessionFrameRenderer::target()
+{
+    if (pictureGeneration == picture.generation) return;
+    releaseCityTargets(*this); // the device is idle
+    extent = picture.ui.extent();
+    prepareCityTargets(*this, picture.ui.viewFormat(), extent, {picture.ui.picture()}, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    // The pipelines are compatible with every render pass of the format, and take the size with each frame.
+    if (pipelineFormat != targetFormat) {
+        releaseCityPipelines(*this);
+        CityPipelineOptions options;
+        options.fog = &fog;
+        options.sky = true;
+        options.dynamicViewport = true;
+        options.vehicleExterior = true; // OG-651: the culled pipelines (materialPipelines[type][1], a trail's type 25)
+        options.withoutDepthTest = true;
+        prepareCityPipeline(*this, extent, options);
+        // Few places draw without the depth test, so every pipeline is checked here.
+        for (uint32_t type = 0; type < materialPipelines.size(); ++type) {
+            const auto mode = static_cast<CityMaterialMode>(type);
+            if (!cityMaterialModeSupported(mode)) continue;
+            for (const uint32_t off : {0u, 0x200u, 0x80u, 0x280u}) {
+                if ((off & 0x80u) && !cityMaterialTransparent(mode)) continue;
+                RetailMaterialState material;
+                material.flags &= ~off;
+                materialPipeline(mode, material);
+            }
+        }
+        pipelineFormat = targetFormat;
+    }
+    pictureGeneration = picture.generation;
 }
 
 void SessionFrameRenderer::buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDeviceSize size, VkBufferUsageFlags usage)
@@ -21187,17 +21298,7 @@ void SessionFrameRenderer::buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDe
     VkMemoryRequirements requirements{};
     VK_CALL(vkGetBufferMemoryRequirements)(vk.device, handle, &requirements);
     constexpr VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    // OG-286b review: the readback is read by the CPU each frame; host-cached memory keeps that read fast (uncached
-    // write-combined memory is slow to read). A device without a cached host type uses the coherent one.
-    VkPhysicalDeviceMemoryProperties types{};
-    VK_CALL(vkGetPhysicalDeviceMemoryProperties)(vk.gpu, &types);
-    bool cached = false;
-    for (uint32_t i = 0; i < types.memoryTypeCount; ++i)
-        cached = cached || ((requirements.memoryTypeBits & (1u << i)) &&
-                            (types.memoryTypes[i].propertyFlags & (host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
-                                (host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT));
-    const bool readback = usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    memory = allocate(vk, requirements, readback && cached ? host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT : host);
+    memory = allocate(vk, requirements, host);
     check(VK_CALL(vkBindBufferMemory)(vk.device, handle, memory, 0), "vkBindBufferMemory (session frame)");
 }
 
@@ -21286,7 +21387,7 @@ VkPipeline SessionFrameRenderer::materialPipeline(CityMaterialMode mode, const R
     return pipeline;
 }
 
-SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
+SessionFrameRenderer::Result SessionFrameRenderer::prepare()
 {
     auto& vk = context;
     auto& boundary = session.boundary();
@@ -21308,8 +21409,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     result.bulletTraceDraws = bulletDraws.size();
     if (calls.empty() && batchDraws.empty() && vertexDraws.empty() && meshDraws.empty() && bulletDraws.empty())
         return result;
-    if (frame.width != extent.width || frame.height != extent.height)
-        throw std::logic_error("Application::_Draw 0x2d4fe1: the screen size changed under the switch-on 3D frame.");
+    if (pictureGeneration != picture.generation)
+        throw std::logic_error("Application::_Draw 0x2d4fe1: the picture changed under the switch-on 3D frame.");
     const auto& driverFog = boundary.driver().fog;
     if (driverFog.glMode != fog.glMode || driverFog.glStart != fog.glStart || driverFog.glEnd != fog.glEnd ||
         driverFog.glColor != fog.glColor)
@@ -21325,8 +21426,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                                    " taken in the same frame (the switch-on 3D frame's submission order).");
         ++counter;
     };
-    std::vector<CityCameraMatrix> cameras;
-    std::vector<Command> commands;
+    cameras.clear();
+    commands.clear();
     std::vector<CityVertex> dynamicVertices;
     std::vector<uint16_t> dynamicIndices;
     std::map<uint32_t, RetailSceneMatrix> posed;  // billboard mesh node -> its world this frame
@@ -21673,8 +21774,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     for (auto& command : commands)
         if (command.actor) command.vertexOffset += actorVertexBase;
     dynamicVertices.insert(dynamicVertices.end(), actorDraws.vertices.begin(), actorDraws.vertices.end());
-    const auto dynamicVertexBytes = dynamicVertices.size() * sizeof(CityVertex);
-    const VkDeviceSize actorIndexOffset = (dynamicVertexBytes + dynamicIndices.size() * sizeof(uint16_t) + 3) / 4 * 4;
+    dynamicVertexBytes = dynamicVertices.size() * sizeof(CityVertex);
+    actorIndexOffset = (dynamicVertexBytes + dynamicIndices.size() * sizeof(uint16_t) + 3) / 4 * 4;
     const auto dynamicBytes = std::max<VkDeviceSize>(actorIndexOffset + actorDraws.indices.size() * sizeof(uint32_t), 4);
     if (dynamicBytes > dynamicCapacity) {
         if (dynamic) VK_CALL(vkDestroyBuffer)(vk.device, dynamic, nullptr);
@@ -21702,11 +21803,30 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         }
     }
 
+    for (const auto& command : commands) {
+        // The command: its pipeline's states, viewport depth range, camera rows, fragment constants and index range.
+        const auto& state = pipelineStates.at(command.pipeline);
+        sessionFrameDigest(digest, state.data(), sizeof state);
+        sessionFrameDigest(digest, &command.zNear, sizeof command.zNear);
+        sessionFrameDigest(digest, &command.zFar, sizeof command.zFar);
+        sessionFrameDigest(digest, cameras[command.camera].data(), sizeof(CityCameraMatrix));
+        sessionFrameDigest(digest, &command.fragment, sizeof command.fragment);
+        const uint8_t streams = (command.dynamicVertices ? 1 : 0) | (command.wideIndices ? 2 : 0) |
+                                (command.actor ? 4 : 0);
+        sessionFrameDigest(digest, &streams, 1);
+        sessionFrameDigest(digest, &command.firstIndex, sizeof command.firstIndex);
+        sessionFrameDigest(digest, &command.indexCount, sizeof command.indexCount);
+        sessionFrameDigest(digest, &command.vertexOffset, sizeof command.vertexOffset);
+    }
+    result.drawn = true;
+    result.digest = digest;
+    return result;
+}
+
+void SessionFrameRenderer::record(VkCommandBuffer into) const
+{
+    auto& vk = context;
     // The pass: _Draw's clear, then the commands in call order.
-    check(VK_CALL(vkResetCommandPool)(vk.device, vk.pool, 0), "vkResetCommandPool (session frame)");
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(VK_CALL(vkBeginCommandBuffer)(vk.command, &begin), "vkBeginCommandBuffer (session frame)");
     VkClearValue clear[2]{};
     clear[0].color = {{0.f, 0.f, 0.f, 1.f}};
     clear[1].depthStencil = {1.f, 0};
@@ -21716,78 +21836,41 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     pass.renderArea = {{0, 0}, extent};
     pass.clearValueCount = 2;
     pass.pClearValues = clear;
-    VK_CALL(vkCmdBeginRenderPass)(vk.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    VK_CALL(vkCmdBeginRenderPass)(into, &pass, VK_SUBPASS_CONTENTS_INLINE);
     VkPipeline bound = VK_NULL_HANDLE;
     std::optional<size_t> boundCamera;
+    VK_CALL(vkCmdSetScissor)(into, 0, 1, &pass.renderArea);
     for (const auto& command : commands) {
-        const auto& state = pipelineStates.at(command.pipeline);
-        sessionFrameDigest(digest, state.data(), sizeof state);
         if (command.pipeline != bound) {
-            VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, command.pipeline);
+            VK_CALL(vkCmdBindPipeline)(into, VK_PIPELINE_BIND_POINT_GRAPHICS, command.pipeline);
             bound = command.pipeline;
         }
         const VkViewport viewport{0, 0, float(extent.width), float(extent.height), command.zNear, command.zFar};
-        VK_CALL(vkCmdSetViewport)(vk.command, 0, 1, &viewport);
-        // The submitted command: its viewport depth range, camera rows, fragment constants and index range.
-        sessionFrameDigest(digest, &viewport.minDepth, sizeof viewport.minDepth);
-        sessionFrameDigest(digest, &viewport.maxDepth, sizeof viewport.maxDepth);
-        sessionFrameDigest(digest, cameras[command.camera].data(), sizeof(CityCameraMatrix));
-        sessionFrameDigest(digest, &command.fragment, sizeof command.fragment);
-        const uint8_t streams = (command.dynamicVertices ? 1 : 0) | (command.wideIndices ? 2 : 0) |
-                                (command.actor ? 4 : 0);
-        sessionFrameDigest(digest, &streams, 1);
-        sessionFrameDigest(digest, &command.firstIndex, sizeof command.firstIndex);
-        sessionFrameDigest(digest, &command.indexCount, sizeof command.indexCount);
-        sessionFrameDigest(digest, &command.vertexOffset, sizeof command.vertexOffset);
+        VK_CALL(vkCmdSetViewport)(into, 0, 1, &viewport);
         if (boundCamera != command.camera) {
             const auto& rows = cameras[command.camera];
             const auto reflection = cityReflectionView(rows);
-            VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            VK_CALL(vkCmdPushConstants)(into, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                         96, sizeof reflection, reflection.data());
-            VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            VK_CALL(vkCmdPushConstants)(into, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                         0, sizeof rows, rows.data());
             boundCamera = command.camera;
         }
-        VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &command.descriptor,
+        VK_CALL(vkCmdBindDescriptorSets)(into, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &command.descriptor,
                                          0, nullptr);
-        VK_CALL(vkCmdPushConstants)(vk.command, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        VK_CALL(vkCmdPushConstants)(into, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                     sizeof(CityCameraMatrix), sizeof command.fragment, &command.fragment);
         const VkDeviceSize origin = 0;
-        VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, command.dynamicVertices ? &dynamic : &geometry, &origin);
+        VK_CALL(vkCmdBindVertexBuffers)(into, 0, 1, command.dynamicVertices ? &dynamic : &geometry, &origin);
         if (command.actor)
-            VK_CALL(vkCmdBindIndexBuffer)(vk.command, dynamic, actorIndexOffset, VK_INDEX_TYPE_UINT32);
+            VK_CALL(vkCmdBindIndexBuffer)(into, dynamic, actorIndexOffset, VK_INDEX_TYPE_UINT32);
         else if (command.wideIndices)
-            VK_CALL(vkCmdBindIndexBuffer)(vk.command, geometry, indexOffset, VK_INDEX_TYPE_UINT32);
+            VK_CALL(vkCmdBindIndexBuffer)(into, geometry, indexOffset, VK_INDEX_TYPE_UINT32);
         else
-            VK_CALL(vkCmdBindIndexBuffer)(vk.command, dynamic, dynamicVertexBytes, VK_INDEX_TYPE_UINT16);
-        VK_CALL(vkCmdDrawIndexed)(vk.command, command.indexCount, 1, command.firstIndex, command.vertexOffset, 0);
+            VK_CALL(vkCmdBindIndexBuffer)(into, dynamic, dynamicVertexBytes, VK_INDEX_TYPE_UINT16);
+        VK_CALL(vkCmdDrawIndexed)(into, command.indexCount, 1, command.firstIndex, command.vertexOffset, 0);
     }
-    VK_CALL(vkCmdEndRenderPass)(vk.command);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {extent.width, extent.height, 1};
-    VK_CALL(vkCmdCopyImageToBuffer)(vk.command, color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
-    VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-    host.srcQueueFamilyIndex = host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    host.buffer = readback;
-    host.size = VK_WHOLE_SIZE;
-    VK_CALL(vkCmdPipelineBarrier)(vk.command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr,
-                                  1, &host, 0, nullptr);
-    check(VK_CALL(vkEndCommandBuffer)(vk.command), "vkEndCommandBuffer (session frame)");
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &vk.command;
-    result.drawn = true;
-    result.digest = digest;
-    if (!submitAndWait(vk, submit, "vkQueueSubmit (session frame)")) return result; // OG-648: drawState does not show it
-    check(VK_CALL(vkMapMemory)(vk.device, readbackMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory (session frame)");
-    std::memcpy(frame.bgra.data(), mapped, frame.bgra.size() * sizeof(uint32_t));
-    VK_CALL(vkUnmapMemory)(vk.device, readbackMemory);
-    // The original's EGL surface has no alpha channel: the later layers read the frame as opaque color.
-    for (auto& pixel : frame.bgra) pixel |= 0xff000000u;
-    return result;
+    VK_CALL(vkCmdEndRenderPass)(into);
 }
 
 // ---------------------------------------------------------------- OG-284: the application's world session
@@ -21849,11 +21932,11 @@ class ApplicationWorld {
     bool update(int32_t milliseconds);
     // OG-288 Application::_Draw 0x2d4fe1 after StateMachine::draw (the scene drawables, drawn by the caller): the
     // HUD drawables (CHudManager's components, regDrawableComponents 0x323be8), StateMachine::draw2d (vt+0x10),
-    // ScriptManager::draw 0x33fe71 and MenuManager::draw 0x2e4695, over `frame` (the screen, its scene already
-    // painted). Unported layers throw std::logic_error naming the original function.
-    void drawOverlays(Image& frame);
-    // OG-407: the HUD draw list the last drawOverlays rasterised (CHudManager's draw2d calls, in issue order): the
-    // retail-session smoke pins it (the frame's pixels over the GPU's 3D readback are not reproducible across devices).
+    // ScriptManager::draw 0x33fe71 and MenuManager::draw 0x2e4695, into `frame` (OG-752: the frame's 2D
+    // draws, over its scene). Unported layers throw std::logic_error naming the original function.
+    void drawOverlays(SessionUiDraws& frame);
+    // OG-407: the HUD draw list the last drawOverlays drew (CHudManager's draw2d calls, in issue order): the
+    // retail-session smoke pins it (the frame's pixels over the GPU's 3D scene are not reproducible across devices).
     const RetailHudDrawList& lastHudDraw() const { return hudDrawn; }
     // OG-479: bIsInCutscene 0x4b67b0 as this world's session writes it (Application::appKeyPressed / appKeyReleased).
     bool inCutscene() const { return hudInCutscene; }
@@ -21875,7 +21958,7 @@ class ApplicationWorld {
     RetailHud::Frame hudFrame(double elapsedMs);
     // PaintFrame's draw2DImage calls over the HUD sprite's texture (ASprite::ASprite(retailHudSpritePath)), 1:1 on
     // the device screen (OG-508).
-    void paintHud(const RetailHudDrawList& commands, Image& frame);
+    void paintHud(const RetailHudDrawList& commands, SessionUiDraws& frame);
     RetailHudDrawList hudDrawn; // lastHudDraw
 
     // K15: every RetailExplosionHost row on the session's RetailWorldExplosion (explosionHost()).
@@ -22523,14 +22606,21 @@ RetailHud::Frame ApplicationWorld::hudFrame(double elapsedMs)
     return frame;
 }
 
-void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
+void ApplicationWorld::paintHud(const RetailHudDrawList& commands, SessionUiDraws& frame)
 {
     // OG-337: each PaintFrame's PaintModule draw2DImage through the driver's 2D quad path, under the
     // s_global_transform RetailHud::draw recorded. OG-361: through the driver's 2D state, with tinted paints
     // (s_global_color), setTransform(ETS_WORLD, identity) (Ammo / Cash::draw2d) and Background::draw2d's
     // draw2DRectangle.
+    // OG-752: the retro effect and the map's image are layers of their own in the comparison with the CPU reference.
+    const char* part = "HUD";
+    const auto layer = [&](const char* name) {
+        if (name != part) frame.layer(part = name);
+    };
+    frame.layer(part);
     for (const auto& command : commands) {
         using Op = RetailHudCommand::Op;
+        layer(command.op == Op::external ? "retro effect" : command.op == Op::drawMapImage ? "map image" : "HUD");
         if (command.op == Op::external) {
             if (command.component != hudRetroEffect)
                 throw std::logic_error("Application::_Draw 0x2d4fe1: CHudManager component +" +
@@ -22551,11 +22641,11 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
     }
 }
 
-void ApplicationWorld::drawOverlays(Image& frame)
+void ApplicationWorld::drawOverlays(SessionUiDraws& frame)
 {
-    // OG-740: the frame is the surface; the 2D projection is made from the device screen (beginScene2D 0x2c9400 reads the
+    // OG-740: the picture is the surface; the 2D projection is made from the device screen (beginScene2D 0x2c9400 reads the
     // driver's screen size), so every layer below keeps its 569 x 320 coordinates. MenuManager::draw's viewport is the
-    // device screen too, and MenuRuntime::draw stretches the movie over the frame it is given.
+    // device screen too, and MenuRuntime::record stretches the movie over the picture.
     const auto deviceScreen = app.screenDimensions();
     const RetailDriver2DScreen screen{deviceScreen[0], deviceScreen[1]};
     // Application::_Draw 0x2d4fe1, after the scene drawables: beginScene2D (vt+0x28), then the HUD drawables list
@@ -22568,11 +22658,14 @@ void ApplicationWorld::drawOverlays(Image& frame)
     hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
     paintHud(hudDrawn, frame);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
+    frame.layer("states");
     app.stateMachine().draw2d();
     // OG-741: GSFailure::draw2d's rectangle and animation, which the session records (StateMachine::draw2d 0x2d64cd draws
     // the top state only, so nothing of another state belongs over them).
+    frame.layer("failure");
     scriptManagerDraw->drawFailure(world->takeFailureDraws());
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
+    frame.layer("script manager");
     scriptManagerDraw->draw();
     driver2D.endScene2D();
     // endScene2D (vt+0x2c), then MenuManager::draw 0x2e4695: nothing while every widget is hidden (+0xc4) and no
@@ -22615,7 +22708,8 @@ void ApplicationWorld::drawOverlays(Image& frame)
         paintHud(mapDraw, frame);
         driver2D.endScene2D();
     }
-    frame = menu.draw(frame);
+    frame.layer("menu");
+    menu.record(frame);
 }
 
 RetailPlayerObject& ApplicationWorld::GSMenuRows::player(const char* callee)
@@ -22740,12 +22834,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         textureSize.width = std::max(textureSize.width, movie->width());
         textureSize.height = std::max(textureSize.height, movie->height());
     }
-    if (retailSession) { // OG-740: the world's picture is the surface's size
-        const auto size = sessionPictureSize();
-        textureSize.width = std::max(textureSize.width, size.width);
-        textureSize.height = std::max(textureSize.height, size.height);
-    }
     vk.uploadSize = textureSize;
+    std::optional<SessionPicture> picture; // OG-752
+    if (retailSession) picture.emplace(vk);
     // OG-648: the first device, surface and swapchain are made as a lost one is; not before the window has an area
     // (a program that is started minimised).
     vk.loss = VulkanRecovery::device;
@@ -22884,8 +22975,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             vk.owners.push_back(this);
         }
         ~SessionFrameOwner() { vk.owners.erase(std::find(vk.owners.begin(), vk.owners.end(), this)); }
-        void releaseTargets() override {} // its target is its own image
-        void buildTargets() override {}
+        void releaseTargets() override {} // its target is the session's picture, an owner before this one (OG-752)
+        void buildTargets() override
+        {
+            if (frame) frame->target();
+        }
         void releaseDevice() override
         {
             if (!frame) return;
@@ -22897,8 +22991,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         std::unique_ptr<SessionFrameRenderer>& frame;
         std::optional<SessionFrameRenderer::DriverState> state;
     } sessionFrameOwner{vk, sessionFrame};
-    // OG-740: the session's picture, kept between frames: a new 1.6 MB block each frame costs its page faults.
-    Image sessionPicture;
     const auto drawState = [&] {
         prepareFrame(vk); // OG-648: before anything is drawn with the device
         if (!application) {
@@ -22908,12 +23000,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (applicationWorld) {
             if (!machine.isDrawable()) return;
             // OG-740: the picture is the whole surface (854 x 480); the 2D layers keep the device screen's coordinates.
-            const auto picture = sessionPictureSize();
             const auto [screenWidth, screenHeight] = application->screenDimensions();
-            auto& frame = sessionPicture;
-            frame.width = picture.width;
-            frame.height = picture.height;
-            frame.bgra.assign(size_t(picture.width) * picture.height, 0xff000000u);
+            auto& frame = picture->begin(0xff000000u);
             // 0x2d5048..0x2d5054: after the clear, the scene manager vt+0xc8 update(-123456.0f, false)
             // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test (OG-358).
             auto& session = applicationWorld->session();
@@ -22924,7 +23012,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (application->drawAll())
                 session.boundary().sceneManager().drawAll(session.boundary().sceneDrawAllHost());
             // OG-286b: the switch-on 3D frame. Every driver record this frame's drawAll (and anything before it since
-            // the last frame) made is taken and drawn in the driver's call order into the cleared frame, under the
+            // the last frame) made is taken and drawn in the driver's call order into the cleared picture, under the
             // later _Draw layers. OG-286c: every record kind has a consumer (batch, city mesh, actor mesh, actor skin,
             // vertex and bullet trace draws); a record the consumer cannot place faithfully throws naming the original.
             sessionFrameResult = {};
@@ -22933,34 +23021,32 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool recorded = !driver.callOrder.empty() || !driver.batchDraws.empty() ||
                                       !driver.vertexDraws.empty() || !driver.meshDraws.empty();
                 if (recorded || (sessionFrame && &sessionFrame->owner() == &session)) {
-                    if (!sessionFrame || &sessionFrame->owner() != &session ||
-                        sessionFrame->size().width != frame.width || sessionFrame->size().height != frame.height) {
+                    if (!sessionFrame || &sessionFrame->owner() != &session) {
                         sessionFrame.reset();
-                        sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session,
-                                                                              VkExtent2D{frame.width, frame.height});
+                        sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session, *picture);
                         if (const auto state = std::exchange(sessionFrameOwner.state, std::nullopt);
                             state && state->owner == &session)
                             sessionFrame->restore(*state);
                     }
-                    sessionFrameResult = sessionFrame->render(frame);
-                    // OPENGANGSTAR_FRAME_DUMP: the latest switch-on 3D frame, before the 2D layers (menu_session_3d.bmp).
-                    if (sessionFrameResult.drawn) dumpMenuImage(frame, "session_3d");
+                    sessionFrameResult = sessionFrame->prepare();
                 }
             }
             auto& loading = application->loadingScreen();
             const auto drawn = loading.completedDraws();
             machine.draw();
+            frame.layer("loading screen");
             if (loading.completedDraws() != drawn)
                 loading.rasterize(frame, application->driver().orientation.ortho, {screenWidth, screenHeight});
             applicationWorld->drawOverlays(frame);
-            // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407).
-            // OG-705: and the pause menu's, over which the world does not draw.
-            if (sessionFrameResult.drawn || menuKeysTest) dumpMenuImage(frame, "session");
-            if (vk.loss == VulkanRecovery::device) { // OG-648: lost while the 3D frame was drawn: it has no picture
+            if (vk.loss == VulkanRecovery::device) { // OG-648: lost while a texture was uploaded: the frame has no picture
                 ++vk.frame;
                 return;
             }
-            draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+            std::function<void(VkCommandBuffer)> scene;
+            if (sessionFrameResult.drawn) scene = [&](VkCommandBuffer command) { sessionFrame->record(command); };
+            // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407), and before
+            // them (menu_session_3d.bmp). OG-705: and the pause menu's, over which the world does not draw.
+            picture->show(scene, sessionFrameResult.drawn || menuKeysTest ? "session" : nullptr);
             return;
         }
         auto& loading = application->loadingScreen();
