@@ -103,7 +103,7 @@ class RetailLock {
     RetailActorSceneNode *parentNode() const { return parent; }
 
   private:
-    void setBillboardParent(RetailActorSceneNode *);
+    void setBillboardParent(RetailActorSceneNode *, const std::shared_ptr<RetailActorScene> &life = nullptr);
     void setBillboardVisible(bool);
     RetailLevelObjectTables &tables;
     RetailScenePoolTimer &timer;
@@ -149,6 +149,8 @@ class RetailLockInstance final : public RetailLevelObjectLock {
     // `Lock::getInstance()->billboard->activateAnimation()` (inlined in Character::shooted 0x2f6ba2 and
     // Vehicle::shooted 0x308eb6: byte +0x1fc = 1), what RetailCharacterHost::activateLockBillboard names.
     void activateBillboardAnimation();
+    // The camera the billboard turns to in its OnAnimate; set before the first getInstance.
+    void setBillboardCamera(std::function<RetailActorBillboardCamera()> camera) { factory.setCamera(std::move(camera)); }
 
   private:
     RetailLockWorld world;

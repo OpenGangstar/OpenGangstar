@@ -652,6 +652,19 @@ void assets(const std::filesystem::path &directory) {
             require(!passes.changed && passes.transparentCount == mesh->materialCount() && !passes.solidCount,
                     "registration cached the type-14 pass and cleared +0x155");
         }
+        // OG-754: CustomBillboardSceneNode::OnAnimate 0x2f800d puts it at its parent, 100 higher over a vehicle.
+        bool refused = false;
+        try { scene.root().onAnimate(16); } catch (const std::logic_error &) { refused = true; }
+        require(refused, "a visible billboard does not animate without the camera");
+        scene.setBillboardCamera([] { return RetailActorBillboardCamera{{0.f, 0.f, 0.f}, {0.f, 100.f, 0.f}}; });
+        vehicle->sceneNode()->root().setPosition({10.f, 20.f, 30.f});
+        scene.root().onAnimate(32);
+        require(scene.root().position() == std::array<float, 3>{10.f, 20.f, 130.f}, "the lock billboard stands over its target");
+        {
+            auto gone = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, "./badge_glow.bdae"));
+            scene.root().setBillboardParent(&gone->root(), gone);
+        }
+        require(rejects([&] { scene.root().onAnimate(48); }), "a billboard whose parent's scene is gone does not animate");
         std::cout << "lock billboard draw: " << list.surfaces.size() << " type-14 surface(s), transparent list"
                   << std::endl;
     }

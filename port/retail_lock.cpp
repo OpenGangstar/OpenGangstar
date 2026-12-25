@@ -98,14 +98,9 @@ bool RetailLock::targets(const RetailTargetEntity &object) const {
 // CustomBillboardSceneNode::setParent 0x2f79e5 with the ISceneNode setVisible (vt+0x50) it makes:
 // a new non-NULL parent is stored, arms the animation and shows the node; the same parent does
 // nothing; NULL clears the parent and hides the node.
-void RetailLock::setBillboardParent(RetailActorSceneNode *node) {
-    const auto identity = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(node));
-    const bool visibilityCall = !node || billboardState->parent() != identity;
-    auto &root = billboardScene().root();
-    billboardState->setParent(identity);
+void RetailLock::setBillboardParent(RetailActorSceneNode *node, const std::shared_ptr<RetailActorScene> &life) {
+    billboardScene().root().setBillboardParent(node, life);
     parent = node;
-    if (visibilityCall)
-        root.setVisible(billboardState->visible());
 }
 
 void RetailLock::setTarget(RetailLevelObject *object) {
@@ -131,7 +126,7 @@ void RetailLock::setTarget(RetailLevelObject *object) {
         billboardState->setParentOffsetZ(0);
     }
     auto *targetScene = object->sceneNode(); // LevelObject +0x10
-    setBillboardParent(targetScene ? &targetScene->root() : nullptr);
+    setBillboardParent(targetScene ? &targetScene->root() : nullptr, targetScene ? object->constructedScene() : nullptr);
 }
 
 // ISceneNode::setVisible 0x27305d through the billboard's +0x64 subobject (vt+0x50): the node's

@@ -646,25 +646,44 @@ One script stops because of this: script 52. Command 32 gives LC_00 `cut_gesture
 follows, and command 38 waits for the run. A tap within about 3 seconds after command 32 leaves him standing, and in the
 original only the Skip button, which ends the cinematic, gets the player out.
 
-Deviation of the port (OG-743): an order to run that a script gives in a cinematic to an NPC who is down is not lost. He
-starts to run as soon as he is on his feet (`RetailNpc::runOrderWaits`). Nothing else changes. The order is lost as in the
-original when it comes outside a cinematic, or when the cinematic is over before he is up. An order to stop, to wait, to walk,
-to run, to attack or to get into a car replaces it, and so does an animation that a script gives him. Nothing of it is left
-when he despawns.
+Deviation of the port (OG-743): an order to run that a script gives to an NPC who is down is not lost. He starts to run as
+soon as he is on his feet. This is the rule of OG-716 below (`RetailNpc::isOnErrand`, `runOrderWaits`): the man has a name, as
+everybody a script can order about, and it does not matter whether a cinematic runs. An order to stop, to wait, to walk, to
+run, to attack or to get into a car replaces it, and so does an animation that a script gives him. Nothing of it is left when
+he despawns.
 
 Script 41 has the same order without the dead end. Command 96 gives Abuelita_00 `cut_gesture_pointFront`, and command 101
 orders her to run while she is down. No command waits for that run, and command 116 puts her at her next marker. In the
 original she stays where she is until then; in the port she runs as the script says.
 
-Two waits in play have the same kind of dead end without a wrong name, because `NPC::die` 0x2ff01c does not set the bit
-opcode 5 waits for (+356 0x4000). In script 57 the wait of command 106 or 107 stands for good when the Player kills
-YakuzaA_00 while he runs to his marker, and nothing fails the mission then. An automated run confirmed it. The original's
-code does the same, and the way out is the pause menu. In script 41 Abuelita_00 takes no damage from anybody (object flag
-4 is not set), so there only a car that knocks her down just before a run order could do it.
-
 Deviation of CityRender: `readCinematicAnimation` (city_assets.cpp) translates four of the names (cut_cellphoneTalk_idle,
 cut_gesture_pointFront, cut_gesture_comeHere and cut_gesture_pointRight) to the spelling in the file, so these four clips
 play in the city game's cinematics. The retail session does not use that code and keeps the original behaviour.
+
+## OG-716: a script waits for a man who does not come (deviation)
+
+Two scripts wait in play for a person to reach a marker (opcode 5, the bit +356 0x4000) and stand for good in the original
+when that person does not get there. The way out is the pause menu.
+
+* Script 57, commands 106 and 107: YakuzaA_00 is dead. `NPC::die` 0x2ff01c does not set the bit, and an order to a dead man is
+  lost, so it does not matter whether he dies on the way or in the seconds before the order. Nothing fails the mission.
+* Script 41, commands 161, 181 and 185, and script 57 again: a car knocks the person down on the way or just before the order.
+  `NPC::Update` gets him up, but `Character::runToLocation` 0x2f3fa5 is not called again, and he stands there. Abuelita_00
+  takes no damage from anybody (object flag 4 is not set), so in script 41 this is the only way.
+
+Deviations of the port, both in `RetailNpc::update`:
+
+* A dead man has the bit. Opcode 5 is its only reader in the original (0x33bbd4) and in the port, so nothing else changes.
+  Script 57 goes on as it does when he dies a moment after he arrived: he is counted off the targets of command 115, and the
+  mission gives what it gives otherwise.
+* A script's actor who was knocked down gets his order again once he is up (`RetailNpc::isOnErrand`): he has a name, an
+  order to walk or run, and no fight, path or car to get into (the original sends him on along a path or to a car by itself). That the car became his target (`notifyAttacked` 0x2fed45) does not
+  count as a fight. Everybody else stands as in the original. The rule does not ask who gave the order: a named guard whose
+  own AI sends him back to his post (GuardController state 1) goes on as well.
+
+Where a dead person has to fail the mission he is protected by opcode 69, which does not depend on the wait: YakuzaB_00 in
+script 56 (command 121) dies, and the mission fails in the same frame. All other waits of this kind are in cinematics, where the Skip
+button passes them as well, and nothing the player gets depends on them.
 
 ## OG-742: an NPC in the way of the Player's scripted walk (deviation)
 

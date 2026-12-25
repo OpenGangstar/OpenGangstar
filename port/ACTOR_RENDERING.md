@@ -274,9 +274,35 @@ Unresolved for the actor path:
 
 * **Culling.** `CSceneManager::isCulled` and the `CRootSceneNode::OnRegisterSceneNode`
   0x29c495 box test are not applied. Callers own culling.
-* **Back-face culling.** It is not applied (`GS3DStuff::SetCulling` is not modelled, WORLD_LOAD
-  step 9). The city path culls vehicle exteriors.
+* **Back-face culling** is not applied in CityRender's actor path; its city path culls vehicle exteriors. The session
+  applies it ("Back-face culling" below).
 * **Render-time preparation order** when the transparent list is sorted (> 800 px).
 * **The `ReadOnlyMaterials` branch.** No ported actor operation calls `setReadOnlyMaterials`.
 * **Mesh result 5** at registration.
 * **The disabled-skin transform branch** at 0x2b27ca.
+
+## Back-face culling (OG-754)
+
+`CCommonGLDriver::setBasicRenderStates` 0x2c6661 reads two flags of the SMaterial (+0x28) before each draw: 0x200 alone culls
+back faces, 0x400 alone front faces, both cull every face, and without either GL_CULL_FACE is off. `genericDriverInit` 0x2c7c05
+sets `glFrontFace(GL_CCW)`. `GS3DStuff::SetCulling` 0x2dc079 has nothing to do with it: it sets the camera culling of a scene node.
+The two flags come from words +56 and +60 of a BRES material; word +68 of its effect clears both. Of the 1366 materials in
+the game data 1142 cull back faces, 224 cull nothing and none culls front faces.
+
+Flag 0x80 is GL_DEPTH_TEST. Two scenes clear it: the blood splash (`Character::showBloodSplash` 0x2f3182) and the Lock's
+arrows, which are therefore seen through what stands before them. Without the test OpenGL writes no depth either.
+
+The session draws every city batch, city mesh, actor, particle, trail and bullet trace accordingly:
+`RetailMaterialState::pipelineVariant` gives bit 0 for a material that culls back faces and bit 1 for one without the depth test,
+and each material mode has the pipelines it needs. It throws for what no material of the game asks for: flat shading (flag 1
+clear), culled front faces, and an opaque material that tests the depth but does not write it. The sky box and the sun glow have
+their own pipelines. The state is a part of every SMaterial comparison (`SMaterial::matches` 0x2b6485), so nothing is left over
+from the draw before, and no original code turns the winding of a mirrored node.
+
+The 3D digest of the session's smokes contains the render states each draw's pipeline was created with
+(`CityMaterialPipelines::pipelineStates`): culling and front face, depth test, mask and function, and blending.
+
+A culled face must be turned the right way first. The glow of an Item (`gloweffects.tga`) is one quad of a
+`CustomBillboardSceneNode`, whose OnAnimate 0x2f800d turns its front to the camera. The session did not run that OnAnimate, and
+with culling the glows disappeared. `RetailGameBillboardFactory` now makes the scene's root such a node
+(`RetailActorScene::makeRootBillboard`), as `CGameBillboardFactory::createScene` 0x2fc25d does.

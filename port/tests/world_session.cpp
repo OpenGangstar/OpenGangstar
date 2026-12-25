@@ -3358,7 +3358,7 @@ void retail(const std::filesystem::path &directory) {
                 }
                 hash(converted.indices.data() + surface.firstIndex, std::size_t(surface.indexCount) * 4);
             }
-            constexpr std::uint64_t expectedConsumerDigest = 0x107fdbb4c450e480ull;
+            constexpr std::uint64_t expectedConsumerDigest = 0xd3c38c3f07a61770ull; // OG-754: the Item's glow faces the camera
             std::cout << "OG-286c: the switch-on consumer converts " << actorConverted << " actor records (" << skinConverted
                       << " skin) into " << converted.vertices.size() << " vertices, " << converted.indices.size()
                       << " indices, call order " << (callsMatch ? "matches" : "differs") << ", digest 0x" << std::hex
@@ -3847,6 +3847,10 @@ void retail(const std::filesystem::path &directory) {
         lock->setTarget(pickable.get());
         require(lock->target() == pickable.get() && lock->billboard().visible() && lock->billboardScene().root().visible(),
                 "OG-347: setTarget(Item) shows the billboard under the Item's scene");
+        // OG-754: OnAnimate 0x2f800d moves it there and turns it to the session's camera.
+        lock->billboardScene().root().onAnimate(0);
+        require(lock->billboardScene().root().position() == pickable->sceneNode()->root().position(),
+                "OG-754: the billboard stands at the Item");
         app->stateMachine.draw();
         require(lock->knownNull() && lock->parentNode() == nullptr && !lock->billboard().visible() &&
                     !lock->billboardScene().root().visible() && lock->time() == start,

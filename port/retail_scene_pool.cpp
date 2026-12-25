@@ -394,10 +394,8 @@ std::shared_ptr<RetailActorScene> RetailGameBillboardFactory::constructScene(con
         it = it->second.scene.expired() ? built.erase(it) : std::next(it);
     // createScene 0x2fc25d: CustomBillboardSceneNode(database, 0). Its ctor zeroes
     // the game fields and calls setParent(NULL), which hides the root node.
-    auto state = std::make_unique<RetailCustomBillboard>();
-    state->setParent(0);
-    scene->root().setVisible(false);
-    built[scene.get()] = Built{scene, std::move(state)};
+    scene->setBillboardCamera(camera);
+    built[scene.get()] = Built{scene, &scene->makeRootBillboard()};
     // constructScene(true) const 0x297dac..0x297dce: constructAnimator() const, addAnimator, drop.
     animators.attachSceneAnimator(*scene, name);
     return scene;

@@ -63,7 +63,7 @@ vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
      `UpdateCarPosIfUnderWheel`, `+448 += elapsed`, under car: after 999 ms damage
      `int(max * 0.29999998)` from lastHitVehicle; otherwise (not animation 164) lastHitVehicle = 0 and
      after 2999 ms `setAnimation(164)`. Dead: destroy the body when animation -1; tagged:
-     `tagForKill(false)` and `taggedKilled`.
+     `tagForKill(false)` and `taggedKilled`. The port also sets 0x4000 on a dead man, a deviation (AI.md, OG-716).
   7. Animation -1 or no binding skips `updateAnimation(float(elapsed))` (`switchAnim` on true); with
      the animation run, flags4 bit 1 clear returns.
   8. Unnamed, dead and down: fade `alpha = clamp(int(cleanTimer/3000*-255+255))`; below 255
@@ -72,6 +72,7 @@ vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
   10. Cliff buffer (`MATERIAL_TYPE_CLIFF`, .data 5): velocity += 5 * normal.xy. Position XY, then
       `GetHeight(GetPosition(), 0, false)` into Character+160; scene position (x, y, height + +156),
       `updateAbsolutePosition(false)`.
+     The port gives a script's actor his order again after he got up, a deviation (AI.md, OG-716).
   11. Alive: the +320 vehicle (exploded: flags356 |= 2; else not riding 0x10000, no 0x800 and
       distance² >= 2250000 or target speed > 30: `goToVehicle(v, true, true, true, false)`); the
       follow target (+264, the Player or category 1/5): leader attacking 0x10000000 with another target

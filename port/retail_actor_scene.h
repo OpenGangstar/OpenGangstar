@@ -327,8 +327,9 @@ public:
     return billboardState ? &billboardState->state : nullptr;
   }
   // CustomBillboardSceneNode::setParent 0x2f79e5 (ISceneNode::setVisible through this node).
-  // The parent is borrowed; OnAnimate reads its getPosition() while it stays set.
-  void setBillboardParent(RetailActorSceneNode *);
+  // The parent is borrowed; OnAnimate reads its getPosition() while it stays set. With `life`, the parent's scene, an
+  // OnAnimate after that scene's end throws.
+  void setBillboardParent(RetailActorSceneNode *, const std::shared_ptr<RetailActorScene> &life = nullptr);
   RetailActorSceneNode *billboardParent() const { return billboardState ? billboardState->parent : nullptr; }
   // setLength 0x2f7a55 (clipLength: the first animator's timeline clip, see RetailCustomBillboard).
   void setBillboardLength(std::uint32_t length, std::optional<std::uint32_t> clipLength = std::nullopt);
@@ -342,6 +343,7 @@ private:
   struct BillboardState {
     RetailCustomBillboard state;
     RetailActorSceneNode *parent = nullptr;
+    std::optional<std::weak_ptr<RetailActorScene>> parentLife;
     const std::function<RetailActorBillboardCamera()> *camera = nullptr; // Scene-owned.
   };
   RetailActorSceneNode() = default;
@@ -462,6 +464,9 @@ public:
   // Binds the CameraManager camera every CustomBillboardSceneNode of this scene reads in
   // OnAnimate; animating a visible billboard without it throws.
   void setBillboardCamera(std::function<RetailActorBillboardCamera()>);
+  // CGameBillboardFactory::createScene 0x2fc25d: the scene root is a CustomBillboardSceneNode (hidden by its ctor's
+  // setParent(NULL)). Returns its game state (OG-754 review).
+  RetailCustomBillboard &makeRootBillboard();
 
 private:
   friend class RetailActorGraph;

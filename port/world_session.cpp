@@ -1468,6 +1468,18 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
         *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, *tutorialPart, npcVehiclesPart,
         *shopMenus});
+    // CustomBillboardSceneNode::OnAnimate 0x2f800d: CameraManager::getInstance()->getCamera(), its getAbsolutePosition
+    // (vt+0xb8, as its last OnAnimate stored it) and getTarget (vt+0x11c). The Items' glows and the Lock's arrow.
+    const auto billboardCamera = [this] {
+        const auto &absolute = boundary().cameraAbsolute();
+        if (!absolute)
+            throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d of a visible billboard before load step 5 "
+                                   "added the CameraManager's camera.");
+        const auto &at = *absolute;
+        const auto &target = o.camera.node.target;
+        return RetailActorBillboardCamera{{at[12], at[13], at[14]}, {target[0], target[1], target[2]}};
+    };
+    kindsHostPart->billboardFactory().setCamera(billboardCamera);
     // OG-336: every created Vehicle's vt+0x78 Vehicle::disable 0x310fa9 callees (the session, K21, K20 seats).
     vehicleDisablePart = makeRetailWorldSessionVehicleDisable(*this, o.ai, npcVehiclesPart);
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
@@ -1478,6 +1490,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
+    lockInstance->setBillboardCamera(billboardCamera);
     // OG-239 (K03): GetPlayer()'s target (the K17 facade's player()) and Lock::getInstance for the
     // level objects; the Explosion Lock rows.
     // OG-282: the device graph (nested highlight edges) and LevelObject::s_highlights, which the

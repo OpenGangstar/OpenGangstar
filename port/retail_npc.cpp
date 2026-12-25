@@ -511,13 +511,19 @@ void RetailNpc::stop() {
     runOrderWaits = false;
 }
 
+// The original's +356 bits: 1 walks, 2 runs, 4 follows a path, 0x40 attacks, 0x800 and 0x2000 goes to a car (goToVehicle). On a
+// path (0x30029a) and to a car (0x300178) NPC::Update sends him on by itself. A target alone does not make him busy: the car that knocked him down becomes his target
+// (notifyAttacked 0x2fed45), and a scripted man's AI has no answer to that.
+bool RetailNpc::isOnErrand() {
+    return name() && (flags356 & 3u) && !(flags356 & 0x2844u);
+}
+
 void RetailNpc::runToLocation(const Point &point) {
     if (isDead())
         return;
     flags356 = (flags356 & 0xffffbfe2u) | 2;
-    runOrderWaits = isDown() && characterWorld().host.inCinematic(); // Character::runToLocation loses the order (OG-743)
     setDestination(point, 100);
-    characterRunToLocation(point);
+    characterRunToLocation(point); // loses the order while he is down: update() gives it again (OG-743)
 }
 
 void RetailNpc::walkToLocation(const Point &point) {
@@ -875,6 +881,8 @@ void RetailNpc::update(std::int32_t elapsed) {
         body.SetAngularVelocity(0.f);                   // +0x48
         body.SetLinearVelocity(b2Vec2(0.f, 0.f));      // Stores +0x44 then +0x40.
         if (isDown() && healthField() > 0) {
+            if (isOnErrand())
+                runOrderWaits = true;
             updateCarPosIfUnderWheel();
             unknown448 += elapsed;
             if (isUnderCar()) {
@@ -902,6 +910,9 @@ void RetailNpc::update(std::int32_t elapsed) {
             tagForKill(false);
             host.taggedKilled();
         }
+        // OG-716, a recorded deviation (AI.md): NPC::die 0x2ff01c leaves this bit alone, and an order to a dead man is lost, so a
+        // script that waits for the end of his walk (opcode 5, the bit's only reader) would wait for good.
+        flags356 |= 0x4000u;
     }
     // 0x2fff0c
     if (!isCurrentAnimation(-1) && hasAnimationBinding()) {
@@ -1004,8 +1015,8 @@ void RetailNpc::update(std::int32_t elapsed) {
         }
         // 0x300206
         if (!(flags356 & 0x400u)) {
-            // OG-743: he is on his feet again. The order that waited counts only if he got up by himself (clip 164, then the
-            // idle clip) and nothing else keeps him busy: a script's animation takes its place.
+            // OG-743, OG-716: he is on his feet again. The order that waited counts only if he got up by himself (clip 164,
+            // then the idle clip) and nothing else keeps him busy: a script's animation takes its place.
             const bool isUp = runOrderWaits && !isCurrentAnimation(164);
             const bool runsNow = isUp && isCurrentAnimation(getSpecificAnimation(165));
             if (isUp)
@@ -1019,8 +1030,12 @@ void RetailNpc::update(std::int32_t elapsed) {
                 }
                 host.attackCurrentTarget(*this);
             } else if ((flags356 & 1u) || (flags356 & 2u)) {
-                if (runsNow && owners.host.inCinematic())
-                    characterRunToLocation(movementState().destinationCm);
+                if (runsNow && isOnErrand()) {
+                    if (flags356 & 1u)
+                        characterWalkToLocation(movementState().destinationCm);
+                    else
+                        characterRunToLocation(movementState().destinationCm);
+                }
                 const auto adjusted = movementState().adjustedDestinationCm; // stack copy
                 turnToward(adjusted);
                 movementState().animation.rootMotion = true; // Character+149

@@ -478,25 +478,9 @@ class CityItemWorld::Impl final : public RetailGameObjectFactory,
                     if (found == puddles.end() || !found->second.attached || found->second.placedFrame != frame) continue;
                 }
                 if (!root.visible()) continue;
-                if (glow) {
-                    // CustomBillboardSceneNode::OnAnimate 0x2f800d of the CGameBillboardFactory root: the camera-facing
-                    // rotation (no parent: Item::grabSceneNode places it), then CRootSceneNode::OnAnimate.
-                    auto& state = billboards.billboard(scene);
-                    state.setVisible(root.visible());
-                    RetailCustomBillboard::AnimateInput input;
-                    input.time = timeMs;
-                    input.cameraPosition = eye;
-                    input.cameraTarget = target;
-                    const auto result = state.onAnimate(input);
-                    if (result.ran) {
-                        if (result.position)
-                            throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d: an Item glow with a parent.");
-                        root.setRotation(result.rotation);
-                        root.onAnimate(result.rootAnimateTime);
-                    }
-                } else {
-                    root.onAnimate(timeMs); // ISceneNode::OnAnimate: the model / puddle timeline, absolute positions
-                }
+                if (glow) scene.setBillboardCamera([&] { return RetailActorBillboardCamera{eye, target}; });
+                root.onAnimate(timeMs); // the glow's faces the camera (CustomBillboardSceneNode::OnAnimate 0x2f800d)
+                if (glow) scene.setBillboardCamera({});
                 if (static_cast<int>(p) == splash.globals.bloodSplashPool) appendSplash(list, scene, eye, target);
                 else appendScene(list, scene);
             }

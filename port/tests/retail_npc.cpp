@@ -7156,10 +7156,6 @@ void replayOriginal() {
             r.c.RetailNpc::walkToLocation(cfg.vec("point"));
         } else if (family == "run") {
             r.c.RetailNpc::runToLocation(cfg.vec("point"));
-            // OG-743: the port's own question, whether an order to an NPC who is down comes in a cinematic.
-            auto &events = w.logger.events;
-            if (const auto own = std::find(events.begin(), events.end(), "inCinematic"); r.c.isDown() && own != events.end())
-                events.erase(own);
         } else if (family == "applyDamage") {
             r.c.RetailNpc::applyDamage(std::int32_t(cfg.num("amount")), r.hit ? &r.hit->levelObject() : nullptr, true);
         } else if (family == "setTarget") {
@@ -7211,8 +7207,16 @@ void replayOriginal() {
         require(w.logger.events == expected, family + " [" + oc.config + "]\n  original: " + joined(expected) +
                                                  "\n  native:   " + joined(w.logger.events));
         const auto f = r.fields();
-        for (const auto &[key, value] : oc.fields) {
+        for (const auto &[key, original] : oc.fields) {
             const auto found = f.find(key);
+            std::string value = original;
+            // OG-716: the port's own bit on a dead man, which the original leaves clear.
+            if (std::string(key) == "flags356" && (family == "update" || family == "multiframe") &&
+                (r.c.movementState().movementFlags & 0x6000u)) {
+                const auto word = std::uint32_t(std::stoul(value, nullptr, 16));
+                require(!(word & 0x4000u), "OG-716: the original never sets +356 0x4000 on a dead man");
+                value = hx(word | 0x4000u);
+            }
             require(found != f.end() && found->second == value,
                     family + " [" + oc.config + "] field " + key + " original " + value + " native " +
                         (found == f.end() ? "?" : found->second));
@@ -7497,13 +7501,14 @@ void turnInWalk() {
     require(turned(5) == std::make_pair(true, false), "OG-721: a path follower's turn ends as in the original");
 }
 
-// OG-743, a recorded deviation (AI.md): a cinematic's order to run that comes while the NPC is down starts once he is up.
+// OG-743, a recorded deviation (AI.md): a script's order to run that comes while the NPC is down starts once he is up. The
+// mechanism is OG-716's (below); this is what replaces the order.
 void runOrderWhileDown() {
     using After = std::function<void(World &, Rig &)>;
-    const auto runs = [](bool cinematic, const After &after = {}, bool cinematicLater = false, std::int32_t scriptClip = 0) {
+    const auto runs = [](bool cinematic, const After &after = {}, bool named = true, std::int32_t scriptClip = 0) {
         World w{Config(std::string("cat428=1;anim=-1;flags240=2;pos=0,0,0;front=0,1,0;right=1,0,0;height=10;maxHealth=77;health=77;"
                                     "wType=6;weapon=0;weaponType=0;cinematic=") +
-                       (cinematic ? "1" : "0"))};
+                       (cinematic ? "1" : "0") + (named ? "" : ";name=0"))};
         Rig r(w);
         const std::string run = "v:setAnimation(" + std::to_string(r.c.getSpecificAnimation(188)) + ",3f800000,1,1,0)";
         const auto frame = [&](std::int32_t clip) { // an update that finds this clip: does he run after it?
@@ -7519,16 +7524,14 @@ void runOrderWhileDown() {
         const bool down = frame(-1);
         if (after)
             after(w, r);
-        if (cinematicLater)
-            w.host.cinematic = true;
         const bool rising = frame(164), up = frame(scriptClip ? scriptClip : r.c.getSpecificAnimation(165));
         require(!down && !rising, "OG-743: he does not run before he is up");
         return up;
     };
     require(runs(true), "OG-743: in a cinematic the run starts when he is up");
-    require(!runs(false), "OG-743: outside a cinematic the order stays lost, as in the original");
-    require(!runs(false, {}, true), "OG-743: an order from before the cinematic stays lost");
-    require(!runs(true, [](World &w, Rig &) { w.host.cinematic = false; }), "OG-743: the cinematic is over before he is up");
+    require(runs(false), "OG-716: outside a cinematic, too");
+    require(runs(true, [](World &w, Rig &) { w.host.cinematic = false; }), "OG-716: the cinematic is over before he is up");
+    require(!runs(true, {}, false) && !runs(false, {}, false), "OG-743: no script has an order for an NPC without a name");
     // What replaces the order. Each time +356 bit 2 is set again, so that only the forgotten order keeps him from running.
     const auto replaced = [&](const After &by, const char *what) {
         require(!runs(true, [&](World &w, Rig &r) { by(w, r); r.c.flags356Word() |= 2u; }),
@@ -7539,9 +7542,97 @@ void runOrderWhileDown() {
     replaced([](World &, Rig &r) { r.c.stop(); }, "an order to stop");
     replaced([](World &, Rig &r) { r.c.goToVehicle(nullptr, true, true, false, false); }, "an order to get into a car");
     replaced([](World &, Rig &r) { r.c.enable(); r.c.movementState().movementFlags = 2u; }, "the pool's reuse");
-    require(!runs(true, {}, false, 7), "OG-743: an animation of the script replaces it");
+    require(!runs(true, {}, true, 7), "OG-743: an animation of the script replaces it");
     require(!runs(true, [](World &, Rig &r) { r.c.wait(100); }), "OG-743: an order to wait replaces it");
     require(!runs(true, [](World &, Rig &r) { r.c.flags356Word() |= 0x40u; }), "OG-743: an attack replaces it");
+}
+
+// OG-716, a recorded deviation (AI.md): the bit a script's opcode 5 waits for (+356 0x4000) is set on a dead man.
+void deadManEndsTheWait() {
+    for (const std::uint32_t dead : {0x4000u, 0x2000u}) // the two bits of Character::isDead 0x2f1f1d
+        for (const bool diesFirst : {false, true}) {
+            World w{Config("cat428=1;anim=0;flags240=0;pos=0,0,0;front=0,1,0;right=1,0,0;height=10;maxHealth=77;health=77;"
+                           "wType=6;weapon=0;weaponType=0;cinematic=0")};
+            Rig r(w);
+            const auto arrived = [&] { return (r.c.flags356Value() & 0x4000u) != 0; };
+            if (diesFirst) {
+                r.c.movementState().movementFlags |= dead;
+                r.c.runToLocation({0.f, -1000.f, 0.f}); // lost, as in the original
+                require(!(r.c.flags356Value() & 3u), "OG-716: an order to a dead man is lost");
+            } else {
+                r.c.runToLocation({0.f, -1000.f, 0.f});
+                r.c.update(16);
+                require(!arrived(), "OG-716: a living man who still runs has not arrived");
+                r.c.movementState().movementFlags |= dead;
+            }
+            require(!arrived(), "OG-716: his next update sets the bit");
+            r.c.update(16);
+            require(arrived(), "OG-716: a script no longer waits for a dead man");
+            r.c.runToLocation({0.f, -1000.f, 0.f});
+            r.c.walkToLocation({0.f, -1000.f, 0.f});
+            require(arrived(), "OG-716: a later order to him does not start the wait again");
+            r.c.enable();
+            require(!arrived(), "OG-716: nothing is left of it when he is enabled again");
+        }
+}
+
+// OG-716, a recorded deviation (AI.md): a script's actor who is knocked down on his way goes on once he is up again.
+void knockedDownOnAnErrand() {
+    enum class Order { run, walk };
+    const auto goesOn = [](Order order, bool orderedDown, const std::string &who = {}, const std::function<void(Rig &)> &with = {},
+                           const std::function<void(Rig &)> &rises = {}) {
+        World w{Config("cat428=1;anim=0;flags240=0;pos=0,0,0;front=0,1,0;right=1,0,0;height=10;maxHealth=77;health=77;"
+                       "wType=6;weapon=0;weaponType=0;cinematic=0" + who)};
+        Rig r(w);
+        const std::string clip = "v:setAnimation(" + std::to_string(r.c.getSpecificAnimation(order == Order::run ? 188 : 202)) + ",";
+        const auto give = [&] {
+            order == Order::run ? r.c.runToLocation({0.f, -1000.f, 0.f}) : r.c.walkToLocation({0.f, -1000.f, 0.f});
+            if (with)
+                with(r);
+        };
+        const auto frame = [&](std::int32_t playing) {
+            r.c.movementState().animation.animation = playing;
+            w.logger.events.clear();
+            w.logger.recording = true;
+            r.c.update(16);
+            w.logger.recording = false;
+            return std::any_of(w.logger.events.begin(), w.logger.events.end(),
+                               [&](const std::string &event) { return event.rfind(clip, 0) == 0; });
+        };
+        if (!orderedDown)
+            give();
+        r.c.movementState().animation.animation = -1;
+        if (orderedDown)
+            give();
+        const bool down = frame(-1);
+        if (rises)
+            rises(r);
+        const bool rising = frame(164), up = frame(r.c.getSpecificAnimation(165));
+        require(!down && !rising, "OG-716: he does not go on before he is up");
+        const bool again = frame(r.c.getSpecificAnimation(165));
+        require(!again, "OG-716: the order is given again once");
+        return up;
+    };
+    for (const auto order : {Order::run, Order::walk})
+        for (const bool orderedDown : {false, true}) {
+            require(goesOn(order, orderedDown), "OG-716: a script's actor goes on to where he was sent");
+            require(goesOn(order, orderedDown, {}, [](Rig &r) { r.c.RetailCharacter::setTarget(r.foreign("car", typePlain)); }),
+                    "OG-716: also when the car that hit him has become his target");
+            require(!goesOn(order, orderedDown, ";name=0"), "OG-716: nobody else does, as in the original");
+            for (const std::uint32_t busy : {0x40u, 0x800u}) // on a path (4) the original goes on by itself, 0x30029a
+                require(!goesOn(order, orderedDown, {}, [&](Rig &r) { r.c.flags356Word() |= busy; }),
+                        "OG-716: nor does one who has a fight or a car to go to");
+            require(!goesOn(order, orderedDown, {}, [](Rig &r) { r.c.stop(); }), "OG-716: nor one who was told to stop");
+            // A fight, a car to go to or a path he had while he lay there, and which is over before he is up.
+            for (const std::uint32_t busy : {0x40u, 0x800u, 0x2000u, 4u})
+                require(!goesOn(order, orderedDown, {}, [&](Rig &r) {
+                                    r.c.flags356Word() |= busy;
+                                    if (busy == 0x2000u) // without a target the bit goes by itself, 0x2ffe34
+                                        r.c.RetailCharacter::setTarget(r.foreign("car", typePlain));
+                                },
+                                [&](Rig &r) { r.c.flags356Word() &= ~busy; }),
+                        "OG-716: nor does one who was busy (" + std::to_string(busy) + ") when he was knocked down");
+        }
 }
 
 // OG-748: NPC::isUnderCar 0x2fde51: inside all four sides of getCollisionRect(50), the border included; Z is not read.
@@ -7923,6 +8014,8 @@ int main(int argc, char **argv) {
         turnInWalk();
         runOrderWhileDown();
         underCar();
+        deadManEndsTheWait();
+        knockedDownOnAnErrand();
         {
             const auto grabbed = npcgrab::run();
             std::cout << "retail_npc: NPC grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps

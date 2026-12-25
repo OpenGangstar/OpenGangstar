@@ -439,6 +439,8 @@ own changes: block 4 respawned to the nearest Respawn object
 0x344442, whatever the saved value). Both saves pass: the session's own
 (script 17, Respawn_00) and the shipped one (script 17, cash 381, weapons
 and stats, Respawn_01). The run writes nothing to the save directory.
+What the camera sees at each of the eight Respawn objects is in CAMERA.md
+(OG-754).
 
 OG-476: the `--save-dir` with a session save must also hold the smoke marker
 (see "Save and menu follow-ups (OG-476)"). The in-process Continue, quit and

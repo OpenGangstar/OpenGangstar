@@ -317,13 +317,15 @@ RetailCustomBillboard &RetailActorSceneNode::billboard() {
     throw std::logic_error("Actor scene node is not a CustomBillboardSceneNode.");
   return billboardState->state;
 }
-void RetailActorSceneNode::setBillboardParent(RetailActorSceneNode *parent) {
+void RetailActorSceneNode::setBillboardParent(RetailActorSceneNode *parent, const std::shared_ptr<RetailActorScene> &life) {
   auto &state = billboard();
   // setParent 0x2f79e5: a new non-NULL parent arms the animation and setVisible(true); the same
   // parent changes nothing; NULL clears it and setVisible(false). setVisible is this node's.
   const bool changes = !parent || parent != billboardState->parent;
   state.setParent(parent ? reinterpret_cast<std::uintptr_t>(parent) : 0);
   billboardState->parent = parent;
+  billboardState->parentLife.reset();
+  if (life) billboardState->parentLife = life;
   if (changes) setVisible(state.visible());
 }
 void RetailActorSceneNode::setBillboardLength(std::uint32_t length, std::optional<std::uint32_t> clipLength) {
@@ -344,6 +346,8 @@ void RetailActorSceneNode::animateBillboard(std::uint32_t time) {
     const auto camera = (*billboardState->camera)();
     input.cameraPosition = camera.position;
     input.cameraTarget = camera.target;
+    if (billboardState->parentLife && billboardState->parentLife->expired())
+      throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d: the parent's scene is gone.");
     if (billboardState->parent) input.parentPosition = billboardState->parent->position();
   }
   const auto result = state.onAnimate(input);
@@ -722,6 +726,15 @@ RetailActorScene::constructNode(std::shared_ptr<RetailActorLoadedResource> resou
 }
 void RetailActorScene::setBillboardCamera(std::function<RetailActorBillboardCamera()> camera) {
   billboardCamera = std::move(camera);
+}
+RetailCustomBillboard &RetailActorScene::makeRootBillboard() {
+  auto &node = root();
+  if (node.billboardState)
+    throw std::logic_error("The scene root is a CustomBillboardSceneNode already.");
+  node.billboardState.reset(new RetailActorSceneNode::BillboardState);
+  node.billboardState->camera = &billboardCamera;
+  node.setBillboardParent(nullptr);
+  return node.billboardState->state;
 }
 
 // CColladaDatabase::constructNode 0x29692d, instance kind 9 (jump table 0x40ea90 -> 0x296aba):

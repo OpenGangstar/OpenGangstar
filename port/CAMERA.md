@@ -1071,6 +1071,29 @@ The spawn frustum follows the camera, so checkpoint 31's random streams changed 
 `cinematic_cameras_test --assets <root> --trace <file>...` runs the wall checks over recorded frames. The probe that
 records them is `port/build/reviews/OG-675/probe/og680-trace.patch`.
 
+## The camera after a load, a death and an arrest (OG-754)
+
+The original puts the camera behind the Player, and nothing moves it out of a wall.
+
+* A load ends in `GS3DStuff::load` step 11: `ScriptManager::loadGame` (0x2e0330), then `CameraManager::enterMode(0, player,
+  0, 0)` at 0x2e036e. A save's block 4 has run `SetPosition` and `PlayerTest::Respawn` 0x3049e5, which teleports him to the
+  nearest Respawn object and turns him as that object is turned.
+* `GSFailure::update` 0x2e20dd does the same `Respawn` and `enterMode` after a death or an arrest. After a mission failure
+  the living Player stays where he is and only `enterMode` runs.
+* `FollowCamera::init` 0x333789 places the eye 450 cm behind his front, 150 cm above his position, and looks at 180 cm above
+  the ground. Neither `init` nor `update` 0x333ab1 has a ray test. From the second frame on the eye keeps its height over
+  the ground and does not move while he stands.
+* A New Game has no block 4. He stands at the origin while script 94 and then script 17 show their scenes, and script 17
+  puts him on his marker before the player gets the game.
+
+At two of the eight Respawn objects, both in Santa Monica, the eye is inside the building behind him. The original sees
+through its walls from there, because their materials cull back faces (SMaterial flag 0x200). The session drew every surface
+from both sides, so the wall filled the screen. The fault was in the renderer, not in the camera (ACTOR_RENDERING.md, "Back-face
+culling").
+
+The original code (`Respawn`, `teleportTo`, the scene node's matrices, `enterMode`, `init` and 30 updates) ran under unicorn
+for all eight objects. Position, front, camera offset, eye and target equal the session's to 0.01 cm.
+
 ## Limitations
 
 - The oracle's libm results (`sinf`, `cosf`, `acosf`, `sin`, `cos`) are

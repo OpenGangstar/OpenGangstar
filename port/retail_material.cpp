@@ -1,5 +1,7 @@
 #include "retail_material.h"
 
+#include <stdexcept>
+
 void RetailMaterialState::refreshColorMaterial()
 {
     const bool enabled = !(flags & 2) || (vertexColorControl & 1) || diffuse == ambient;
@@ -56,4 +58,20 @@ std::array<float, 4> retailMaterialRgba(std::uint32_t color)
 {
     return {float(color & 255) / 255, float((color >> 8) & 255) / 255,
             float((color >> 16) & 255) / 255, float(color >> 24) / 255};
+}
+
+bool RetailMaterialState::cullsBackFaces() const
+{
+    if (flags & 0x400)
+        throw std::logic_error("setBasicRenderStates 0x2c6661: an SMaterial that culls front faces (flag 0x400) has no pipeline.");
+    return (flags & 0x200) != 0;
+}
+
+std::uint32_t RetailMaterialState::pipelineVariant(bool blended) const
+{
+    if (!(flags & 1))
+        throw std::logic_error("setBasicRenderStates 0x2c6661: a flat shaded SMaterial (flag 1 clear) has no pipeline.");
+    if (!blended && testsDepth() && !(flags & 0x100))
+        throw std::logic_error("setBasicRenderStates 0x2c6661: an opaque SMaterial without the depth mask (flag 0x100) has no pipeline.");
+    return (cullsBackFaces() ? 1u : 0u) | (testsDepth() ? 0u : 2u);
 }

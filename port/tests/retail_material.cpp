@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -84,10 +85,52 @@ void corpus(bool dump)
 }
 }
 
+// OG-754: port/build/reviews/OG-754/arm/og754_cull.py ran the original setBasicRenderStates 0x2c6661 over every change between
+// these flag words: neither off, 0x200 GL_BACK, 0x400 GL_FRONT, 0x600 GL_FRONT_AND_BACK.
+void culling()
+{
+    RetailMaterialState material;
+    if (!material.cullsBackFaces()) throw std::runtime_error("the SMaterial constructor's flags 0x387 cull back faces");
+    material.setFlag(0x200, false);
+    if (material.cullsBackFaces()) throw std::runtime_error("without flag 0x200 a material is drawn from both sides");
+    for (const std::uint32_t flags : {0x400u, 0x600u}) {
+        material.flags = flags;
+        bool refused = false;
+        try { (void)material.cullsBackFaces(); } catch (const std::logic_error&) { refused = true; }
+        if (!refused) throw std::runtime_error("front-face culling is not drawn silently");
+    }
+}
+
+// OG-754 review: the pipeline of setBasicRenderStates' flags.
+void pipelineVariants()
+{
+    const auto variant = [](std::uint32_t flags, bool blended) {
+        RetailMaterialState material;
+        material.flags = flags;
+        try { return static_cast<int>(material.pipelineVariant(blended)); } catch (const std::logic_error&) { return -1; }
+    };
+    const auto expect = [&](std::uint32_t flags, bool blended, int wanted) {
+        if (variant(flags, blended) != wanted)
+            throw std::runtime_error("the pipeline of the flags " + std::to_string(flags) + (blended ? " (blended)" : " (opaque)"));
+    };
+    for (const bool blended : {false, true}) {
+        expect(0x387, blended, 1);  // the constructor's
+        expect(0x397, blended, 1);
+        expect(0x197, blended, 0);
+        expect(0x317, blended, 3);  // no depth test
+        expect(0x5, blended, 2);    // nor a mask, which changes nothing without the test
+        expect(0x196, blended, -1); // flat
+        expect(0x597, blended, -1); // culls front faces
+        expect(0x297, blended, blended ? 1 : -1); // no depth mask
+    }
+}
+
 int main(int argc, char** argv)
 {
     try {
         fixtures();
+        culling();
+        pipelineVariants();
         corpus(argc > 1 && std::string_view(argv[1]) == "--oracle-dump");
         return 0;
     } catch (const std::exception& error) {

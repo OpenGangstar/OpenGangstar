@@ -1288,8 +1288,8 @@ The production host must do three things for each canonical actor it owns. First
 that actor's city_view surfaces. Third, perform the owner writes that the city path performs
 itself: the shadow's first-child `setRenderingLayer(1)` (Character via
 `RetailActorGraph::registerShadow`, Vehicle `setupSceneNode`), animation and damage weights.
-Back-face culling (`GS3DStuff::SetCulling`, step 9) and camera culling are not applied by the
-actor path.
+Camera culling (`GS3DStuff::SetCulling`, step 9) is not applied by the actor path. Back-face culling is a material flag
+(ACTOR_RENDERING.md).
 
 ## Collada animator, root record and Item glow setup (OG-169)
 

@@ -386,7 +386,9 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     RetailNpcPathState path;                        // +332/+336/+440/+444
     std::int32_t unknown340 = 0, unknown344 = 0;
     std::int32_t waitDuration = 0, waitElapsed = -1; // +348/+352
-    bool runOrderWaits = false; // OG-743, a recorded deviation (AI.md): a run order he got while he was down
+    // OG-743 and OG-716, recorded deviations (AI.md): an order to go somewhere that waits until he is on his feet again.
+    bool runOrderWaits = false;
+    bool isOnErrand(); // OG-716: a script's actor who was told to go somewhere and has no fight, no path and no car to go to
     std::uint32_t &flags356 = contactRecord.flags356; // +356
     Point searchOrigin{}, unknown372{};             // +360/+372
     float searchRadiusScale = 1.f, searchRadiusSquared = 0.f; // +384/+388

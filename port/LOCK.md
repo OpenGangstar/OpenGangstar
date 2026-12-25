@@ -236,10 +236,16 @@ disables the tapped NPC leaves an object without a scene in the Lock, and the ne
 `retailVehicleShoot` clears the Lock when its target has no scene and shoots as without a lock. `disable` stays the original's:
 when the script enables the object again before the next shot, the lock is still on it, as in the original.
 
+## The billboard over its target (OG-754)
+
+The billboard is the root node of a CGameBillboardFactory scene, a `CustomBillboardSceneNode`. The animation pass of the
+session's graph runs its OnAnimate 0x2f800d, which turns it to the CameraManager's camera and puts it at its parent's position
+(100 cm higher over a vehicle). Until OG-754 the session ran the plain `ISceneNode::OnAnimate`, so the arrows stood at the
+origin of the city and were never seen. `RetailLockInstance::setBillboardCamera` gives the camera; a visible billboard without
+one throws, and so does one whose parent's scene is gone.
+
 ## Not ported
 
-* **The billboard's OnAnimate parent follow** belongs to the scene-graph animation pass. `parentNode()`
-  names the node that pass must read.
 * **Material type:** see "Material type" above.
 
 ## Validation

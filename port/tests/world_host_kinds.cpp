@@ -16,8 +16,10 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
+#include "retail_actor_scene_draw.h"
 #include "retail_camera.h"
 #include "retail_collada_animator.h"
+#include "retail_material_renderer.h"
 #include "retail_menu.h"
 #include "retail_minimap.h"
 #include "retail_mission_lifecycle.h"
@@ -25,6 +27,7 @@
 #include "world_session.h"
 #include "world_session_strict_hosts.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -532,6 +535,10 @@ void assets(const std::filesystem::path &directory) {
     rig.tables.minimum[rig.item->cachedMetatype()] = 2;
     std::size_t placed = 0;
     std::set<int> shownPools;
+    RetailActorBillboardCamera view;
+    rig.host.billboardFactory().setCamera([&] { return view; });
+    RetailMaterialRendererRegistry registry;
+    retailCreateMaterialRenderers(registry);
     for (const auto &model : glowModels) {
         auto main = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(rig.files, "./" + model));
         void *parameters[2] = {};
@@ -558,6 +565,26 @@ void assets(const std::filesystem::path &directory) {
         rig.host.showItemBillboard(*rig.item, *billboard);
         require(billboard->root().locallyVisible() && rig.host.billboardFactory().billboard(*billboard).visible(),
                 model + ": Item::show's billboard setVisible(true)");
+        // OG-754: the glow's material culls back faces, so its front has to face the camera, wherever that stands.
+        for (int k = 0; k < 8; ++k) {
+            const float angle = 0.3f + 0.785398f * float(k);
+            view.target = {p[0], p[1], p[2]};
+            view.position = {p[0] + 500.f * std::cos(angle), p[1] + 500.f * std::sin(angle), p[2] + 80.f};
+            billboard->root().onAnimate(16u * unsigned(k));
+            const auto list = retailActorSceneDrawList(*billboard, nullptr, registry, std::nullopt);
+            require(!list.surfaces.empty(), model + ": the glow draws");
+            for (const auto &surface : list.surfaces) {
+                require(surface.material && surface.material->cullsBackFaces(), model + ": the glow's material culls back faces");
+                for (auto i = surface.firstIndex; i < surface.firstIndex + surface.indexCount; i += 3) {
+                    const auto &a = list.vertices.at(list.indices.at(i)).position, &b = list.vertices.at(list.indices.at(i + 1)).position,
+                               &c = list.vertices.at(list.indices.at(i + 2)).position;
+                    const float u[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3]{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+                    const float n[3]{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    const float toward = n[0] * std::cos(angle) + n[1] * std::sin(angle);
+                    require(toward > 0.99f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), model + ": the glow faces the camera");
+                }
+            }
+        }
         rig.pools.drop(pool, billboard);
         ++placed;
     }

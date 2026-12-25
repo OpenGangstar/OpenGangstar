@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -12,6 +13,7 @@ class RetailActorLoadedResource;
 class RetailActorScene;
 class RetailColladaAnimatorDatabase;
 class RetailCustomBillboard;
+struct RetailActorBillboardCamera;
 
 // Original ITimer::getRealTime, reached through device vtable+0x38 then timer
 // vtable+0x8 by drop0x3219cd, reclaimGarbage0x3218d9, Pool::extend0x3225bd and
@@ -162,8 +164,8 @@ class RetailScenePoolManager {
 // database, RetailColladaAnimatorDatabase::attachSceneAnimator): the root carries the
 // resource's CSceneNodeAnimator when it has one (CGameBillboardFactory inherits
 // CColladaFactory::createAnimator 0x29d395), none otherwise.
-// The billboard's OnAnimate (camera-facing rotation) is the existing
-// RetailCustomBillboard::onAnimate and runs only when its owner animates it.
+// The root's OnAnimate is CustomBillboardSceneNode::OnAnimate 0x2f800d (OG-754 review): it turns the billboard to the
+// camera `setCamera` gives and moves it to its parent.
 class RetailGameBillboardFactory final : public RetailScenePoolFactory {
   public:
     RetailGameBillboardFactory(FileSystemBase &, RetailColladaAnimatorDatabase &animators);
@@ -171,18 +173,22 @@ class RetailGameBillboardFactory final : public RetailScenePoolFactory {
     RetailGameBillboardFactory(const RetailGameBillboardFactory &) = delete;
     RetailGameBillboardFactory &operator=(const RetailGameBillboardFactory &) = delete;
     std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override;
+    // CameraManager::getInstance()->getCamera() (0x2f8030) for the billboards this factory builds from now on. A visible
+    // billboard that is animated without it throws.
+    void setCamera(std::function<RetailActorBillboardCamera()> value) { camera = std::move(value); }
     // The CustomBillboardSceneNode state of a live scene this factory built.
     RetailCustomBillboard &billboard(const RetailActorScene &);
 
   private:
     struct Built {
         std::weak_ptr<RetailActorScene> scene;
-        std::unique_ptr<RetailCustomBillboard> state;
+        RetailCustomBillboard *state = nullptr; // the scene root's
     };
     FileSystemBase &files;
     RetailColladaAnimatorDatabase &animators;
     std::map<std::string, std::shared_ptr<RetailActorLoadedResource>> loaded;
     std::map<const RetailActorScene *, Built> built;
+    std::function<RetailActorBillboardCamera()> camera;
 };
 
 // Item::setupSceneNode 0x2fc2e5 after the empty LevelObject::setupSceneNode:

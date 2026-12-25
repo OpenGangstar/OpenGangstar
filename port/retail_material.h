@@ -21,6 +21,16 @@ struct RetailMaterialState {
     // Original setupArrays branch when the renderer requests color attribute4.
     // A caller that does not request it must preserve its actual current color.
     bool usesVertexColors(bool primaryStreamPresent) const;
+    // OG-754: the culling of CCommonGLDriver::setBasicRenderStates 0x2c6661 (0x2c67c4..0x2c6a7e): GL_BACK for 0x200 alone, off
+    // without 0x200 and 0x400. No material of the game culls front faces (0x400): that throws.
+    bool cullsBackFaces() const;
+    // GL_DEPTH_TEST of the same function: flag 0x80. The blood splash (Character::showBloodSplash 0x2f3182) and the Lock's
+    // arrow (0x2fd079) clear it. GL writes no depth without the test, whatever the depth mask is.
+    bool testsDepth() const { return (flags & 0x80) != 0; }
+    // The pipeline of a material type for these flags: bit 0 culls back faces, bit 1 draws without the depth test.
+    // `blended` types never write depth (setBasicRenderStates clears the mask for them). A state no pipeline has throws:
+    // flat shading (flag 1 clear) and an unblended, depth-tested material that writes no depth (flag 0x100 clear).
+    std::uint32_t pipelineVariant(bool blended) const;
 
 private:
     void refreshColorMaterial();

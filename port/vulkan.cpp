@@ -926,7 +926,11 @@ struct CityMaterialPipelines {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline captionPipeline = VK_NULL_HANDLE;
     VkPipeline vehicleExteriorPipeline = VK_NULL_HANDLE;
-    std::array<std::array<VkPipeline, 2>, 26> materialPipelines{};
+    // By RetailMaterialState::pipelineVariant: both sides, back faces culled, and both without the depth test (session).
+    std::array<std::array<VkPipeline, 4>, 26> materialPipelines{};
+    // What each pipeline was created with (a handle is not reproducible): culling and front face, depth test, mask and function,
+    // blending and its factors. The session's 3D digest contains it, so a lost render state moves the digest (OG-754 review).
+    std::map<VkPipeline, std::array<uint32_t, 8>> pipelineStates;
     VkPipeline skyPipeline = VK_NULL_HANDLE, sunGlowPipeline = VK_NULL_HANDLE;
     VkImage depth = VK_NULL_HANDLE;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
@@ -4192,6 +4196,7 @@ void prepareCityTargets(CityRender& city, VkFormat color, VkExtent2D size)
 struct CityPipelineOptions {
     const RetailVideoDriverFog* fog = nullptr;
     bool vehicleExterior = false, sky = false, overlay = false, dynamicViewport = false;
+    bool withoutDepthTest = false; // the blended types' pipelines without the depth test, too
 };
 
 void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const CityPipelineOptions& options)
@@ -4261,6 +4266,7 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
     raster.cullMode = VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; // genericDriverInit 0x2c7c05: GL_CCW
     raster.lineWidth = 1;
     VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -4301,17 +4307,21 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
     if (options.dynamicViewport) info.pDynamicState = &dynamic;
     info.layout = city.layout;
     info.renderPass = city.renderPass;
-    check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.pipeline),
-          "vkCreateGraphicsPipelines (city)");
+    const auto create = [&](VkPipeline& made, const char* what) {
+        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &made), what);
+        const bool culls = raster.cullMode != VK_CULL_MODE_NONE, tests = depth.depthTestEnable, blends = attachment.blendEnable;
+        city.pipelineStates[made] = {raster.cullMode, culls ? uint32_t(raster.frontFace) : 0u, depth.depthTestEnable,
+                                     tests ? depth.depthWriteEnable : 0u, tests ? uint32_t(depth.depthCompareOp) : 0u,
+                                     attachment.blendEnable, blends ? uint32_t(attachment.srcColorBlendFactor) : 0u,
+                                     blends ? uint32_t(attachment.dstColorBlendFactor) : 0u};
+    };
+    create(city.pipeline, "vkCreateGraphicsPipelines (city)");
     if (options.vehicleExterior) {
         raster.cullMode = VK_CULL_MODE_BACK_BIT;
-        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr,
-                                                &city.vehicleExteriorPipeline),
-              "vkCreateGraphicsPipelines (vehicle exterior)");
+        create(city.vehicleExteriorPipeline, "vkCreateGraphicsPipelines (vehicle exterior)");
         raster.cullMode = VK_CULL_MODE_NONE;
     }
-    city.materialPipelines[0] = {city.pipeline, city.vehicleExteriorPipeline};
+    city.materialPipelines[0] = {city.pipeline, city.vehicleExteriorPipeline, VK_NULL_HANDLE, VK_NULL_HANDLE};
     // OG-168: one pipeline per built-in material type whose original renderer has a city
     // material path (retail_material_renderer.h); its blend state is the renderer's glBlendFunc.
     for (uint32_t type = 1; type < city.materialPipelines.size(); ++type) {
@@ -4332,15 +4342,17 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
         attachment.dstAlphaBlendFactor = attachment.dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR
             ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : attachment.dstColorBlendFactor;
         auto& pipelines = city.materialPipelines[type];
-        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipelines[0]),
-              "vkCreateGraphicsPipelines (retail material)");
-        if (city.vehicleExteriorPipeline) {
-            raster.cullMode = VK_CULL_MODE_BACK_BIT;
-            raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-            check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipelines[1]),
-                  "vkCreateGraphicsPipelines (retail exterior material)");
-            raster.cullMode = VK_CULL_MODE_NONE;
+        for (const uint32_t untested : {0u, 2u}) {
+            if (untested && !(options.withoutDepthTest && transparent)) continue;
+            depth.depthTestEnable = untested ? VK_FALSE : VK_TRUE;
+            create(pipelines[untested], "vkCreateGraphicsPipelines (retail material)");
+            if (city.vehicleExteriorPipeline) {
+                raster.cullMode = VK_CULL_MODE_BACK_BIT;
+                create(pipelines[untested + 1], "vkCreateGraphicsPipelines (retail exterior material)");
+                raster.cullMode = VK_CULL_MODE_NONE;
+            }
         }
+        depth.depthTestEnable = VK_TRUE;
     }
     if (options.sky) {
         // OG-132 sky box, type 28: the original setBasicRenderStates 0x2c6661 for its flags
@@ -4356,9 +4368,7 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
         depth.depthWriteEnable = VK_FALSE;
         attachment.blendEnable = VK_FALSE;
         raster.cullMode = VK_CULL_MODE_BACK_BIT;
-        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.skyPipeline),
-              "vkCreateGraphicsPipelines (sky box)");
+        create(city.skyPipeline, "vkCreateGraphicsPipelines (sky box)");
         // Sun glow, type 13 trans_add with flags 2/128/256/512 off: depth test and culling off,
         // depth mask off, glBlendFunc(SRC_ALPHA, ONE) from the trans_add renderer.
         depth.depthTestEnable = VK_FALSE;
@@ -4368,8 +4378,7 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
         attachment.blendEnable = VK_TRUE;
         attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = glBlendFactor(additive.blendSrc);
         attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = glBlendFactor(additive.blendDst);
-        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.sunGlowPipeline),
-              "vkCreateGraphicsPipelines (sun glow)");
+        create(city.sunGlowPipeline, "vkCreateGraphicsPipelines (sun glow)");
         depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
         attachment.blendEnable = VK_FALSE;
     }
@@ -4380,8 +4389,7 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.captionPipeline),
-              "vkCreateGraphicsPipelines (caption)");
+        create(city.captionPipeline, "vkCreateGraphicsPipelines (caption)");
     }
 }
 
@@ -21004,6 +21012,9 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     }
 
   private:
+    // OG-754: setBasicRenderStates 0x2c6661 culls back faces and tests the depth per SMaterial. Throws when the pipeline was
+    // created with other states.
+    VkPipeline materialPipeline(CityMaterialMode mode, const RetailMaterialState& material) const;
     struct Command {
         VkPipeline pipeline = VK_NULL_HANDLE;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
@@ -21113,7 +21124,19 @@ SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& file
     options.sky = true;
     options.dynamicViewport = true;
     options.vehicleExterior = true; // OG-651: the culled pipelines (materialPipelines[type][1], a trail's type 25)
+    options.withoutDepthTest = true;
     prepareCityPipeline(*this, extent, options);
+    // Few places draw without the depth test, so every pipeline is checked here.
+    for (uint32_t type = 0; type < materialPipelines.size(); ++type) {
+        const auto mode = static_cast<CityMaterialMode>(type);
+        if (!cityMaterialModeSupported(mode)) continue;
+        for (const uint32_t off : {0u, 0x200u, 0x80u, 0x280u}) {
+            if ((off & 0x80u) && !cityMaterialTransparent(mode)) continue;
+            RetailMaterialState material;
+            material.flags &= ~off;
+            materialPipeline(mode, material);
+        }
+    }
     buffer(readback, readbackMemory, VkDeviceSize(extent.width) * extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
     // The static geometry: every vertex CityStaticBatches appended (the billboard ranges are posed per draw), then
@@ -21248,6 +21271,21 @@ void SessionFrameRenderer::reserveDriverSet()
     --driverSetsLeft;
 }
 
+VkPipeline SessionFrameRenderer::materialPipeline(CityMaterialMode mode, const RetailMaterialState& material) const
+{
+    const bool blended = cityMaterialTransparent(mode), culls = material.cullsBackFaces(), tests = material.testsDepth();
+    const auto which = [&] {
+        return "original material mode " + std::to_string(static_cast<uint32_t>(mode)) + " with the flags " + std::to_string(material.flags);
+    };
+    const auto pipeline = materialPipelines.at(static_cast<size_t>(mode)).at(material.pipelineVariant(blended));
+    if (!pipeline) throw std::runtime_error("Missing native pipeline for " + which());
+    const std::array<uint32_t, 5> wanted{uint32_t(culls ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE), VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                                         tests, tests && !blended, uint32_t(tests ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_NEVER)};
+    if (!std::equal(wanted.begin(), wanted.end(), pipelineStates.at(pipeline).begin()))
+        throw std::logic_error("setBasicRenderStates 0x2c6661: the native pipeline has other states than " + which());
+    return pipeline;
+}
+
 SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
 {
     auto& vk = context;
@@ -21311,12 +21349,9 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         if (cameras.empty() || cameras.back() != rows) cameras.push_back(rows);
         return cameras.size() - 1;
     };
-    const auto pipelineFor = [&](CityMaterialMode mode) {
-        const auto pipeline = materialPipelines.at(static_cast<size_t>(mode)).at(0);
-        if (!pipeline)
-            throw std::runtime_error("Missing native pipeline for original material mode " +
-                                     std::to_string(static_cast<uint32_t>(mode)));
-        return pipeline;
+    const auto pipelineFor = [&](const CitySurface& surface) {
+        if (!surface.material) throw std::logic_error("setBasicRenderStates 0x2c6661: a session draw without its SMaterial.");
+        return materialPipeline(surface.materialMode, *surface.material);
     };
     const auto bindMaterial = [&](Command& command, const CitySurface& surface) {
         // A surface with a second texture or texture matrices needs its reserved binding (the uniform region).
@@ -21410,7 +21445,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         surface.materialMode = CityMaterialMode::additive;
         surface.material = record.material.state;
         surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
-        place(vertexCommand(draw, surface, pipelineFor(CityMaterialMode::additive), false), 6);
+        place(vertexCommand(draw, surface, pipelineFor(surface), false), 6);
     };
     // OG-651: a trail's CMeshSceneNode::render 0x25a551 (retailTrailVertexDraw checked type 25 and flags 0x285): the
     // type-25 pipeline with GL_BACK culling, depth tested and unwritten. drawMeshBuffer batches as the glow's draw does.
@@ -21420,7 +21455,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
         surface.materialMode = CityMaterialMode::textureVertexAlpha;
         surface.material = record.material.state;
         surface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
-        place(vertexCommand(record, surface, materialPipelines[record.material.type][1], false), 8);
+        place(vertexCommand(record, surface, pipelineFor(surface), false), 8);
     };
     // CCommonGLDriver::flush 0x2c5fa1: the batched draws, in call order.
     const auto flushPendingBatch = [&] {
@@ -21473,7 +21508,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                 throw std::logic_error("IBatchSceneNode::renderBatch 0x2b78ac: the batch draw's SMaterial is not its "
                                        "compiled buffer's.");
             Command command;
-            command.pipeline = pipelineFor(surface.materialMode);
+            command.pipeline = pipelineFor(surface);
             bindMaterial(command, surface);
             command.vertexOffset = static_cast<int32_t>(batch.firstVertex);
             command.firstIndex = static_cast<uint32_t>(dynamicIndices.size());
@@ -21528,7 +21563,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                                             *record.actorMaterial);
                 const auto& surface = actorDraws.surfaces.back();
                 Command command;
-                command.pipeline = pipelineFor(surface.materialMode);
+                command.pipeline = pipelineFor(surface);
                 actorBinding(surface);
                 command.fragment = cityFragment(surface, 1.f);
                 command.descriptor = cityMaterialDescriptor(*this, surface, command.fragment);
@@ -21537,12 +21572,6 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
                 command.actor = true;
                 command.firstIndex = surface.firstIndex;
                 command.indexCount = surface.indexCount;
-                // OG-286c review: the material type whose pipeline the command binds (a handle is not reproducible).
-                uint32_t pipelineMode = 0;
-                while (pipelineMode < materialPipelines.size() &&
-                       materialPipelines[pipelineMode][0] != command.pipeline)
-                    ++pipelineMode;
-                sessionFrameDigest(digest, &pipelineMode, sizeof pipelineMode);
                 const uint64_t buffer = record.buffer;
                 sessionFrameDigest(digest, &buffer, sizeof buffer);
                 sessionFrameDigest(digest, record.world.data(), sizeof record.world);
@@ -21587,7 +21616,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
             surface.primaryStreamPresent = rangeSurface.primaryStreamPresent;
             surface.node = rangeSurface.node;
             Command command;
-            command.pipeline = pipelineFor(surface.materialMode);
+            command.pipeline = pipelineFor(surface);
             bindMaterial(command, surface);
             command.wideIndices = true;
             command.firstIndex = surface.firstIndex;
@@ -21691,6 +21720,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::render(Image& frame)
     VkPipeline bound = VK_NULL_HANDLE;
     std::optional<size_t> boundCamera;
     for (const auto& command : commands) {
+        const auto& state = pipelineStates.at(command.pipeline);
+        sessionFrameDigest(digest, state.data(), sizeof state);
         if (command.pipeline != bound) {
             VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, command.pipeline);
             bound = command.pipeline;
@@ -29393,9 +29424,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return legacy480 ? legacy : unsorted480 ? og508 : sorted;
                 };
                 const uint64_t expectedSessionFrame37 =
-                    pin(0x19f2e91478d27796ull, 0x30dd29eac25ee998ull, 0x298b58325522ed5cull);
+                    pin(0x49b8eced79a3d86bull, 0x8a8c35ddf13d9aa2ull, 0xdfbe956fbf255d2aull);
                 const uint64_t expectedLastSessionFrame =
-                    pin(0x34cf3e141d84bb0eull, 0x2992523fe2c1246aull, 0x6925457854642cc6ull);
+                    pin(0xcd83bb489b0cedb3ull, 0x0e28725cba28c1ebull, 0xd8910304f9f2800full);
                 constexpr size_t expectedSessionFrames = 369;
                 std::cout << "Retail session 3D frames: " << sessionFrames << ", update 37 digest 0x" << std::hex
                           << sessionFrame37.value_or(0) << ", update "
@@ -29408,7 +29439,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-405: the first natural actor frame is update 481's (no actor draw in updates 401 to 480): 5 actor
                 // mesh draws, no skin draw.
                 const uint64_t expectedNaturalActorFrame =
-                    pin(0xefc4d7260c38a8e7ull, 0xa7ced45b173a2f33ull, 0x1fc8580173443b45ull);
+                    pin(0xbd302dccd89471d6ull, 0xb6084c1e9276c4ebull, 0x250457261dc3fc41ull);
                 const int32_t expectedNaturalActorUpdate = legacy480 ? 481 : 485; // OG-508
                 if (!naturalActorFrame || naturalActorFrame->first != expectedNaturalActorUpdate ||
                     naturalActorFrame->second.actorMeshDraws != 5 || naturalActorFrame->second.actorSkinDraws ||
@@ -29425,7 +29456,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-508: on the device screen's wider frustum the SpawnPoint car's body is in view at update 597, with 5
                 // actor mesh draws.
                 const uint64_t expectedNaturalSkinFrame =
-                    pin(0x94f1407db1f14e7full, 0x664a713a30447a1eull, 0x1ac9a11e02315772ull);
+                    pin(0x684db2709e1d98cbull, 0x323cb2d84ad22bf0ull, 0x04ade49335c35d80ull);
                 const int32_t expectedNaturalSkinUpdate = legacy480 ? 665 : 597;
                 const size_t expectedNaturalSkinMeshDraws = legacy480 ? 10 : 5;
                 if (!naturalSkinFrame || naturalSkinFrame->first != expectedNaturalSkinUpdate ||
@@ -29447,10 +29478,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return retailOg535FirstSortIdentities() ? firstSort : loadOrder;
                 };
                 const std::array<PlayerFrame, 2> expectedPlayerFrames{
-                    {{685, 4, 2, pin(0xec63681a3579b393ull, 0xc0f92009a9480b62ull,
-                                     og535(0xa4895ce8b656b45full, 0x515b8c30ebf62fdfull))},
-                     {686, 11, 2, pin(0x151ca60e0b765c32ull, 0xdc47a110dffa6178ull,
-                                      og535(0xa52166cc06d12c9eull, 0x52a7854478d62da8ull))}}};
+                    {{685, 4, 2, pin(0xa422663814d282e3ull, 0xe3c66091096b959full,
+                                     og535(0x8c71872ff55119d2ull, 0x91483c2af5ecc3deull))},
+                     {686, 11, 2, pin(0xaa45d65415559ca7ull, 0x6499735a0a14ef4bull,
+                                      og535(0x07090e9770bb9b25ull, 0x8d96dd0fd2e40e6bull))}}};
                 for (const auto& expected : expectedPlayerFrames) {
                     const auto found = playerFrames.find(expected.update);
                     if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||
