@@ -11,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import localtime, strftime, time_ns
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from zipfile import BadZipFile, ZipFile
@@ -25,6 +26,7 @@ SETTINGS = ROOT / ".launcher-settings.json"
 GAME_ROOT = ROOT / "games" / "gangstar-wch"
 WINDOWS_BUILD = ROOT / "port" / "build" / "x64"
 WINDOWS_EXE = WINDOWS_BUILD / "Release" / "gangstar-wch.exe"
+WINDOWS_SOURCE = ROOT / "port"
 WINDOWS_PLATFORM = "Windows x86-64 (Vulkan)"
 if not (GAME_ROOT / "tools" / "project.py").is_file():
     raise SystemExit("Initialize the game with git submodule update --init --recursive.")
@@ -119,6 +121,59 @@ def windows_game_environment():
     return {name: value for name, value in os.environ.items() if name.upper() != "OPENGANGSTAR_RETAIL_SESSION"}
 
 
+def windows_source_files():
+    """The files that the Windows program is built from.
+
+    Empty where there is nothing to build from, such as a release folder. Tests, tools and documents do not count.
+    """
+    if not (WINDOWS_SOURCE / "CMakeLists.txt").is_file():
+        return []
+    files = [path for path in WINDOWS_SOURCE.iterdir() if path.suffix in (".c", ".cpp", ".h") and path.is_file()]
+    if not files:
+        return []
+    files.append(WINDOWS_SOURCE / "CMakeLists.txt")
+    for folder in (WINDOWS_SOURCE / "cmake", WINDOWS_SOURCE / "shaders", ROOT / "games" / "gangstar-wch-patches"):
+        files += [path for path in folder.rglob("*") if path.is_file()]
+    return files
+
+
+def windows_source_digest():
+    """The names and the contents of those files in one number."""
+    digest = hashlib.sha256()
+    for name, path in sorted((path.relative_to(ROOT).as_posix(), path) for path in windows_source_files()):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def remember_windows_build(digest):
+    """Remember which source the present program was built from."""
+    save_settings(windows_build=f"{WINDOWS_EXE.stat().st_mtime_ns} {digest}")
+
+
+def windows_program_age():
+    """A sentence for the player when the Windows program is older than its source, else an empty string."""
+    if not WINDOWS_EXE.is_file():
+        return ""
+    # Two seconds: the time step of ZIP archives and FAT drives. A time still to come (another clock, or an archive from
+    # another time zone) says nothing about the program.
+    step = 2_000_000_000
+    built, now = WINDOWS_EXE.stat().st_mtime_ns, time_ns()
+    times = [(path.stat().st_mtime_ns, path) for path in windows_source_files()]
+    changed, path = max((entry for entry in times if entry[0] <= now + step), default=(0, None))
+    if changed <= built + step:
+        return ""
+    # Git writes a file again when a branch is left and entered, and a build that had nothing to link leaves the program's
+    # own time alone. The launcher knows what it built the program from, so there the contents count.
+    program, _, digest = load_settings().get("windows_build", "").partition(" ")
+    if program == str(built) and digest == windows_source_digest():
+        return ""
+
+    def moment(nanoseconds):
+        return strftime("%Y-%m-%d %H:%M", localtime(nanoseconds / 1e9))
+    return (f"The Windows program is older than its source (program {moment(built)}, {path.relative_to(ROOT)} {moment(changed)}). "
+            "\u201cBuild for Windows\u201d updates it. \u201cPlay on Windows\u201d starts it as it is.")
+
+
 class Launcher:
     def __init__(self, window):
         self.window = window
@@ -132,6 +187,7 @@ class Launcher:
         self.windows_assets = tk.StringVar(value=settings.get("windows_assets", settings.get("assets", "")))
         self.windows_mode = tk.StringVar(value=windows_mode(settings))
         self.windows_mode_text = tk.StringVar()
+        self.windows_age_text = tk.StringVar()
         self.status = tk.StringVar()
         self.title = tk.StringVar()
         platforms = (WINDOWS_PLATFORM, "Android") if sys.platform == "win32" else ("Android",)
@@ -240,6 +296,8 @@ class Launcher:
         description.configure(textvariable=self.windows_mode_text, justify="left", wraplength=520)
         description.grid(row=2, column=1, columnspan=3, sticky="w")
         self.describe_windows_mode()
+        self.windows_age = self.label(self.windows_inputs, "", PAGE, 10, AMBER)
+        self.windows_age.configure(textvariable=self.windows_age_text, justify="left", wraplength=620)
 
         self.label(content, "Output", PAGE, 10, MUTED).pack(
             anchor="w", pady=(0, 5))
@@ -267,6 +325,19 @@ class Launcher:
         except OSError as error:
             self.events.put(("output", f"Could not remember the game mode: {error}\n"))
 
+    def show_windows_age(self):
+        """Tell the player about a program that is older than its source. It only tells: Play and Build stay as they are."""
+        try:
+            text = windows_program_age()
+        except OSError as error:
+            text = ""
+            self.events.put(("output", f"Could not compare the Windows program with its source: {error}\n"))
+        self.windows_age_text.set(text)
+        if text:
+            self.windows_age.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        else:
+            self.windows_age.grid_remove()
+
     def update_platform(self, *_args):
         windows = self.platform.get() == WINDOWS_PLATFORM
         if windows:
@@ -282,6 +353,7 @@ class Launcher:
         self.play_button.configure(text="Play on Windows" if windows else "Play on Android")
         self.play_button.configure(style="Build.TButton" if windows else "Secondary.TButton")
         if windows:
+            self.show_windows_age()
             self.update_windows_play()
         else:
             self.play_button.state(["!disabled"])
@@ -408,6 +480,7 @@ class Launcher:
                 source = self.windows_assets.get().strip()
                 if not source:
                     return
+            self.show_windows_age()
             self.start_job("Windows launch", "Preparing Windows game…", self.run_windows_play, source,
                            self.windows_mode.get())
             return
@@ -511,10 +584,15 @@ class Launcher:
             raise ValueError("Install CMake and add it to PATH. See port/README.md.")
         result = self.run_command([cmake, "-S", "port", "-B", str(WINDOWS_BUILD), "-A", "x64"], ROOT)
         if result == 0:
+            source = windows_source_digest()
             result = self.run_command([cmake, "--build", str(WINDOWS_BUILD), "--config", "Release"], ROOT)
         if result == 0:
             if not WINDOWS_EXE.is_file():
                 raise ValueError("CMake did not produce the Windows executable.")
+            try:
+                remember_windows_build(source)
+            except OSError as error:
+                self.events.put(("output", f"Could not remember what the program was built from: {error}\n"))
             self.events.put(("output", f"OK WINDOWS {WINDOWS_EXE}\n"))
         return result
 
@@ -546,6 +624,7 @@ class Launcher:
                     self.status.set(f"{self.operation} passed" if value == 0
                                     else f"{self.operation} failed (exit {value})")
                 self.running = False
+                self.show_windows_age()
                 self.games.configure(state="normal")
                 self.build_button.state(["!disabled"])
                 self.play_button.state(["!disabled"])

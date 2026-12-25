@@ -26,7 +26,7 @@ pass is rejected.
 | Pass | Case | Behaviour |
 | --- | --- | --- |
 | 0 camera | 0x219750 | Rejected if the node is already listed. Otherwise SUnsortedNodeEntry +0x160. |
-| 1 light | 0x21978c | No isCulled. SDistanceNodeEntry 0x2173d1 (`retailDistanceNodeEntryDistance`: the node's absolute translation (vt+0x38) against +0x230, plus -0.5 times the squared extent of its getBoundingBox (vt+0x30), in double) pushed to +0x174 (`lightList()`). drawAll never reads or clears +0x174, so the list only grows, as in the original (OG-391). |
+| 1 light | 0x21978c | No isCulled. SDistanceNodeEntry 0x2173d1 (`retailDistanceNodeEntryDistance`: the node's absolute translation (vt+0x38) against +0x230, plus -0.5 times the squared extent of its getBoundingBox (vt+0x30), in double) pushed to +0x174 (`lightList()`). The original's drawAll never reads or clears +0x174, so there the list grows by one entry of 16 bytes per light and frame for the life of the scene manager (OG-391). Deviation of the port (OG-743): drawAll empties the list before the frame's registration. Nothing reads the entries, so nothing else changes. |
 | 2 sky box | 0x2197bc | SUnsortedNodeEntry +0x19c. No isCulled. |
 | 3 automatic | 0x2197d0 | isCulled. A NULL material, a NULL renderer (the driver field +0x14c, getMaterialRenderer vt+0x154 of the type) or a renderer whose isTransparent (vt+0xc) is false gives a solid entry. Otherwise a transparent entry. |
 | 4 solid | 0x219832 | isCulled, then SDefaultNodeEntry +0x1b0. |
@@ -859,7 +859,7 @@ From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs
   OnRegisterSceneNode 0x2d7a59 walks the collectAllNodes snapshot (+0x3ac), which lists both step-4 lights (root
   children since 0x2dfd50). Each runs CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc, then pass 1 (no
   compile grab: 0x2d7b99 sends any pass but 3 / 4 / 6 to CSceneManager::registerNodeForRendering 0x2196fd, 0x2d7bb8..
-  0x2d7bcc), so +0x174 holds 2 entries (and Stats[0] 2 calls) before the first session drawAll; no drawAll clears it.
+  0x2d7bcc), so +0x174 holds 2 entries (and Stats[0] 2 calls) before the first session drawAll.
   * **+0x230 at the compile is (0, 0, 0).** drawAll stores the literal 0 (0x2d8b14) into +0x230 / +0x234 / +0x238
     (0x2d881c..0x2d8820), and overwrites it with the camera's getAbsolutePosition (vt+0xb8, 0x2d883e) only when +0x22c
     (the active camera) is set (0x2d882a). At load step 4 it is NULL: the only camera that becomes active is the

@@ -281,8 +281,8 @@ class RetailSceneManager {
     const std::vector<RetailSceneUnsortedEntry> &skyBoxList() const { return skyBoxes; }    // +0x19c
     const std::vector<RetailSceneUnsortedEntry> &shadowList() const { return shadows; }     // +0x188
     // OG-391: +0x174, the ESNRP_LIGHT list. CCustomSceneManager::drawAll 0x2d87a9 neither renders nor clears it (no
-    // reference to +0x174 in 0x2d87a9..0x2d8c40; the base CSceneManager::drawAll's light pass is not run), so every
-    // registered light stays, one entry per registration, for the manager's life, as in the original.
+    // reference to +0x174 in 0x2d87a9..0x2d8c40; the base CSceneManager::drawAll's light pass is not run), so there every
+    // registered light stays for the manager's life. OG-743: the port's drawAll empties it before the registration.
     const std::vector<RetailSceneDistanceEntry> &lightList() const { return lights; }
     const std::vector<RetailSceneDefaultEntry> &solidList() const { return solids; }        // +0x1b0
     const std::vector<RetailSceneTransparentEntry> &transparentList() const { return transparents; } // +0x1c4

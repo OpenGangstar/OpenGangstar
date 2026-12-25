@@ -20,8 +20,9 @@ at runtime, so it can use headers from an SDK that ships only x64 libraries.
 Initialize the game checkout once. In the launcher,
 choose **Windows x86-64 (Vulkan)**, select your retail game data ZIP or extracted
 folder, choose the game mode, and click **Play on Windows**. Play builds the executable if there is none.
-It does not notice that the sources are newer than the executable: after an update, click
-**Build for Windows** first. The commands below
+When a source file is newer than the executable, for example after an update, the Launcher says so and names
+**Build for Windows**. It builds only when you click that, and Play starts the executable as it is. A folder
+without the sources shows no such notice. The commands below
 show the setup, command-line build, and run from the OpenGangstar repository root.
 
 ```powershell

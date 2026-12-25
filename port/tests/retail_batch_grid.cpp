@@ -245,10 +245,6 @@ void cityTextureLoadOrder() {
             "props_alpha getTextures; the low-detail scene is never loaded");
     require(asked == std::vector<std::string>{"props_alpha.tga", "props_alpha_01.tga", "props_alpha_01.tga"},
             "OG-582: the driver is asked only for a props_alpha name not yet loaded (findTexture)");
-    require(cityBresTextureLoads() == std::vector<std::string>{"og582_a.tga", "og582_shared.tga", "og582_l1.tga",
-                                                                "og582_l2.tga", "og582_l3.tga", "og582_b.tga",
-                                                                "og582_l4.tga"},
-            "OG-598: the BRES-loaded names exclude a driver-only load");
     recordCityAssetsTextureLoads(city, driver);
     require(added().size() == 8, "OG-582: a second report of the same city adds nothing");
 
@@ -271,35 +267,10 @@ void cityTextureLoadOrder() {
     }
     require(refused, "OG-582: a library that references another BRES (AddXRef would load it) is refused");
 
-    // OG-598: GS3DStuff::unload. A driver-only load survives; a kept name (still held) keeps its place.
-    recordCityTextureLoad("og582_sun.tga");
-    const auto released = releaseCityBresTextureLoads({"og582_l2.tga"});
-    require(released == std::vector<std::string>{"og582_a.tga", "og582_shared.tga", "og582_l1.tga", "og582_l3.tga",
-                                                  "og582_b.tga", "og582_l4.tga"},
-            "OG-598: the released names, in their load order");
-    require(added() == std::vector<std::string>{"og582_l2.tga", "props_alpha.tga", "og582_sun.tga"},
-            "OG-598: survivors keep their order once the session's BRES names are released");
-    require(cityBresTextureLoads() == std::vector<std::string>{"og582_l2.tga"},
-            "OG-598: a kept name stays a BRES-loaded name");
-    // The next session loads the parts in another order: released names come back after the survivors.
-    CityAssets next;
-    next.districts.push_back(CityDistrict{});
-    next.districts.back().scene = city.districts[2].scene;
-    next.districts.push_back(CityDistrict{});
-    next.districts.back().scene = city.districts[1].scene;
-    next.geometryLibraries = city.geometryLibraries;
-    recordCityAssetsTextureLoads(next, driver);
-    require(added() == std::vector<std::string>{"og582_l2.tga", "props_alpha.tga", "og582_sun.tga", "og582_b.tga",
-                                                 "og582_l1.tga", "og582_a.tga", "og582_l4.tga", "og582_shared.tga",
-                                                 "og582_l3.tga"},
-            "OG-598: a released texture is numbered in the next session's load order");
-    require(releaseCityTextureLoad("og582_sun.tga") && !releaseCityTextureLoad("og582_sun.tga"),
-            "OG-598: an explicit driver removeTexture erases one name, once");
-    // Leave the process's load order as it was for the retail assets run.
-    releaseCityBresTextureLoads({});
-    require(releaseCityTextureLoad("props_alpha.tga") && cityTextureLoads(0) == base && cityBresTextureLoads().empty(),
-            "OG-598: releasing every name restores the load order");
-    std::cout << "OG-582 city texture load order and OG-598 release checked\n";
+    // OG-598: a later game of the process loads the same city again, and the order does not move.
+    recordCityAssetsTextureLoads(city, driver);
+    require(added().size() == 8 && added().front() == "og582_a.tga", "OG-598: a second game keeps the load order");
+    std::cout << "OG-582 city texture load order checked\n";
 }
 
 void synthetic() {
@@ -830,7 +801,6 @@ int wmain(int argc, wchar_t** argv) {
         synthetic();
         cityMeshMaterialWordsRows();
         compileTextureNullRule();
-        cityTextureLoadOrder();
         std::cout << "Synthetic batch-grid checks passed.\n";
         std::filesystem::path assets, dump, scene;
         std::int32_t width = 480; // sWindowWidth at load step 4 (the production reference surface)
@@ -840,7 +810,9 @@ int wmain(int argc, wchar_t** argv) {
             if (std::wstring(argv[i]) == L"--scene") scene = argv[i + 1];
             if (std::wstring(argv[i]) == L"--width") width = std::stoi(argv[i + 1]);
         }
-        if (!assets.empty()) retail(assets, dump, scene, width);
+        // Each fills the load order of the process, so one run does one of them.
+        if (assets.empty()) cityTextureLoadOrder();
+        else retail(assets, dump, scene, width);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << "\n";

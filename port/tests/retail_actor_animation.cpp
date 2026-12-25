@@ -112,6 +112,21 @@ void bindingAndCache() {
     { RetailActorAnimationBinding next(catalog,scene,clock,flags); }
     require(scene.calls.front()=="construct" && scene.calls[1]=="detach" && scene.sharedTimeline,
             "Later binding reuses the application's retained first timeline without reinitializing combat sequence");
+    { // OG-743: the pooled NPCs of one model share its bound clips; another model has its own; the last binding frees them.
+        std::weak_ptr<const std::vector<CityAnimationClip>> left;
+        {
+            auto moved = source;
+            moved.nodes.insert(moved.nodes.begin(), CityNode{});
+            Scene otherScene(moved);
+            RetailActorAnimationBinding same(catalog, scene, clock, flags), other(catalog, otherScene, clock, flags);
+            left = catalog.bound(moved);
+            require(&same.clip(1) == &binding.clip(1) && &other.clip(1) != &binding.clip(1) &&
+                        *binding.rootChannel(1).node == 0 && *other.rootChannel(1).node == 1 && !left.expired(),
+                    "OG-743: bindings of one model share the bound clips, and each model's tracks name its own nodes");
+        }
+        require(left.expired(), "OG-743: a model's bound clips end with its last binding");
+        clock.cursor = 23;
+    }
     Weapon weapon;
     require(binding.select({202,1,true,true,false}, false, weapon) == RetailAnimationSelection::accepted,
             "Genuine indexed interval selected");

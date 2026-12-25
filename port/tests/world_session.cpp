@@ -3466,7 +3466,7 @@ void retail(const std::filesystem::path &directory) {
         // without a registration; the trailing lightCount() entries are the step-4 lights whatever their identity.
         // OG-396: each light runs CLightSceneNode::OnRegisterSceneNode 0x259335 over its collada::CLightSceneNode ctor
         // 0x2a00f1 LightData (santa_monica.bdae: Direct01-light Type 2, ambient-environment-light Type 3) and registers
-        // pass 1: one SDistanceNodeEntry per light on +0x174, which only grows.
+        // pass 1: one SDistanceNodeEntry per light on +0x174, which the port's drawAll empties first (OG-743).
         {
             std::optional<std::uint32_t> cityRoot;
             for (std::uint32_t id = 0; id < host.cityNodes() && !cityRoot; ++id)
@@ -3476,6 +3476,7 @@ void retail(const std::filesystem::path &directory) {
             require(cityRoot.has_value() && scene->lightCount() >= 1, "OG-390: the retail city has a root and lights");
             const auto callsBefore = manager.registrationCalls();
             const auto lightsBefore = manager.lightList().size();
+            require(lightsBefore == scene->lightCount(), "OG-743: the frames before left one frame's lights on +0x174");
             std::vector<RetailVisibilityEntry> lent(3 + scene->lightCount(), *cityRoot);
             const auto lentStop = rejection([&] { session->boundary().registerRenderables(lent); });
             bool lightEntries = manager.lightList().size() == lightsBefore + scene->lightCount();

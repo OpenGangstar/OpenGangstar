@@ -105,22 +105,20 @@ The post-city order (game objects, sky, glow, lock, guns, map, blood, trail) alr
     NULL, so the numbering does not move.
 - **Path matching.** Names are image names, not the absolute paths findTexture compares (HUD.md "OG-535").
 
-## OG-598: names released at GS3DStuff::unload
+## OG-598: a later game in one process
 
-Menus::Map::Update 0x2ebb31 calls GS3DStuff::unload at 0x2ebc2a. The session's CResFiles die there.
-- ~CResFile 0x2ae035 runs releaseTextures 0x2ad2fd, which drops each image record's ITexture.
-- When only CTextureManager still holds a texture, CNullDriver::removeTexture 0x2c071d (CTextureManager::removeTexture
-  0x2b7ee9) erases it.
-- The next session's getTexture allocates a new ITexture, in that session's load order.
+In the original, Menus::Map::Update 0x2ebb31 calls GS3DStuff::unload at 0x2ebc2a. The game's CResFiles end there, and
+~CResFile 0x2ae035 releases their textures (releaseTextures 0x2ad2fd; the chain is in port/build/reviews/OG-585). The next
+game allocates new ones.
 
-The release chain is in port/build/reviews/OG-585.
+The port keeps the load order for the whole process, and this is right as it is:
+- **No surface can get a wrong picture.** The number is only a sort key of drawAll. A picture is found by its file name, and
+  all BRES files are in one folder, so it does not matter which one named it first.
+- **Every game has the same order.** A game asks for all of its 60 textures while it loads, in the same order each time. Three
+  games in one process and one in a fresh process had the same 60 names in the same order at their start and after a tour of
+  the city, with the same pixels (port/build/reviews/OG-743/logs/textures598.txt).
+- **Releasing the names would only move the port's order away.** backgroundTex, add-sun, add-glow and the trail texture stay
+  loaded in the original, so with a release they came first in the second game. In the original the number is a heap address,
+  and where the new textures land beside those four is the allocator's choice. No data says that it changes.
 
-The port's functions are in city_assets.h:
-- `cityBresTextureLoads` lists the names some BRES load asked for.
-- `releaseCityBresTextureLoads(kept)` erases them from the load order, except `kept`. `kept` is for names still held
-  by a live SMaterial store, or by a CResFile that the unload does not destroy.
-- Names only the driver loaded keep their place, because no image table held them: add-sun, backgroundTex, add-glow
-  and the trail texture.
-- `releaseCityTextureLoad(name)` stands for an explicit driver removeTexture, such as Map::clean's map texture.
-
-These functions are not wired into the quit path yet (port/build/reviews/OG-582/notes.md, follow-ups).
+The functions that OG-598 had prepared for a release were never called, and OG-743 removed them.

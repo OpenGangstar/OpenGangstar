@@ -317,10 +317,8 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
                                              const RetailMaterialRendererRegistry& registry);
 
 // OG-490: the three-argument list with the collected 'lght' nodes left out of the registration walk and appended to
-// `lights` (in collection order) instead of throwing. CLightSceneNode::OnRegisterSceneNode 0x259335 registers no
-// drawable (ESNRP_LIGHT: render 0x2596e1 adds the driver's dynamic light), so the surfaces are the original's; what
-// is lost is the dynamic light's contribution to lit materials drawn after it. The caller names that open item for
-// each node returned.
+// `lights` (in collection order) instead of throwing. Nothing is lost: the original's game never lights anything with
+// these nodes (OG-733, ACTOR_SCENE.md "Lights have no effect").
 RetailActorDrawList retailActorSceneDrawListWithoutLights(RetailActorScene& scene,
                                                           const RetailActorDeformationPipeline* deformation,
                                                           const RetailMaterialRendererRegistry& registry,

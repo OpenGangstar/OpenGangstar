@@ -332,6 +332,7 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
         active->onRegisterSceneNode(*this);       // 0x2d8832 vt+0x10
         cameraPosition = active->absolutePosition(); // 0x2d883e vt+0xb8
     }
+    lights.clear(); // OG-743, a recorded deviation (SCENE_MANAGER.md): the original's list grows with every frame
     host.registerSceneNodes(*this); // 0x2d8858 vt+0x188
 
     pass = RetailSceneRenderPass::camera; // 0x2d889e

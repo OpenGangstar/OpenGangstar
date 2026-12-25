@@ -19,14 +19,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace {
 void require(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
@@ -538,6 +541,7 @@ void actualAssets(const std::filesystem::path& directory) {
                                           "./suburbs.bdae"};
     std::map<std::string, std::size_t> loadedCount, failed;
     std::size_t particleScenes = 0, billboardScenes = 0, billboardNodes = 0, propertyNodes = 0, lightScenes = 0;
+    std::vector<std::string> lit, forced; // OG-732 / OG-733: the scenes with a light, and those whose particles have a force
     for (const auto& path : paths) {
         std::shared_ptr<RetailActorLoadedResource> resource;
         try {
@@ -572,6 +576,9 @@ void actualAssets(const std::filesystem::path& directory) {
                 billboardNodes += billboards;
                 propertyNodes += properties;
                 lightScenes += !scene->lights().empty();
+                if (!scene->lights().empty()) lit.push_back(path);
+                for (auto* node : scene->particleSystems())
+                    if (!node->particleSystem()->boundForces().empty()) forced.push_back(path);
             }
             if (factory != RetailActorNodeFactory::gameFactory || !billboards) continue;
             // A billboard library: hidden billboard subtrees do not register; once shown they draw
@@ -596,6 +603,14 @@ void actualAssets(const std::filesystem::path& directory) {
     std::cout << "particle scenes " << particleScenes << ", billboard scenes " << billboardScenes << " ("
               << billboardNodes << " nodes of " << propertyNodes << " billboard=1 SNodes), light scenes " << lightScenes
               << '\n';
+    require(lit == std::vector<std::string>{"./blood_puddle.bdae"}, "blood_puddle is the only actor scene with a light");
+    require(forced == std::vector<std::string>{"./p_sand_00.bdae", "./p_sand_01.bdae"}, "only the sand scenes have a force");
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
+        if (!entry.is_regular_file() || entry.path().filename().string().rfind("p_sand_0", 0) == 0) continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        require(bytes.find("p_sand") == std::string::npos, entry.path().string() + " names a scene with a force");
+    }
     require(failed["resource"] == 0, "every retail .bdae resource loads");
     require(failed["default"] == districts.size() && failed["game"] == districts.size() &&
             failed["car"] == districts.size(), "exactly the district scenes fail");

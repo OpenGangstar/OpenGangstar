@@ -1627,20 +1627,6 @@ bool cityOg582DecodeOrderTextureLoads();
 // A library missing from city.geometryLibraries, or a library that references another BRES (AddXRef 0x2deebd would
 // load it), throws.
 void recordCityAssetsTextureLoads(const CityAssets& city, const std::function<bool(const std::string&)>& driverLoads);
-// OG-598: GS3DStuff::unload 0x2de919 (Menus::Map::Update 0x2ebc2a) destroys the session's CResFiles. ~CResFile 0x2ae035
-// runs releaseTextures 0x2ad2fd, which drops each image record's ITexture; when only CTextureManager still holds it,
-// CNullDriver::removeTexture 0x2c071d / CTextureManager::removeTexture 0x2b7ee9 erase it, and the next session's
-// getTexture allocates a new ITexture in its own load order.
-// cityBresTextureLoads: the names in the load order that some BRES load asked for (an image record held them), in
-// load order. releaseCityBresTextureLoads erases every such name from the load order except those in `kept` (a name a
-// live SMaterial store or a CResFile the unload does not destroy still holds) and returns the erased names in their
-// former order. A name only the video driver loaded (add-sun, backgroundTex, add-glow, the trail texture) was never
-// in an image table and keeps its place. releaseCityTextureLoad erases one name, as an explicit driver removeTexture
-// does (Map::clean's map texture); false when the name is not in the load order. cityBresTextureLoaded's results stay:
-// they record whether the file opens and decodes.
-std::vector<std::string> cityBresTextureLoads();
-std::vector<std::string> releaseCityBresTextureLoads(const std::set<std::string>& kept);
-bool releaseCityTextureLoad(const std::string& name);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 // OG-389: the ambient pedestrians' clips are cut from libraries.require(retailActorAnimationResource).
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,

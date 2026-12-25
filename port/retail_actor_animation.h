@@ -2,7 +2,10 @@
 
 #include "retail_animation.h"
 
+#include <map>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 // Owns decoded clips in ORIGINAL indexed timeline order. Exact name lookup is
 // first-match strcmp semantics; duplicate names never replace indexed entries.
@@ -13,8 +16,13 @@ class RetailActorAnimationCatalog {
     const CityAnimationClip& at(std::int32_t animation) const;
     std::int32_t find(std::string_view exactName) const;
     const std::vector<CityAnimationClip>& clips() const { return entries; }
+    // OG-743: the clips with their tracks bound to the nodes of `model`, one copy for all live bindings of that model.
+    // A copy is about 0.5 MB, and the scene pools make a binding for each NPC and never drop it. The model outlives its
+    // bindings (below), so a live copy's address names one model.
+    std::shared_ptr<const std::vector<CityAnimationClip>> bound(const CityScene& model) const;
   private:
     std::vector<CityAnimationClip> entries;
+    mutable std::map<const CityScene*, std::weak_ptr<const std::vector<CityAnimationClip>>> boundEntries;
 };
 // OG-389: Character's catalogue is cut from the one decoded library (RetailActorAnimationGlobals over
 // CityAnimationLibraries::require(retailActorAnimationResource)); there is no separate catalogue loader.
@@ -110,7 +118,7 @@ class RetailActorAnimationBinding {
     const CityScene& model;
     RetailAnimationClock* clock;
     std::uint32_t* flags;
-    std::vector<CityAnimationClip> boundClips;
+    std::shared_ptr<const std::vector<CityAnimationClip>> boundClips;
     const void* actor = nullptr;
     const void* root = nullptr;
     const void* shadow = nullptr;

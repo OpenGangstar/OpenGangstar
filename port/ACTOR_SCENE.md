@@ -334,6 +334,23 @@ Runtime behaviour:
   (`retailColladaLightSceneNode`, OG-396) the box is.
 * **Subtree extraction** of any of these nodes throws.
 
+### Lights have no effect (OG-733)
+
+The original never lights anything with a CLightSceneNode, so the port draws the same picture without one. From the
+ARM code (listings in port/build/reviews/OG-743/arm):
+
+* `OnRegisterSceneNode` 0x259335 puts the node into the scene manager's light list (+0x174). `CCustomSceneManager::drawAll`
+  0x2d87a9 renders the lists +0x160, +0x1b0, +0x188 and +0x1c4 and never reads +0x174, so `render` 0x2596e1, which would give the
+  light to the driver (`addDynamicLight` 0x2c87c9), never runs.
+* Lighting is off in the driver as well. `CCommonGLDriver::setBasicRenderStates` 0x2c6661 answers a change of a material's
+  lighting flag with `glDisable(GL_LIGHTING)` for both values (0x2c6730..0x2c6734). The driver's only two `glEnable(GL_LIGHTING)`
+  (0x2d0a42 and 0x2d0cd0) restore what `glIsEnabled` answered before a stencil shadow.
+* `blood_puddle.bdae` is the only actor scene of the data with a light. Its puddle hangs below a character, and
+  `GS3DStuff::updateVisibility` collects a character's subtree by the types skin and mesh only (0x2dc20c), so the retail session
+  never registers that node: the throw above stands for data that does not exist.
+
+The session's two city lights do register, as in the original, and nothing reads the list.
+
 Retail coverage (`retail_actor_scene_particles_assets`):
 
 * 351 of 359 `.bdae` load with each of the three factories.
@@ -353,13 +370,15 @@ factory" check, and they are drawn through the batch grid, not as actor scenes.
 Unresolved (explicit, documented):
 
 * **PForce application.** Gravity, wind and deflector forces are not applied in
-  RetailParticleSystem, so a particle node with a bound force throws when animated.
+  RetailParticleSystem, so a particle node with a bound force throws when animated. Play cannot reach
+  it: only `p_sand_00` and `p_sand_01` have a force, and nothing names them (PARTICLES.md "OG-732").
 * **CLightSceneNode.** OG-391 ports `doLightRecalc` 0x259150 and OnRegisterSceneNode 0x259335
   (`retailDoLightRecalc`, `retailLightOnRegisterSceneNode`, SCENE_MANAGER.md). OG-396 decodes the
   SLight rows (`CityLight`) and ports the ctor's conversion 0x2a00f1 and `setLightData`
   (`retailColladaLightSceneNode`); the session's city lights use them. An actor scene's light node
   keeps only its row index (`RetailActorLight::sourceIndex` into `CityScene::lights`), so its
-  registration still throws. render 0x2596e1 is not ported.
+  registration still throws, which play cannot reach. render 0x2596e1 is not ported and needs not be: see
+  "Lights have no effect" below.
 * **Several emitters or several bound materials** throw. The per-material DiffuseColorTrack
   selection is not established.
 * **TextureTransformTrack.** prepareMaterial's `getAnimation(effect, 0x100, 0xff)` sets +0x1ac,

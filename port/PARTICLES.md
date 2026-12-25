@@ -202,6 +202,16 @@ parameter samples identical. By inspection the previous float-time BirthRate sam
 same bracket and `a + (b - a) * t`, so it agreed at integer ms (not separately run against the
 oracle); the behavioural change is the integer time argument.
 
+## Gravity is never needed (OG-732)
+
+`p_sand_00` and `p_sand_01` are the only 2 of the 359 `.bdae` files with a force record, one gravity force each. No play can load them:
+
+* No other file of the 1148 in the game data contains `p_sand`, in 8 or 16 bit text, or inside a compressed file.
+* The library does not contain it either. Its scene names are complete strings (`./p_smoke_00.bdae`, `./p_fire_00.bdae`,
+  `./p_explosion_00.bdae`, `./p_blood_00.bdae` among them), and no format string builds such a name.
+
+`retail_actor_scene_particles_assets` checks both counts of the data. The script is port/build/reviews/OG-743/probe/audit_scenes.py.
+
 ## Limitations
 
 * Sphere and cylinder domains, the zero-Direction random direction, `TextureTransformTrack`
@@ -209,7 +219,7 @@ oracle); the behavioural change is the integer time argument.
   zero direction) or has no hook (UV animation; the OG-231 actor scene node rejects a
   channel-0x100 animation at construction) rather than guess. PForce gravity IS reached
   (`p_sand_00`/`p_sand_01`, SForce type 0, OG-231); it has no hook, and the actor scene node
-  throws when such a system is animated.
+  throws when such a system is animated. Play cannot reach that: "OG-732" below.
 * libm (`sin`, `cos`, `sinf`, `cosf`, `sqrtf`) is the host CRT on both sides; bionic ulp behaviour
   is not established. The SParticle words +0x4c..+0x4f and trail vertex normals are never written
   by the original and are not compared.

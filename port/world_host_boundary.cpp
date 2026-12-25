@@ -2179,7 +2179,10 @@ RetailBulletTraceSceneNode &RetailWorldSessionBoundary::bulletManagerSceneNode()
 
 RetailSceneRenderNode &RetailWorldSessionBoundary::bulletManagerRenderNode() { return *bulletNode; }
 
-RetailSceneDrawAllHost &RetailWorldSessionBoundary::sceneDrawAllHost() { return *drawAllHost; }
+RetailSceneDrawAllHost &RetailWorldSessionBoundary::sceneDrawAllHost() {
+    o.driver.transforms.calls.clear(); // OG-743: one drawAll's calls; the list grew with every frame before
+    return *drawAllHost;
+}
 
 RetailSceneRenderNode &RetailWorldSessionBoundary::cameraRenderNode() { return *cameraRender; }
 

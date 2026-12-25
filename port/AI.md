@@ -642,9 +642,19 @@ These clips do not play in the original either, and the port keeps the names. Th
   `Character::runToLocation` 0x2f3fa5 returns at once for a Character who is down. Nothing gives the order again after
   he has got up, so a script that waits for the end of the run (opcode 5) waits for good.
 
-One script can reach this: script 52. Command 32 gives LC_00 `cut_gesture_pointBack`, a dialogue the player can tap away
-follows, and command 38 waits for the run. A tap within about 3 seconds after command 32 leaves him standing. The
-way out is the Skip button, which ends the cinematic. The original has the same dead end, so there is no deviation.
+One script stops because of this: script 52. Command 32 gives LC_00 `cut_gesture_pointBack`, a dialogue the player can tap away
+follows, and command 38 waits for the run. A tap within about 3 seconds after command 32 leaves him standing, and in the
+original only the Skip button, which ends the cinematic, gets the player out.
+
+Deviation of the port (OG-743): an order to run that a script gives in a cinematic to an NPC who is down is not lost. He
+starts to run as soon as he is on his feet (`RetailNpc::runOrderWaits`). Nothing else changes. The order is lost as in the
+original when it comes outside a cinematic, or when the cinematic is over before he is up. An order to stop, to wait, to walk,
+to run, to attack or to get into a car replaces it, and so does an animation that a script gives him. Nothing of it is left
+when he despawns.
+
+Script 41 has the same order without the dead end. Command 96 gives Abuelita_00 `cut_gesture_pointFront`, and command 101
+orders her to run while she is down. No command waits for that run, and command 116 puts her at her next marker. In the
+original she stays where she is until then; in the port she runs as the script says.
 
 Two waits in play have the same kind of dead end without a wrong name, because `NPC::die` 0x2ff01c does not set the bit
 opcode 5 waits for (+356 0x4000). In script 57 the wait of command 106 or 107 stands for good when the Player kills

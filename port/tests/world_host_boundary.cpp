@@ -1010,8 +1010,7 @@ void trailNodes() {
         trails.update();
         w.graph.animateRoot(++time);
         w.graph.collectAllNodes();
-        w.driver.transforms.calls.clear();
-        scene.drawAll(b.sceneDrawAllHost());
+        scene.drawAll(b.sceneDrawAllHost()); // OG-743: each drawAll starts an empty transform list
         Frame f;
         for (const auto &r : b.registrations())
             if (r.node == RetailWorldSessionBoundary::RenderNode::trail)

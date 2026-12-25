@@ -1470,12 +1470,12 @@ array by addTexture 0x2b8279. Its address is the allocator's choice and can reus
 numbered again, in the next session's own load order and after the survivors. So retail numbering restarts per session
 for the textures unload released, and does not restart for the survivors.
 
-**Port deviation (not fixed here; the files are outside OG-585).** `RetailTextureIdentities` belongs to the session
+**The port keeps one order (OG-598, OG-743).** `RetailTextureIdentities` belongs to the session
 (RetailSessionBoundary). A new session numbers again from the compile table, but it reads `cityTextureLoads(0)`, the
 process's first-ask order. `appendCityTextureLoad` (city_assets.cpp) keys that order by name and never removes a name.
-So a second session in one process numbers its textures in the first session's order, including names it never loads.
-The `--quit-to-menu-smoke-test` (OG-476: Continue, quit, Continue in the same process) reaches this. The single-session
-smokes and pins do not. Follow-up: port/build/reviews/OG-585/notes.md FU-1.
+So a second session in one process numbers its textures in the first session's order. Every session asks for the same
+textures in the same order while it loads, so this is also the order that a fresh process has. TEXTURES.md "OG-598" has the
+evidence and the reasons.
 
 **CMaterial::get 0x2a2625 (the OG-583 review's edge).** get reads CMaterial +0x18, an effect library image. When that is
 NULL it returns this + 0x20 at once (0x2a2630) and touches neither +0x28 (SMaterial layer 0) nor +0x78 (SMaterial

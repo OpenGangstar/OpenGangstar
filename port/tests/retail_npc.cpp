@@ -7156,6 +7156,10 @@ void replayOriginal() {
             r.c.RetailNpc::walkToLocation(cfg.vec("point"));
         } else if (family == "run") {
             r.c.RetailNpc::runToLocation(cfg.vec("point"));
+            // OG-743: the port's own question, whether an order to an NPC who is down comes in a cinematic.
+            auto &events = w.logger.events;
+            if (const auto own = std::find(events.begin(), events.end(), "inCinematic"); r.c.isDown() && own != events.end())
+                events.erase(own);
         } else if (family == "applyDamage") {
             r.c.RetailNpc::applyDamage(std::int32_t(cfg.num("amount")), r.hit ? &r.hit->levelObject() : nullptr, true);
         } else if (family == "setTarget") {
@@ -7491,6 +7495,53 @@ void turnInWalk() {
         require(turned(walk) == std::make_pair(false, true), "OG-721: an NPC's walk keeps its clip and the turn waits");
     require(turned(0) == std::make_pair(true, false), "OG-721: without a walk an NPC's turn ends in the idle");
     require(turned(5) == std::make_pair(true, false), "OG-721: a path follower's turn ends as in the original");
+}
+
+// OG-743, a recorded deviation (AI.md): a cinematic's order to run that comes while the NPC is down starts once he is up.
+void runOrderWhileDown() {
+    using After = std::function<void(World &, Rig &)>;
+    const auto runs = [](bool cinematic, const After &after = {}, bool cinematicLater = false, std::int32_t scriptClip = 0) {
+        World w{Config(std::string("cat428=1;anim=-1;flags240=2;pos=0,0,0;front=0,1,0;right=1,0,0;height=10;maxHealth=77;health=77;"
+                                    "wType=6;weapon=0;weaponType=0;cinematic=") +
+                       (cinematic ? "1" : "0"))};
+        Rig r(w);
+        const std::string run = "v:setAnimation(" + std::to_string(r.c.getSpecificAnimation(188)) + ",3f800000,1,1,0)";
+        const auto frame = [&](std::int32_t clip) { // an update that finds this clip: does he run after it?
+            r.c.movementState().animation.animation = clip;
+            w.logger.events.clear();
+            w.logger.recording = true;
+            r.c.update(16);
+            w.logger.recording = false;
+            return std::find(w.logger.events.begin(), w.logger.events.end(), run) != w.logger.events.end();
+        };
+        r.c.runToLocation({0.f, -1000.f, 0.f});
+        require(r.c.movementState().animation.animation == -1 && (r.c.flags356Value() & 2u), "OG-743: the order leaves him down");
+        const bool down = frame(-1);
+        if (after)
+            after(w, r);
+        if (cinematicLater)
+            w.host.cinematic = true;
+        const bool rising = frame(164), up = frame(scriptClip ? scriptClip : r.c.getSpecificAnimation(165));
+        require(!down && !rising, "OG-743: he does not run before he is up");
+        return up;
+    };
+    require(runs(true), "OG-743: in a cinematic the run starts when he is up");
+    require(!runs(false), "OG-743: outside a cinematic the order stays lost, as in the original");
+    require(!runs(false, {}, true), "OG-743: an order from before the cinematic stays lost");
+    require(!runs(true, [](World &w, Rig &) { w.host.cinematic = false; }), "OG-743: the cinematic is over before he is up");
+    // What replaces the order. Each time +356 bit 2 is set again, so that only the forgotten order keeps him from running.
+    const auto replaced = [&](const After &by, const char *what) {
+        require(!runs(true, [&](World &w, Rig &r) { by(w, r); r.c.flags356Word() |= 2u; }),
+                std::string("OG-743: the order is gone after ") + what);
+    };
+    require(runs(true, [](World &, Rig &r) { r.c.flags356Word() |= 2u; }), "OG-743: +356 bit 2 alone changes nothing");
+    replaced([](World &, Rig &r) { r.c.walkToLocation({0.f, -1000.f, 0.f}); }, "an order to walk");
+    replaced([](World &, Rig &r) { r.c.stop(); }, "an order to stop");
+    replaced([](World &, Rig &r) { r.c.goToVehicle(nullptr, true, true, false, false); }, "an order to get into a car");
+    replaced([](World &, Rig &r) { r.c.enable(); r.c.movementState().movementFlags = 2u; }, "the pool's reuse");
+    require(!runs(true, {}, false, 7), "OG-743: an animation of the script replaces it");
+    require(!runs(true, [](World &, Rig &r) { r.c.wait(100); }), "OG-743: an order to wait replaces it");
+    require(!runs(true, [](World &, Rig &r) { r.c.flags356Word() |= 0x40u; }), "OG-743: an attack replaces it");
 }
 
 // ---- Load over real retail NPC records (OG-116 GameObjectManager loader).
@@ -7854,6 +7905,7 @@ int main(int argc, char **argv) {
         uncleanedNpcFade();
         checkedDomains();
         turnInWalk();
+        runOrderWhileDown();
         {
             const auto grabbed = npcgrab::run();
             std::cout << "retail_npc: NPC grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps

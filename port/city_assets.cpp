@@ -1134,9 +1134,6 @@ std::vector<std::string> cityTextureLoadOrder;
 std::set<std::string> cityTextureLoadNames;
 // OG-583: getTexture's result for each BRES image at the load that first named it (cityBresTextureLoaded).
 std::map<std::string, bool> cityBresTextureResults;
-// OG-598: every name a BRES load asked getTexture for (updateExternalResources 0x2adb90), so a name whose ITexture an
-// image record held (cityBresTextureLoads, releaseCityBresTextureLoads).
-std::set<std::string> cityBresTextureNames;
 // OG-582: set while loadCityAssets decodes the city. Its BRES loads join the load order afterwards, in the original's
 // order (recordCityAssetsTextureLoads), not in the port's decode order.
 thread_local bool cityTextureLoadsDeferred = false;
@@ -1144,13 +1141,6 @@ thread_local bool cityTextureLoadsDeferred = false;
 void appendCityTextureLoad(const std::string& name)
 {
     if (cityTextureLoadNames.insert(name).second) cityTextureLoadOrder.push_back(name);
-}
-
-// A BRES load's getTexture for one image record (callers hold cityImageOwnerMutex).
-void appendCityBresTextureLoad(const std::string& image)
-{
-    cityBresTextureNames.insert(image);
-    appendCityTextureLoad(image);
 }
 
 void registerCityImageOwners(FileSystemBase& assets, const CityScene& scene)
@@ -1177,7 +1167,7 @@ void registerCityImageOwners(FileSystemBase& assets, const CityScene& scene)
         if (std::find(owners.begin(), owners.end(), scene.path) == owners.end()) owners.push_back(scene.path);
         // OG-535: CResFileManager::updateExternalResources 0x2adb90 asks getTexture for each image record, in record
         // order, when the BRES loads. OG-582: loadCityAssets reports its BRES loads afterwards, in the original's order.
-        if (!cityTextureLoadsDeferred) appendCityBresTextureLoad(image);
+        if (!cityTextureLoadsDeferred) appendCityTextureLoad(image);
     }
 }
 
@@ -2310,7 +2300,7 @@ void recordCityAssetsTextureLoads(const CityAssets& city, const std::function<bo
         if (!loaded.insert(scene.path).second) return;
         const std::lock_guard lock(cityImageOwnerMutex);
         for (const auto& image : scene.images)
-            if (!image.empty()) appendCityBresTextureLoad(image);
+            if (!image.empty()) appendCityTextureLoad(image);
     };
     const auto library = [&](const std::string& path) -> const CityScene& {
         const auto found = city.geometryLibraries.find(path);
@@ -2371,45 +2361,6 @@ void recordCityAssetsTextureLoads(const CityAssets& city, const std::function<bo
                     throw std::runtime_error("OG-582: the city library " + node.geometry[*instance.geometry].sourcePath +
                                              " references another BRES.");
     }
-}
-
-std::vector<std::string> cityBresTextureLoads()
-{
-    const std::lock_guard lock(cityImageOwnerMutex);
-    std::vector<std::string> names;
-    for (const auto& name : cityTextureLoadOrder)
-        if (cityBresTextureNames.count(name)) names.push_back(name);
-    return names;
-}
-
-std::vector<std::string> releaseCityBresTextureLoads(const std::set<std::string>& kept)
-{
-    const std::lock_guard lock(cityImageOwnerMutex);
-    std::set<std::string> released;
-    for (auto name = cityBresTextureNames.begin(); name != cityBresTextureNames.end();) {
-        if (kept.count(*name)) {
-            ++name;
-            continue;
-        }
-        if (cityTextureLoadNames.erase(*name)) released.insert(*name);
-        name = cityBresTextureNames.erase(name);
-    }
-    std::vector<std::string> order;
-    for (const auto& name : cityTextureLoadOrder)
-        if (released.count(name)) order.push_back(name);
-    cityTextureLoadOrder.erase(std::remove_if(cityTextureLoadOrder.begin(), cityTextureLoadOrder.end(),
-                                              [&](const std::string& name) { return released.count(name) != 0; }),
-                               cityTextureLoadOrder.end());
-    return order;
-}
-
-bool releaseCityTextureLoad(const std::string& name)
-{
-    const std::lock_guard lock(cityImageOwnerMutex);
-    cityBresTextureNames.erase(name);
-    if (!cityTextureLoadNames.erase(name)) return false;
-    cityTextureLoadOrder.erase(std::find(cityTextureLoadOrder.begin(), cityTextureLoadOrder.end(), name));
-    return true;
 }
 
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,

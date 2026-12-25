@@ -447,11 +447,13 @@ void RetailNpc::init() {
     unknown344 = 0;
     waitElapsed = -1;
     flags356 = 0;
+    runOrderWaits = false;
 }
 
 void RetailNpc::enable() {
     RetailCharacter::enable();
     flags356 = 0;
+    runOrderWaits = false;
     setHealth(maxHealthField());
     if (!weaponType)
         throw std::logic_error("NPC weaponType (+392) read before Load wrote it.");
@@ -467,6 +469,7 @@ void RetailNpc::clean() {
     }
     RetailCharacter::clean();
     flags356 = 0;
+    runOrderWaits = false;
     avoid.reset();
     avoidKnown = false;
 }
@@ -505,12 +508,14 @@ bool RetailNpc::isCop() { return retailNpcIsCopMetatype(metatype()); }
 void RetailNpc::stop() {
     characterStop();
     flags356 &= ~3u;
+    runOrderWaits = false;
 }
 
 void RetailNpc::runToLocation(const Point &point) {
     if (isDead())
         return;
     flags356 = (flags356 & 0xffffbfe2u) | 2;
+    runOrderWaits = isDown() && characterWorld().host.inCinematic(); // Character::runToLocation loses the order (OG-743)
     setDestination(point, 100);
     characterRunToLocation(point);
 }
@@ -519,6 +524,7 @@ void RetailNpc::walkToLocation(const Point &point) {
     if (isDead())
         return;
     flags356 = (flags356 & 0xffffbfe1u) | 1;
+    runOrderWaits = false;
     setDestination(point, 100);
     characterWalkToLocation(point);
 }
@@ -758,6 +764,7 @@ struct RetailNpc::VehicleApproach final : RetailNpcVehicleApproach {
 
 void RetailNpc::goToVehicle(const std::shared_ptr<RetailNpcVehicle> &value, bool left, bool run, bool force,
                             bool flag) {
+    runOrderWaits = false;
     VehicleApproach approach(*this);
     retailNpcGoToVehicle(approach, value, left, run, force, flag);
 }
@@ -997,6 +1004,12 @@ void RetailNpc::update(std::int32_t elapsed) {
         }
         // 0x300206
         if (!(flags356 & 0x400u)) {
+            // OG-743: he is on his feet again. The order that waited counts only if he got up by himself (clip 164, then the
+            // idle clip) and nothing else keeps him busy: a script's animation takes its place.
+            const bool isUp = runOrderWaits && !isCurrentAnimation(164);
+            const bool runsNow = isUp && isCurrentAnimation(getSpecificAnimation(165));
+            if (isUp)
+                runOrderWaits = false;
             if ((flags356 & 0x840u) == 0x40u && !(movementState().movementFlags & 0x30000u) &&
                 !(flags356 & 0x2000u)) {
                 if (!attackState452 && !isDown()) {
@@ -1006,6 +1019,8 @@ void RetailNpc::update(std::int32_t elapsed) {
                 }
                 host.attackCurrentTarget(*this);
             } else if ((flags356 & 1u) || (flags356 & 2u)) {
+                if (runsNow && owners.host.inCinematic())
+                    characterRunToLocation(movementState().destinationCm);
                 const auto adjusted = movementState().adjustedDestinationCm; // stack copy
                 turnToward(adjusted);
                 movementState().animation.rootMotion = true; // Character+149

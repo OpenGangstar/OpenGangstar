@@ -29,10 +29,18 @@ int32_t RetailActorAnimationCatalog::find(std::string_view name) const {
         if (entries[i].name == name) return static_cast<int32_t>(i);
     return -1;
 }
+std::shared_ptr<const std::vector<CityAnimationClip>> RetailActorAnimationCatalog::bound(const CityScene& model) const {
+    auto& known = boundEntries[&model];
+    if (auto clips = known.lock()) return clips;
+    auto clips = std::make_shared<std::vector<CityAnimationClip>>(entries);
+    bindCityAnimationTracks(*clips, model);
+    known = clips;
+    return clips;
+}
 
 RetailActorAnimationBinding::RetailActorAnimationBinding(const RetailActorAnimationCatalog& catalog,
     RetailActorAnimationSceneHost& scene, RetailAnimationClock& clock, uint32_t& flags, std::string_view rootUID)
-    : catalog(catalog), model(scene.sourceModel()), clock(&clock), flags(&flags), boundClips(catalog.clips()) {
+    : catalog(catalog), model(scene.sourceModel()), clock(&clock), flags(&flags) {
     actor = scene.actorInstance();
     if (!actor || rootUID.empty() || rootUID.find('\0') != std::string_view::npos)
         throw std::invalid_argument("Actual actor instance and exact animation root UID are required.");
@@ -62,11 +70,11 @@ RetailActorAnimationBinding::RetailActorAnimationBinding(const RetailActorAnimat
     scene.registerShadow(shadow);
     mesh = scene.findMesh();
     if (!mesh) throw std::invalid_argument("Actual loaded actor skin/mesh binding is unavailable.");
-    bindCityAnimationTracks(boundClips, model);
+    boundClips = catalog.bound(model);
 }
 const CityAnimationClip& RetailActorAnimationBinding::clip(int32_t animation) const {
     catalog.at(animation); // Explicit indexed native error instead of an ARM invalid read.
-    return boundClips.at(size_t(animation));
+    return boundClips->at(size_t(animation));
 }
 const CityAnimationChannel& RetailActorAnimationBinding::rootChannel(int32_t animation) const {
     const CityAnimationChannel* result = nullptr;

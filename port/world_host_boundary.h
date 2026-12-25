@@ -252,7 +252,7 @@ struct RetailVideoDriverDepthRange {
 // (ETS_VIEW 0, ETS_WORLD 1, ETS_PROJECTION 2): each call copies the CMatrix4 (memcpy 0x41: the 16 words and the
 // definitelyIdentity byte) into the driver's matrix slot and marks the matrix dirty for the next draw. Unset until the
 // first call (the CCommonGLDriver ctor's matrices are not read by any ported draw). `calls` lists the states in call
-// order since the last take.
+// order since the last sceneDrawAllHost().
 struct RetailVideoDriverTransforms {
     static constexpr std::int32_t view = 0, world = 1, projection = 2;
     std::array<std::optional<RetailSceneMatrix>, 3> matrices;
