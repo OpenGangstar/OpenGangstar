@@ -101,3 +101,23 @@ splash and menu are 1 to 4 in a smoke test. Each injected result, each loss and 
   losses during a recovery, the window's changes. The output and the pictures must be those of a run without them.
 - `vulkan_recovery_validation_city`, `vulkan_recovery_validation_session`: a mix of all under
   `VK_LAYER_KHRONOS_validation`, without an error.
+
+## The desktop of an automated run (OG-749)
+
+A window that is shown with `SW_SHOWNOACTIVATE` and has `WS_EX_NOACTIVATE` still took the foreground when it was minimised
+and restored. An automated run therefore opens its window on a Windows desktop of its own (`CreateDesktopW`,
+`SetThreadDesktop`; private_desktop.h), named `OpenGangstar-<process id>`. Nothing on it can reach the user's windows, the
+keyboard or the mouse. Swapchains, pictures, sound and the frame clock are the same there, and the logs of the session
+smokes did not change.
+
+- A run is automated with any `--*-smoke-test`, with `OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP` or
+  `OPENGANGSTAR_VULKAN_FAULTS`, or when its output or its errors go to a disk file. Its window cannot be seen; a run without
+  a smoke option says so on stderr. `OPENGANGSTAR_BACKGROUND_WINDOW=0` shows the window of such a run, but not of a smoke
+  test. A command that takes the output through a pipe, as the Launcher does, is no automated run.
+- When Windows refuses the desktop the run ends with the reason and exit code 1. It never opens its window elsewhere.
+- The desktop goes with its last user: at the end of the run, or with the process after a crash or a kill.
+- `GetForegroundWindow` is never the window of such a run, so it does not read the gamepad.
+- No error dialog opens in an automated run, with `--error-dialog` neither: nobody could answer it.
+- A graphics driver's own threads may keep a hidden window on the user's desktop. It is never shown.
+
+`private_desktop` tests the desktop, a refused one, and its end after a crash and a kill.

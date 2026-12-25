@@ -38,6 +38,7 @@
 #include "retail_libgcc.h"     // OG-458: retailD2iz (GSFailure::update's +8)
 #include "retail_radio.h"
 #include "retail_save.h"
+#include "private_desktop.h"
 #include "startup_logo.h"
 #include "vulkan_recovery.h" // OG-648
 #include "win32_touch.h"
@@ -621,6 +622,9 @@ void changeWindow(Vulkan& vk)
             SetWindowPos(vk.window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         } else {
+            // OG-749: on the user's desktop the restored window took the foreground, SW_SHOWNOACTIVATE or not.
+            if (!onPrivateDesktop())
+                throw std::runtime_error("OPENGANGSTAR_VULKAN_FAULTS minimises the window only on a desktop of the run's own.");
             ShowWindow(vk.window, change.kind == WindowChange::minimize ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
         }
     }
@@ -22653,11 +22657,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false,
                    bool menuKeysTest = false)
 {
-    // A background (automated) run's window never activates and stays behind the user's windows (main.cpp
-    // backgroundWindowRequested).
+    // A background (automated) run's window never activates and is on a desktop of its own (main.cpp
+    // backgroundWindowRequested; OG-749).
     if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
+        if (!onPrivateDesktop()) throw std::logic_error("presentImages: an automated run's window is on the user's desktop.");
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     } else {
         ShowWindow(window, SW_SHOW);
     }

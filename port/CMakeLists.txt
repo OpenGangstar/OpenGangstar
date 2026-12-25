@@ -140,6 +140,7 @@ add_executable(gangstar-wch
     menu_raster.cpp
     menu_runtime.cpp
     menu_swf.cpp
+    private_desktop.cpp
     startup_logo.cpp
     vulkan.cpp
     vulkan_recovery.cpp
@@ -166,6 +167,12 @@ if(BUILD_TESTING)
     target_compile_definitions(vulkan_recovery_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES)
     target_include_directories(vulkan_recovery_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${VULKAN_HEADERS}")
     add_test(NAME vulkan_recovery COMMAND vulkan_recovery_test)
+    # OG-749: the desktop of an automated run's own.
+    add_executable(private_desktop_test tests/private_desktop.cpp private_desktop.cpp)
+    target_compile_features(private_desktop_test PRIVATE cxx_std_17)
+    target_compile_definitions(private_desktop_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(private_desktop_test PRIVATE user32)
+    add_test(NAME private_desktop COMMAND private_desktop_test)
     add_executable(retail_actor_deformation_test tests/retail_actor_deformation.cpp)
     target_link_libraries(retail_actor_deformation_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)

@@ -6,6 +6,7 @@
 #include "filesystem.h"
 #include "intro_movie.h"
 #include "menu_swf.h"
+#include "private_desktop.h"
 #include "retail_device_screen.h"
 #include "startup_logo.h"
 #include "vulkan.h"
@@ -306,18 +307,20 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
-// Automated runs open the window without activating it and behind other windows, so a run never takes the keyboard
-// focus from the user's applications. A run is automated when it passes any --*-smoke-test, sets
-// OPENGANGSTAR_BACKGROUND_WINDOW=1 or OPENGANGSTAR_FRAME_DUMP, or writes its standard output or error to a disk file
-// (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground window. Port-only: the original is an Android
-// activity. presentImages shows the window with SW_SHOWNOACTIVATE when WS_EX_NOACTIVATE is set.
+// Automated runs open the window on a desktop of their own (OG-749, private_desktop.h), so a run never takes the
+// foreground or the keyboard from the user's applications. A run is automated when it passes any --*-smoke-test, sets
+// OPENGANGSTAR_BACKGROUND_WINDOW=1, OPENGANGSTAR_FRAME_DUMP or OPENGANGSTAR_VULKAN_FAULTS, or writes its standard output or
+// error to a disk file (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground window, but not for a
+// --*-smoke-test. Port-only: the original is an Android activity. presentImages shows the window with SW_SHOWNOACTIVATE
+// when WS_EX_NOACTIVATE is set.
 bool backgroundWindowRequested()
 {
     wchar_t value[8]{};
     const DWORD length = GetEnvironmentVariableW(L"OPENGANGSTAR_BACKGROUND_WINDOW", value, 8);
     if (length == 1 && value[0] == L'0') return false;
     if (length == 1 && value[0] == L'1') return true;
-    if (GetEnvironmentVariableW(L"OPENGANGSTAR_FRAME_DUMP", nullptr, 0) != 0) return true;
+    for (const wchar_t* name : {L"OPENGANGSTAR_FRAME_DUMP", L"OPENGANGSTAR_VULKAN_FAULTS"})
+        if (GetEnvironmentVariableW(name, nullptr, 0) != 0) return true;
     for (const DWORD handle : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
         const HANDLE stream = GetStdHandle(handle);
         if (stream && stream != INVALID_HANDLE_VALUE && GetFileType(stream) == FILE_TYPE_DISK) return true;
@@ -368,8 +371,8 @@ void startErrorReport(int argc, const wchar_t* const* argv)
         return value;
     };
     const auto setting = variable(L"OPENGANGSTAR_ERROR_DIALOG");
-    const bool automated =
-        variable(L"OPENGANGSTAR_BACKGROUND_WINDOW") == L"1" || !variable(L"OPENGANGSTAR_FRAME_DUMP").empty();
+    // OG-749: a dialog on an automated run's own desktop would wait for an answer that nobody can give.
+    const bool automated = backgroundWindowRequested() || !variable(L"OPENGANGSTAR_FRAME_DUMP").empty();
     const auto plan = planErrorReport(argc, argv, defaultSaves, setting.c_str(), automated, outputRedirected());
     startErrorReport(plan.log, plan.dialog == ErrorReportPlan::box     ? errorDialogBox
                                : plan.dialog == ErrorReportPlan::print ? errorDialogPrint
@@ -827,6 +830,13 @@ int wmain(int argc, wchar_t** argv)
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                 driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
                                 takeCarTest || prisonTest || sessionKeysTest || menuKeysTest;
+        std::optional<PrivateDesktop> desktop; // OG-749: outlives the window
+        if (background) {
+            if (backgroundWindowRequested() && !smokeTest)
+                std::cerr << "This run counts as automated (its output goes to a file, or the environment says so): its window is "
+                             "on a desktop of its own and cannot be seen. OPENGANGSTAR_BACKGROUND_WINDOW=0 shows it.\n";
+            desktop.emplace(PrivateDesktop::processName());
+        }
         std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
                                                                                      DestroyWindow);
         if (texture.empty()) {
