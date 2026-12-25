@@ -425,6 +425,16 @@ void assets(const std::string &directory) {
             covered += (empty.bgra[i] & 0xffffffu) == (white.bgra[i] & 0xffffffu);
         }
     require(covered == 568u * 319u, "frame 0 covers the 568 x 319 screen opaquely (" + std::to_string(covered) + ")");
+    // OG-740: on a surface 1.5 times as large the same frame covers 852 x 478 pixels.
+    Image largeBlack{852, 480, std::vector<std::uint32_t>(852u * 480u)};
+    Image largeWhite{852, 480, std::vector<std::uint32_t>(852u * 480u, 0xffffffffu)};
+    screen.rasterize(largeBlack, orthoZero, {568, 320});
+    screen.rasterize(largeWhite, orthoZero, {568, 320});
+    covered = 0;
+    for (std::size_t i = 0; i < 852u * 478u; ++i)
+        covered += (largeBlack.bgra[i] & 0xffffffu) == (largeWhite.bgra[i] & 0xffffffu);
+    require(covered == 852u * 478u,
+            "OG-740: the loading screen fills the larger surface (" + std::to_string(covered) + ")");
     drawAt(screen, 101);
     std::cout << "splash.bsprite: " << background->sprite.frames.size() << " frames; GSLoading::draw at percent 101 "
               << progress.size() << " draw2DImage calls, " << changed << " progress pixels\n";

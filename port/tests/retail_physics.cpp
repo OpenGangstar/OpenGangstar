@@ -306,6 +306,24 @@ void checkDirectionalJumpBinding()
     require(rejected, "A positive jump gate without its recipient owner was silently accepted.");
 }
 
+// OG-742: a Player whom an NPC blocks in a scripted walk passes through NPCs and through nothing else.
+void checkPassesNpcs()
+{
+    RetailContactFilter filter(nullptr, {});
+    for (const std::int32_t other : {0, 1, 2, 3, 4, 5, 6, 7, 8}) {
+        Pair pair;
+        pair.dataA.owner = &pair.ownerA; pair.dataB.owner = &pair.ownerB;
+        pair.dataA.nodeBounds = pair.dataB.nodeBounds = RetailPhysicsZBounds{0, 180};
+        pair.ownerA.levelCategory = 8; pair.ownerB.levelCategory = other;
+        pair.filters(shapeFilter(2, 0xffff, 1), shapeFilter(4, 0xffff, 1));
+        pair.both(filter, true, "OG-742: without the word the Player meets every owner");
+        pair.ownerA.passesNpcs = true;
+        pair.both(filter, other != 5, "OG-742: the word takes away the NPCs only");
+        pair.dataB.owner = nullptr; pair.dataB.nodeBounds.reset();
+        pair.both(filter, true, "OG-742: terrain without an owner stays solid");
+    }
+}
+
 void checkNativeWorldIntegration()
 {
     RetailPhysicsOwnerState actorState{5, 0, 0, 0};
@@ -592,6 +610,7 @@ int main(int argc, char** argv)
         checkAuthoredRectangle();
         checkVehicleJumpGate();
         checkDirectionalJumpBinding();
+        checkPassesNpcs();
         checkNativeWorldIntegration();
         checkLiveDispatch();
         checkLiveBindingErrors();

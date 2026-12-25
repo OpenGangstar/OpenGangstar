@@ -18,6 +18,9 @@ struct RetailPhysicsOwnerState {
     float rootZCm;
     // The controller's actual signed current-jump state, not a duration estimate.
     std::int32_t currentJumpState;
+    // OG-742, not an original word: this owner's bodies do not meet those of an NPC (levelCategory 5). Only a Player whom
+    // an NPC blocks in a scripted walk of a cinematic has it (RetailPlayerObject::passBlockingNpcs). It takes a Refilter.
+    bool passesNpcs = false;
 };
 
 struct RetailPhysicsZBounds {

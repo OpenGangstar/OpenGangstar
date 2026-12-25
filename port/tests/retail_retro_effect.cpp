@@ -330,6 +330,16 @@ void pixels()
         require(pass.at(4, 9) == 0xffffffffu && pass.at(12, 9) == 0xff000000u && pass.at(4 + 16 * 20, 9) == 0xffffffffu &&
                     pass.at(12 + 16 * 20, 9) == 0xff000000u,
                 "the texture repeats one texel a unit");
+        // OG-740: on the surface of 854 x 480 a unit of the 569 x 320 screen is 1.5 pixels, so the columns are 12 wide.
+        Image surface{854, 480, std::vector<std::uint32_t>(854u * 480u, 0xff000000u)};
+        RetailVideoDriver2D scaled(pass.ortho);
+        scaled.beginScene2D(surface, {569, 320});
+        retailRetroEffectAddImage(stripes, {0, 0}, whole, 0xffffffffu, scaled, 0, surface);
+        scaled.endScene2D();
+        const auto column = [&](std::size_t x) { return surface.bgra[13 * 854 + x]; };
+        require(column(6) == 0xffffffffu && column(18) == 0xff000000u && column(30) == 0xffffffffu &&
+                    column(6 + 24 * 20) == 0xffffffffu && column(18 + 24 * 20) == 0xff000000u,
+                "OG-740: the film is laid out in units of the screen, not of the surface");
     }
     // The driver's world matrix is the one the draw before left (the MiniMap's last paint).
     {

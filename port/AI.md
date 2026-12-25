@@ -665,3 +665,31 @@ code does the same, and the way out is the pause menu. In script 41 Abuelita_00 
 Deviation of CityRender: `readCinematicAnimation` (city_assets.cpp) translates four of the names (cut_cellphoneTalk_idle,
 cut_gesture_pointFront, cut_gesture_comeHere and cut_gesture_pointRight) to the spelling in the file, so these four clips
 play in the city game's cinematics. The retail session does not use that code and keeps the original behaviour.
+
+## OG-742: an NPC in the way of the Player's scripted walk (deviation)
+
+Script 57 enables the guards of the house, waits 500 ms, starts the cinematic and lets the Player walk to a marker (ActorWalkTo
+at 57@69). WaitForStop (5) at 57@71 waits until he stands there, without a limit. A guard who has seen him by then runs up to him
+and stops in his way, and the Player never arrives. The original has the same dead end, by the code of each step:
+
+* `NPC::Update` 0x2ffe80 ends an attack in a cinematic only for an NPC without a name. The guards of the script have names.
+* `NPC::attackTarget` 0x2ff5d1 with the word 0x800000, which `NPC::_detect` 0x2ff181 sets in a cinematic, still runs to within
+  weapon range and draws, but does not shoot or punch (executed: `build/reviews/OG-738/arm/og742_guard.py`). He stands there.
+* `PlayerTest::Update` 0x304ec9 calls `Character::CheckDestination`, which looks for a way round, only outside a cinematic.
+* The Player's body has the mass 0.01 (0x303990..0x3039a0), a guard's about 0.79. He pushes a guard by about 0.05 cm per frame. When
+  the contact is off centre he slides past, when it is central he stays.
+
+In the port 3 of 21 automated runs of script 57 ended there. The way out is the Skip button, which ends the cinematic.
+
+The port lets the Player through (`RetailPlayerObject::passBlockingNpcs`). While he is on a scripted walk (flags240 0x8000) in a
+cinematic, on foot, it measures how long he stays within 10 cm of one point. After 2 seconds, and only if an NPC's body is at
+his, `RetailPhysicsOwnerState::passesNpcs` is set and his shape is filtered again: `RetailContactFilter::ShouldCollide` then
+refuses every contact of his body with an object of the category 5 (NPC). Cars, walls, cliffs and objects stay solid. The word goes
+at the end of the `PlayerTest::Update` in which the walk is over: he has arrived, the script or the Skip button has stopped him, the
+cinematic has ended, he sits in a car, or a new walk has another destination. A new Player starts without it. The guards do what
+they did before.
+
+Until an NPC has held him for 2 seconds nothing is different from the original. One long frame counts as 250 ms at most. If he
+stands inside an NPC when the walk ends, the next physics steps push the two apart. Walks of NPCs are left as they are.
+
+Tests: tests/retail_physics.cpp (`checkPassesNpcs`) and tests/retail_player_update.cpp (`blockedWalkChecks`).

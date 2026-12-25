@@ -270,6 +270,102 @@ void turnInWalkChecks() {
     for (const std::uint32_t still : {0x1u, 0x8001u})
         require(turned(still) == std::make_pair(std::int32_t(165), false), "OG-721: without a walk the turn ends in the idle");
 }
+// OG-742: a scripted walk of a cinematic whose Player an NPC blocks. The original stands there for ever.
+struct BlockedWalk : DeviationWorld {
+    RetailPhysicsOwnerState otherOwner;
+    RetailPhysicsBodyData otherData{&otherOwner, RetailPhysicsZBounds{-10000.f, 10000.f}, {0, 0, 0, 0}, false};
+    RetailContactFilter filter{nullptr, {}};
+    b2Body *other = nullptr;
+    std::int32_t time = 1000;
+    explicit BlockedWalk(std::uint32_t flags = 0x8002u, std::int32_t category = 5, float distance = 0.8f)
+        : DeviationWorld(flags, 202, -1, 200), otherOwner{category, 0, 0, 0} {
+        w.physicsWorld.SetContactFilter(&filter);
+        b2BodyDef definition;
+        definition.userData = &otherData;
+        definition.position = player->characterPhysics()->actor().body()->GetPosition() + b2Vec2(distance, 0.f);
+        other = w.physicsWorld.CreateBody(&definition);
+        b2CircleDef circle;
+        circle.radius = 0.4f;
+        circle.density = 1.f;
+        circle.filter.categoryBits = 4;
+        circle.filter.groupIndex = 1;
+        other->CreateShape(&circle);
+        const auto at = player->getPosition();
+        player->movementState().destinationCm = {at[0] + 1000.f, at[1], at[2]};
+    }
+    ~BlockedWalk() {
+        w.physicsWorld.DestroyBody(other);
+        w.physicsWorld.SetContactFilter(&b2_defaultFilter);
+    }
+    b2Body &body() { return *player->characterPhysics()->actor().body(); }
+    bool run(std::int32_t ms, std::int32_t step = 100, bool cinematic = true) {
+        w.host.frameCinematic = cinematic;
+        for (std::int32_t gone = 0; gone < ms; gone += step) {
+            w.host.frameTime = time += step;
+            player->update();
+        }
+        return w.owner.passesNpcs;
+    }
+    std::int32_t contacts() { return w.physicsWorld.GetContactCount(); }
+};
+void blockedWalkChecks() {
+    {
+        BlockedWalk d;
+        require(!d.run(2000) && d.contacts() == 1, "OG-742: not before 2 seconds");
+        require(d.run(100) && d.contacts() == 0, "OG-742: a blocked Player passes through NPCs, and the contact goes at once");
+        d.body().SetXForm(d.body().GetPosition() + b2Vec2(0.05f, 0.f), 0.f);
+        require(d.run(3000), "OG-742: he passes until the walk is over");
+        d.player->movementState().movementFlags &= ~0x8000u; // the arrival, or a skip
+        require(!d.run(100) && d.contacts() == 1, "OG-742: after the walk NPCs are solid again at once");
+        require(!d.run(5000), "OG-742: standing in a cinematic is not a walk");
+    }
+    {
+        BlockedWalk d;
+        d.run(2100);
+        require(!d.run(100, 100, false) && d.contacts() == 1, "OG-742: NPCs are solid again after the cinematic");
+        require(!d.run(5000, 100, false), "OG-742: outside a cinematic nothing changes");
+    }
+    {
+        BlockedWalk d;
+        d.run(2100);
+        d.player->movementState().destinationCm[1] += 500.f;
+        require(!d.run(100) && d.contacts() == 1, "OG-742: a new destination is a new walk");
+        require(!d.run(1900) && d.run(100), "OG-742: the new walk has 2 seconds of its own");
+        d.player->movementState().movementFlags |= 0x800u;
+        require(!d.run(100), "OG-742: not with the mesh hidden, in a car");
+    }
+    for (const std::int32_t category : {3, 7, 8}) {
+        BlockedWalk d(0x8002u, category);
+        require(!d.run(5000) && d.contacts() == 1, "OG-742: a car or a wall is no NPC");
+    }
+    {
+        BlockedWalk away(0x8002u, 5, 3.f);
+        require(!away.run(5000), "OG-742: nobody stands at the Player");
+        BlockedWalk idle(0x2u);
+        require(!idle.run(5000), "OG-742: not without a scripted walk");
+        BlockedWalk hitch;
+        hitch.run(100);
+        require(!hitch.run(5000, 5000) && !hitch.run(1700) && hitch.run(100), "OG-742: a long frame counts as 250 ms");
+    }
+    {
+        BlockedWalk slow; // 11 cm every 1.9 seconds
+        for (int i = 0; i < 6; ++i) {
+            require(!slow.run(1900), "OG-742: a Player who goes on is not blocked");
+            slow.body().SetXForm(slow.body().GetPosition() + b2Vec2(0.f, i % 2 ? -0.11f : 0.11f), 0.f);
+        }
+        BlockedWalk crawl; // 9 cm in 2 seconds: the guard gives way that slowly
+        for (int i = 0; i < 9; ++i) {
+            crawl.run(200);
+            crawl.body().SetXForm(crawl.body().GetPosition() + b2Vec2(0.f, 0.01f), 0.f);
+        }
+        require(crawl.run(400), "OG-742: less than 10 cm in 2 seconds is blocked");
+    }
+    World next; // the owner state of the session outlives its Player
+    next.weapons.init();
+    next.owner.passesNpcs = true;
+    const auto fresh = createPlayer(next);
+    require(!next.owner.passesNpcs, "OG-742: a new Player meets NPCs");
+}
 void deathClipChecks() {
     const std::string ends = "Character::switchCombatAnimation";
     for (const std::int32_t clip : {175, 86}) {
@@ -497,6 +593,7 @@ int main(int argc, char **argv) {
         wrapChecks();
         deathClipChecks();
         turnInWalkChecks();
+        blockedWalkChecks();
         lostHitLockChecks();
         lostTargetChecks();
         lostVehicleChecks();

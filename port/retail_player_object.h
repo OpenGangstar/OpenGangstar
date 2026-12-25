@@ -428,6 +428,15 @@ class RetailPlayerObject : public RetailCharacter {
     void switchAnimCombatCase(std::int32_t animation);
     void releaseLostHitLock();
     void endLostCarInteraction();
+    // OG-742: the scripted walk of a cinematic whose Player is being watched, and for how long he has stood still.
+    struct WatchedWalk {
+        bool on = false;
+        RetailActorHeadingPoint destinationCm{};
+        b2Vec2 anchor{0.f, 0.f}; // metres
+        std::int32_t stillMs = 0;
+    } watchedWalk;
+    void passBlockingNpcs(bool cinematic, std::int32_t elapsedMs);
+    void setPassesNpcs(bool);
     void releaseThrownDriver();
     void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {

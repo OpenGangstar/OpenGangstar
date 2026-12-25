@@ -221,6 +221,7 @@ RetailPlayerObject::RetailPlayerObject(RetailPlayerWorld &world, b2World &box2d)
     // contextValues are zero / empty.
     weaponWords.cash = 10000;
     contextWord = -1;
+    owners.owner.passesNpcs = false; // OG-742: the owner state outlives the Player
     // s_player = this: RetailCharacterHost::player() must answer this object from here on.
     auto &m = movementState();
     m.movementFlags = retailPlayerMovementMode(m.movementFlags, 1);
@@ -798,6 +799,50 @@ void RetailPlayerObject::endLostCarInteraction() {
     resetCollisions();
 }
 
+// OG-742, a deliberate deviation (AI.md "OG-742"): an NPC who stands in the way of a scripted walk of a cinematic holds the
+// Player there for good, and WaitForStop (5) waits with him. When the Player has moved less than 10 cm in 2 seconds of such
+// a walk and an NPC is at his body, his body passes through NPCs until the walk is over.
+void RetailPlayerObject::passBlockingNpcs(bool cinematic, std::int32_t elapsedMs) {
+    const auto &m = movementState();
+    auto &walk = watchedWalk;
+    const bool walks = cinematic && (m.movementFlags & 0x8000u) && !(m.movementFlags & RetailPlayer::meshHiddenFlag);
+    const b2Vec2 at = body().GetPosition();
+    if (!walks || !walk.on || walk.destinationCm != m.destinationCm) { // the walk is over, begins or has a new destination
+        setPassesNpcs(false);
+        walk = {walks, m.destinationCm, at, 0};
+        return;
+    }
+    if (owners.owner.passesNpcs)
+        return;
+    if ((at - walk.anchor).LengthSquared() >= 0.1f * 0.1f) {
+        walk.anchor = at;
+        walk.stillMs = 0;
+        return;
+    }
+    walk.stillMs += std::clamp(elapsedMs, 0, 250); // one long frame is not a Player who stands still
+    if (walk.stillMs < 2000)
+        return;
+    for (b2Shape *shape = body().GetShapeList(); shape; shape = shape->GetNext()) {
+        b2AABB box;
+        shape->ComputeAABB(&box, body().GetXForm());
+        std::array<b2Shape *, b2_maxProxies> close;
+        const auto count = physicsWorld->Query(box, close.data(), std::int32_t(close.size()));
+        for (std::int32_t i = 0; i < count; ++i) {
+            b2Body *other = close[std::size_t(i)]->GetBody();
+            const auto *data = static_cast<const RetailPhysicsBodyData *>(other->GetUserData());
+            if (other != &body() && data && data->owner && data->owner->levelCategory == 5)
+                return setPassesNpcs(true);
+        }
+    }
+}
+void RetailPlayerObject::setPassesNpcs(bool passes) {
+    if (owners.owner.passesNpcs == passes)
+        return;
+    owners.owner.passesNpcs = passes;
+    for (b2Shape *shape = body().GetShapeList(); shape; shape = shape->GetNext())
+        physicsWorld->Refilter(shape);
+}
+
 // ---- Update 0x304ec9 ------------------------------------------------------------------------
 void RetailPlayerObject::update() {
     auto &m = movementState();
@@ -812,7 +857,8 @@ void RetailPlayerObject::update() {
     }
     const std::int32_t now = host.realTime();
     const std::int32_t previous = static_cast<std::int32_t>(unknown388);
-    if (!host.isInCinematic() || (m.movementFlags & 0x1000u)) {
+    const bool cinematic = host.isInCinematic();
+    if (!cinematic || (m.movementFlags & 0x1000u)) {
         note("Character::CheckDestination");
         checkDestination();
     } else {
@@ -972,6 +1018,7 @@ void RetailPlayerObject::update() {
         host.hudNotNearShop();
         closestShop = nullptr;
     }
+    passBlockingNpcs(cinematic, static_cast<std::int32_t>(static_cast<std::uint32_t>(now) - static_cast<std::uint32_t>(previous)));
     unknown388 = static_cast<std::uint32_t>(now);
 }
 

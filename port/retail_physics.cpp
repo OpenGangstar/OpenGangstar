@@ -117,6 +117,11 @@ bool RetailContactFilter::ShouldCollide(b2Shape* first, b2Shape* second)
     auto* firstData = static_cast<RetailPhysicsBodyData*>(first->GetBody()->GetUserData());
     auto* secondData = static_cast<RetailPhysicsBodyData*>(second->GetBody()->GetUserData());
     if (!firstData || !secondData) return true;
+    // OG-742, a deliberate deviation (AI.md "OG-742").
+    const auto passes = [](const RetailPhysicsOwnerState* owner, const RetailPhysicsOwnerState* other) {
+        return owner && owner->passesNpcs && other && other->levelCategory == 5;
+    };
+    if (passes(firstData->owner, secondData->owner) || passes(secondData->owner, firstData->owner)) return false;
 
     const auto firstBounds = verticalBounds(*firstData, *secondData, *first->GetBody(), zeroCategory, player, playerLookup, live);
     if (!firstBounds) return false;

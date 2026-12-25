@@ -565,16 +565,19 @@ void edgesInsideStep() {
     owner.initializeSelected(0, {0, 0}, {50, 10, 0});
     walker.initializeSelected(0, {0, 0}, {50, 10, 0});
     auto* const before = walker.bodies(0).front();
-    for (float x : {-10.f, -9.9f}) {
-        b2BodyDef bd;
-        bd.position.Set(x, 5);
-        b2CircleDef circle;
-        circle.radius = .3f;
-        circle.density = 1;
-        auto* body = world.CreateBody(&bd);
-        body->CreateShape(&circle);
-        body->SetMassFromShapes();
-    }
+    const auto touchingCircles = [&](float y) {
+        for (float x : {-10.f, -9.9f}) {
+            b2BodyDef bd;
+            bd.position.Set(x, y);
+            b2CircleDef circle;
+            circle.radius = .3f;
+            circle.density = 1;
+            auto* body = world.CreateBody(&bd);
+            body->CreateShape(&circle);
+            body->SetMassFromShapes();
+        }
+    };
+    touchingCircles(5);
     std::unique_ptr<RetailHeightController> rocket;
     int32 count = 0;
     listener.call = [&] {
@@ -596,6 +599,12 @@ void edgesInsideStep() {
     walker.height({50, 0, 0});
     require(!walker.edgesPending(0) && walker.bodies(0).size() == 1 && world.GetBodyCount() == count + 1,
             "The next height query replaces the walker's bodies");
+    touchingCircles(8);
+    listener.call = [&] { walker.updateEdges(0); };
+    world.Step(1.f / 60.f, 10);
+    require(walker.edgesPending(0), "The second pair of circles touches in the second step");
+    walker.reset();
+    require(!walker.edgesPending(0) && walker.bodies(0).empty(), "ResetPhysicInfo drops the bodies and the pending ones");
 }
 void retailAssets(const std::filesystem::path& root, bool dump, bool initializationDump) {
     ResourceFileSystem resources(root);
