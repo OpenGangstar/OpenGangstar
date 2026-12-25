@@ -1,4 +1,4 @@
-// OG-328: startupLogoRegions (startup_logo.h) over retailSpritePaintFrameImages (retail_sprite.h).
+// OG-328: startupLogoImages (startup_logo.h) over retailSpritePaintFrameImages (retail_sprite.h), clipped here to a screen.
 //
 //   startup_logo_test            a hand-built sprite: unflipped, flipX and flipY parts clipped at each screen
 //                                edge, a part entirely off screen, and the refusal of a module whose sign-extended
@@ -16,6 +16,7 @@
 
 #include "IFileStream.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <iostream>
@@ -39,8 +40,19 @@ using Region = std::array<uint32_t, 8>;  // sourceX, sourceY, targetX, targetY, 
 std::vector<Region> regions(const RetailSprite& sprite, uint32_t width, uint32_t height)
 {
     std::vector<Region> out;
-    for (const auto& r : startupLogoRegions(sprite, width, height))
-        out.push_back({r.sourceX, r.sourceY, r.targetX, r.targetY, r.width, r.height, uint32_t(r.flipX), uint32_t(r.flipY)});
+    for (const auto& image : startupLogoImages(sprite, width)) {
+        const int x = image.dest[0], y = image.dest[1];
+        const int left = std::max(0, x), top = std::max(0, y);
+        const int right = std::min(int(width), image.dest[2]);
+        const int bottom = std::min(int(height), image.dest[3]);
+        // The source rectangle's flips swap its edges; its top-left corner is the smaller edge of each pair.
+        const int sourceX = std::min(image.source[0], image.source[2]);
+        const int sourceY = std::min(image.source[1], image.source[3]);
+        if (left < right && top < bottom)
+            out.push_back({uint32_t(sourceX + (image.flipX ? image.dest[2] - right : left - x)),
+                           uint32_t(sourceY + (image.flipY ? image.dest[3] - bottom : top - y)), uint32_t(left), uint32_t(top),
+                           uint32_t(right - left), uint32_t(bottom - top), uint32_t(image.flipX), uint32_t(image.flipY)});
+    }
     return out;
 }
 
@@ -119,7 +131,7 @@ void retailLogo(const std::filesystem::path& root)
 void retailRaster(const std::filesystem::path& root)
 {
     ResourceFileSystem files(root);
-    const auto logo = readStartupLogo(files, 480, 320);
+    const auto logo = readStartupLogo(files, 480);
     require(!logo.images.empty(), "the logo frame issues draw2DImage calls");
     RetailSpriteGlobals identity;
     RetailSpriteGlobals init;

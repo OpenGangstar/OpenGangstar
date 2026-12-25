@@ -558,10 +558,10 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   `CCommonGLDriver::setViewPort` 0x2c636d set `glViewport` to sWindowWidth x sWindowHeight (854 x 480). The device
   screen (569 x 320) is only the size the 2D projection is made from (beginScene2D 0x2c9400), so the original itself
   magnifies all of its 2D by 1.5, with GL_LINEAR texels at the surface's resolution. The port does the same:
-  `sessionPictureSize` (vulkan.cpp) is the size of the picture that the scene and the layers are drawn into, and
+  `SessionPicture` (vulkan.cpp) has the size of the window's client area (OG-755; 854 x 480 before, whatever the window), and
   `RetailVideoDriver2D::beginScene2D` takes the device screen as the projection's size. Every 2D coordinate, touch region
-  and the camera's aspect stay the device screen's. `OPENGANGSTAR_OG740_DEVICE_SIZE=1` (diagnostic only) draws at
-  569 x 320 as before.
+  and the camera's aspect stay the device screen's. (OG-755 removed
+  `OPENGANGSTAR_OG740_DEVICE_SIZE`.)
 * **Depth range (OG-286b review).** The camera's depth row is remapped from GL ES 1.1's clip volume (-w..w) to
   Vulkan's (0..w), z' = (z + w) / 2, so the viewport's (minDepth, maxDepth) = the recorded glDepthRangef(n, f) gives
   exactly GL's window depth n + (f - n) * (z / w + 1) / 2 and GL's near clip.

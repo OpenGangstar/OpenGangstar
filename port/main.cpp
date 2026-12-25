@@ -234,12 +234,17 @@ void writeContinueFallbackCheckpoint(ResourceFileSystem& assets, const std::file
               << " bytes) to the fresh save directory for the Continue fallback smoke test.\n" << std::flush;
 }
 
-Image readSplashBitmap(FileSystemBase& assets, const SwfBitmap& layer, uint32_t width, uint32_t height, bool overlay)
+SplashLayer readSplashLayer(FileSystemBase& assets, const SwfBitmap& shape)
 {
-    const std::unique_ptr<IFileStream> stream(assets.openResource(layer.texture.c_str()));
-    if (!stream) throw std::runtime_error("Could not open the SWF splash texture: " + layer.texture);
-    const auto texture = readTexture(*stream);
-    Image frame{width, height, std::vector<uint32_t>(size_t(width) * height, overlay ? 0u : 0xff000000u)};
+    const std::unique_ptr<IFileStream> stream(assets.openResource(shape.texture.c_str()));
+    if (!stream) throw std::runtime_error("Could not open the SWF splash texture: " + shape.texture);
+    return {readTexture(*stream), shape};
+}
+
+Image splashStage(const SplashLayer& splash, uint32_t width, uint32_t height)
+{
+    const auto& [texture, layer] = splash;
+    Image frame{width, height, std::vector<uint32_t>(size_t(width) * height, 0xff000000u)};
     const int left = std::max(0, layer.x);
     const int right = std::min(int(width), layer.right);
     const int top = std::max(0, layer.y);
@@ -262,10 +267,11 @@ SplashFrames readSplash(FileSystemBase& assets)
     if (!menu) throw std::runtime_error("Could not open newmenu.swf in the game data.");
     auto splash = readSwfSplash(*menu);
     std::cout << "Loaded widgetSplash show and hide frames from newmenu.swf.\n";
-    return {readSplashBitmap(assets, splash.show, splash.width, splash.height, false),
-            readSplashBitmap(assets, splash.background, splash.width, splash.height, false),
-            readSplashBitmap(assets, splash.outgoing, splash.width, splash.height, true),
-            splash.frameMs, std::move(splash.opacities), std::move(splash.exports)};
+    auto show = readSplashLayer(assets, splash.show), background = readSplashLayer(assets, splash.background);
+    auto showStage = splashStage(show, splash.width, splash.height);
+    auto backgroundStage = splashStage(background, splash.width, splash.height);
+    return {splash.width, splash.height, std::move(showStage), std::move(backgroundStage), std::move(show), std::move(background),
+            readSplashLayer(assets, splash.outgoing), splash.frameMs, std::move(splash.opacities), std::move(splash.exports)};
 }
 
 Image readPreview(FileSystemBase& assets, const std::filesystem::path& path)
@@ -892,8 +898,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (texture.empty()) {
             // Application::LogoDraw 0x2d4a6d on the device screen, at sWindowWidth / 3 (OG-508).
-            const auto logo = readStartupLogo(assets, uint32_t(screen.width), uint32_t(screen.height),
-                                              uint32_t(screen.windowWidth));
+            const auto logo = readStartupLogo(assets, uint32_t(screen.windowWidth));
             const auto resourceRoot = std::filesystem::u8path(assets.getResourcesPath());
             IntroMovie movie(resourceRoot / "intro.mp4");
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,

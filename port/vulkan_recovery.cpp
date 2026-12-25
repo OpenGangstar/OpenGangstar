@@ -74,10 +74,10 @@ const Value* named(const std::array<std::pair<const char*, Value>, count>& value
     return nullptr;
 }
 
-constexpr std::array<std::pair<const char*, VulkanCall>, 8> calls{{
+constexpr std::array<std::pair<const char*, VulkanCall>, 9> calls{{
     {"capabilities", VulkanCall::capabilities}, {"createSurface", VulkanCall::createSurface},
     {"createDevice", VulkanCall::createDevice}, {"createSwapchain", VulkanCall::createSwapchain},
-    {"acquire", VulkanCall::acquire}, {"submit", VulkanCall::submit}, {"waitIdle", VulkanCall::waitIdle},
+    {"createTargets", VulkanCall::createTargets}, {"acquire", VulkanCall::acquire}, {"submit", VulkanCall::submit}, {"waitIdle", VulkanCall::waitIdle},
     {"present", VulkanCall::present}}};
 constexpr std::array<std::pair<const char*, VkResult>, 10> results{{
     {"outOfDate", VK_ERROR_OUT_OF_DATE_KHR}, {"suboptimal", VK_SUBOPTIMAL_KHR},

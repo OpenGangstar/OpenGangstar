@@ -20,13 +20,14 @@ fail. The game used to end with the VkResult. It now gets the picture back and g
 | `vkCreateWin32SurfaceKHR` | out of memory | `createSurface` |
 | `vkCreateDevice` | device lost, initialization failed, out of memory | `openDevice` |
 | `vkCreateSwapchainKHR` | device lost, surface lost, window in use, initialization failed, out of memory | `createSwapchain` |
+| the image, memory, view and framebuffer calls behind the session's picture | device lost, out of memory | `SessionPicture::buildTargets` |
 | `vkAcquireNextImageKHR` | suboptimal, out of date, surface lost, device lost, full screen lost, out of memory | `beginFrame` |
 | `vkQueueSubmit` | device lost, out of memory | `finishFrame`, `submitAndWait` (texture uploads) |
 | `vkQueuePresentKHR` | as the acquisition | `finishFrame` |
 | `vkQueueWaitIdle`, `vkDeviceWaitIdle` | device lost, out of memory | `finishFrame`, `submitAndWait`, the menu text layer; the ones before a destruction ignore it |
 
-All presenting paths end in `beginFrame` and `finishFrame`: `present` for the logo, the intro movie, the splash and the main
-menu, `SessionPicture::show` for the retail session (OG-752), and `presentCity` for CityRender.
+All presenting paths end in `beginFrame` and `finishFrame`: `SessionPicture::show` for the logo, the intro movie, the splash,
+the main menu, the loading screens and the retail session (OG-752, OG-755), and `presentCity` for CityRender.
 
 ## A frame
 

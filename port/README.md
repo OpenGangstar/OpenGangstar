@@ -143,11 +143,10 @@ the upstream SDL and OpenGL backends. The port shows the main-menu widget
 and hides the other screens placed on the same SWF timeline. GameSWF binds
 the four external retail bitmaps by their exported character IDs and preserves
 their alpha channels.
-The GameSWF adapter rasterizes menu shapes, bitmap fills, and masks on the CPU.
+The GameSWF adapter gives menu shapes, bitmap fills, and masks to Vulkan, which draws them at the window's size.
 The SWF's HTML text fields can resolve the GROBOLDpro face from the retail
 `font02.ttf` resource when it is present. With `menu.english` present, the main
-buttons use the original English labels. Continue is disabled while the mode has no save. Windows rasterizes the glyphs, and Vulkan uploads and
-presents the resulting frame.
+buttons use the original English labels. Continue is disabled while the mode has no save. Windows rasterizes the glyphs, and Vulkan draws them.
 
 New Game follows the asset references in `cityparts.array` and each
 `WorldDescriptor`. The current Windows loader keeps the object maps and

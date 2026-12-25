@@ -266,7 +266,8 @@ vulkan.cpp (read only for OG-249) still drives its own local `StateMachine machi
 and each `GSLoading::draw` 0x2e2d45 becomes a `RetailLoadingDrawList`: beginScene2D / endScene2D (driver
 vt+0x28 / vt+0x2c), the three `PaintFrame` calls as `RetailHudCommand` paint commands, and every
 `PaintModule` 0x349e15 `draw2DImage` (vt+0xc4, bracketed by `setTransform(1, s_global_transform)` and
-`setTransform(0, IdentityMatrix)`). `rasterize` paints the list into an `Image`.
+`setTransform(0, IdentityMatrix)`). `rasterize` puts the list into the frame's 2D draws (OG-752) or, in the tests, into an
+`Image`.
 `retail_loading_screen_assets` compares 13 draws (11 percents, two with ASprite +0x21 set, which offsets
 each module by (165, -80)) with the original execution (`retail_loading_screen_original.inc`, 563 rows).
 Remaining for the renderer feed (OG-286 / OG-288): vulkan.cpp constructs one
@@ -316,9 +317,10 @@ draw2DRectangle, clip and drawQuads chain and `buildProjectionMatrixOrtho` under
 `retail_loading_screen`. The startup logo (`rasterStartupLogo`, Application::LogoDraw 0x2d4a6c: white clear,
 PaintFrame(0, w/3, 165, 0) after Init) uses the same path with `application->spriteGlobals()`.
 
-The rasterizer runs on the CPU in double precision. Vulkan presents its frame 1:1 (NEAREST blit), so the
-GL_LINEAR result is not filtered a second time. The GL colour format (getBestColorFormat 0x2ce030) and the GPU's
-interpolation precision are device dependent and are not modelled.
+Vulkan draws the quads at the size of the window (OG-752, OG-755; HUD.md "The 2D layers on the graphics device"), so the
+GL_LINEAR result is not filtered a second time. The rasterizer that runs on the CPU in double precision is the tests'
+reference. The GL colour format (getBestColorFormat 0x2ce030) and the GPU's interpolation precision are device dependent
+and are not modelled.
 
 ### OG-319: the application owner
 

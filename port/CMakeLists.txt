@@ -2975,7 +2975,7 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         # OG-752: every 25th frame's 2D layers are also compared with the CPU reference (HUD.md "The 2D layers on the
         # graphics device"), at the window's other sizes too; here and in the two tests below.
         set_tests_properties(vulkan_recovery_validation_${mode} PROPERTIES
-            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=25;OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
+            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=25;OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,createTargets:95:deviceLost,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
     # OG-752: the renderer's test under the validation layer (it takes no arguments and ignores the script's).

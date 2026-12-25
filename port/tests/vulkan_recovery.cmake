@@ -77,6 +77,7 @@ endforeach()
 # A loss while the last one is being recovered from, and a surface that has no extent for a while.
 run(again "present:4:outOfDate,createSwapchain:5:outOfDate*2,present:20:outOfDate,createSwapchain:21:deviceLost,present:30:surfaceLost,createSurface:31:surfaceLost,present:60:deviceLost,createDevice:61:deviceLost*2,present:70:outOfDate,capabilities:71:noExtent*4,acquire:85:timeout*3,present:90:outOfDate,createSwapchain:91:windowInUse,present:94:outOfDate,createSwapchain:95:initializationFailed*2"
     7 TRUE)
-# The game's own window, resized, minimised and restored (other sizes, other pictures).
-run(window "window:2:640x360,window:30:1000x700,window:50:minimize,window:60:restore,window:80:854x480" 4 FALSE)
+# The game's own window, resized, minimised and restored (other sizes, other pictures). The device is lost while the picture of
+# the new size is made.
+run(window "window:2:640x360,window:30:1000x700,createTargets:30:deviceLost,window:50:minimize,window:60:restore,window:80:854x480" 4 FALSE)
 message("gangstar-wch.exe ${MODE}: the same game with every Vulkan loss.")

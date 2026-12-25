@@ -9,8 +9,9 @@
 #include <string>
 #include <vector>
 
-// The calls whose result the renderer recovers from.
-enum class VulkanCall { capabilities, createSurface, createDevice, createSwapchain, acquire, submit, waitIdle, present };
+// The calls whose result the renderer recovers from; createTargets is the first one that makes the session's picture for a new
+// swapchain.
+enum class VulkanCall { capabilities, createSurface, createDevice, createSwapchain, createTargets, acquire, submit, waitIdle, present };
 
 // What brings the picture back. Each step includes the ones before it.
 enum class VulkanRecovery {
@@ -33,7 +34,8 @@ struct VulkanFailure : std::runtime_error {
 void checkVulkan(VkResult result, const char* operation);
 
 // One entry of OPENGANGSTAR_VULKAN_FAULTS: "<call>:<frame>:<result>[*<times>]", entries separated by commas.
-//   <call>    capabilities, createSurface, createDevice, createSwapchain, acquire, submit, waitIdle or present
+//   <call>    capabilities, createSurface, createDevice, createSwapchain, createTargets, acquire, submit, waitIdle or
+//             present
 //   <frame>   the frame, counted from 1 over every presenting path of the run, at or after which it happens
 //   <result>  outOfDate, suboptimal, surfaceLost, deviceLost, fullScreenLost, outOfHostMemory, outOfDeviceMemory,
 //             windowInUse, initializationFailed or,

@@ -557,6 +557,26 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
 - In the retail session the game therefore comes back in the pause menu when the minimap was up. A page, a shop's question
   or the quit question over the pause menu's Map is closed (`popTo("Map", false, true)`); every other menu stays.
 
+## The pictures before the world
+
+OG-755. The logo, the intro movie, the splash, the loading screen and the main menu are drawn at the size of the window's
+client area, through the same list and renderer as the running world (HUD.md "The 2D layers on the graphics device").
+Before, they were painted at 569 x 320 (the splash and the menu at the stage's 480 x 320) and enlarged with GL_NEAREST's
+counterpart, so every texel showed as a block.
+
+- **The logo** is `Application::LogoDraw` 0x2d4a6c's white clear and the sprite's modules through draw2DImage 0x2c5a91, with
+  the device screen's projection on the whole surface (`drawStartupLogo`).
+- **The splash and the menu's background** are the SWF's exported bitmaps, which the original samples with GL_LINEAR and, for the
+  fill type 0x42 they have, GL_REPEAT. The whole texture is drawn on the shape's rectangle (`SplashLayer`), so the last row and
+  column of the window blend with the texels beside the stage's part of it, as in the original. The hide
+  timeline's fade is the outgoing bitmap with its alpha times `opacity / 256` over the background.
+- **The menu** is the movie as in the game (`MenuRuntime::record`): shapes, masks and glyphs at the window's resolution.
+- **The intro movie** keeps its shape on black, as before, and is filtered linearly. The original plays it with Android's
+  media player, outside its own code.
+
+The stage is stretched over the whole window as the original stretches it over its surface. The touch positions did not
+change: they never depended on the picture's size.
+
 ## Limitations
 
 - `MenuFX` itself is an endpoint: the state objects, `GetCurrentState`, `GetState`, the

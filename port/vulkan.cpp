@@ -131,10 +131,6 @@ struct Vulkan {
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
-    VkBuffer upload = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkImage texture = VK_NULL_HANDLE;
-    VkDeviceMemory textureMemory = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
     std::vector<VkImage> images;
@@ -146,9 +142,6 @@ struct Vulkan {
     HWND window = nullptr;
     bool renderScene = false;             // the swapchain images are color attachments too
     VkSwapchainCreateInfoKHR info{};      // the swapchain's, oldSwapchain NULL
-    VkRect2D area{};                      // its whole image
-    VkExtent2D uploadSize{};              // prepareUpload's
-    VkFormat uploadFormat = VK_FORMAT_UNDEFINED;
     VulkanRecovery loss = VulkanRecovery::none; // what the last calls lost, until recoverVulkan has it back
     bool suboptimal = false;              // VK_SUBOPTIMAL_KHR since the swapchain was made
     bool started = false;                 // the first swapchain was made
@@ -223,26 +216,13 @@ void destroySwapchains(Vulkan& vk)
     vk.images.clear();
 }
 
-void destroyUpload(Vulkan& vk)
-{
-    if (vk.upload) VK_CALL(vkDestroyBuffer)(vk.device, vk.upload, nullptr);
-    if (vk.memory) VK_CALL(vkFreeMemory)(vk.device, vk.memory, nullptr);
-    if (vk.texture) VK_CALL(vkDestroyImage)(vk.device, vk.texture, nullptr);
-    if (vk.textureMemory) VK_CALL(vkFreeMemory)(vk.device, vk.textureMemory, nullptr);
-    vk.upload = VK_NULL_HANDLE;
-    vk.memory = vk.textureMemory = VK_NULL_HANDLE;
-    vk.texture = VK_NULL_HANDLE;
-    vk.uploadFormat = VK_FORMAT_UNDEFINED;
-}
-
-// Everything of openDevice, prepareCommands, createSwapchain and prepareUpload, however far they came.
+// Everything of openDevice, prepareCommands and createSwapchain, however far they came.
 void closeDevice(Vulkan& vk)
 {
     if (vk.device) {
         VK_CALL(vkDeviceWaitIdle)(vk.device);
         if (vk.acquired) VK_CALL(vkDestroySemaphore)(vk.device, vk.acquired, nullptr);
         if (vk.pool) VK_CALL(vkDestroyCommandPool)(vk.device, vk.pool, nullptr);
-        destroyUpload(vk);
         destroySwapchains(vk);
         VK_CALL(vkDestroyDevice)(vk.device, nullptr);
     }
@@ -420,48 +400,6 @@ VkDeviceMemory allocate(const Vulkan& vk, const VkMemoryRequirements& requiremen
     return block;
 }
 
-void prepareUpload(Vulkan& vk, VkFormat format, VkExtent2D size)
-{
-    VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bufferInfo.size = static_cast<VkDeviceSize>(size.width) * size.height * sizeof(uint32_t);
-    bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    check(VK_CALL(vkCreateBuffer)(vk.device, &bufferInfo, nullptr, &vk.upload), "vkCreateBuffer");
-    VkMemoryRequirements requirements{};
-    VK_CALL(vkGetBufferMemoryRequirements)(vk.device, vk.upload, &requirements);
-    constexpr auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    vk.memory = allocate(vk, requirements, host);
-    check(VK_CALL(vkBindBufferMemory)(vk.device, vk.upload, vk.memory, 0), "vkBindBufferMemory");
-
-    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    image.imageType = VK_IMAGE_TYPE_2D;
-    image.format = format;
-    image.extent = {size.width, size.height, 1};
-    image.mipLevels = 1;
-    image.arrayLayers = 1;
-    image.samples = VK_SAMPLE_COUNT_1_BIT;
-    image.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    check(VK_CALL(vkCreateImage)(vk.device, &image, nullptr, &vk.texture), "vkCreateImage");
-    VK_CALL(vkGetImageMemoryRequirements)(vk.device, vk.texture, &requirements);
-    vk.textureMemory = allocate(vk, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    check(VK_CALL(vkBindImageMemory)(vk.device, vk.texture, vk.textureMemory, 0), "vkBindImageMemory");
-    vk.uploadFormat = format;
-}
-
-void uploadImage(Vulkan& vk, const VkSwapchainCreateInfoKHR& info, const Image& image)
-{
-    const auto bytes = static_cast<VkDeviceSize>(image.bgra.size()) * sizeof(uint32_t);
-    void* mapped = nullptr;
-    check(VK_CALL(vkMapMemory)(vk.device, vk.memory, 0, bytes, 0, &mapped), "vkMapMemory");
-    auto* pixels = static_cast<uint32_t*>(mapped);
-    const bool rgba = info.imageFormat == VK_FORMAT_R8G8B8A8_UNORM ||
-                      info.imageFormat == VK_FORMAT_R8G8B8A8_SRGB;
-    for (uint32_t color : image.bgra) {
-        if (rgba) color = (color & 0x0000ff00) | ((color & 0x00ff0000) >> 16) | ((color & 0xff) << 16);
-        *pixels++ = color | 0xff000000;
-    }
-    VK_CALL(vkUnmapMemory)(vk.device, vk.memory);
-}
-
 // OG-648: a swapchain for the surface as it is now; false while that has no extent. The old one is handed over and kept
 // until an image of the new one comes back from a presentation (beginFrame).
 bool createSwapchain(Vulkan& vk)
@@ -483,7 +421,6 @@ bool createSwapchain(Vulkan& vk)
     info.oldSwapchain = VK_NULL_HANDLE;
     vk.suboptimal = false;
     vk.info = info;
-    vk.area = {{0, 0}, info.imageExtent};
     vk.swapchainFormat = info.imageFormat;
     vk.swapchainReadable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     destroySwapchains(vk, vk.swapchains.replace(next)); // before anything below can fail
@@ -572,10 +509,6 @@ bool recoverVulkan(Vulkan& vk)
         if (!createSwapchain(vk)) {
             vk.lostSince.reset();
             return false;
-        }
-        if (vk.uploadFormat != vk.info.imageFormat) {
-            destroyUpload(vk);
-            prepareUpload(vk, vk.info.imageFormat, vk.uploadSize);
         }
         vk.loss = VulkanRecovery::none;
         for (auto* owner : vk.owners) {
@@ -747,88 +680,6 @@ bool submitAndWait(Vulkan& vk, const VkSubmitInfo& submit, const char* operation
     }), operation);
 }
 
-void present(Vulkan& vk, VkExtent2D source, VkExtent2D canvas, VkRect2D viewport,
-             const std::vector<SpriteRegion>& regions, const VkClearColorValue* clear)
-{
-    const auto index = beginFrame(vk);
-    if (!vk.imageAcquired) { // OG-648
-        finishFrame(vk, index, VK_PIPELINE_STAGE_TRANSFER_BIT);
-        return;
-    }
-    const auto command = vk.command;
-    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    barrier.image = vk.texture;
-    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                  0, 0, nullptr, 0, nullptr, 1, &barrier);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {source.width, source.height, 1};
-    VK_CALL(vkCmdCopyBufferToImage)(command, vk.upload, vk.texture, barrier.newLayout, 1, &copy);
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                  0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    barrier.srcAccessMask = 0;
-    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.image = vk.images.at(index);
-    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                  0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    // The atlas parts can overlap. Preserve the frame's draw order and the white clear.
-    const auto afterWrite = [&] {
-        VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        memory.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        memory.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                      0, 1, &memory, 0, nullptr, 0, nullptr);
-    };
-    if (clear) {
-        VK_CALL(vkCmdClearColorImage)(command, barrier.image, barrier.newLayout, clear, 1,
-                                      &barrier.subresourceRange);
-        afterWrite();
-    }
-    const auto screenX = [&](uint32_t x) {
-        return viewport.offset.x + int32_t(uint64_t(x) * viewport.extent.width / canvas.width);
-    };
-    const auto screenY = [&](uint32_t y) {
-        return viewport.offset.y + int32_t(uint64_t(y) * viewport.extent.height / canvas.height);
-    };
-    for (const auto& rect : regions) {
-        VkImageBlit blit{};
-        blit.srcSubresource = blit.dstSubresource = copy.imageSubresource;
-        blit.srcOffsets[0] = {int32_t(rect.sourceX), int32_t(rect.sourceY), 0};
-        blit.srcOffsets[1] = {int32_t(rect.sourceX + rect.width), int32_t(rect.sourceY + rect.height), 1};
-        if (rect.flipX) std::swap(blit.srcOffsets[0].x, blit.srcOffsets[1].x);
-        if (rect.flipY) std::swap(blit.srcOffsets[0].y, blit.srcOffsets[1].y);
-        blit.dstOffsets[0] = {screenX(rect.targetX), screenY(rect.targetY), 0};
-        blit.dstOffsets[1] = {screenX(rect.targetX + rect.width), screenY(rect.targetY + rect.height), 1};
-        if (blit.dstOffsets[0].x == blit.dstOffsets[1].x || blit.dstOffsets[0].y == blit.dstOffsets[1].y)
-            continue;
-        VK_CALL(vkCmdBlitImage)(command, vk.texture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               barrier.image, barrier.newLayout, 1, &blit, VK_FILTER_NEAREST);
-        afterWrite();
-    }
-
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = 0;
-    barrier.oldLayout = barrier.newLayout;
-    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                  0, 0, nullptr, 0, nullptr, 1, &barrier);
-    finishFrame(vk, index, VK_PIPELINE_STAGE_TRANSFER_BIT);
-}
-
 struct CityTexture {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -921,9 +772,6 @@ struct CityMaterialPipelines {
 
     Vulkan& context;
     VkRenderPass renderPass = VK_NULL_HANDLE;
-    // OG-445: renderPass's color final layout (prepareCityTargets), which selects its subpass dependencies
-    // (citySubpassDependencies). Another pass that draws with these pipelines must use the same dependencies.
-    VkImageLayout targetLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline captionPipeline = VK_NULL_HANDLE;
@@ -4089,31 +3937,19 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     city.surfaces = draw.surfaces;
 }
 
-// OG-445: the city render pass's subpass dependencies for a color target whose layout after the pass is
-// `finalLayout`; returns their count. Render pass compatibility (Vulkan 1.0 "Render Pass Compatibility",
+// OG-445: the city render pass's subpass dependency. Render pass compatibility (Vulkan 1.0 "Render Pass Compatibility",
 // VUID-vkCmdDraw-renderPass-02684) requires identical dependencies, so every pass that draws with the city pipelines
-// takes them from here with the pipelines' own render pass layout (CityMaterialPipelines::targetLayout).
-uint32_t citySubpassDependencies(VkImageLayout finalLayout, std::array<VkSubpassDependency, 2>& dependencies)
+// takes it from here. What follows the pass waits by itself: presentation on the submission's semaphore, the 2D layers of the
+// session frame with their own pass (OG-752, SessionUiRenderer).
+VkSubpassDependency citySubpassDependency()
 {
-    dependencies = {};
-    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-    dependencies[0].dstSubpass = 0;
-    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    // OG-286b review: a transfer-source target is copied after the pass; the outgoing dependency orders the color writes
-    // and the final layout transition before that copy (the swapchain pass keeps its single dependency: presentation waits
-    // on the submission's semaphore). OG-752: the session frame's target stays a color attachment for the 2D layers, whose
-    // pass waits for it (SessionUiRenderer).
-    if (finalLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) return 1;
-    dependencies[1].srcSubpass = 0;
-    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    return 2;
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    return dependency;
 }
 
 // OG-286b: the depth image, the render pass and one framebuffer per color image (`finalLayout` is the color
@@ -4160,16 +3996,15 @@ void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D 
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &colorRef;
     subpass.pDepthStencilAttachment = &depthRef;
-    std::array<VkSubpassDependency, 2> dependencies{};
+    const auto dependency = citySubpassDependency();
     VkRenderPassCreateInfo passInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     passInfo.attachmentCount = 2;
     passInfo.pAttachments = attachments;
     passInfo.subpassCount = 1;
     passInfo.pSubpasses = &subpass;
-    passInfo.dependencyCount = citySubpassDependencies(finalLayout, dependencies);
-    passInfo.pDependencies = dependencies.data();
+    passInfo.dependencyCount = 1;
+    passInfo.pDependencies = &dependency;
     check(VK_CALL(vkCreateRenderPass)(vk.device, &passInfo, nullptr, &city.renderPass), "vkCreateRenderPass");
-    city.targetLayout = finalLayout;
 
     city.colorViews.reserve(images.size());
     city.frames.reserve(images.size());
@@ -4486,11 +4321,11 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
     pass.pAttachments = attachments;
     pass.subpassCount = 1;
     pass.pSubpasses = &subpass;
-    // OG-445: the proof draws with the swapchain pass's pipelines, so it takes that pass's dependencies (it had none:
+    // OG-445: the proof draws with the swapchain pass's pipelines, so it takes that pass's dependency (it had none:
     // VUID-vkCmdDraw-renderPass-02684 on every proof draw). Its copy after the pass keeps its own barrier below.
-    std::array<VkSubpassDependency, 2> dependencies{};
-    pass.dependencyCount = citySubpassDependencies(city.targetLayout, dependencies);
-    pass.pDependencies = dependencies.data();
+    const auto dependency = citySubpassDependency();
+    pass.dependencyCount = 1;
+    pass.pDependencies = &dependency;
     check(VK_CALL(vkCreateRenderPass)(vk.device, &pass, nullptr, &proof.pass), "vkCreateRenderPass (material proof)");
     const VkImageView views[]{proof.view, city.depthView};
     VkFramebufferCreateInfo frame{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -20906,25 +20741,6 @@ private:
     double remaining;
 };
 
-Image blendSplash(const SplashFrames& splash, unsigned opacity)
-{
-    if (!opacity) return splash.background;
-    Image frame = splash.background;
-    for (size_t i = 0; i < frame.bgra.size(); ++i) {
-        const auto foreground = splash.outgoing.bgra[i];
-        if (!(foreground >> 24)) continue;
-        const auto background = frame.bgra[i];
-        uint32_t pixel = 0xff000000;
-        for (unsigned shift = 0; shift < 24; shift += 8) {
-            const auto front = (foreground >> shift) & 255;
-            const auto back = (background >> shift) & 255;
-            pixel |= ((front * opacity + back * (256 - opacity) + 128) >> 8) << shift;
-        }
-        frame.bgra[i] = pixel;
-    }
-    return frame;
-}
-
 // ---------------------------------------------------------------- OG-286b: the switch-on 3D frame
 // Application::_Draw 0x2d4fe1's scene on the switch-on path (`--retail-session`): what one CCustomSceneManager::drawAll
 // 0x2d87a9 recorded on the session's video driver (world_host_boundary.h RetailVideoDriverState), taken within the
@@ -20932,7 +20748,7 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // setTransform(ETS_PROJECTION / ETS_VIEW), glDepthRangef, and each draw by its record list) through the city material
 // renderer the switch-off CityRender uses (CityMaterialPipelines: its pipelines per original material type, the
 // material selection cityFragment / cityMaterialDescriptor and the BRES texture path). It renders offscreen at the
-// surface's size (sessionPictureSize), cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
+// surface's size, cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
 // result is the frame the later _Draw layers (StateMachine::draw, the HUD, ScriptManager::draw, MenuManager::draw)
 // paint on. The compiled batch vertices and the billboard mesh ranges come from CityStaticBatches' session-fed
 // constructor over the session's step-4 objects (one CityDrawData built once per session).
@@ -20942,24 +20758,6 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // fade and mission cover are 2D rectangles ScriptManager::draw 0x33fe71 paints over the scene later in _Draw (drawFade
 // 0x33d2f5, Mission::draw 0x33620d; retail_script_manager_draw.h), not a 3D term (SCENE_MANAGER.md "OG-286c").
 //
-// OG-740: the size of the session's picture: the original's surface (sWindowWidth x sWindowHeight, 854 x 480), which
-// setViewPort 0x2c636d's glViewport covers whole for the 3D scene and for every 2D layer. The device screen (569 x 320,
-// retail_device_screen.h) is only the 2D layers' and the touch screen's coordinate system. The camera's aspect is still
-// the device screen's, as the original's.
-// Diagnostic only: OPENGANGSTAR_OG740_DEVICE_SIZE=1 draws the picture at the device screen's size and lets the
-// presentation enlarge it, as before OG-740 (the pictures are then the earlier ones, byte for byte). Off in every
-// normal run.
-VkExtent2D sessionPictureSize()
-{
-    static const bool deviceSize = [] {
-        const char* value = std::getenv("OPENGANGSTAR_OG740_DEVICE_SIZE");
-        return value && std::string_view(value) == "1";
-    }();
-    const auto& screen = retailProcessDeviceScreen();
-    return deviceSize ? VkExtent2D{uint32_t(screen.width), uint32_t(screen.height)}
-                      : VkExtent2D{uint32_t(screen.windowWidth), uint32_t(screen.windowHeight)};
-}
-
 void sessionFrameDigest(uint64_t& h, const void* data, size_t size)
 {
     const auto* bytes = static_cast<const unsigned char*>(data);
@@ -20985,10 +20783,16 @@ CityCameraMatrix sessionFrameCamera(const RetailSceneMatrix& view, const RetailS
     return rows;
 }
 
-// OG-752 (HUD.md "The 2D layers on the graphics device"): the session's picture, which stays on the graphics device: the 3D
+// OG-752 (HUD.md "The 2D layers on the graphics device"): the picture of the logo, the intro movie, the splash, the main menu,
+// the loading screen (OG-755) and the retail session, which stays on the graphics device: the 3D
 // scene (SessionFrameRenderer) and the 2D layers (SessionUiRenderer) are drawn into one image, which is copied to the window
 // in the same submission. Nothing is read back, but for the run's own pictures (OPENGANGSTAR_FRAME_DUMP) and the comparison
 // with the CPU reference (OPENGANGSTAR_UI_COMPARE).
+// OG-740, OG-755: its size is the original's surface (sWindowWidth x sWindowHeight), which is the size of the display
+// (nativeInit 0x2d144c, nativeResize 0x2d1420) and which setViewPort 0x2c636d's glViewport covers whole for the 3D scene and
+// for every 2D layer. Here that is the window's client area (the swapchain's extent): 854 x 480 unless Windows or a test
+// gives it another size. The device screen (569 x 320, retail_device_screen.h) is only the 2D layers' and the touch
+// screen's coordinate system. The camera's aspect is still the device screen's, as the original's.
 struct SessionPicture final : VulkanOwner {
     explicit SessionPicture(Vulkan& vk) : vk(vk) { vk.owners.push_back(this); }
     ~SessionPicture()
@@ -21001,10 +20805,11 @@ struct SessionPicture final : VulkanOwner {
     void releaseTargets() override {} // the picture is an image of its own
     void buildTargets() override
     {
-        const auto size = sessionPictureSize();
+        const auto size = vk.info.imageExtent;
         const auto now = ui.extent();
         if (now.width == size.width && now.height == size.height && format == vk.info.imageFormat) return;
         format = VK_FORMAT_UNDEFINED; // until it is made
+        check(recoverable(vk, VulkanCall::createTargets, [] { return VK_SUCCESS; }), "Making the session's picture");
         ui.resize(size, vk.info.imageFormat);
         format = vk.info.imageFormat;
         ++generation;
@@ -21065,14 +20870,12 @@ void SessionPicture::show(const std::function<void(VkCommandBuffer)>& scene, con
     barrier.image = vk.images.at(index);
     VK_CALL(vkCmdPipelineBarrier)(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                                   nullptr, 1, &barrier);
-    const auto size = ui.extent(), window = vk.info.imageExtent;
-    VkImageBlit blit{};
-    blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.srcOffsets[1] = {int32_t(size.width), int32_t(size.height), 1};
-    blit.dstOffsets[1] = {int32_t(window.width), int32_t(window.height), 1};
-    const bool same = size.width == window.width && size.height == window.height;
-    VK_CALL(vkCmdBlitImage)(command, ui.picture(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, barrier.image, barrier.newLayout, 1,
-                            &blit, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    const auto size = ui.extent();
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.extent = {size.width, size.height, 1};
+    VK_CALL(vkCmdCopyImage)(command, ui.picture(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, barrier.image, barrier.newLayout, 1,
+                            &copy);
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = 0;
     barrier.oldLayout = barrier.newLayout;
@@ -22824,39 +22627,32 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     vk.window = window;
     vk.renderScene = logo != nullptr;
     if (const char* faults = std::getenv("OPENGANGSTAR_VULKAN_FAULTS")) vk.faults = VulkanFaults(faults);
-    const VkExtent2D canvas{image.width, image.height};
-    VkExtent2D textureSize = canvas;
-    if (logo) {
-        textureSize.width = std::max(textureSize.width, logo->atlas.width);
-        textureSize.height = std::max(textureSize.height, logo->atlas.height);
-    }
-    if (movie) {
-        textureSize.width = std::max(textureSize.width, movie->width());
-        textureSize.height = std::max(textureSize.height, movie->height());
-    }
-    vk.uploadSize = textureSize;
-    std::optional<SessionPicture> picture; // OG-752
-    if (retailSession) picture.emplace(vk);
+    SessionPicture picture(vk); // OG-752, OG-755
     // OG-648: the first device, surface and swapchain are made as a lost one is; not before the window has an area
     // (a program that is started minimised).
     vk.loss = VulkanRecovery::device;
     if (!waitForVulkan(vk)) return;
-    // The swapchain's, as it is at each use: prepareFrame makes a new one when the window has changed.
-    const auto& info = vk.info;
-    const auto& viewport = vk.area;
-    const auto draw = [&](const Image& frame, VkExtent2D logicalSize, const VkRect2D& area,
-                          const std::vector<SpriteRegion>& regions, const VkClearColorValue* clear) {
-        prepareFrame(vk);
-        uploadImage(vk, info, frame);
-        present(vk, {frame.width, frame.height}, logicalSize, area, regions, clear);
-    };
+    const auto& info = vk.info; // the swapchain's, as it is at each use: prepareFrame makes a new one when the window has changed
     VkPhysicalDeviceProperties adapter{};
     VK_CALL(vkGetPhysicalDeviceProperties)(vk.gpu, &adapter);
-    const auto drawFull = [&](const Image& frame) {
-        draw(frame, canvas, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+    // OG-755: a bitmap of the splash movie, whose stage is stretched over the whole window (MENUS.md "The pictures before the
+    // world").
+    const auto drawSplash = [&](SessionUiDraws& frame, const SplashLayer& layer, float opacity, bool blended) {
+        const auto& shape = layer.shape;
+        const float x = float(frame.width()) / float(splash->width), y = float(frame.height()) / float(splash->height);
+        frame.image(layer.texture, float(shape.x) * x, float(shape.y) * y, float(shape.right) * x, float(shape.bottom) * y,
+                    opacity, blended,
+                    std::array<float, 4>{float(shape.x - shape.textureX), float(shape.y - shape.textureY),
+                                         float(shape.right - shape.textureX), float(shape.bottom - shape.textureY)},
+                    shape.repeats);
     };
     const auto drawImage = [&] {
-        drawFull(image);
+        prepareFrame(vk); // OG-648: the frame gets the new window's size
+        auto& frame = picture.begin(0xff000000u);
+        frame.layer(splash ? "splash" : "preview");
+        if (splash) drawSplash(frame, splash->showLayer, 1, false);
+        else frame.image(image, 0, 0, float(frame.width()), float(frame.height()), 1, false);
+        picture.show(nullptr, nullptr);
         std::cout << "Presented image with x86-64 Vulkan on " << adapter.deviceName << ".\n" << std::flush;
     };
     // Application::LogoUpdate counts 100 frames. Use the retail game loop's frame rate.
@@ -22999,9 +22795,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         }
         if (applicationWorld) {
             if (!machine.isDrawable()) return;
-            // OG-740: the picture is the whole surface (854 x 480); the 2D layers keep the device screen's coordinates.
+            // OG-740: the picture is the whole surface; the 2D layers keep the device screen's coordinates.
             const auto [screenWidth, screenHeight] = application->screenDimensions();
-            auto& frame = picture->begin(0xff000000u);
+            auto& frame = picture.begin(0xff000000u);
             // 0x2d5048..0x2d5054: after the clear, the scene manager vt+0xc8 update(-123456.0f, false)
             // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test (OG-358).
             auto& session = applicationWorld->session();
@@ -23023,7 +22819,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (recorded || (sessionFrame && &sessionFrame->owner() == &session)) {
                     if (!sessionFrame || &sessionFrame->owner() != &session) {
                         sessionFrame.reset();
-                        sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session, *picture);
+                        sessionFrame = std::make_unique<SessionFrameRenderer>(vk, *assets, session, picture);
                         if (const auto state = std::exchange(sessionFrameOwner.state, std::nullopt);
                             state && state->owner == &session)
                             sessionFrame->restore(*state);
@@ -23046,7 +22842,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (sessionFrameResult.drawn) scene = [&](VkCommandBuffer command) { sessionFrame->record(command); };
             // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407), and before
             // them (menu_session_3d.bmp). OG-705: and the pause menu's, over which the world does not draw.
-            picture->show(scene, sessionFrameResult.drawn || menuKeysTest ? "session" : nullptr);
+            picture.show(scene, sessionFrameResult.drawn || menuKeysTest ? "session" : nullptr);
             return;
         }
         auto& loading = application->loadingScreen();
@@ -23054,10 +22850,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         machine.draw();
         if (loading.completedDraws() == drawn) return;
         const auto [width, height] = application->screenDimensions();
-        Image frame{uint32_t(width), uint32_t(height),
-                    std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
-        loading.rasterize(frame, application->driver().orientation.ortho);
-        draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+        auto& frame = picture.begin(0xff000000u);
+        frame.layer("loading screen");
+        loading.rasterize(frame, application->driver().orientation.ortho, {width, height});
+        picture.show(nullptr, nullptr);
+    };
+    // OG-755: the main menu before the world: its background, and the movie as in the game.
+    const auto drawMainMenu = [&](const char* dump) {
+        prepareFrame(vk); // OG-648
+        auto& frame = picture.begin(0xff000000u);
+        frame.layer("menu background");
+        drawSplash(frame, splash->backgroundLayer, 1, false);
+        frame.layer("menu");
+        menu->record(frame);
+        picture.show(nullptr, dump);
     };
     StartupFrame* logoFrame = nullptr;
     std::optional<MovieFrame> nextFrame;
@@ -23148,16 +22954,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         drawState();
     };
     const auto showMovieFrame = [&] {
-        prepareFrame(vk); // OG-648: `area` below is the new window's
+        prepareFrame(vk); // OG-648: the movie is fitted into the new window
+        auto& frame = picture.begin(0xff000000u);
         const auto& pixels = currentFrame->image;
-        const double scale = std::min(double(viewport.extent.width) / pixels.width,
-                                      double(viewport.extent.height) / pixels.height);
+        const double scale = std::min(double(frame.width()) / pixels.width, double(frame.height()) / pixels.height);
         const auto width = std::max(1u, uint32_t(pixels.width * scale));
         const auto height = std::max(1u, uint32_t(pixels.height * scale));
-        const VkRect2D area{{int32_t((viewport.extent.width - width) / 2),
-                             int32_t((viewport.extent.height - height) / 2)}, {width, height}};
-        const VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
-        draw(pixels, {pixels.width, pixels.height}, area, {{0, 0, 0, 0, pixels.width, pixels.height}}, &black);
+        const auto left = (frame.width() - width) / 2, top = (frame.height() - height) / 2;
+        frame.layer("intro movie");
+        frame.image(pixels, float(left), float(top), float(left + width), float(top + height), 1, false);
+        picture.show(nullptr, nullptr);
         if (++displayedFrames == 1)
             std::cout << "Presented first intro.mp4 frame through Vulkan.\n" << std::flush;
     };
@@ -23166,12 +22972,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             throw std::logic_error("Application::LogoDraw 0x2d4a6c runs after Application::Init: no application.");
         logoFrame = new StartupFrame([&] {
             // OG-337: LogoDraw's white clear and PaintFrame through the driver's 2D quad path under the
-            // application's s_global_transform, presented 1:1.
+            // application's s_global_transform.
             // OG-508: on the device screen (Application::GetScreenDimensions), shown over the whole surface.
             const auto [screenWidth, screenHeight] = application->screenDimensions();
-            const auto frame = rasterStartupLogo(*logo, uint32_t(screenWidth), uint32_t(screenHeight),
-                                                 application->spriteGlobals(), application->driver().orientation.ortho);
-            draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+            auto& frame = picture.begin(0xffffffffu);
+            frame.layer("logo");
+            drawStartupLogo(*logo, frame, application->spriteGlobals(), application->driver().orientation.ortho,
+                            {screenWidth, screenHeight});
+            picture.show(nullptr, nullptr);
             std::cout << "Presented Gameloft startup sprite.\n" << std::flush;
         }, logoDuration);
         machine._switchState(logoFrame);
@@ -27403,7 +27211,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             nextMenuFrame -= milliseconds;
             if (nextMenuFrame <= 0) {
-                drawFull(menu->draw(splash->background));
+                drawMainMenu(nullptr);
                 nextMenuFrame = splash->frameMs;
             }
             return false;
@@ -27415,7 +27223,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 applicationSound->stopLowFpsMusic(); // OG-679: GSSplash::update 0x2e389a
                 fadeTime = 0;
                 machine._switchState(new StartupFrame([&] {
-                    drawFull(blendSplash(*splash, splash->opacities.at(shownFadeFrame)));
+                    auto& frame = picture.begin(0xff000000u);
+                    frame.layer("splash");
+                    drawSplash(frame, splash->backgroundLayer, 1, false);
+                    if (const auto opacity = splash->opacities.at(shownFadeFrame))
+                        drawSplash(frame, splash->outgoingLayer, float(opacity) / 256, true);
+                    picture.show(nullptr, nullptr);
                 }));
                 drawState();
                 return false;
@@ -27447,7 +27260,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             touch->startMenuPointer();
-            drawFull(menu->draw(splash->background));
+            drawMainMenu(nullptr);
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
             return false;
         }
@@ -27565,8 +27378,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     const auto lookUnseen = [&] {
         RECT client{};
         unseen |= vk.loss != VulkanRecovery::none || vk.suboptimal || IsIconic(window) ||
-                  (GetClientRect(window, &client) && (uint32_t(client.right) != viewport.extent.width ||
-                                                      uint32_t(client.bottom) != viewport.extent.height));
+                  (GetClientRect(window, &client) && (uint32_t(client.right) != info.imageExtent.width ||
+                                                      uint32_t(client.bottom) != info.imageExtent.height));
     };
     // The frame that is not run: its time is no time of the game.
     const auto standStill = [&] {
@@ -27892,9 +27705,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             menu->bindPreferences(&application->preferences()); // OG-395: Widgets::Volumes::OnEvent's save tail
             menu->bindPreferenceTarget(&application->preferences()); // OG-479: Controls / Show Tutorials stores
             menu->advance(1000.0 / 30);
-            drawFull(menu->draw(splash->background));
+            drawMainMenu("main");
+            // A frame without a swapchain image (OG-648) is not drawn, and this one is shown only once: a run that dumps its
+            // picture draws it again.
+            for (int again = 0; picture.dumps && !vk.frameDrawn && again < 8; ++again) drawMainMenu("main");
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
-            dumpMenuImage(menu->draw(splash->background), "main");
             const auto menuFrames = [&](int frames) {
                 for (int i = 0; i < frames; ++i) menu->advance(1000. / 30);
             };

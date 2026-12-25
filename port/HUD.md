@@ -599,7 +599,7 @@ sprite drawing. The HUD canvas is the device screen:
 - The window is presented at 16:9 (854 x 480 client area, scaled as before to fit the monitor). setViewPort
   0x2c636d's `glViewport(x0, H - y1, sWindowWidth, sWindowHeight)` shows the device viewport stretched over the whole
   surface (uniform 1.5). CityRender draws the device screen over the whole swapchain image the same way. OG-740: the retail
-  session draws the 3D scene and the 2D layers at the surface's 854 x 480 (`RetailVideoDriver2D::beginScene2D`'s screen,
+  session draws the 3D scene and the 2D layers at the surface's size (`RetailVideoDriver2D::beginScene2D`'s screen,
   SCENE_MANAGER.md "Size (OG-740)"); before, it enlarged a finished 569 x 320 picture.
 - The menus: MenuManager::draw 0x2e4694 sets RenderFX's viewport to the driver's (569 x 320). newmenu.swf's 480 x 320
   stage is shown stretched onto it, and the port's menu screen and pointer mapping follow that viewport.
@@ -1995,8 +1995,9 @@ CityRender never draws the film. It has no Player context (`playerContextWord()`
 
 ## The 2D layers on the graphics device
 
-OG-752. The original draws the 3D scene and then every 2D layer with GL on one surface. So does the retail session now, with
-Vulkan. Before, it read the scene back, painted the layers on the CPU and uploaded the result.
+OG-752, OG-755. The original draws the 3D scene and then every 2D layer with GL on one surface. So does the retail session now, with
+Vulkan. Before, it read the scene back, painted the layers on the CPU and uploaded the result. The logo, the intro movie, the splash
+and the main menu go the same way (MENUS.md "The pictures before the world").
 
 **The path.** One frame's 2D is one list, `SessionUiDraws` (session_ui_draws.h), in the order of `Application::_Draw`
 0x2d4fe1: loading screen, HUD with the map image and the retro effect, `StateMachine::draw2d`, the failure, ScriptManager
@@ -2028,6 +2029,12 @@ bitmaps inside the SWF) and sets it to GL_NEAREST. The exported bitmaps are othe
 texture is there, so they keep GL_LINEAR. The port drew all of them with GL_NEAREST before. `render_handler_irrlicht::draw_bitmap`
 0x3cd750 puts the four corners of a glyph on whole pixels of the 480 x 320 stage (`(int(twips) + 10) / 20 * 20`); the port left
 that out. Both show in every menu, by at most half a stage pixel.
+
+**The size.** The picture has the size of the window's client area. The original's surface has the size of the display:
+`nativeInit` 0x2d144c and `nativeResize` 0x2d1420 store it in sWindowWidth x sWindowHeight, and `setViewPort` 0x2c636d's
+glViewport covers it. The projection is made from the device screen, which does not follow the surface, so any size shows
+the same picture with more or fewer pixels. A window of another shape stretches it, as before. The HUD's touch regions and
+the pointer stay in the device screen's coordinates; `Win32TouchInput` maps the client area onto them at every size.
 
 **Textures.** The pixels of all 2D textures lie in one storage buffer. `Image::identity` tells the renderer whether it has
 them. The buffer starts with 16 MB, grows when one frame needs more, and otherwise gives up what was drawn longest ago.

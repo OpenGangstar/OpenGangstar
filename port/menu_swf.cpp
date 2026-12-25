@@ -256,7 +256,8 @@ SwfBitmap resolveBitmap(Placement placed, const Matrix& widget, const std::map<u
             fill.skewX || fill.skewY || bounds[0] >= bounds[1] || bounds[2] >= bounds[3])
             throw std::runtime_error("The SWF splash uses an unsupported texture transform.");
         return {texture->second, pixel(x + bounds[0]), pixel(y + bounds[2]),
-                pixel(x + bounds[1]), pixel(y + bounds[3]), pixel(x + fill.x), pixel(y + fill.y)};
+                pixel(x + bounds[1]), pixel(y + bounds[3]), pixel(x + fill.x), pixel(y + fill.y),
+                tag.bytes[offset + 1] == 0x42};
     }
     throw std::runtime_error("The SWF splash has no rectangular bitmap shape.");
 }
