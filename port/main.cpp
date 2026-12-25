@@ -9,6 +9,7 @@
 #include "private_desktop.h"
 #include "retail_device_screen.h"
 #include "startup_logo.h"
+#include "session_script_checks.h"
 #include "vulkan.h"
 #include "win32_touch.h"
 #include "window_pause.h"
@@ -418,6 +419,7 @@ int wmain(int argc, wchar_t** argv)
     bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test (with --retail-session)
     bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test (both city modes)
     bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test (both city modes)
+    SessionScriptCheckRequest scriptCheck; // OG-748: --session-script-smoke-test (with --retail-session)
     bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
@@ -517,6 +519,13 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 sessionKeysTest = true;
+            } else if (std::wcscmp(argv[i], L"--session-script-smoke-test") == 0) {
+                // OG-748: --session-script-smoke-test <script>[:<case>]: Continue on the retail session from a save that runs
+                // this one script, which is then taken through its stages (session_script_checks.h), over a fresh --save-dir.
+                if (++i == argc) throw std::runtime_error("--session-script-smoke-test expects <script>[:<case>].");
+                smokeTest = true;
+                openingSmokeTest = true;
+                scriptCheck = parseSessionScriptCheck(std::filesystem::path(argv[i]).u8string());
             } else if (std::wcscmp(argv[i], L"--menu-keys-smoke-test") == 0) {
                 // OG-705: the menus by the window's key messages and by pad states: with --retail-session every menu of the
                 // running game (application_input_smoke.cpp), otherwise the bribe of two arrests on CityRender, over its own
@@ -737,6 +746,12 @@ int wmain(int argc, wchar_t** argv)
                                 skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
                                 continueFallbackEmpty))
             throw std::runtime_error("--session-keys-smoke-test runs the retail session's Continue alone (with --retail-session).");
+        if (scriptCheck.script >= 0 &&
+            (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+             savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty || prisonTest ||
+             sessionKeysTest || menuKeysTest))
+            throw std::runtime_error("--session-script-smoke-test runs one script of the retail session alone (with "
+                                     "--retail-session).");
         if (menuKeysTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
                              savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
                              prisonTest || sessionKeysTest || leaveCarTest || drivingControlsTest || arrestTest ||
@@ -767,7 +782,7 @@ int wmain(int argc, wchar_t** argv)
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
                                          !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest &&
-                                         !menuKeysTest && !focusPauseTest;
+                                         !menuKeysTest && !focusPauseTest && scriptCheck.script < 0;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -780,6 +795,7 @@ int wmain(int argc, wchar_t** argv)
         if (driveRadioTest) requireFreshSaveDirectory(saves, "--drive-radio-smoke-test");
         if (sessionKeysTest) requireFreshSaveDirectory(saves, "--session-keys-smoke-test");
         if (skipAimTest) requireFreshSaveDirectory(saves, "--skip-aim-smoke-test");
+        if (scriptCheck.script >= 0) requireFreshSaveDirectory(saves, "--session-script-smoke-test");
         if (savedOptionsTest) requireFreshSaveDirectory(saves, "--saved-options-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         // OG-684: a player's likely mistakes, in words that say what to do.
@@ -811,6 +827,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (missionStartTest) writeMissionStartSave(assets, saves);
         if (prisonTest) writePrisonSave(assets, saves);
+        if (scriptCheck.script >= 0) writeSessionScriptSave(assets, scriptCheck.script);
         if ((continueTest || menuKeysTest || focusPauseTest) && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
@@ -885,7 +902,8 @@ int wmain(int argc, wchar_t** argv)
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
                            driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                           prisonTest, sessionKeysTest, menuKeysTest, &pause, focusPauseTest);
+                           prisonTest, sessionKeysTest, menuKeysTest, &pause, focusPauseTest,
+                           scriptCheck.script >= 0 ? &scriptCheck : nullptr);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

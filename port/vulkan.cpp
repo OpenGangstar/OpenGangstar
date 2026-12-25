@@ -1,6 +1,7 @@
 #include "vulkan.h"
 #include "application_input.h" // OG-677
 #include "application_input_smoke.h"
+#include "session_script_checks.h"
 #include "menu_navigation.h" // OG-705
 #include <shellapi.h> // OG-481: ShellExecuteW (launchTwitter)
 #include "city_assets.h"
@@ -22683,7 +22684,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
                    bool arriveSeatedTest = false, bool skipAimTest = false,
                    bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false,
-                   bool menuKeysTest = false, WindowPause* windowPause = nullptr, bool focusPauseTest = false)
+                   bool menuKeysTest = false, WindowPause* windowPause = nullptr, bool focusPauseTest = false,
+                   const SessionScriptCheckRequest* scriptCheck = nullptr)
 {
     // A background (automated) run's window never activates and is on a desktop of its own (main.cpp
     // backgroundWindowRequested; OG-749).
@@ -29177,6 +29179,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (openingSmokeTest && retailSession && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest || prisonTest)) {
                 sessionStateSmoke();
+                return;
+            }
+            if (openingSmokeTest && retailSession && scriptCheck) { // OG-748
+                sessionContinue(readSessionSave());
+                auto& session = applicationWorld->session();
+                auto request = *scriptCheck;
+                request.started = sessionScriptRuns(session, request.script);
+                runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
+                runSessionScriptCheck({session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(),
+                                       machine, applicationWorld->cameraManager(), [&] {
+                                           smokeClock.advance(33);
+                                           updateWorld(33);
+                                           if (!applicationWorld)
+                                               throw std::runtime_error("Script check: the run quit to the main menu.");
+                                       }},
+                                      request, [&](bool on) { skipSmokeDraws = !on; },
+                                      [&] { return sessionFrameResult.digest; });
+                quitApplication();
                 return;
             }
             if (openingSmokeTest && retailSession && (sessionKeysTest || menuKeysTest || focusPauseTest)) {
@@ -35699,14 +35719,15 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
                     bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
-                    bool prisonTest, bool sessionKeysTest, bool menuKeysTest, WindowPause* windowPause, bool focusPauseTest)
+                    bool prisonTest, bool sessionKeysTest, bool menuKeysTest, WindowPause* windowPause, bool focusPauseTest,
+                    const SessionScriptCheckRequest* scriptCheck)
 try {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
                   playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                  prisonTest, sessionKeysTest, menuKeysTest, windowPause, focusPauseTest);
+                  prisonTest, sessionKeysTest, menuKeysTest, windowPause, focusPauseTest, scriptCheck);
 } catch (const WindowClosed&) { // before its message loop
 }
 

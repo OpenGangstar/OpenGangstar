@@ -2,6 +2,7 @@
 #include "filesystem.h"
 #include "retail_scene_manager.h"
 
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -407,6 +408,33 @@ void syntheticFrustum() {
     require(std::isfinite(g.boundingBox.maximum[0]), "degenerate up branch stays finite");
 }
 
+// OG-748 (from the city's tap lock test): CSceneCollisionManager::getRayFromScreenCoordinates 0x282681.
+void screenRay() {
+    RetailVisibilityCamera camera;
+    camera.position = {0, 500, 300};
+    camera.target = {0, -100, 90};
+    const auto f = retailVisibilityFrustum(camera);
+    constexpr std::int32_t width = 569, height = 320;
+    const auto direction = [&](std::int32_t x, std::int32_t y) {
+        const auto ray = retailVisibilityRayFromScreen(f, x, y, width, height);
+        require(ray[0] == camera.position, "OG-748: a screen ray starts at the camera");
+        std::array<float, 3> d{};
+        for (std::size_t k = 0; k < 3; ++k) d[k] = ray[1][k] - ray[0][k];
+        const float length = std::hypot(d[0], d[1], d[2]);
+        for (auto& v : d) v /= length;
+        return d;
+    };
+    const float length = std::hypot(600.f, 210.f);
+    const std::array<float, 3> axis{0, -600 / length, -210 / length}, up{0, -210 / length, 600 / length};
+    const auto dot = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    require(dot(direction(width / 2, height / 2), axis) > 0.9999f, "OG-748: the middle of the screen looks along the camera");
+    // Seen from +Y the camera's left is +X. The edges are half the field of view away from the axis.
+    const float half = std::tan(camera.fovRadians * .5f);
+    const auto left = direction(0, height / 2), top = direction(width / 2, 0);
+    require(std::abs(left[0] / dot(left, axis) - half * camera.aspect) < 0.01f, "OG-748: the left edge of the screen");
+    require(std::abs(dot(top, up) / dot(top, axis) - half) < 0.01f, "OG-748: the top edge of the screen");
+}
+
 struct Camera {
     std::string name;
     RetailVisibilityCamera camera;
@@ -793,7 +821,7 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
 int wmain(int argc, wchar_t** argv) {
     try {
         for (const auto& [name, test] : std::vector<std::pair<const char*, void (*)()>>{
-                 {"tree", syntheticTree}, {"frustum", syntheticFrustum}, {"pass", syntheticPass},
+                 {"tree", syntheticTree}, {"frustum", syntheticFrustum}, {"screen ray", screenRay}, {"pass", syntheticPass},
                  {"dynamic", dynamicFixtures}, {"cityScene", syntheticCityScene}}) {
             try {
                 test();

@@ -372,6 +372,42 @@ void checkNativeWorldIntegration()
     require(body->GetUserData() == &actorData && wallBody->GetUserData() == &wallData,
             "Native body user-data identity was truncated or replaced.");
 }
+
+// OG-748 (from the city's spawn test): two cars that stand in each other are pushed apart by Box2D's position correction
+// under the game's filter, and only if they share a height.
+void checkOverlappingCars()
+{
+    const auto run = [](float otherHeight) {
+        RetailPhysicsOwnerState first{3, 0, 0, 0}, second{3, 0, 0, 0};
+        RetailPhysicsBodyData low{&first, RetailPhysicsZBounds{0, 150}, {0, 0, 0, 0}, false};
+        RetailPhysicsBodyData other{&second, RetailPhysicsZBounds{otherHeight, otherHeight + 150}, {0, 0, 0, 0}, false};
+        RetailContactFilter filter(nullptr, {});
+        b2World world(bounds(), b2Vec2(0, 0), true);
+        world.SetPositionCorrection(true);
+        world.SetContinuousPhysics(false);
+        world.SetContactFilter(&filter);
+        const auto car = [&](float x, RetailPhysicsBodyData& data) {
+            b2BodyDef definition;
+            definition.position.Set(x, 0);
+            definition.userData = &data;
+            auto* body = world.CreateBody(&definition);
+            b2PolygonDef box;
+            box.SetAsBox(0.9f, 2.2f);
+            box.density = 1;
+            box.filter = shapeFilter(2, 0xffff, 0);
+            body->CreateShape(&box);
+            body->SetMassFromShapes();
+            return body;
+        };
+        auto* a = car(-0.7f, low);
+        auto* b = car(0.7f, other);
+        for (int i = 0; i < 90; ++i) world.Step(1.f / 60, 10);
+        return b->GetPosition().x - a->GetPosition().x;
+    };
+    const float apart = run(0);
+    require(apart > 1.8f - 3 * b2_linearSlop && apart < 1.85f, "OG-748: overlapping cars were not pushed apart to their sides.");
+    require(std::abs(run(400) - 1.4f) < 0.001f, "OG-748: a car above another one moved it.");
+}
 // Controlled original virtual-call seam. Concrete retained-scene/body tests live
 // in retail_actor_physics_test; this fixture isolates dispatch timing on real shapes.
 struct LiveReads final : RetailPhysicsOwnerReads, RetailPhysicsNodeReads {
@@ -612,6 +648,7 @@ int main(int argc, char** argv)
         checkDirectionalJumpBinding();
         checkPassesNpcs();
         checkNativeWorldIntegration();
+        checkOverlappingCars();
         checkLiveDispatch();
         checkLiveBindingErrors();
         if (argc == 2 && std::string(argv[1]) == "--live-dump") dumpLivePolicyReference();

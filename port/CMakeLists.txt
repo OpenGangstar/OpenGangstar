@@ -128,6 +128,7 @@ target_link_libraries(opengangstar_assets PRIVATE ole32 shell32 uuid windowscode
 add_executable(gangstar-wch
     application_input.cpp
     application_input_smoke.cpp
+    session_script_checks.cpp
     error_report.cpp
     city_car_arrest_smoke.cpp
     city_spy_target_smoke.cpp
@@ -2874,6 +2875,27 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_prison PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-748: a second session after the quit to the main menu, as opening-retry-smoke-test has a second city.
+    add_test(NAME retail_session_quit_to_menu COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/quit-to-menu-smoke-test"
+        "-DMODE=--quit-to-menu-smoke-test --retail-session"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_quit_to_menu PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-748: single mission scripts of the retail session, taken through their stages, and the failure cases
+    # (MISSIONS.md "OG-748").
+    foreach(check 1 17 33 18:death-in-scene 33:lost 33:arrest 33:arrest-refused 33:arrest-seated 33:crew
+            74:timeout)
+        string(REPLACE ":" "_" check_name "${check}")
+        add_test(NAME retail_session_script_${check_name} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/script-${check_name}"
+            "-DMODE=--session-script-smoke-test ${check} --retail-session"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(retail_session_script_${check_name} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
     # OG-648: a lost swapchain, surface and device in every presenting path of both modes, and the window's changes
     # (VULKAN_RECOVERY.md); then a mix of them under the validation layer.
     foreach(mode city session)

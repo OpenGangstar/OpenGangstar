@@ -97,7 +97,29 @@ RetailWorldMissionHost::RetailWorldMissionHost(RetailWorldMissionOwners owners) 
         throw std::invalid_argument("RetailWorldMissionHost needs Application::GetScreenDimensions.");
     // OG-321: MissionConditionStayWithin::evaluate 0x33820d reads PlayerTest::GetPlayer itself.
     conditionList.bindPlayer(&o.session);
+    conditionList.bindWorld(&conditionWorld);
 }
+
+void RetailWorldMissionHost::ConditionWorld::setMenuText(std::int32_t slot, const std::string *text)
+{
+    auto &kept = texts.at(static_cast<std::size_t>(slot - retailMissionTimerSlot));
+    auto next = text ? std::make_unique<std::string>(*text) : nullptr;
+    (void)o.menu.setText(slot, next ? next->c_str() : nullptr, nullptr);
+    kept = std::move(next); // the MenuManager no longer points to the previous one
+}
+
+bool RetailWorldMissionHost::ConditionWorld::menuText(std::int32_t slot) { return o.menu.getText(slot) != nullptr; }
+
+std::string RetailWorldMissionHost::ConditionWorld::gameString(std::int32_t id)
+{
+    const char *text = o.menu.renderFx().string(id);
+    if (!text)
+        throw std::logic_error("MissionConditionStayWithin::evaluate 0x3383ec: StringManager::getString of id " +
+                               std::to_string(id) + " is NULL.");
+    return text;
+}
+
+void RetailWorldMissionHost::ConditionWorld::clearPhotoTargets() { o.session.clearPlayerPhotoTargets(); }
 
 RetailWorldMissionHost::~RetailWorldMissionHost() = default;
 

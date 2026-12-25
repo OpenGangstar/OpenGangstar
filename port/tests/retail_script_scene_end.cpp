@@ -372,7 +372,7 @@ void testSceneEndContinuesInTheSameUpdate()
 
 // OG-711: the failure scenes 90 (arrest) and 91 (death), CinematicStart (15), Dialog (56), CinematicEnd (16) and, in 90,
 // Wait 0 (57), as the retail scripts have them.
-class DialogHost final : public SceneHost {
+class DialogHost : public SceneHost {
 public:
     int32_t text = -1;
     bool pressed = false;
@@ -493,6 +493,85 @@ void testFailureInAFailureScene()
             "OG-711: a failed mission starts a running scene over");
 }
 
+// OG-747: the first death or arrest of a game while script 84, the end of script 18's scene, waits for its child 80. The
+// expected order without the deviation is the original's (port/build/reviews/OG-748/arm/og747_oracle.txt): 84 starts again
+// beside the failure scene, 80's CinematicEnd ends that scene's cinematic, and its Dialog stays. As there, 84 and 80 have
+// only their fades, the PlayScript and the CinematicEnd.
+class ChildHost final : public DialogHost {
+public:
+    RetailScriptObject player() override { return 1; }
+    void controlLock() override {}
+    void controlUnlock() override {}
+    void missionSkipFadeOut() override {}
+    void missionResumeFadeOut() override {}
+};
+
+struct ChildRun {
+    bool sceneOver = false, childRestarted = false;
+    int32_t text = -1;
+};
+
+ChildRun failureWhileAChildWaits(uint32_t scene, int32_t cause)
+{
+    using State = RetailScriptVm::State;
+    auto scripts = failureScripts();
+    const auto set = [&](uint32_t id, std::vector<std::pair<int32_t, int32_t>> commands) {
+        scripts[id].assign(commands.size(), RetailScriptCommand{});
+        for (size_t i = 0; i < commands.size(); ++i) {
+            scripts[id][i].opcode = commands[i].first;
+            scripts[id][i].integers[1] = commands[i].second;
+        }
+    };
+    set(18, {{57, 60000000}, {15, 0}, {1, 84}, {57, 0}});
+    set(80, {{57, 100}, {16, 0}});
+    set(84, {{42, 250}, {1, 80}, {41, 250}});
+    RetailScriptVm vm(std::move(scripts));
+    ChildHost host;
+    FailureWorld world;
+    std::vector<std::string> log;
+    host.log = world.log = &log;
+    host.state = &world.state;
+    world.barsOver = true;
+    vm.bind(&host);
+    RetailScriptManager manager;
+    vm.setState(18, State::running, RetailScriptVm::anyContext);
+    vm.nextCommand(18, -1); // past the wait for the player, which the script starts over with
+    for (int32_t i = 0; i < 200 && vm.state(84) != State::waitingForChild; ++i) manager.update(vm, world, 16);
+    require(vm.state(18) == State::waitingForChild && vm.state(84) == State::waitingForChild &&
+                vm.state(80) == State::running && vm.parent(84) == 18u && world.state == 2,
+            "OG-747: 18 waits for 84, 84 waits for 80, in the cinematic");
+    if (cause == 5) world.flags = 0x4000;
+    else world.arrested = true;
+    manager.update(vm, world, 16);
+    if (scene) vm.setState(scene, State::running, RetailScriptVm::anyContext); // GSFailure::update 0x2e22c4
+    world.flags = 0, world.arrested = false, world.state = 0;
+    manager.update(vm, world, 16); // rewindRunningScripts
+    require(vm.state(18) == State::running && vm.commandIndex(18) == 0 && vm.state(80) == State::locked,
+            "OG-747: the mission's script starts over and the running child ends");
+    ChildRun result;
+    result.childRestarted = vm.state(84) != State::locked;
+    for (int32_t i = 1; i <= 600; ++i) {
+        host.pressed = i % 100 == 0 && world.state != 0; // checkScreenPress runs in a cinematic only
+        manager.update(vm, world, 16);
+    }
+    result.sceneOver = world.state == 0 && vm.state(90) == State::locked && vm.state(91) == State::locked;
+    result.text = host.text;
+    vm.bind(nullptr);
+    return result;
+}
+
+void testFailureWhileAChildWaits()
+{
+    for (const auto& [scene, cause] : {std::pair<uint32_t, int32_t>{91, 5}, {90, 2}}) {
+        const auto run = failureWhileAChildWaits(scene, cause);
+        require(!run.childRestarted, "OG-747: 84 does not start again beside script " + std::to_string(scene));
+        require(run.sceneOver && run.text == -1, "OG-747: the player's tap ends the Dialog of script " + std::to_string(scene));
+    }
+    // Without a failure scene 84 starts again, as in the original.
+    const auto run = failureWhileAChildWaits(0, 5);
+    require(run.childRestarted && run.sceneOver && run.text == -1, "OG-747: no failure scene, the original's rewind");
+}
+
 }
 
 int main()
@@ -500,6 +579,7 @@ int main()
     try {
         testSceneEndContinuesInTheSameUpdate();
         testFailureInAFailureScene();
+        testFailureWhileAChildWaits();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

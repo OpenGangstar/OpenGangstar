@@ -12,6 +12,7 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -140,6 +141,43 @@ void managerScripts()
             ++checks;
         }
     }
+}
+
+// OG-736: who clears and who brings back the wanted level when the player dies in a mission title. The expected values are
+// the original WantedLevelManager code's under unicorn (MISSIONS.md "OG-736"): the intro scene's CinematicStart (setState(1))
+// stores the level before PlayerTest::Respawn clears it, and Script::rewind's setState(3) restores it after the Respawn. A
+// Respawn with no scene stored leaves 0.
+void titleDeathOrder()
+{
+    struct Step { const char* name; std::array<int32_t, 5> expected; }; // level, previous, saved, locked, meter
+    const auto run = [](const char* title, bool sceneStartsFirst, const std::vector<Step>& steps) {
+        RetailWantedLevelManager m;
+        RecordingHost h;
+        h.cinematicState = true; // no wanted level tutorial
+        const auto begin = [&] { m.storeWantedLevel(); m.resetWantedLevel(h); m.lock(0); };
+        const auto end = [&] { m.unlock(); m.restoreWantedLevel(h); };
+        const auto respawn = [&] { m.level = 0; m.processWantedLevel(h); };
+        std::vector<std::function<void()>> actions{[&] { m.resetWantedLevel(h); }, [&] { m.level = 2; m.processWantedLevel(h); }};
+        if (sceneStartsFirst) actions.push_back(begin);
+        actions.push_back(respawn);
+        if (sceneStartsFirst) actions.push_back(end);
+        actions.push_back(begin);
+        actions.push_back(end);
+        require(actions.size() == steps.size(), std::string(title) + ": step count");
+        for (size_t i = 0; i < steps.size(); ++i) {
+            actions[i]();
+            const std::array<int32_t, 5> now{m.level, m.previousLevel, m.savedLevel, m.locked, int32_t(h.meterLevel)};
+            require(now == steps[i].expected, std::string(title) + ": " + steps[i].name + " differs");
+            ++checks;
+        }
+    };
+    run("OG-736 death in a title, the scene started before the Respawn", true,
+        {{"Mission::start", {0, 0, 0, 0, 0}}, {"level 2", {2, 0, 0, 0, 2}}, {"the scene's CinematicStart", {0, 0, 2, 1, 0}},
+         {"Respawn", {0, 0, 2, 1, 0}}, {"Script::rewind", {2, 0, 2, 0, 2}}, {"script 91's CinematicStart", {0, 0, 2, 1, 0}},
+         {"script 91's CinematicEnd", {2, 0, 2, 0, 2}}});
+    run("OG-736 death in a title, no scene started", false,
+        {{"Mission::start", {0, 0, 0, 0, 0}}, {"level 2", {2, 0, 0, 0, 2}}, {"Respawn", {0, 0, 0, 0, 2}},
+         {"script 91's CinematicStart", {0, 0, 0, 1, 0}}, {"script 91's CinematicEnd", {0, 0, 0, 0, 0}}});
 }
 
 // RetailWantedState drives the same manager: the original scripts made only of level stores, updates
@@ -336,6 +374,7 @@ int wmain(int argc, wchar_t** argv)
 {
     try {
         managerScripts();
+        titleDeathOrder();
         wantedStateScripts();
         boundStateScripts();
         unboundState();

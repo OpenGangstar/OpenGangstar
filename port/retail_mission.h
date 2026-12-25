@@ -381,7 +381,8 @@ public:
                  const RetailMissionHooks* mission = nullptr);
     // OG-720: ScriptManager::update's failure branch for CityRender's failure scenes (scripts 90 and 91), the body
     // RetailScriptManager::update runs: rewindRunningScripts 0x33ec05 of these scripts, Mission::idle included (`mission`'s
-    // Mission), and the end of the older of two failure scenes (OG-711). `failureFlags` is the s_failure the update found.
+    // Mission), the end of the older of two failure scenes (OG-711) and of the children that wait for a child
+    // themselves (OG-747). `failureFlags` is the s_failure the update found.
     void rewindRunningScripts(int32_t failureFlags, int32_t playerContext, const RetailTravelHooks* travel,
                               const RetailMissionHooks* mission);
 
@@ -936,6 +937,16 @@ struct RetailStayBetweenEvents {
 
 using RetailMissionTargetLookup = std::function<std::optional<RetailMissionTargetState>(std::string_view)>;
 
+// OG-753: what the conditions call on MenuManager, StringManager and the Player from their evaluate and their destructor.
+struct RetailMissionConditionWorld {
+    virtual ~RetailMissionConditionWorld() = default;
+    virtual void setMenuText(int32_t slot, const std::string* text) = 0; // setText(slot, text or NULL, NULL) 0x2e51fd
+    virtual bool menuText(int32_t slot) = 0;                             // getText(slot) 0x2e3f49 != NULL
+    virtual std::string gameString(int32_t id) = 0;                      // StringManager::getString 0x34bb5d
+    virtual void clearPhotoTargets() = 0;                                // GetPlayer()->clearPhotoTargets() 0x301061
+};
+constexpr int32_t retailMissionTimerSlot = 15, retailStayWithinSlot = 16; // MenuManager::eText
+
 class RetailMissionConditions {
 public:
     // `target` names the object the condition finds by name at evaluate (ProtectNPC / ProtectCar /
@@ -943,7 +954,10 @@ public:
     // stores its Vehicle* at +4) and SetUsUpTheBomb (ctor 0x337bc9: Vehicle* at +8) keep their Vehicle by
     // identity, so their target may be empty (OG-265: opcode 72 passes the player's current car, which can
     // be an unnamed traffic Vehicle).
-    bool add(RetailMissionCondition condition, std::string target = {}, int32_t failureCause = -1);
+    // OG-753: `destructor` is what the destructor of the condition does to its target (destroy() runs it once):
+    // LevelObject::showHighlight and ScriptManager::displayOnMinimap, which need the object itself.
+    bool add(RetailMissionCondition condition, std::string target = {}, int32_t failureCause = -1,
+             std::function<void()> destructor = {});
     bool add(const CityMissionConditionCommand& command);
     bool apply(const CityScriptCommand& command);
     void clear();
@@ -990,11 +1004,11 @@ public:
     // Unbound, adding a StayBetween or a ProtectCar, evaluating a StayBetween, opcode 72 and the Script
     // VM spy-gauge calls throw "unbound host: CHudManager ..." (nothing is registered). Copies share the
     // binding: speculative evaluates use wouldFail, never a copy's update().
-    // Not modelled by the list (strict stops recorded in OG-264 notes): StayBetween's ctor
-    // LevelObject::showHighlight 0x316d08 (target +8, 0: the icon >= 0 branch is not ported,
-    // RetailLevelObject::showHighlight) and its dtor's showHighlight(-1). The type-16 event the receiver
-    // handles (onEvent 0x337d5c) reaches the list through bindStayBetweenEvents (OG-694) or, where no
-    // EventManager is bound (CityRender), through targetRemoved, called by the event's owner.
+    // The list does not know the target objects: the marks of the constructors (StayBetween 0x337f0e showHighlight(0),
+    // StayWithin 0x3381d8 displayOnMinimap and 0x3381e0 showHighlight(1)) are made where the condition is created
+    // (RetailWorldScriptFlow::missionRegisterCondition), those of the destructors by add's `destructor` (OG-753). The
+    // type-16 event the receiver handles (onEvent 0x337d5c) reaches the list through bindStayBetweenEvents (OG-694) or,
+    // where no EventManager is bound (CityRender), through targetRemoved, called by the event's owner.
     void bindSpyGauge(RetailSpyGaugeHud* hud) { spyGauge = hud; }
     RetailSpyGaugeHud* spyGaugeHud() const { return spyGauge; }
 
@@ -1002,6 +1016,10 @@ public:
     // ninth condition, which the original constructs, attaches and never registers, is not attached: only
     // its own +0x14 could change. Copies of the list share the receiver, as they share a DriveWell.
     void bindStayBetweenEvents(RetailStayBetweenEvents* events) { stayBetweenEvents = events; }
+
+    // OG-753: bound (the world session), evaluate(slot) and destroy make the MenuManager and Player calls of the
+    // conditions at their place. Unbound (CityRender), the caller presents what evaluate returns.
+    void bindWorld(RetailMissionConditionWorld* world) { conditionWorld = world; }
 
     // OG-321: PlayerTest::GetPlayer as MissionConditionStayWithin::evaluate 0x33820d reads it. Bound, a
     // StayWithin evaluates retailStayWithinPlayerPosition(player) (the driven Vehicle's position when
@@ -1022,15 +1040,18 @@ private:
         bool deleted = false; // its destructor ran (destroy)
         std::shared_ptr<bool> attacked{};  // OG-694: StayBetween +0x14, written by its receiver
         std::shared_ptr<void> receiver{};  // OG-694: StayBetween this + 4, attached to event 16
+        std::function<void()> destructor{}; // OG-753
     };
     // `speculative` (wouldFail): a StayBetween makes no Gauge::setPercentage and a DriveWell throws.
     bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
                        const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& result,
                        bool speculative = false) const;
     Entry& entry(size_t slot);
+    void present(const Entry& entry, bool passes, const RetailMissionConditionUpdate& shown);
     RetailSpyGaugeHud& boundSpyGauge(const char* callee) const; // throws "unbound host" when unbound
     std::vector<Entry> conditions;
     RetailSpyGaugeHud* spyGauge = nullptr;
+    RetailMissionConditionWorld* conditionWorld = nullptr;
     RetailMissionPlayer* missionPlayer = nullptr;
     RetailStayBetweenEvents* stayBetweenEvents = nullptr;
 };

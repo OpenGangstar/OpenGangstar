@@ -613,8 +613,8 @@ the two RetailMenuHost::findText of Mission::idle's setText). inCinematic, block
 ambientSound of the session match the original rows.
 
 Not done: the K12 / K31 / K33 / K41 dependencies have no production implementation (the session borrows
-them). The application (OG-151) must pass them and the screen size, and present `takeDraws()` /
-`drawnConditions()`.
+them). The application (OG-151) must pass them and the screen size, and present `takeDraws()`. The conditions' texts need no
+reader: the session's condition list writes them into the MenuManager itself (OG-753).
 
 ### vulkan.cpp CityMissionHost (OG-151 duplicate analysis)
 
@@ -3798,3 +3798,71 @@ Deviation: the target shows no hit clip in the frames before the failure screen,
 Tests: `city_collision` (tests/city_collision_spy_target.cpp: punch and explosion on the target and on somebody else, nobody
 attacked, the end of the tail) and `city_collision_vehicles` (a car's sensor keeps the walking target). Automated runs of checkpoint 25:2 with `OPENGANGSTAR_OG697_SPY=shot|car|blast|none`
 (city_spy_target_smoke.cpp): each attack fails the mission inside the ring and brings the failure screen; "none" plays on.
+
+## OG-736: the wanted level after a death in a mission title
+
+The port does what the original does. The level can come back after the Respawn, and it comes from the intro scene:
+
+| Step | Original | Level | Saved |
+| --- | --- | ---: | ---: |
+| The mission starts | Mission::start 0x33651c: resetWantedLevel | 0 | 0 |
+| A crime in the title | EvPlayer | 2 | 0 |
+| The title ends while the death clip plays; the scene starts | setState(1) 0x33f292: store, reset, lock(0) | 0 | 2 |
+| GSFailure's press | PlayerTest::Respawn 0x304a48: +8 = 0 | 0 | 2 |
+| The rewind | Script::rewind 0x339b4c: setState(3): unlock, restore 0x33f3e2 | 2 | 2 |
+| Script 91 plays | its CinematicStart and CinematicEnd: store, restore | 2 | 2 |
+
+If the clip ends before the scene starts, nothing was stored and the level stays 0. The values are the original
+WantedLevelManager code's under unicorn (`build/reviews/OG-734/arm/og736_oracle.py`); `retail_wanted` checks the port against them.
+
+## OG-748: the script checks of the retail session
+
+`--session-script-smoke-test <script>[:<case>] --retail-session` (session_script_checks.cpp) writes a save in which only that
+script waits, continues it and takes the script through its stages: `Script check N: RESULT ended|stands|failed|error`. Exit
+code 0 means that the script ran to its end, that the scripts it unlocks run and that the expected number of failures came.
+
+- Nothing sets a script's result. The conditions are staged through the game's own functions: the target of a checkpoint
+  command is reached with `ScriptManager::moveObject` and the car's or the player's `setPosition`, the player gets into a car
+  by the button at its door, targets lose their health by `applyDamage`, the wanted level comes from the manager's own
+  setter, photographs are taken with the camera weapon through its sight, and menus, captions and the failure screen are
+  answered by touches and keys. The player's health is kept up, except where a case asks for his death.
+- The stages follow the opcodes, not the scripts: no script has code of its own.
+- The simulation runs on the smoke clock (33 ms a frame), so a run repeats: the same stages, frames and digest. The digest
+  covers the positions of all enabled objects, the script position and every eighth drawn frame.
+- Cases: `lost` (a race), `death`, `death-in-scene` (OG-747), `arrest` (bribe paid), `arrest-refused`, `arrest-seated`, `crew`
+  (a policeman gets out of his car), `leave` (out of the mission's car and back), `seated` (to the start by car), `traffic`
+  (a car out of the traffic), `timeout` (the time of a BeQuick, a bomb or a photograph runs out). The script has to go on to
+  its end after them.
+- `timeout` asks that the timer runs down on the screen (menu text 15). After every mission no text of a condition may stay
+  there (OG-753).
+- `OPENGANGSTAR_OG748_TRACE=1` prints every step of the staging.
+- Scripts without a waiting command (10 to 16, 79 to 83, 85, 88, 93, 100, 101) are over within the frame that starts them;
+  the check then asks that Continue did start them.
+
+These checks are not a run through the story. The ctests `retail_session_script_*` run ten of them.
+
+The checks found one fault: the constructor of MissionConditionPhotographQuickly 0x3374b5 registers its target with
+`PlayerTest::addPhotoTarget` (0x3374d4). The port did not, so no photograph of script 1 ever counted and its mission could not
+be won. `RetailScriptFlowWorld::playerAddPhotoTarget` does it now.
+
+## OG-753: the calls of the mission conditions (retail session)
+
+Every constructor, destructor, evaluate and event handler of the eight conditions was compared call by call with the
+session. These calls were left out, without a comment, a throw or an inventory row:
+
+| Original | Call | Effect in the game |
+| --- | --- | --- |
+| StayWithin constructor 0x3381a9 | `displayOnMinimap(target, true, true)` 0x3381d8, `showHighlight(1)` 0x3381e0 | the place or car to stay near was neither on the minimap nor highlighted (scripts 48 and 76) |
+| StayWithin destructor 0x3385d9 | `displayOnMinimap(target, false, true)` 0x3385f4, `showHighlight(-1)` 0x3385fe, texts 15 and 16 NULL | |
+| StayBetween constructor 0x337eb5 / destructor 0x338111 | `showHighlight(0)` 0x337f0e / `showHighlight(-1)` 0x338148 | the target to follow had no highlight |
+| BeQuick, SetUsUpTheBomb, PhotographQuickly, StayWithin evaluate | `MenuManager::setText(15, "mm:ss:t")` (BeQuick 0x336bbc) | the time left was never shown |
+| StayWithin evaluate 0x33820d | `MenuManager::setText(16, ...)` | the "come back" warning was never shown |
+| PhotographQuickly evaluate 0x3373d1 | `PlayerTest::clearPhotoTargets` 0x337486 | the photo targets stayed registered after the photograph |
+
+- `RetailMissionConditionWorld` is the conditions' way to the MenuManager, the StringManager and the player.
+  `RetailWorldMissionHost` binds it. A list without it (CityRender) only reports the values, as before.
+- `RetailMissionConditions::add` takes the part of a destructor that needs the script facade. `destroy` runs it once, for
+  every way a condition ends: opcode 68, the mission's end or failure, and the unloading of the session.
+- The original's destructor uses its target pointer without a check. In the session the target may be destroyed first when
+  the world is unloaded, so the calls hold the object through `RetailScriptFlowWorld::keepObject` and are left out for a
+  destroyed one.

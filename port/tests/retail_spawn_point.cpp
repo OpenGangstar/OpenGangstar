@@ -440,6 +440,27 @@ void synthetic() {
     require(!s.spawnPool()[0]->name() && !s.spawnPool()[0]->linked(), "Pool instances are anonymous and unlinked");
     auto *cop = s.getSpawnObject(48);
     require(cop && s.spawnedCops() == 1 && cop->linked() && !s.spawnPool()[2], "getSpawnObject counts a cop");
+    // OG-748: SpawnPoint::hasCloseNeighbors 0x306d2d: a shown object of list 0 less than 1000 cm away in the plane.
+    {
+        auto &other = spawnObject(*cop);
+        const auto flags = other.flags();
+        const auto close = [&](Vec at) {
+            other.stored = at;
+            return a.hasCloseNeighbors();
+        };
+        other.storeFlags4(flags | 1u);
+        require(close({100, 1199, 300}) && close({100, 1199, 9000}), "OG-748: a neighbour 999 cm away in the plane, at any height");
+        require(!close({100, 1200, 300}), "OG-748: 1000 cm away is not close");
+        other.storeFlags4(flags & ~1u);
+        require(!close({100, 200, 300}), "OG-748: an object that is not shown is no neighbour");
+        other.storeFlags4(flags | 1u);
+        auto &category = world.tables.category[other.cachedMetatype()];
+        const auto kept = category;
+        category = 6;
+        require(!close({100, 200, 300}), "OG-748: a checkpoint is no neighbour");
+        category = kept;
+        other.storeFlags4(flags);
+    }
     require(!s.getSpawnObject(200), "No pooled instance of that metatype");
     world.manager.lists().addGameObjectOfType(5); // spawn()'s AddGameObjectOfType
     s.releaseSpawnObject(*cop);

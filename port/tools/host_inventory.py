@@ -2171,6 +2171,7 @@ IFACE_CLUSTER = {
     'RetailWorldMissionSession': 'K01', 'RetailWorldMissionFlowSession': 'K01',  # session owners
     'RetailMissionPlayer': 'K01',              # MissionConditionStayWithin's PlayerTest reads (OG-321; the session binding)
     'RetailWorldVisibilityParts': 'K23',
+    'RetailMissionConditionWorld': 'K30',      # MenuManager / StringManager / Player callees of the conditions (OG-753)
     'RetailScriptFlowWorld': 'K37',            # world_host_script_flow.h (its doc lists the K33..K37 siblings)
     'RetailBulletTraceSceneNode': 'K02',       # BulletTraceManager's ISceneNode side, beside RetailBulletTraceHost (OG-268)
     'RetailGs3dWorld': 'K01',                  # GS3DStuff::update list-0 / proximity callees (OG-272, world_host_gs3d.h)

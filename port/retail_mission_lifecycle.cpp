@@ -76,11 +76,12 @@ bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditi
 }
 
 bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
-                                    RetailMissionCondition condition, std::string target, int32_t failureCause)
+                                    RetailMissionCondition condition, std::string target, int32_t failureCause,
+                                    std::function<void()> destructor)
 {
     requireConditionSlots(mission, conditions, "a previous condition change");
     if (!mission.registerCondition()) return false;
-    conditions.add(std::move(condition), std::move(target), failureCause);
+    conditions.add(std::move(condition), std::move(target), failureCause, std::move(destructor));
     requireConditionSlots(mission, conditions, "Mission::registerCondition");
     return true;
 }

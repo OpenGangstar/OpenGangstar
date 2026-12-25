@@ -808,6 +808,27 @@ void retail(const std::filesystem::path &directory) {
                 draws[0].material.type == 13 && draws[0].world == retailSceneIdentity &&
                 draws[0].vertices[0].position == manager.vertices()[0].position && b.bulletTraceDraws().empty(),
             "render: setMaterial, identity world transform, one triangle");
+    // OG-748 (from the city's trace test): the frame's vertex draw of that record.
+    {
+        const auto drawn = retailBulletTraceVertexDraw(draws[0]);
+        require(drawn.source == RetailVideoDriverVertexDraw::Source::bulletTrace && drawn.primitiveCount == 1 &&
+                    drawn.vertices.size() == 3 && drawn.indices.size() == 3 && drawn.world == retailSceneIdentity &&
+                    drawn.material.type == 13,
+                "OG-748: a trace is one triangle of three vertices");
+        for (std::size_t i = 0; i < 3; ++i)
+            require(drawn.vertices[i].position == manager.vertices()[i].position &&
+                        drawn.vertices[i].color == (i < 2 ? 0xffaaaaaau : 0xff007777u),
+                    "OG-748: a trace vertex keeps its place and the ctor's colour");
+        const auto &head = drawn.vertices[0].position, &side = drawn.vertices[1].position;
+        require(std::abs(std::hypot(side[0] - head[0], side[1] - head[1], side[2] - head[2]) - 3.f) < 0.001f,
+                "OG-748: a trace is 3 units wide");
+        auto wrong = draws[0];
+        wrong.material.setType(0);
+        require(!rejection([&] { retailBulletTraceVertexDraw(wrong); }).empty(), "OG-748: a trace of another material type");
+        wrong = draws[0];
+        wrong.world[12] = 1;
+        require(!rejection([&] { retailBulletTraceVertexDraw(wrong); }).empty(), "OG-748: a trace with a world transform");
+    }
     // OG-338 / OG-343: OnRegisterSceneNode 0x2f035d over the manager's ISceneNode side. The ISceneNode
     // ctor's EAC_BOX word; an active trace saves it, sets EAC_OFF (isCulled: not culled), registers pass 6
     // (CCustomSceneManager 0x2d7b99 -> CSceneManager 0x2196fd: the transparent list) and restores it.

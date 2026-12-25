@@ -221,7 +221,8 @@ class RetailWorldMissionHost final : public RetailMissionHost {
     // (RetailMissionHooks::conditions, K37).
     RetailMissionConditions &conditions() { return conditionList; }
     // IMissionCondition::draw's presentations: beginConditionDraw before Mission::draw, then what the
-    // drawn conditions present (timer, warning text; OG-264: the spy gauge is the bound RetailHud's).
+    // drawn conditions present (timer, warning text; OG-264: the spy gauge is the bound RetailHud's). For tests and logs:
+    // the conditions write their texts into the MenuManager in evaluate and in their destructor (OG-753), as the original.
     void beginConditionDraw() { slots.beginDraw(); }
     const RetailMissionConditionUpdate &drawnConditions() const { return slots.drawn(); }
     // Mission +0x78 introSprite (null before the first Mission::start) and +0x20 introAnimation.
@@ -234,7 +235,20 @@ class RetailWorldMissionHost final : public RetailMissionHost {
     std::vector<RetailMissionOverlayDraw> takeDraws();
 
   private:
+    // OG-753: MenuManager, StringManager and the Player as the conditions call them. The MenuManager keeps the pointer of a
+    // text (+0x10c), so the last text of the two slots stays here (the original leaves a pointer into evaluate's stack).
+    struct ConditionWorld final : RetailMissionConditionWorld {
+        explicit ConditionWorld(RetailWorldMissionOwners &owners) : o(owners) {}
+        void setMenuText(std::int32_t slot, const std::string *text) override;
+        bool menuText(std::int32_t slot) override;
+        std::string gameString(std::int32_t id) override;
+        void clearPhotoTargets() override;
+        RetailWorldMissionOwners &o;
+        std::array<std::unique_ptr<std::string>, 2> texts; // slots 15 and 16
+    };
+
     RetailWorldMissionOwners o;
+    ConditionWorld conditionWorld{o};
     RetailMissionConditions conditionList;
     RetailMissionConditionSlots slots{conditionList};
     std::unique_ptr<RetailSprite> sprite; // Mission +0x78

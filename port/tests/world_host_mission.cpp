@@ -125,8 +125,11 @@ struct RewardHost final : RetailRewardHost { // K31
     void hideCash() override { throw std::logic_error("Reward::update is not a K30 callee"); }
 };
 struct Targets final : RetailWorldMissionTargets { // K33
+    std::optional<RetailMissionTargetState> state; // OG-753
     std::optional<RetailMissionTargetState> target(std::string_view) override {
-        throw std::logic_error("no case evaluates a target condition");
+        if (!state)
+            throw std::logic_error("no case evaluates a target condition");
+        return state;
     }
 };
 // K42: the MenuFX of MenuManager::setText. Every text field exists and starts hidden.
@@ -164,12 +167,17 @@ struct MenuHost final : RetailMenuHost {
     }
     bool textVisible(RetailFxRef) override { return false; }
     void setTextVisible(RetailFxRef, bool) override {}
-    void setMenuText(RetailFxRef, const char *, bool) override { unused("setMenuText"); }
+    std::string shown; // OG-753: the last text of a field
+    void setMenuText(RetailFxRef, const char *text, bool) override { shown = text; }
     std::optional<std::int32_t> textHeight(RetailFxRef) override { unused("textHeight"); }
     std::optional<std::int32_t> textY(RetailFxRef) override { unused("textY"); }
     void setTextY(RetailFxRef, double) override { unused("setTextY"); }
     std::int32_t screenHeight() override { unused("screenHeight"); }
-    const char *string(std::int32_t) override { unused("string"); }
+    const char *string(std::int32_t id) override {
+        if (id != 1234)
+            unused("string");
+        return "come back";
+    }
 };
 // Application +0x2c: a TouchScreenBase that records the region checkScreenPress asks about.
 struct Touch final : TouchScreenBase {
@@ -212,8 +220,8 @@ struct Session final : RetailWorldMissionSession {
     void clearPlayerPhotoTargets() override { photos.clear(); } // PlayerTest +0x1e4 clear
     std::int32_t playerAmbientSound() override { return originalAmbientSound(context); }
     std::array<float, 3> playerPosition() override { return position; }
-    // OG-321: the StayWithin Player reads (no StayWithin is registered here).
-    std::uint32_t playerFlags240() override { throw std::logic_error("no StayWithin: PlayerTest +0xf0"); }
+    // OG-321: the StayWithin Player reads (the OG-753 case has him on foot).
+    std::uint32_t playerFlags240() override { return 0; }
     bool playerHasVehicle() override { throw std::logic_error("no StayWithin: PlayerTest::getVehicle"); }
     std::array<float, 3> playerVehiclePosition() override { throw std::logic_error("no StayWithin: Vehicle GetPosition"); }
     RetailAchievementState &achievements() override { return state; }
@@ -619,6 +627,36 @@ void run(const std::filesystem::path &directory) {
         std::cout << "  Mission::draw: rectangle alpha " << int(draws[0].alpha) << ", intro frame "
                   << draws[2].commands[0].frame << ", intro over " << over << ", frame after update "
                   << app.host.introAnimationObject().frame << '\n';
+    }
+    // ---- OG-753: the conditions write their texts into the application's MenuManager and clear the Player's photo targets
+    {
+        Application app(files, huds, {});
+        app.setMission({}, false);
+        const auto add = [&](RetailMissionCondition condition, const char *target) {
+            require(retailMissionRegisterCondition(app.mission, app.host.conditions(), std::move(condition), target, -1),
+                    "OG-753: registered");
+        };
+        const auto text = [&](std::int32_t slot) {
+            const char *value = app.menu.getText(slot);
+            return value ? std::string(value) : std::string("-");
+        };
+        app.targets.state = RetailMissionTargetState{};
+        add(RetailPhotographQuickly{61000}, "npc");
+        require(app.host.evaluateCondition(0, 100) && text(15) == "01:01:0" && app.menuHost.shown == "01:01:0" &&
+                    app.session.photos.size() == 2,
+                "OG-753: the timer of PhotographQuickly is in slot 15");
+        app.targets.state->photographed = true;
+        require(app.host.evaluateCondition(0, 100) && text(15) == "-" && app.session.photos.empty(),
+                "OG-753: the photograph clears slot 15 and PlayerTest +0x1e4");
+        retailMissionClearConditions(app.mission, app.host, app.host.conditions());
+
+        add(RetailStayWithin(5000, 1234), "marker");
+        app.session.position = {6000, 0, 0};
+        require(app.host.evaluateCondition(0, 100) && text(16) == "come back" && text(15) == "00:09:9",
+                "OG-753: StayWithin shows its warning and its timer");
+        retailMissionClearConditions(app.mission, app.host, app.host.conditions());
+        require(text(15) == "-" && text(16) == "-", "OG-753: the destructor of StayWithin clears both slots");
+        std::cout << "  OG-753: condition texts and photo targets\n";
     }
     std::cout << "world_host_mission: " << compared << " rows match the original\n";
 }

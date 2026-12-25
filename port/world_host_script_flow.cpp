@@ -174,6 +174,13 @@ RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScri
     return driveWell.of(nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151"));
 }
 void RetailScriptFlowFacadeWorld::vehicleExplode(RetailScriptObject vehicle) { h.vehicleExplode(vehicle); }
+void RetailScriptFlowFacadeWorld::playerAddPhotoTarget(RetailScriptObject target) { h.playerAddPhotoTarget(target); }
+RetailKeptScriptObject RetailScriptFlowFacadeWorld::keepObject(RetailScriptObject object) {
+    const auto kept = RetailWorldScriptGame::levelObject(object, "IMissionCondition target").weak_from_this();
+    if (kept.expired())
+        throw RetailScriptError("IMissionCondition target: the LevelObject is not owned by the GameObjectManager.");
+    return [kept] { return RetailWorldScriptGame::handle(kept.lock().get()); };
+}
 const RetailDriveWellVehicle *RetailScriptFlowFacadeWorld::driveWellAdapterOf(const RetailVehicle &vehicle) const {
     return driveWell.find(vehicle);
 }
@@ -387,6 +394,7 @@ void RetailWorldScriptFlow::missionRegisterCondition(const RetailScriptCondition
     };
     std::string target;
     std::int32_t cause = -1;
+    std::function<void()> destructor; // OG-753: what the destructor of the condition does to its target
     const auto make = [&]() -> RetailMissionCondition {
         switch (condition.kind) {
         case Kind::protectNpc:
@@ -399,6 +407,15 @@ void RetailWorldScriptFlow::missionRegisterCondition(const RetailScriptCondition
             return RetailProtectionTarget::vehicle;
         case Kind::stayWithin:
             target = targetName("MissionConditionStayWithin(LevelObject*, int, int) 0x3381a9");
+            // OG-753: 0x3381d8 / 0x3381e0; ~MissionConditionStayWithin 0x3385f4 / 0x3385fe takes both marks back.
+            w.displayOnMinimap(condition.target, true, true);
+            w.showHighlight(condition.target, 1);
+            destructor = [&world = w, kept = w.keepObject(condition.target)] {
+                if (const auto object = kept()) {
+                    world.displayOnMinimap(object, false, true);
+                    world.showHighlight(object, -1);
+                }
+            };
             return RetailStayWithin(condition.first, condition.second);
         case Kind::driveWell: {
             // OG-265: MissionConditionDriveWell(Vehicle*) 0x337151 stores the Vehicle* (+4) and makes no name
@@ -423,16 +440,27 @@ void RetailWorldScriptFlow::missionRegisterCondition(const RetailScriptCondition
         }
         case Kind::stayBetween:
             target = targetName("MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5");
+            destructor = [&world = w, kept = w.keepObject(condition.target)] { // OG-753: 0x338148
+                if (const auto object = kept())
+                    world.showHighlight(object, -1);
+            };
             return RetailStayBetween{exactCentimetres(condition.maximum), exactCentimetres(condition.minimum)};
         case Kind::photographQuickly:
             target = targetName("MissionConditionPhotographQuickly(LevelObject*, int) 0x3374b5");
+            // OG-748: 0x3374ce..0x3374d8: PlayerTest::GetPlayer()->addPhotoTarget(target). Without it no photo counts: the
+            // mission of script 1 has no SetPhotoTarget (114) of its own.
+            w.playerAddPhotoTarget(condition.target);
             return RetailPhotographQuickly(condition.first);
         }
         throw RetailScriptError("ScriptManager::missionRegisterCondition 0x33e869: unknown condition kind.");
     };
     auto value = make();
     if (auto *mission = o.mission())
-        retailMissionRegisterCondition(*mission, o.conditions(), std::move(value), std::move(target), cause);
+        retailMissionRegisterCondition(*mission, o.conditions(), std::move(value), std::move(target), cause,
+                                       std::move(destructor));
+    // OG-753: the last call of MissionConditionStayBetween's constructor (0x337f0e), after its HUD and EventManager calls.
+    if (condition.kind == Kind::stayBetween)
+        w.showHighlight(condition.target, 0);
 }
 
 std::int32_t RetailWorldScriptFlow::cinematicState() { return o.scriptManager().cinematicState(); }

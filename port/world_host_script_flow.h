@@ -60,6 +60,9 @@ class RetailPlayerObject;
 class RetailVehicle;
 class RetailWorldSession;
 
+// The handle of a kept object, or 0 when it has been destroyed (RetailScriptFlowWorld::keepObject, OG-753).
+using RetailKeptScriptObject = std::function<RetailScriptObject()>;
+
 // The callees of the ported ScriptManager::moveObject / Race functions on level objects. The first block is the
 // RetailScriptHost methods of the sibling facade parts (K33 objects, K34 physics, K35 vehicles / paths, K36
 // player / AI / sound, K37 displayOnMinimap), with the same names and signatures; the second block is the
@@ -114,6 +117,11 @@ class RetailScriptFlowWorld {
     virtual RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) = 0;
     // OG-265: Vehicle::explode 0x3130a1 on the Vehicle* MissionConditionSetUsUpTheBomb 0x337bc9 keeps (+8).
     virtual void vehicleExplode(RetailScriptObject vehicle) = 0;
+    // OG-748: PlayerTest::addPhotoTarget 0x300f49, made by MissionConditionPhotographQuickly's ctor 0x3374b5.
+    virtual void playerAddPhotoTarget(RetailScriptObject target) = 0;
+    // OG-753: the LevelObject* a mission condition keeps until its destructor. The returned function gives the object, or 0
+    // once it was destroyed (the original would call the freed object).
+    virtual RetailKeptScriptObject keepObject(RetailScriptObject object) = 0;
 };
 
 // RetailScriptFlowWorld in production: the RetailScriptHost methods go to the facade (which owns the sibling
@@ -168,6 +176,8 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
     void playerTeleportTo(RetailScriptObject target) override;
     RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) override;
     void vehicleExplode(RetailScriptObject vehicle) override; // the facade's (K34 RetailVehicle::explode)
+    void playerAddPhotoTarget(RetailScriptObject target) override; // the facade's (K35 RetailPlayerObject::photoTargets)
+    RetailKeptScriptObject keepObject(RetailScriptObject object) override;
     // OG-486: the live DriveWell adapter over `vehicle` (RetailWorldDriveWellVehicles::find), or null. OG-475's
     // release on every GameObjectManager destroy is gone: ScriptManager::unload 0x33fcb0 now deletes the Mission and
     // its conditions before GS3DStuff::unload's Clear, and RetailWorldSession guards the other destroys (see

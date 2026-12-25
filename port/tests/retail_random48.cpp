@@ -131,10 +131,22 @@ void dump() {
                       << stream.state() << '\n';
     }
 }
+// OG-748 (from the city's camera test): Application::Init 0x2d56da..0x2d56ea seeds the one stream with the device's real time.
+void applicationSeed() {
+    RetailRandom48 stream, expected;
+    RetailSimulatedClock clock;
+    clock.advance(0x2271);
+    require(retailApplicationSeedRandom48(stream, clock) == 0x2271u, "OG-748: Application::Init keeps the seed");
+    require(stream.state() == ((std::uint64_t{0x2271} << 16) | 0x330eu), "OG-748: Application::Init seeds with the device clock");
+    expected.srand48(0x2271);
+    for (int i = 0; i < 9; ++i)
+        require(stream.lrand48() == expected.lrand48(), "OG-748: the seeded stream");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
         scalar();
+        applicationSeed();
         sharedNavigation();
         if (argc == 2 && std::string(argv[1]) == "--oracle-dump")
             dump();

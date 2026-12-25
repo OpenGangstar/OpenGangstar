@@ -1774,13 +1774,35 @@ std::optional<uint32_t> olderFailureScene(const RetailScriptVm& vm, int32_t fail
     return arrestIsOlder ? arrest : death;
 }
 
-// ScriptManager::update's failure branch: rewindRunningScripts 0x33ec05, then OG-711's end of the older failure scene. The
-// one body of both modes: RetailScriptManager::update and RetailScriptExecution::rewindRunningScripts (CityRender).
+// OG-747, a deliberate deviation (SCRIPT_VM.md "OG-747"): a child script that waits for its own child when the player fails,
+// for example 84 (the end of a mission's scene) waiting for 80. rewindRunningScripts 0x33ec05 locks a running child, but it
+// starts every waiting script again (0x33ec70) without a look at its parent, so 84 plays on its own beside the failure scene.
+// Its CinematicEnd (16) ends the cinematic of that scene, whose Dialog then never sees a tap.
+std::vector<uint32_t> waitingChildScripts(const RetailScriptVm& vm)
+{
+    std::vector<uint32_t> waiting;
+    for (uint32_t id = 0; id < vm.scriptCount(); ++id)
+        if (vm.state(id) == RetailScriptVm::State::waitingForChild && vm.parent(id)) waiting.push_back(id);
+    return waiting;
+}
+
+bool failureSceneRuns(const RetailScriptVm& vm)
+{
+    constexpr uint32_t arrest = 90, death = 91;
+    return vm.scriptCount() > death && (vm.state(arrest) == RetailScriptVm::State::running ||
+                                        vm.state(death) == RetailScriptVm::State::running);
+}
+
+// ScriptManager::update's failure branch: rewindRunningScripts 0x33ec05, then OG-711's end of the older failure scene and
+// OG-747's end of the children that the rewind started again beside a failure scene. The one body of both modes:
+// RetailScriptManager::update and RetailScriptExecution::rewindRunningScripts (CityRender).
 void rewindScriptsAfterFailure(RetailScriptVm& vm, int32_t failureFlags)
 {
     const auto older = olderFailureScene(vm, failureFlags);
+    const auto children = failureSceneRuns(vm) ? waitingChildScripts(vm) : std::vector<uint32_t>{};
     vm.rewindRunningScripts(); // it undoes the cinematic of the older scene, too
     if (older) vm.setState(*older, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
+    for (const auto id : children) vm.setState(id, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
 }
 }
 
@@ -2145,7 +2167,7 @@ void RetailMissionConditions::destroy(size_t slot)
     destroyed.deleted = true;
     if (auto* drive = std::get_if<RetailDriveWellSlot>(&destroyed.condition)) drive->destroy();
     // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) 0x323841, then (OG-694)
-    // EventManager::detach 0x35488c (0x33813e; its LevelObject::showHighlight(-1) 0x316d08 is outside the list).
+    // EventManager::detach 0x35488c (0x33813e).
     if (std::holds_alternative<RetailStayBetween>(destroyed.condition)) {
         boundSpyGauge("CHudManager::showSpyGauge 0x00323841 (~MissionConditionStayBetween 0x00338111)")
             .showSpyGauge(false);
@@ -2161,6 +2183,53 @@ void RetailMissionConditions::destroy(size_t slot)
         kind && *kind == RetailProtectionTarget::vehicle)
         boundSpyGauge("CHudManager::useSpyBGInSpyGauge 0x00323811 (~MissionConditionProtectCar 0x003378dd)")
             .useSpyBGInSpyGauge();
+    // OG-753: the marks of the target (~MissionConditionStayWithin 0x3385f4 / 0x3385fe, ~MissionConditionStayBetween
+    // 0x338148), then the texts: slot 15 of BeQuick (also SetUsUpTheBomb), PhotographQuickly and StayWithin, slot 16 of
+    // StayWithin.
+    if (destroyed.destructor) destroyed.destructor();
+    if (!conditionWorld) return;
+    const bool stayWithin = std::holds_alternative<RetailStayWithin>(destroyed.condition);
+    if (stayWithin || std::holds_alternative<RetailBeQuick>(destroyed.condition) ||
+        std::holds_alternative<RetailSetUsUpTheBomb>(destroyed.condition) ||
+        std::holds_alternative<RetailPhotographQuickly>(destroyed.condition))
+        conditionWorld->setMenuText(retailMissionTimerSlot, nullptr);
+    if (stayWithin) conditionWorld->setMenuText(retailStayWithinSlot, nullptr);
+}
+
+// OG-753: the MenuManager and Player calls of the evaluates, from what evaluateEntry found.
+void RetailMissionConditions::present(const Entry& shownEntry, bool passes, const RetailMissionConditionUpdate& shown)
+{
+    auto& world = *conditionWorld;
+    const auto showTimer = [&] {
+        const auto text = formatRetailMissionTimer(*shown.timerMs);
+        world.setMenuText(retailMissionTimerSlot, &text);
+    };
+    if (std::holds_alternative<RetailBeQuick>(shownEntry.condition) ||
+        std::holds_alternative<RetailSetUsUpTheBomb>(shownEntry.condition)) {
+        // BeQuick 0x336af9: the running timer; in a cinematic only a text that is shown is taken away; at the end always.
+        if (shown.timerMs) showTimer();
+        else if (!passes || world.menuText(retailMissionTimerSlot)) world.setMenuText(retailMissionTimerSlot, nullptr);
+    } else if (std::holds_alternative<RetailPhotographQuickly>(shownEntry.condition)) {
+        // PhotographQuickly 0x3373d1: the photograph clears the photo targets (0x337486) and the text, once. A timer that
+        // ran out changes no text; the destructor takes it away.
+        if (shown.clearPhotoTargets) {
+            world.clearPhotoTargets();
+            world.setMenuText(retailMissionTimerSlot, nullptr);
+        }
+        if (shown.timerMs) showTimer();
+    } else if (std::holds_alternative<RetailStayWithin>(shownEntry.condition)) {
+        // StayWithin 0x33820d: slot 16 only when it changes, slot 15 always.
+        if (shown.warningText.has_value() != world.menuText(retailStayWithinSlot)) {
+            if (shown.warningText) {
+                const auto text = world.gameString(*shown.warningText);
+                world.setMenuText(retailStayWithinSlot, &text);
+            } else {
+                world.setMenuText(retailStayWithinSlot, nullptr);
+            }
+        }
+        if (shown.timerMs) showTimer();
+        else world.setMenuText(retailMissionTimerSlot, nullptr);
+    }
 }
 
 RetailSpyGaugeHud& RetailMissionConditions::boundSpyGauge(const char* callee) const
@@ -2174,7 +2243,8 @@ const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
     return std::get_if<RetailDriveWellSlot>(&const_cast<RetailMissionConditions*>(this)->entry(slot).condition);
 }
 
-bool RetailMissionConditions::add(RetailMissionCondition condition, std::string target, int32_t failureCause)
+bool RetailMissionConditions::add(RetailMissionCondition condition, std::string target, int32_t failureCause,
+                                  std::function<void()> destructor)
 {
     constexpr size_t capacity = 8;
     // OG-265: BeQuick has no target; DriveWell (ctor 0x337151) and SetUsUpTheBomb (ctor 0x337bc9) keep
@@ -2203,7 +2273,7 @@ bool RetailMissionConditions::add(RetailMissionCondition condition, std::string 
         receiver = stayBetweenEvents->attach(target, attacked);
     }
     conditions.push_back({std::move(condition), std::move(target), failureCause, false, std::move(attacked),
-                          std::move(receiver)});
+                          std::move(receiver), std::move(destructor)});
     return true;
 }
 
@@ -2330,7 +2400,10 @@ bool RetailMissionConditions::evaluate(size_t slot, int32_t elapsedMs, bool cine
                                        const RetailMissionTargetLookup& findTarget,
                                        RetailMissionConditionUpdate& presentation)
 {
-    return evaluateEntry(entry(slot), elapsedMs, cinematic, playerPosition, findTarget, presentation);
+    auto& evaluated = entry(slot);
+    const bool passes = evaluateEntry(evaluated, elapsedMs, cinematic, playerPosition, findTarget, presentation);
+    if (conditionWorld) present(evaluated, passes, presentation);
+    return passes;
 }
 
 int32_t RetailMissionConditions::cause(size_t slot) const

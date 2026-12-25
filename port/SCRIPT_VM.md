@@ -1674,3 +1674,27 @@ despawn flag (+4 & 0x490, `GS3DStuff::checkForDespawn` 0x2dd0c1) is disabled by 
 their NPCs only behind the WaitEscape that names them (checked for all of them), so no retail script gets there. The strict error stays.
 
 Tests: tests/world_host_script_player.cpp (`stopDrivingRows`) and tests/world_host_script_flow.cpp (moveObject in every +372).
+
+# OG-747: the first failure while a child script waits for its own child (deviation)
+
+Script 84 is the end of a mission's scene: the scripts 17 to 20, 27, 30 and 31 play it (1), and it plays 93 and 80 itself.
+80 holds the CinematicEnd (16). While 80 runs, the mission's script and 84 both wait for a child (State 3).
+
+`rewindRunningScripts` 0x33ec05 asks for the parent of a running script only (0x33ec94) and locks it when it has one. A waiting script is
+set running without that question (0x33ec70). So a failure in this time starts 84 again on its own, next to the mission's script. On
+the first death or arrest of a game GSFailure has just started the failure scene 91 or 90, too:
+
+1. The failure scene opens its Dialog (56).
+2. 84 plays 80 again. Its CinematicEnd ends the one cinematic there is, that of the failure scene.
+3. `ScriptManager::update` reads the screen press in a cinematic only (0x33f584), so the Dialog never gets a tap. The text stays on
+   the screen until the next mission starts and freezes the other scripts. The player can move.
+
+The original does this: its ScriptManager::update with the real rewind, Script::execute and executeCommand under unicorn still has the
+Dialog open after 3000 updates with a tap on every 30th, for a death and for an arrest. The failure scene beside the mission's script
+alone ends at the first tap (`build/reviews/OG-748/arm/og747_oracle.py` and `.txt`).
+
+The port locks the waiting scripts that have a parent after the rewind, but only while 90 or 91 runs (`waitingChildScripts` in
+`rewindScriptsAfterFailure`, retail_mission.cpp). The rewind has undone what they did, and the mission's script starts over and plays
+them again when it gets there. Without a failure scene nothing changes: 84 plays to its end on its own, as in the original.
+
+Tests: tests/retail_script_scene_end.cpp (`testFailureWhileAChildWaits`: death, arrest, and a failure without a scene).

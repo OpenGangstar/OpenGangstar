@@ -14,6 +14,8 @@
 #include "retail_hud.h"
 #include "retail_wanted.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -81,6 +83,7 @@ struct FakeObject {
     std::int32_t waypoint = 0;            // a Vehicle's getCurrentWaypoint
     std::uint32_t flags344 = 0x5;
     float speed776 = 0;
+    bool destroyed = false; // keepObject finds it no more
 };
 
 class FakeWorld final : public RetailScriptFlowWorld {
@@ -212,6 +215,10 @@ class FakeWorld final : public RetailScriptFlowWorld {
         return car;
     }
     void vehicleExplode(RetailScriptObject vehicle) override { log.push_back("explode " + name(vehicle)); }
+    void playerAddPhotoTarget(RetailScriptObject target) override { log.push_back("addPhotoTarget " + name(target)); }
+    RetailKeptScriptObject keepObject(RetailScriptObject object) override {
+        return [this, object] { return at(object).destroyed ? 0 : object; };
+    }
 };
 
 // ---- the owners
@@ -746,7 +753,10 @@ void routing() {
     spy.maximum = 4000;
     spy.minimum = 500;
     flow.missionRegisterCondition(spy);
+    w.log.clear();
     flow.missionRegisterCondition({RetailScriptCondition::Kind::photographQuickly, w["npc"], 20000});
+    require(w.log == std::vector<std::string>{"addPhotoTarget npc"},
+            "OG-748: PhotographQuickly's constructor makes its target a photo target of the Player");
     flow.missionRegisterCondition({RetailScriptCondition::Kind::driveWell, w["car"]});
     require(mission.registeredConditions() == 7 && owners.conditionList.size() == 7, "seven conditions registered");
     require(owners.conditionList.cause(0) == 7 && owners.conditionList.cause(1) == 9 &&
@@ -829,6 +839,157 @@ void routing() {
     require(owners.conditionList.size() == 0 && mission.registeredConditions() == 0, "cleared");
 }
 
+// OG-753: every call the constructors, evaluates and destructors of the conditions make on their target, the HUD, the
+// EventManager, the MenuManager and the Player, in the order of the ARM code (review/calls.tsv).
+void conditionCalls() {
+    using Kind = RetailScriptCondition::Kind;
+    using Log = std::vector<std::string>;
+    FakeWorld w;
+    FakeOwners owners;
+    RetailWorldScriptFlow flow(owners, w);
+    owners.missionObject = std::make_unique<RetailMission>(owners.text);
+    struct World final : RetailMissionConditionWorld {
+        std::vector<std::string> &log;
+        std::map<std::int32_t, std::string> shown;
+        explicit World(std::vector<std::string> &sink) : log(sink) {}
+        void setMenuText(std::int32_t slot, const std::string *text) override {
+            log.push_back("setText " + std::to_string(slot) + " " + (text ? *text : "NULL"));
+            if (text)
+                shown[slot] = *text;
+            else
+                shown.erase(slot);
+        }
+        bool menuText(std::int32_t slot) override { return shown.count(slot) != 0; }
+        std::string gameString(std::int32_t id) override { return "string" + std::to_string(id); }
+        void clearPhotoTargets() override { log.push_back("clearPhotoTargets"); }
+    } world{w.log};
+    owners.conditionList.bindWorld(&world);
+    RetailStayBetweenEvents events;
+    events.attach = [&](std::string_view target, std::shared_ptr<bool>) -> std::shared_ptr<void> {
+        w.log.push_back("attach " + std::string(target));
+        return std::make_shared<int>(0);
+    };
+    events.detach = [&](std::shared_ptr<void>) { w.log.push_back("detach"); };
+    owners.conditionList.bindStayBetweenEvents(&events);
+    const auto marker = w.add("marker"), npc = w.add("npc"), car = w.add("car");
+
+    RetailMissionTargetState target{};
+    std::array<float, 3> position{};
+    bool cinematic = false;
+    auto &slots = owners.host.slots;
+    const auto evaluate = [&](std::int32_t elapsed) {
+        w.log.clear();
+        slots.setFrame({cinematic, position, [&](std::string_view) { return std::optional{target}; }});
+        return slots.evaluate(0, elapsed);
+    };
+    const auto calls = [&](const Log &expected, const std::string &what) {
+        std::string got;
+        for (const auto &line : w.log)
+            got += " [" + line + "]";
+        require(w.log == expected, "OG-753 " + what + ", got" + got);
+    };
+    const auto add = [&](const RetailScriptCondition &condition) {
+        w.log.clear();
+        flow.missionRegisterCondition(condition);
+    };
+    const auto clear = [&] {
+        w.log.clear();
+        flow.missionClearConditions();
+    };
+
+    // MissionConditionStayWithin 0x3381a9, 0x33820d, 0x3385d9.
+    add({Kind::stayWithin, marker, 5000, 1234});
+    calls({"displayOnMinimap marker 1 1", "showHighlight marker 1"}, "StayWithin constructor");
+    require(evaluate(100), "StayWithin inside");
+    calls({"setText 15 NULL"}, "StayWithin inside: slot 16 has no text");
+    position = {60 * 100, 0, 0};
+    require(evaluate(100), "StayWithin outside");
+    calls({"setText 16 string1234", "setText 15 00:09:9"}, "StayWithin leaves its radius");
+    require(evaluate(1000), "StayWithin outside");
+    calls({"setText 15 00:08:9"}, "StayWithin stays outside: slot 16 is set once");
+    position = {};
+    require(evaluate(100), "StayWithin inside again");
+    calls({"setText 16 NULL", "setText 15 NULL"}, "StayWithin comes back");
+    clear();
+    calls({"displayOnMinimap marker 0 1", "showHighlight marker -1", "setText 15 NULL", "setText 16 NULL"},
+          "StayWithin destructor");
+
+    // A target that was destroyed first has no marks to take back.
+    add({Kind::stayWithin, marker, 5000, 1234});
+    w.at(marker).destroyed = true;
+    clear();
+    calls({"setText 15 NULL", "setText 16 NULL"}, "StayWithin destructor without its target");
+    w.at(marker).destroyed = false;
+
+    // MissionConditionStayBetween 0x337eb5, 0x338111.
+    RetailScriptCondition spy{Kind::stayBetween, npc};
+    spy.maximum = 4000;
+    spy.minimum = 500;
+    add(spy);
+    calls({"attach npc", "showHighlight npc 0"}, "StayBetween constructor");
+    clear();
+    calls({"detach", "showHighlight npc -1"}, "StayBetween destructor");
+
+    // MissionConditionBeQuick::evaluate 0x336af9 and its destructor.
+    add({Kind::beQuick, 0, 61000});
+    calls({}, "BeQuick constructor");
+    require(evaluate(60950), "BeQuick runs");
+    calls({"setText 15 01:01:0"}, "BeQuick shows the time before the subtraction");
+    cinematic = true;
+    require(evaluate(100), "BeQuick waits in a cinematic");
+    calls({"setText 15 NULL"}, "BeQuick hides its timer in a cinematic");
+    require(evaluate(100), "BeQuick waits in a cinematic");
+    calls({}, "BeQuick has no timer left to hide");
+    cinematic = false;
+    require(evaluate(100), "BeQuick runs on");
+    calls({"setText 15 00:00:0"}, "BeQuick shows its last time");
+    require(!evaluate(100), "BeQuick ends");
+    calls({"setText 15 NULL"}, "BeQuick ends");
+    clear();
+    calls({"setText 15 NULL"}, "BeQuick destructor");
+
+    // MissionConditionSetUsUpTheBomb 0x337b65: BeQuick's evaluate, then the explosion.
+    add({Kind::setUsUpTheBomb, car, 30});
+    require(evaluate(30), "the bomb ticks");
+    calls({"setText 15 00:00:0"}, "SetUsUpTheBomb shows its timer");
+    require(!evaluate(30), "the bomb explodes");
+    require(w.log.size() == 2 && std::count(w.log.begin(), w.log.end(), "setText 15 NULL") == 1 &&
+                std::count(w.log.begin(), w.log.end(), "explode car") == 1,
+            "OG-753 SetUsUpTheBomb ends");
+    clear();
+    calls({"setText 15 NULL"}, "SetUsUpTheBomb destructor");
+
+    // MissionConditionPhotographQuickly 0x3374b5, 0x3373d1 and its destructor.
+    add({Kind::photographQuickly, npc, 1000});
+    calls({"addPhotoTarget npc"}, "PhotographQuickly constructor");
+    require(evaluate(100), "PhotographQuickly runs");
+    calls({"setText 15 00:01:0"}, "PhotographQuickly shows its timer");
+    target.photographed = true;
+    require(evaluate(100), "photographed");
+    calls({"clearPhotoTargets", "setText 15 NULL"}, "PhotographQuickly: the photograph");
+    require(evaluate(100), "photographed before");
+    calls({}, "PhotographQuickly: nothing after the photograph");
+    clear();
+    calls({"setText 15 NULL"}, "PhotographQuickly destructor");
+    target.photographed = false;
+    add({Kind::photographQuickly, npc, 50});
+    evaluate(100);
+    require(!evaluate(100), "PhotographQuickly too late");
+    calls({}, "PhotographQuickly too late: the text stays for the destructor");
+    clear();
+
+    // The conditions without a text.
+    add({Kind::protectNpc, npc, 7});
+    require(evaluate(100), "ProtectNPC");
+    clear();
+    add({Kind::protectCar, car, 9});
+    require(evaluate(100), "ProtectCar");
+    clear();
+    calls({}, "ProtectNPC and ProtectCar call nothing on these");
+    owners.conditionList.bindWorld(nullptr);
+    owners.conditionList.bindStayBetweenEvents(nullptr);
+}
+
 void boundaries() {
     {
         FakeWorld w;
@@ -903,6 +1064,7 @@ int main() {
         require(races + moves == sections.size(), "every oracle section replayed (" + std::to_string(races + moves) +
                                                       " of " + std::to_string(sections.size()) + ")");
         routing();
+        conditionCalls();
         boundaries();
         std::cout << "world_host_script_flow: " << sizeof originalRows / sizeof originalRows[0] << " original rows, "
                   << checks << " checks passed\n";

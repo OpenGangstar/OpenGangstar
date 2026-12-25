@@ -158,7 +158,8 @@ private:
 bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
                                     const CityScriptCommand& command);
 bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
-                                    RetailMissionCondition condition, std::string target, int32_t failureCause);
+                                    RetailMissionCondition condition, std::string target, int32_t failureCause,
+                                    std::function<void()> destructor = {}); // OG-753: RetailMissionConditions::add
 // ScriptManager::missionClearConditions 0x33e855 -> Mission::clearConditions 0x335c65, whose
 // in-order deletes (host.deleteCondition) empty the list. Throws RetailMissionError when a
 // condition is left in the list afterwards.

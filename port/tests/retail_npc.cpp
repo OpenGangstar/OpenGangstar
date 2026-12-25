@@ -7544,6 +7544,22 @@ void runOrderWhileDown() {
     require(!runs(true, [](World &, Rig &r) { r.c.flags356Word() |= 0x40u; }), "OG-743: an attack replaces it");
 }
 
+// OG-748: NPC::isUnderCar 0x2fde51: inside all four sides of getCollisionRect(50), the border included; Z is not read.
+void underCar() {
+    const auto under = [](const std::string &position, bool hit) {
+        World w{Config("cat428=1;pos=" + position + ";rect=-150,-300,0;150,-300,0;150,300,0;-150,300,0")};
+        Rig r(w);
+        if (hit)
+            r.c.setLastHitVehicle(w.vehicle("car"));
+        return r.c.isUnderCar();
+    };
+    require(under("0,0,0", true) && under("149,-299,900", true) && under("150,0,0", true),
+            "OG-748: an NPC within the car's rectangle is under it");
+    require(!under("151,0,0", true) && !under("-151,0,0", true) && !under("0,301,0", true) && !under("0,-301,0", true),
+            "OG-748: an NPC past one side of the car's rectangle is not under it");
+    require(!under("0,0,0", false), "OG-748: an NPC that no car has hit is under none");
+}
+
 // ---- Load over real retail NPC records (OG-116 GameObjectManager loader).
 struct LoadFactory final : RetailGameObjectFactory {
     World &w;
@@ -7906,6 +7922,7 @@ int main(int argc, char **argv) {
         checkedDomains();
         turnInWalk();
         runOrderWhileDown();
+        underCar();
         {
             const auto grabbed = npcgrab::run();
             std::cout << "retail_npc: NPC grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps
