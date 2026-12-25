@@ -96,6 +96,11 @@ does not match. The adaptations are:
   Strict overlap is accepted; touching alone is outside. The world remains the
   single authority for its constructor-supplied bounds. Tests cover contained,
   outside, boundary-touching, and nextafter-overlapping AABBs in both configs.
+- Expose a nonvirtual `b2World::IsLocked() const` that returns the world's own
+  `m_lock` (Box2D 2.1 has the same method). This changes no field, layout or
+  solver. The retail height controllers need it: inside `b2World::Step` the
+  world refuses to create or destroy a body, and the original uses the refused
+  NULL body unchecked (`HEIGHT_SEARCH.md`, "Inside b2World::Step", OG-738).
 - Include the standard declarations needed by a modern native compiler.
 - Replace the four-byte `b2Alloc` bookkeeping prefix with a prefix aligned to
   `std::max_align_t`. Returning `malloc` plus four bytes would misalign native

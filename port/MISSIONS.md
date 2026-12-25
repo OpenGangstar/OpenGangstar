@@ -1790,9 +1790,9 @@ Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; call grap
   13 in all); only the last AFrame differs (7 / 8 / 9). Once the animation is over, draw2d sets the MenuManager
   texts. Text 4 is 0x305a for a failure cause with bit 4 (a death), 0x305d with bit 2 (busted), else 0x304d.
   Text 5 is -1, or Mission::failureCause for a plain failure. Text 6 is the 0x5001 prompt while +8 < 0 and
-  (+8 & 0x200). Before Draw, a death or busted cause (cause & 6) also fills the screen with draw2DRectangle: red
-  for cause bit 2 (busted), else blue, so blue for a death (ScriptManager::update's s_failure |= 5 at 0x33f5dc;
-  SColor bytes blue, green, red, alpha: 0xff at +0 or +2 by `lsls #0x1e` at 0x2e1e68, as
+  (+8 & 0x200). Before Draw, a death or busted cause (cause & 6) also fills the screen with draw2DRectangle: blue
+  for cause bit 2 (busted), else red, so red for a death (ScriptManager::update's s_failure |= 5 at 0x33f5dc;
+  SColor bytes red, green, blue, alpha (OG-741): 0xff at +0 or +2 by `lsls #0x1e` at 0x2e1e68, as
   RetailGSFailure::overlayColor), alpha 128 - +8 * 128 / 1000 (128 once +8 <= 0).
 
 Port:
@@ -1851,7 +1851,7 @@ the 4th; tests/city_collision.cpp's 999 / 1000 ms gate test fails instead).
 Open:
 
 - draw2d's texts and rectangle on the Play path. presentCity draws `failureTitle` (0x304d) and the 0x5001 prompt for
-  every failure, so a death should show 0x305a and no reason. The blue (death) and red (busted) fade rectangle is not
+  every failure, so a death should show 0x305a and no reason. The red (death) and blue (busted) fade rectangle is not
   drawn. Done by OG-458.
 - Respawn's vehicle-branch statements other than the ambient loop are left to the playback rebuild. Done by OG-458,
   except exitCar's camera.
@@ -1869,9 +1869,10 @@ Original (llvm-objdump `--mcpu=arm1136jf-s`, names from functions.tsv; listings 
   +8 < 0 (0x2e1ee0) and +8 bit 9 is set (`lsls #0x16` at 0x2e1f02), else -1.
 - **The rectangle.** Before the animation, while getFailureCause & 6 (0x2e1e3a): alpha = +8 <= 0 ? 0x80 :
   0x80 - (+8 << 7) / 1000 (`__aeabi_idiv` at 0x2e1e4c), drawn only while alpha > 0 (0x2e1e54), as
-  IVideoDriver vt+0xc8 draw2DRectangle(SColor, rect(0, 0, width, height), NULL). The SColor bytes are blue,
-  green, red, alpha: 0xff at +2 (red) when cause bit 1 is set (`lsls #0x1e` at 0x2e1e68), else at +0 (blue). A
-  death is blue, busted red (RetailGSFailure::overlayColor, OG-256).
+  IVideoDriver vt+0xc8 draw2DRectangle(SColor, rect(0, 0, width, height), NULL). The SColor bytes are red,
+  green, blue, alpha, as setupArrays 0x2c75f4 hands them to glColorPointer (OG-741): 0xff at +2 (blue) when cause
+  bit 1 is set (`lsls #0x1e` at 0x2e1e68), else at +0 (red). A death is red, busted blue
+  (RetailGSFailure::overlayColor, OG-256).
 - **The timer.** GSFailure::ctor stores +8 = 1000 (0x2e2030). GSFailure::update 0x2e20dd stores +8 =
   d2iz(i2d(+8) - getTimeStamp()) (0x2e210c) first, every frame. StateMachine::update 0x2d6369 updates only the
   top state, and Application::Update skips `_Draw` in the frame whose `_Update` changed the top state

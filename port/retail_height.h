@@ -151,7 +151,12 @@ class RetailHeightController {
     // OG-196: the PhysicInfo +84 byte (RandomEdge::intersectionSeen) of a slot as Vehicle::
     // _processAIFlags stores it (strb; the reader is state(slot).randomEdge.intersectionSeen).
     void setIntersectionSeen(std::size_t slot, bool value) { states.at(slot).randomEdge.intersectionSeen = value; }
+    // UpdateEdgesCollisions 0x31e99d. OG-738, a deliberate deviation: inside b2World::Step (a contact callback) the
+    // original's DestroyBody 0x3ffe75 does nothing and its CreateBody 0x3ffd3d returns NULL, which AddCollisionShapes
+    // 0x31e85c uses unchecked: a crash. Here the slot keeps its bodies, and the next updateEdges outside the step
+    // (the next height query of the slot makes one) builds the new ones.
     void updateEdges(std::size_t slot);
+    bool edgesPending(std::size_t slot) const { return owned.at(slot).pending; } // OG-738
     // OG-197: original PhysicAttributes::Init0x3200f9(material, triangle, position) on PhysicInfo[0]:
     // node (+0x04) = s_heightmap (the global heightmap node), buffer (+0x00) = material, index
     // offset (+0x08) = triangle, the vertices of that s_heightmap triangle plus the node's absolute
@@ -183,6 +188,7 @@ class RetailHeightController {
     struct Owned {
         std::vector<std::unique_ptr<RetailPhysicsBodyData>> metadata;
         std::vector<b2Body*> bodies;
+        bool pending = false; // OG-738: updateEdges was asked for inside b2World::Step
     };
     RetailHeightTerrain& terrain;
     b2World& world;

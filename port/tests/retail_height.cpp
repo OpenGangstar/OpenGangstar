@@ -8,10 +8,13 @@
 
 #include <cmath>
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 void require(bool value, const char* message) {
@@ -542,6 +545,58 @@ void contactLifetime() {
     height.reset();
     require(listener.removed > 0, "DestroyBody emits removal with live metadata");
 }
+// OG-738: a contact callback that asks for new cliff bodies (hitByCar's setAnimation makes the next Rocket, whose Load
+// copies the owner's PhysicInfo). The original crashes on CreateBody's NULL; here the bodies follow after the step.
+void edgesInsideStep() {
+    struct Listener : b2ContactListener {
+        std::function<void()> call;
+        void Add(const b2ContactPoint*) override {
+            if (call)
+                std::exchange(call, nullptr)();
+        }
+    } listener;
+    Fixture f({{100, 0, 0}, {0, 0, 0}, {100, 0, 100}}, {0, 1, 2});
+    f.nav.cliffVertexKeys = {0, 1, 1, 1, 2, 1};
+    f.nav.cliffTriangles = {0, 0, 0};
+    RetailHeightTerrain terrain(f.mesh, f.nav);
+    b2World world(bounds(), b2Vec2(0, 0), true);
+    world.SetContactListener(&listener);
+    RetailHeightController owner(terrain, world), walker(terrain, world);
+    owner.initializeSelected(0, {0, 0}, {50, 10, 0});
+    walker.initializeSelected(0, {0, 0}, {50, 10, 0});
+    auto* const before = walker.bodies(0).front();
+    for (float x : {-10.f, -9.9f}) {
+        b2BodyDef bd;
+        bd.position.Set(x, 5);
+        b2CircleDef circle;
+        circle.radius = .3f;
+        circle.density = 1;
+        auto* body = world.CreateBody(&bd);
+        body->CreateShape(&circle);
+        body->SetMassFromShapes();
+    }
+    std::unique_ptr<RetailHeightController> rocket;
+    int32 count = 0;
+    listener.call = [&] {
+        require(world.IsLocked(), "A contact callback runs inside the locked step");
+        count = world.GetBodyCount();
+        rocket = std::make_unique<RetailHeightController>(terrain, world);
+        rocket->setPhysicInfo(owner.state(0), 0);
+        walker.updateEdges(0);
+        require(world.GetBodyCount() == count && rocket->bodies(0).empty() && rocket->edgesPending(0) &&
+                    walker.edgesPending(0) && walker.bodies(0).size() == 1 && walker.bodies(0).front() == before &&
+                    before->GetUserData(),
+                "Inside the step nothing is made or destroyed, and the old bodies keep their metadata");
+    };
+    world.Step(1.f / 60.f, 10);
+    require(rocket && !world.IsLocked(), "The two circles touch in the first step");
+    rocket->setPhysicInfo(owner.state(0), 0); // Rocket::launch 0x33003c copies the PhysicInfo again
+    require(!rocket->edgesPending(0) && rocket->bodies(0).size() == 1 && world.GetBodyCount() == count + 1,
+            "The launch builds the Rocket's cliff bodies");
+    walker.height({50, 0, 0});
+    require(!walker.edgesPending(0) && walker.bodies(0).size() == 1 && world.GetBodyCount() == count + 1,
+            "The next height query replaces the walker's bodies");
+}
 void retailAssets(const std::filesystem::path& root, bool dump, bool initializationDump) {
     ResourceFileSystem resources(root);
     const auto city = loadCityAssets(resources);
@@ -901,6 +956,7 @@ int wmain(int argc, wchar_t** argv) {
         shortEdgeOracleCases();
         edgeGatesAndWrap();
         contactLifetime();
+        edgesInsideStep();
         cliffs();
         outsideWorld();
         translationAndPool();

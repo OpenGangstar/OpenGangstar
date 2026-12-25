@@ -96,7 +96,9 @@ class RetailApplicationLoadingScreen final : public RetailLoadingScreen {
     // (RetailVideoDriverOrientation::ortho; InitWin32 leaves 0). Throws (not ported) for a tinted paint
     // (s_global_color set: the colour array's per-corner MODULATE), a clip rectangle other than the destination
     // (the background's clip is the constructor's), and whatever retailDriverDraw2DImage refuses.
-    void rasterize(Image &target, const std::optional<std::int32_t> &orthoOrientation) const;
+    // OG-740: `screen` is the size of beginScene2D's projection when target is the larger surface (RetailDriver2DScreen).
+    void rasterize(Image &target, const std::optional<std::int32_t> &orthoOrientation,
+                   const RetailDriver2DScreen &screen = {}) const;
 
   private:
     FileSystemBase &files;

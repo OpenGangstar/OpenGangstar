@@ -176,7 +176,7 @@ void retailRetroEffectAddImage(const Image &texture, const std::array<std::int32
                                               static_cast<std::int32_t>(texture.height), false,
                                               {color, color, color, color}),
                            true, driver.worldTransform(), ortho, added, "CCommonGLDriver::draw2DImage 0x2c470d",
-                           driver.textureTransform());
+                           driver.textureTransform(), driver.screenSize());
     for (std::size_t i = 0; i < frame.bgra.size(); ++i) {
         const auto term = added.bgra[i], pixel = frame.bgra[i];
         std::uint32_t sum = 0;

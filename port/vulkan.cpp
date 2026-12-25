@@ -20918,7 +20918,7 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // setTransform(ETS_PROJECTION / ETS_VIEW), glDepthRangef, and each draw by its record list) through the city material
 // renderer the switch-off CityRender uses (CityMaterialPipelines: its pipelines per original material type, the
 // material selection cityFragment / cityMaterialDescriptor and the BRES texture path). It renders offscreen at the
-// screen size, cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
+// surface's size (sessionPictureSize), cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
 // result is the frame the later _Draw layers (StateMachine::draw, the HUD, ScriptManager::draw, MenuManager::draw)
 // paint on. The compiled batch vertices and the billboard mesh ranges come from CityStaticBatches' session-fed
 // constructor over the session's step-4 objects (one CityDrawData built once per session).
@@ -20927,6 +20927,25 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 // cannot place faithfully throws a std::logic_error naming the original function. Its brightness is 1: the original's
 // fade and mission cover are 2D rectangles ScriptManager::draw 0x33fe71 paints over the scene later in _Draw (drawFade
 // 0x33d2f5, Mission::draw 0x33620d; retail_script_manager_draw.h), not a 3D term (SCENE_MANAGER.md "OG-286c").
+//
+// OG-740: the size of the session's picture: the original's surface (sWindowWidth x sWindowHeight, 854 x 480), which
+// setViewPort 0x2c636d's glViewport covers whole for the 3D scene and for every 2D layer. The device screen (569 x 320,
+// retail_device_screen.h) is only the 2D layers' and the touch screen's coordinate system. The camera's aspect is still
+// the device screen's, as the original's.
+// Diagnostic only: OPENGANGSTAR_OG740_DEVICE_SIZE=1 draws the picture at the device screen's size and lets the
+// presentation enlarge it, as before OG-740 (the pictures are then the earlier ones, byte for byte). Off in every
+// normal run.
+VkExtent2D sessionPictureSize()
+{
+    static const bool deviceSize = [] {
+        const char* value = std::getenv("OPENGANGSTAR_OG740_DEVICE_SIZE");
+        return value && std::string_view(value) == "1";
+    }();
+    const auto& screen = retailProcessDeviceScreen();
+    return deviceSize ? VkExtent2D{uint32_t(screen.width), uint32_t(screen.height)}
+                      : VkExtent2D{uint32_t(screen.windowWidth), uint32_t(screen.windowHeight)};
+}
+
 void sessionFrameDigest(uint64_t& h, const void* data, size_t size)
 {
     const auto* bytes = static_cast<const unsigned char*>(data);
@@ -22502,17 +22521,25 @@ void ApplicationWorld::paintHud(const RetailHudDrawList& commands, Image& frame)
 
 void ApplicationWorld::drawOverlays(Image& frame)
 {
+    // OG-740: the frame is the surface; the 2D projection is made from the device screen (beginScene2D 0x2c9400 reads the
+    // driver's screen size), so every layer below keeps its 569 x 320 coordinates. MenuManager::draw's viewport is the
+    // device screen too, and MenuRuntime::draw stretches the movie over the frame it is given.
+    const auto deviceScreen = app.screenDimensions();
+    const RetailDriver2DScreen screen{deviceScreen[0], deviceScreen[1]};
     // Application::_Draw 0x2d4fe1, after the scene drawables: beginScene2D (vt+0x28), then the HUD drawables list
     // (+0x14, draw2d vt+0xc: CHudManager's components in regDrawableComponents 0x323be8 order).
     struct Scene2D {
         RetailVideoDriver2D& driver;
         ~Scene2D() { driver.endScene2D(); }
     } scene2D{driver2D};
-    driver2D.beginScene2D(frame);
+    driver2D.beginScene2D(frame, screen);
     hudDrawn = hud.draw(hudFrame(0), app.spriteGlobals());
     paintHud(hudDrawn, frame);
     // StateMachine::draw2d (vt+0x10): the top states' draw2d (the GS* states' draw2DRectangle through driver2D).
     app.stateMachine().draw2d();
+    // OG-741: GSFailure::draw2d's rectangle and animation, which the session records (StateMachine::draw2d 0x2d64cd draws
+    // the top state only, so nothing of another state belongs over them).
+    scriptManagerDraw->drawFailure(world->takeFailureDraws());
     // ScriptManager::draw 0x33fe71 (OG-354, retail_script_manager_draw.h).
     scriptManagerDraw->draw();
     driver2D.endScene2D();
@@ -22525,7 +22552,7 @@ void ApplicationWorld::drawOverlays(Image& frame)
         // OG-478: 0x2e46b8..0x2e4762: beginScene2D (vt+0x28), Map::draw 0x328c49 (the HUD's Map singleton), then
         // _drawMap 0x2e6ab1 when MenuManager::getDepth() == MenuFX::GetState("Map")->GetDepth() (MenuState +0x64),
         // endScene2D (vt+0x2c) and glFlush; RenderFX's render follows as on every other frame.
-        driver2D.beginScene2D(frame);
+        driver2D.beginScene2D(frame, screen);
         RetailHudDrawList mapDraw;
         hud.map().draw(mapDraw);
         auto& host = menu.menuHost();
@@ -22680,6 +22707,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         textureSize.width = std::max(textureSize.width, movie->width());
         textureSize.height = std::max(textureSize.height, movie->height());
     }
+    if (retailSession) { // OG-740: the world's picture is the surface's size
+        const auto size = sessionPictureSize();
+        textureSize.width = std::max(textureSize.width, size.width);
+        textureSize.height = std::max(textureSize.height, size.height);
+    }
     vk.uploadSize = textureSize;
     // OG-648: the first device, surface and swapchain are made as a lost one is; not before the window has an area
     // (a program that is started minimised).
@@ -22832,6 +22864,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         std::unique_ptr<SessionFrameRenderer>& frame;
         std::optional<SessionFrameRenderer::DriverState> state;
     } sessionFrameOwner{vk, sessionFrame};
+    // OG-740: the session's picture, kept between frames: a new 1.6 MB block each frame costs its page faults.
+    Image sessionPicture;
     const auto drawState = [&] {
         prepareFrame(vk); // OG-648: before anything is drawn with the device
         if (!application) {
@@ -22840,9 +22874,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         }
         if (applicationWorld) {
             if (!machine.isDrawable()) return;
-            const auto [width, height] = application->screenDimensions();
-            Image frame{uint32_t(width), uint32_t(height),
-                        std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
+            // OG-740: the picture is the whole surface (854 x 480); the 2D layers keep the device screen's coordinates.
+            const auto picture = sessionPictureSize();
+            const auto [screenWidth, screenHeight] = application->screenDimensions();
+            auto& frame = sessionPicture;
+            frame.width = picture.width;
+            frame.height = picture.height;
+            frame.bgra.assign(size_t(picture.width) * picture.height, 0xff000000u);
             // 0x2d5048..0x2d5054: after the clear, the scene manager vt+0xc8 update(-123456.0f, false)
             // (CCustomSceneManager::update 0x2d7179) runs on every drawn frame, before the drawAll test (OG-358).
             auto& session = applicationWorld->session();
@@ -22879,7 +22917,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             auto& loading = application->loadingScreen();
             const auto drawn = loading.completedDraws();
             machine.draw();
-            if (loading.completedDraws() != drawn) loading.rasterize(frame, application->driver().orientation.ortho);
+            if (loading.completedDraws() != drawn)
+                loading.rasterize(frame, application->driver().orientation.ortho, {screenWidth, screenHeight});
             applicationWorld->drawOverlays(frame);
             // OPENGANGSTAR_FRAME_DUMP: the latest switch-on frame with its 2D layers (menu_session.bmp, OG-407).
             // OG-705: and the pause menu's, over which the world does not draw.

@@ -36,7 +36,7 @@ foreach(relative IN LISTS box2d_files)
         replace_box2d_native(contents "b2_maxProxies = 512" "b2_maxProxies = 1024")
     elseif(relative STREQUAL "Source/Dynamics/b2World.h")
         replace_box2d_native(contents "int32 GetProxyCount() const;"
-            "int32 GetProxyCount() const;\n\n\t// OpenGangstar native adaptation: expose the world's authoritative proxy-range predicate.\n\tbool InRange(const b2AABB& aabb) const;")
+            "int32 GetProxyCount() const;\n\n\t// OpenGangstar native adaptation: expose the world's authoritative proxy-range predicate.\n\tbool InRange(const b2AABB& aabb) const;\n\n\t// OpenGangstar native adaptation (OG-738): m_lock, which Step holds; CreateBody and DestroyBody do nothing then.\n\tbool IsLocked() const { return m_lock; }")
     elseif(relative STREQUAL "Source/Dynamics/b2World.cpp")
         replace_box2d_native(contents "int32 b2World::GetProxyCount() const"
             "// OpenGangstar native adaptation: no layout or broad-phase behavior change.\nbool b2World::InRange(const b2AABB& aabb) const\n{\n\treturn m_broadPhase->InRange(aabb);\n}\n\nint32 b2World::GetProxyCount() const")

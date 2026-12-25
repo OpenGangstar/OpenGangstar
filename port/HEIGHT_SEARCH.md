@@ -307,6 +307,19 @@ three current-triangle indices. This is an ordered regeneration, not a stable
 all-world wall mesh. Destroying bodies can issue contact callbacks; retain
 correct ownership and callback lifetime while rebuilding.
 
+### Inside b2World::Step (OG-738, a deliberate deviation)
+
+A contact callback can reach UpdateEdgesCollisions: a car hits the player while his rocket launcher clip 67 plays
+(ContactListener::Add 0x320bb4, Character::hitByCar, setAnimation 0x2f1eca, Weapon::reloadRocket 0x330581, Rocket::Load,
+SetPhysicInfo 0x31eb90). The world is locked then. The original's DestroyBody 0x3ffe75 returns without destroying (the
+slot forgets the body, which stays in the world), and CreateBody 0x3ffd3d returns NULL. AddCollisionShapes passes that
+NULL to CreateShape (0x31e91e), which reads its +0x58: the original crashes when a cliff edge is near.
+
+`RetailHeightController::updateEdges` does nothing during the step. The slot keeps its old bodies and is marked
+(`edgesPending`), and the slot's next height query or PhysicInfo copy builds the new ones. A held Rocket has no body of its
+own, and cliff bodies (category 0, their own group) meet only bodies of their group, so nothing can touch them before
+Rocket::launch 0x330044 copies the PhysicInfo again and builds them. Everything else about the Rocket is made at once, as in the original.
+
 ## Jump boundary
 
 The filter's SetCurrentJumpShape receives a polygon whose metadata provides

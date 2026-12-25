@@ -98,6 +98,18 @@ void RetailWorldScriptManagerDraw::draw()
     retailScriptManagerDraw(*this);
 }
 
+void RetailWorldScriptManagerDraw::drawFailure(const std::vector<RetailGSFailureDraw> &draws)
+{
+    for (const auto &draw : draws) {
+        if (draw.op == RetailGSFailureDraw::Op::rectangle)
+            o.driver2D.draw2DRectangle(draw.color, {0, 0, draw.width, draw.height}, nullptr,
+                                       "GSFailure::draw2d 0x2e1e15");
+        else
+            paint(o.session.scriptManagerHost().sprites().cinematicsHud, cinematicsHudAtlas, draw.commands,
+                  "AnimObject::Draw 0x34950d (GSFailure +4)");
+    }
+}
+
 void RetailWorldScriptManagerDraw::paint(const RetailSprite &sprite, const Image &atlas,
                                          const RetailHudDrawList &commands, const char *caller)
 {

@@ -685,8 +685,8 @@ void failureDrawSelection() {
             require(!alive, "the selection GSFailure was deleted");
         }
     }
-    // A death (s_failure 5) is 0x305a with no reason and a blue rectangle; busted (2) 0x305d and red; a plain
-    // failure (1) 0x304d with its reason and no rectangle. The blue ramps 0 -> 0x80 over the 1000 ms timer.
+    // A death (s_failure 5) is 0x305a with no reason and a red rectangle; busted (2) 0x305d and blue; a plain
+    // failure (1) 0x304d with its reason and no rectangle. The red ramps 0 -> 0x80 over the 1000 ms timer.
     require(RetailGSFailure::captionText(5) == 0x305a && !RetailGSFailure::captionHasReason(5) &&
                 RetailGSFailure::captionText(2) == 0x305d && !RetailGSFailure::captionHasReason(2) &&
                 RetailGSFailure::captionText(1) == 0x304d && RetailGSFailure::captionHasReason(1),

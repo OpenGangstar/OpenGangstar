@@ -598,7 +598,9 @@ sprite drawing. The HUD canvas is the device screen:
   moved.
 - The window is presented at 16:9 (854 x 480 client area, scaled as before to fit the monitor). setViewPort
   0x2c636d's `glViewport(x0, H - y1, sWindowWidth, sWindowHeight)` shows the device viewport stretched over the whole
-  surface (uniform 1.5). The port draws the device screen over the whole swapchain image the same way.
+  surface (uniform 1.5). CityRender draws the device screen over the whole swapchain image the same way. OG-740: the retail
+  session draws the 3D scene and the 2D layers at the surface's 854 x 480 (`RetailVideoDriver2D::beginScene2D`'s screen,
+  SCENE_MANAGER.md "Size (OG-740)"); before, it enlarged a finished 569 x 320 picture.
 - The menus: MenuManager::draw 0x2e4694 sets RenderFX's viewport to the driver's (569 x 320). newmenu.swf's 480 x 320
   stage is shown stretched onto it, and the port's menu screen and pointer mapping follow that viewport.
 

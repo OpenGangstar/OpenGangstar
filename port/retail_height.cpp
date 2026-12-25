@@ -316,6 +316,7 @@ void RetailHeightController::destroy(size_t slot) {
 void RetailHeightController::reset() {
     for (size_t i = 0; i < states.size(); ++i) {
         destroy(i);
+        owned[i].pending = false;
         const auto cache = states[i].cached;
         states[i] = RetailHeightState{};
         states[i].cached = cache;
@@ -563,7 +564,7 @@ float RetailHeightController::core(size_t slot, const Point& p, bool crossing, b
         }
         if (restart)
             continue;
-        if (s.changed || (s.onGround && !s.wasOnGround))
+        if (s.changed || (s.onGround && !s.wasOnGround) || owned[slot].pending)
             updateEdges(slot);
         const float inverse = 1.f / ((-math.ayCy) * math.bxAx + math.axCx * math.byAy);
         const auto& a = s.vertices[0];
@@ -593,6 +594,10 @@ void RetailHeightController::updateEdges(size_t slot) {
         return;
     if (!state.hasHeightmap)
         throw std::logic_error("Local cliffs require selected heightmap state.");
+    // OG-738 (retail_height.h): no body can be made or destroyed during the step.
+    owned[slot].pending = world.IsLocked();
+    if (owned[slot].pending)
+        return;
     struct Strip {
         Point start, delta, normal;
         float lower, upper, width;

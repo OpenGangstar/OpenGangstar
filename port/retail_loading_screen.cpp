@@ -92,7 +92,8 @@ const Image &RetailApplicationLoadingScreen::atlas() const {
 }
 
 void RetailApplicationLoadingScreen::rasterize(Image &target,
-                                               const std::optional<std::int32_t> &orthoOrientation) const {
+                                               const std::optional<std::int32_t> &orthoOrientation,
+                                               const RetailDriver2DScreen &screen) const {
     const auto &list = lastDraw();
     if (!value)
         throw std::logic_error("RetailApplicationLoadingScreen::rasterize: m_background 0x4b6ee8 is NULL "
@@ -111,6 +112,6 @@ void RetailApplicationLoadingScreen::rasterize(Image &target,
     for (std::size_t i = 0; i < list.images.size(); ++i) {
         const auto &paint = list.paints[list.imagePaints[i]];
         retailDriverDraw2DImage(texture, list.images[i], paint.transformed ? paint.transform : RetailSpriteGlobals::identity,
-                                orthoOrientation, target);
+                                orthoOrientation, target, std::nullopt, RetailSpriteGlobals::identity, screen);
     }
 }

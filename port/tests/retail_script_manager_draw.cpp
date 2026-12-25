@@ -21,6 +21,7 @@
 #include "IFileStream.h"
 #include "filesystem.h"
 #include "retail_gs3d_orientation.h"
+#include "retail_gs_failure.h"
 #include "retail_hud.h"
 #include "retail_loading_screen.h"
 #include "retail_mission_lifecycle.h"
@@ -742,6 +743,55 @@ void retail(const std::filesystem::path &directory) {
         const auto r = drawOnce(draw, driver2D, screen);
         require(r.thrown.empty() && !r.painted(screen) && vmFade(*session) == -999,
                 "s_fadeIntensity -999: no store, no drawFade");
+    }
+    // ---- OG-741: GSFailure::draw2d 0x2e1e15's recorded draws. The rectangle's SColor byte 0 is the red on the screen
+    // (setupArrays 0x2c75f4): a death (cause 5) tints red, an arrest (cause 2) blue. The animation is END 4 / FAILED 5 /
+    // BUSTED 6 of the cinematics HUD sprite.
+    {
+        baseline.apply();
+        const auto drawFailure = [&](const std::vector<RetailGSFailureDraw> &draws) {
+            Image frame{480, 320, std::vector<std::uint32_t>(480u * 320u, 0xff000000u)};
+            driver2D.beginScene2D(frame);
+            draw.drawFailure(draws);
+            driver2D.endScene2D();
+            return frame;
+        };
+        const auto rectangle = [](std::int32_t cause) {
+            RetailGSFailureDraw out;
+            out.color = *RetailGSFailure::overlayRectangle(cause, 0);
+            out.width = 480;
+            out.height = 320;
+            return out;
+        };
+        const auto uniform = [](const Image &frame, std::uint32_t rgb) {
+            return std::all_of(frame.bgra.begin(), frame.bgra.end(),
+                               [rgb](std::uint32_t p) { return (p & 0xffffffu) == rgb; });
+        };
+        require(uniform(drawFailure({}), 0u), "OG-741: no GSFailure draws, nothing drawn");
+        require(uniform(drawFailure({rectangle(5)}), 0x800000u), "OG-741: a death's rectangle is red at alpha 128");
+        require(uniform(drawFailure({rectangle(2)}), 0x000080u), "OG-741: an arrest's rectangle is blue at alpha 128");
+        std::vector<Image> pictures;
+        for (const std::int32_t id : {4, 5, 6}) {
+            RetailAnimObject animation;
+            animation.setAnim(id);
+            // The three share their first AFrames; the last one names the outcome.
+            const auto &sprite = session->scriptManagerHost().sprites().cinematicsHud;
+            for (int i = 0; i < 100 && !animation.isAnimOver(sprite); ++i)
+                animation.update(sprite);
+            RetailGSFailureDraw paint;
+            paint.op = RetailGSFailureDraw::Op::animation;
+            animation.draw(sprite, paint.commands);
+            pictures.push_back(drawFailure({paint}));
+            require(!uniform(pictures.back(), 0u), "OG-741: GSFailure's animation paints");
+            const auto over = drawFailure({rectangle(5), paint});
+            std::size_t kept = 0;
+            for (std::size_t p = 0; p < over.bgra.size(); ++p)
+                kept += (pictures.back().bgra[p] & 0xffffffu) == 0 && (over.bgra[p] & 0xffffffu) == 0x800000u;
+            require(kept > 0, "OG-741: the animation is drawn over the rectangle, which shows round it");
+        }
+        require(pictures[0].bgra != pictures[1].bgra && pictures[1].bgra != pictures[2].bgra &&
+                    pictures[0].bgra != pictures[2].bgra,
+                "OG-741: END, FAILED and BUSTED are three pictures");
     }
     // ---- +0x3c (0x33ff42): Mission::draw 0x33620d over the session's Mission. State 1 draws a fade rectangle:
     // draw2DRectangle(SColor(alpha, 0, 0, 0), rect(0, 0, 480, 320), NULL) (the K30 host's recorded rectangle, OG-361 on

@@ -548,16 +548,24 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   the smoke the glow is the frame's last draw (depthRange, PROJECTION, VIEW, batch draws, mesh draws, depthRange(1, 1),
   sky, depthRange(0, 0.8), glow), so it reaches endScene's flush; the earlier flush points are not exercised there.
   OG-286c: a drawMeshBuffer submits the pending draws first (below), where OG-286b threw.
-* **Output.** The frame is rendered offscreen at the screen size, cleared as _Draw clears (black, depth 1), read back
+* **Output.** The frame is rendered offscreen at the surface's size (OG-740, below), cleared as _Draw clears (black, depth 1), read back
   into the frame with alpha forced opaque (the EGL surface has no alpha), and the 2D layers paint over it.
   OPENGANGSTAR_FRAME_DUMP writes the latest one as `menu_session_3d.bmp`.
   **Known limitation (OG-286b review):** the readback is a synchronous CPU round trip on every switch-on frame (one
-  submission, `vkQueueWaitIdle`, a screen-sized copy into host-cached memory, then the CPU 2D layers and the usual
+  submission, `vkQueueWaitIdle`, a picture-sized copy into host-cached memory, then the CPU 2D layers and the usual
   frame upload). It matches the switch-on path's CPU-composed 2D frame (`present` uploads the CPU image each frame) and
   costs little at the 480 x 320 screen (the whole SessionFrameRenderer::render, command build included, measured median
   0.57 ms, p95 0.74 ms over the smoke's 369 frames, Release), but it is a stand-in: composing the 2D layers on the GPU over
   the 3D target (no readback) is the target design once the switch-on 2D layers draw through Vulkan. The switch-off
   CityRender path is unaffected (it renders straight into the swapchain).
+* **Size (OG-740).** The original draws the scene and every 2D layer on the whole surface: `nativeResize` 0x2d1420 and
+  `CCommonGLDriver::setViewPort` 0x2c636d set `glViewport` to sWindowWidth x sWindowHeight (854 x 480). The device
+  screen (569 x 320) is only the size the 2D projection is made from (beginScene2D 0x2c9400), so the original itself
+  magnifies all of its 2D by 1.5, with GL_LINEAR texels at the surface's resolution. The port does the same:
+  `sessionPictureSize` (vulkan.cpp) is the size of the 3D picture and of the CPU picture the layers are painted on, and
+  `RetailVideoDriver2D::beginScene2D` takes the device screen as the projection's size. Every 2D coordinate, touch region
+  and the camera's aspect stay the device screen's. `OPENGANGSTAR_OG740_DEVICE_SIZE=1` (diagnostic only) draws at
+  569 x 320 as before.
 * **Depth range (OG-286b review).** The camera's depth row is remapped from GL ES 1.1's clip volume (-w..w) to
   Vulkan's (0..w), z' = (z + w) / 2, so the viewport's (minDepth, maxDepth) = the recorded glDepthRangef(n, f) gives
   exactly GL's window depth n + (f - n) * (z / w + 1) / 2 and GL's near clip.

@@ -91,7 +91,8 @@ std::int32_t RetailGSFailure::overlayAlpha(std::int32_t timer) {
 }
 
 std::uint32_t RetailGSFailure::overlayColor(std::int32_t alpha, bool causeBit1) {
-    // SColor bytes (blue, green, red, alpha): strb 0 / 0xff at +0, 0 at +1, 0xff / 0 at +2, alpha at +3.
+    // SColor bytes: strb 0 / 0xff at +0, 0 at +1, 0xff / 0 at +2, alpha at +3. On the screen byte 0 is the red and byte 2
+    // the blue (OG-741, retail_gs_failure.h).
     return (static_cast<std::uint32_t>(alpha) & 0xffu) << 24 | (causeBit1 ? 0x00ff0000u : 0x000000ffu);
 }
 

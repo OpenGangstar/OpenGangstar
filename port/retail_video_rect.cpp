@@ -41,9 +41,10 @@ std::array<RetailDriver2DVertex, 4> retailDriverColorRectangleQuad(const RetailD
 }
 
 // ---------------------------------------------------------------- RetailVideoDriver2D
-void RetailVideoDriver2D::beginScene2D(Image &frame)
+void RetailVideoDriver2D::beginScene2D(Image &frame, const RetailDriver2DScreen &screen)
 {
     target = &frame;
+    size = screen;
     world = RetailSpriteGlobals::identity; // beginScene2D 0x2c9400: setTransform(ETS_WORLD, identity)
     texture0 = RetailSpriteGlobals::identity; // 0x2c949e: setTransform(ETS_TEXTURE_0, identity)
 }
@@ -59,7 +60,7 @@ Image &RetailVideoDriver2D::screen(const char *caller)
 void RetailVideoDriver2D::draw2DImage(const Image &texture, const RetailSpriteImageDraw &image,
                                       const std::optional<std::array<std::uint32_t, 4>> &colors, const char *caller)
 {
-    retailDriverDraw2DImage(texture, image, world, ortho, screen(caller), colors, texture0);
+    retailDriverDraw2DImage(texture, image, world, ortho, screen(caller), colors, texture0, size);
 }
 
 void RetailVideoDriver2D::draw2DImage(const Image &texture, const std::array<std::int32_t, 2> &pos,
@@ -84,7 +85,7 @@ void RetailVideoDriver2D::draw2DImage(const Image &texture, const std::array<std
     retailDriver2DDrawQuad(&texture,
                            retailDriver2DQuad(dest, source, static_cast<std::int32_t>(texture.width),
                                               static_cast<std::int32_t>(texture.height), false, colors),
-                           blend, world, ortho, frame, "CCommonGLDriver::draw2DImage 0x2c470d", texture0);
+                           blend, world, ortho, frame, "CCommonGLDriver::draw2DImage 0x2c470d", texture0, size);
 }
 
 void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<std::int32_t, 4> &pos,
@@ -94,7 +95,7 @@ void RetailVideoDriver2D::draw2DRectangle(std::uint32_t color, const std::array<
     const auto rectangle = retailDriverColorRectangle(color, pos, clip);
     // set2DTexture(NULL, false), set2DUseVertexAlpha(alpha != 0xff): no texture, material 0x1a or SOLID.
     retailDriver2DDrawQuad(nullptr, retailDriverColorRectangleQuad(rectangle), rectangle.vertexAlpha, world, ortho,
-                           frame, "CCommonGLDriver::draw2DRectangle 0x2c47c9");
+                           frame, "CCommonGLDriver::draw2DRectangle 0x2c47c9", RetailSpriteGlobals::identity, size);
 }
 
 void RetailVideoDriver2D::execute(const RetailSprite &sprite, const Image &atlas, const RetailHudCommand &command,

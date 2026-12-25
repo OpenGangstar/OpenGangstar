@@ -144,6 +144,28 @@ void testRectangles()
 {
     RetailVideoDriver2D driver(orthoZero);
     Image frame = screen(8, 4, 0xff204060u);
+    // OG-740: the projection is the screen's and the frame is the surface: on one 1.5 times as large, a 20 x 12 rectangle
+    // covers 30 x 18 pixels (its edges are at 14.6, 45.4, 5.5 and 24.5: the projection runs from 0.5 to size - 0.5). A
+    // frame of the screen's size gives the same picture with and without the explicit screen.
+    {
+        const std::int32_t zero = 0;
+        RetailVideoDriver2D scaled(zero);
+        Image surface{60, 30, std::vector<std::uint32_t>(60u * 30u, 0xff000000u)};
+        scaled.beginScene2D(surface, {40, 20});
+        scaled.draw2DRectangle(0xffffffffu, {10, 4, 30, 16}, nullptr, "test");
+        scaled.endScene2D();
+        for (std::uint32_t y = 0; y < 30; ++y)
+            for (std::uint32_t x = 0; x < 60; ++x)
+                require((surface.bgra[y * 60 + x] == 0xffffffffu) == (x >= 15 && x < 45 && y >= 6 && y < 24),
+                        "OG-740: a rectangle on the larger surface at (" + std::to_string(x) + ", " + std::to_string(y) + ")");
+        Image plain{40, 20, std::vector<std::uint32_t>(40u * 20u, 0xff000000u)}, named = plain;
+        for (auto *frame : {&plain, &named}) {
+            scaled.beginScene2D(*frame, frame == &named ? RetailDriver2DScreen{40, 20} : RetailDriver2DScreen{});
+            scaled.draw2DRectangle(0x80336699u, {3, 4, 30, 16}, nullptr, "test");
+            scaled.endScene2D();
+        }
+        require(plain.bgra == named.bgra, "OG-740: the screen's own size is the default");
+    }
     // Outside beginScene2D / endScene2D every draw refuses, naming the caller.
     require(rejection([&] { driver.draw2DRectangle(0x80000000u, {0, 0, 8, 4}, nullptr, "test caller"); })
                     .find("test caller") != std::string::npos,

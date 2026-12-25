@@ -190,18 +190,21 @@ class RetailGSFailure final : public StateBase {
     // the Player, PlayerTest::Respawn, despawn every game object with +4 bit 0x80); the camera follows the
     // Player's vehicle (flags240 0x400 and a vehicle) or the Player; popState.
     void update(StateMachine *) override;
-    // 0x2e1e15: a full-screen rectangle while failureCause & 6 (alpha 0x80 - +8 * 128 / 1000, red for
-    // cause bit 1, else blue), the AnimObject; once it is over the caption texts 4 / 5 / 6.
+    // 0x2e1e15: a full-screen rectangle while failureCause & 6 (alpha 0x80 - +8 * 128 / 1000, blue
+    // for cause bit 1, else red: see overlayColor), the AnimObject; once it is over the caption texts 4 / 5 / 6.
     void draw2d(const StateMachine *) override;
     bool isKindOf(int kind) override { return kind == 7; } // 0x2e1dd5
 
     // GSFailure::draw2d's rectangle: alpha = timer <= 0 ? 0x80 : 0x80 - (timer << 7) / 1000 (drawn while
-    // alpha > 0), colour = (alpha & 0xff) << 24 | (failureCause bit 1 ? red 0xff0000 : blue 0xff).
+    // alpha > 0), colour = (alpha & 0xff) << 24 | (failureCause bit 1 ? 0xff0000 : 0xff).
+    // OG-741: the driver gives an SColor's bytes to GL as they lie in memory (glColorPointer, GL_UNSIGNED_BYTE x 4:
+    // CCommonGLDriver::setupArrays 0x2c75f4; retail_sprite_globals.h), so byte 0 is the red on the screen and byte 2 the
+    // blue: a death (0xff) is red, an arrest (0xff0000) blue.
     static std::int32_t overlayAlpha(std::int32_t timer);
     static std::uint32_t overlayColor(std::int32_t alpha, bool causeBit1);
     // OG-458: draw2d's rectangle as one value, for a presenter that has failureCause and +8 at hand (the City Play
     // path): the SColor of draw2DRectangle when failureCause & 6 (0x2e1e3a) and overlayAlpha(timer) > 0
-    // (0x2e1e54), else nullopt. A death (s_failure 5) is blue, busted (s_failure 2) red.
+    // (0x2e1e54), else nullopt. A death (s_failure 5) is red on the screen, busted (s_failure 2) blue.
     static std::optional<std::uint32_t> overlayRectangle(std::int32_t failureCause, std::int32_t timer);
 
     // OG-458: draw2d's MenuManager texts once the animation is over (0x2e1eb2..0x2e1f44). Text 4 is deathCaption

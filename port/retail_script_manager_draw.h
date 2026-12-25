@@ -36,6 +36,7 @@
 // The order differs (the session's Mission / scripts go before the K29 objects); no destructor of either reads the
 // other.
 
+#include "retail_gs_failure.h"
 #include "retail_hud.h"
 #include "retail_sprite.h"
 #include "retail_video_rect.h"
@@ -157,6 +158,10 @@ class RetailWorldScriptManagerDraw final : private RetailScriptManagerDrawHost {
 
     // ScriptManager::draw 0x33fe71 on Owners::driver2D (inside its beginScene2D / endScene2D).
     void draw();
+    // OG-741: the draws GSFailure::draw2d 0x2e1e15 made (RetailWorldSession::takeFailureDraws), on the same driver: its
+    // draw2DRectangle, then its +4 AnimObject over getCinematicsHudSprite 0x33d0a5 (the sprite and texture of the
+    // cinematic bars). StateMachine::draw2d 0x2d64cd runs before ScriptManager::draw, so this does too.
+    void drawFailure(const std::vector<RetailGSFailureDraw> &draws);
 
   private:
     bool paused() override;
