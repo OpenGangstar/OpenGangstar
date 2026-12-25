@@ -51,7 +51,7 @@ WINDOWS_MODES = {
              "Saves in OpenGangstar.sav."),
 }
 # The mode of a player who has not chosen one.
-DEFAULT_WINDOWS_MODE = "city"
+DEFAULT_WINDOWS_MODE = "complete"
 WINDOWS_MODE_NOTE = ("Each mode has its own save file, so Continue in one does not know the progress of the other. "
                      "The options are shared.")
 

@@ -43,7 +43,7 @@ cmake --build port/build/x64 --config Release
 
 The Launcher asks for the mode under **Game mode** and remembers the choice in `.launcher-settings.json`
 (`windows_mode`: `complete` or `city`). Without a choice it uses `DEFAULT_WINDOWS_MODE` in
-`launcher/__main__.py`, which is the city game. The Launcher ignores `OPENGANGSTAR_RETAIL_SESSION`, so the choice on
+`launcher/__main__.py`, which is the complete game (OG-745). The Launcher ignores `OPENGANGSTAR_RETAIL_SESSION`, so the choice on
 the screen always holds. **Continue** in one mode does not know the progress of the other. The options
 (`Gangstar2.preferences`) are shared. `python -I launcher/test_launcher.py` tests the Launcher's part without showing
 a window.

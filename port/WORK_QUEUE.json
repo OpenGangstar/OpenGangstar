@@ -8746,8 +8746,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE",
-      "notes": " OG-656 review: placeCash (the revive cash) is not placed."
+      "status": "DROPPED",
+      "notes": "OG-656 review: placeCash (the revive cash) is not placed. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-290",
@@ -8769,9 +8769,9 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "DROPPED",
       "note": "OG-286: CityVisibilityHost duplicates K23 host; CityStaticBatches City ctor repeats session step-4 build; prepareCitySky / CityRender sky,sunGlow,sunAnchor / render->fog duplicate K02 (proven equal); OG-279: city_view appendStaticPlane/appendJumpRamp + CityVisibilityHost empty create/destroy -> RetailGs3dCollisionBodies",
-      "notes": " From OG-358 review F2: switch-off CityRender fakes os::Timer::TickCount as ms counter (vulkan.cpp ~6149); switch-on drawAll/batch-grid must read RetailVirtualTimer::tickCount(); retire fake with OG-290. From OG-367: unify session RetailDeviceTimer (own steady_clock; ApplicationWorld passes deviceClock=nullptr) with the device clock; changes smoke load timing."
+      "notes": "From OG-358 review F2: switch-off CityRender fakes os::Timer::TickCount as ms counter (vulkan.cpp ~6149); switch-on drawAll/batch-grid must read RetailVirtualTimer::tickCount(); retire fake with OG-290. From OG-367: unify session RetailDeviceTimer (own steady_clock; ApplicationWorld passes deviceClock=nullptr) with the device clock; changes smoke load timing. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-291",
@@ -10159,9 +10159,9 @@
     },
     {
       "id": "OG-408",
-      "status": "AVAILABLE",
+      "status": "DROPPED",
       "description": "Script 17 tutorial HudHighlights (commands 32, 38, 44, 45) are decoded and dropped in CityRender (OG-404 review); route them through retailHudBlink with the control-object binding. Also check whether CityRender shows the attack button during the payphone fight (HudHighlight(3) only shows a visible button), and make the Hummer handoff reset health to max health (getMaxHealth +0x394) rather than vehicleHealth.",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-409",
@@ -10279,9 +10279,9 @@
     },
     {
       "id": "OG-429",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Automated smoke case for a player death beside or inside an exploded CityPlayback car outside script 36 (the broadened death test; mutation narrowdeath survives today).",
-      "notes": "From the OG-426 review."
+      "notes": "From the OG-426 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-430",
@@ -10297,9 +10297,9 @@
     },
     {
       "id": "OG-432",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Ray world for NPC shots: add the player car body (Vehicle::shooted hits the car of a seated player; today the shot meets only the ground and the seated player is invulnerable), non-fight Characters and other Characters' cliff bodies.",
-      "notes": "From the OG-422 review."
+      "notes": "From the OG-422 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-433",
@@ -10321,9 +10321,9 @@
     },
     {
       "id": "OG-436",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Drivable-route wall coverage probe for the default-path car (Plane/Jump bodies only, faithful to CreateStaticBodies) and remove the now-unused CityActor::collisionDamageScale decode.",
-      "notes": "From the OG-425 review."
+      "notes": "From the OG-425 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-437",
@@ -10345,9 +10345,9 @@
     },
     {
       "id": "OG-440",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Step-level real-input car ram: ram a parked SpawnPoint car in cp25:2 or the opening drive, check both cars' damage and pin the new lrand48 draws (one per car per impact above 10 km/h). No matrix step has a car-car contact today.",
-      "notes": "From the OG-435 review."
+      "notes": "From the OG-435 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-441",
@@ -10381,9 +10381,9 @@
     },
     {
       "id": "OG-446",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Combat draw follow-ups: weapon drop on NPC::die; guns for the OG-327 scripted ranged reinforcements; flash and impact timelines keep animating through cinematics as the original; bound CityPlayback::hitWarnings when no HUD; split tests/city_collision.cpp (about 6k lines, now /bigobj) into a combat test file.",
-      "notes": "From the OG-431 review."
+      "notes": "From the OG-431 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-447",
@@ -10405,9 +10405,9 @@
     },
     {
       "id": "OG-450",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Lock follow-ups: onObjectKilled on a lock released by death (lrand48 for +428 0-3, sound, EvPlayer 1/7/0) before civilians or cops become lockable; ambient pedestrians and cops as lock candidates; Update's continuous orientTowards toward the locked target; a live harness step for script 17 WaitForLock driven by a real F press; consolidate the city lock into RetailPlayerObject / RetailWorldPlayerAttack (OG-151).",
-      "notes": "From the OG-447 review."
+      "notes": "From the OG-447 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-451",
@@ -10507,9 +10507,9 @@
     },
     {
       "id": "OG-467",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Wire CityPlayerCarHost::lockControls/unlockControls (the native door feed) to the lock word, then drop beginDoorAction/endDoorAction's own lock calls and add finishedStopDriving's in-cinematic unlock skip (0x301e9a); confirm the 359/370 checkpoint +0x60 count with an independent probe; check the entrance FadeOut runs in the same tick as the stopping WaitCheckpoint.",
-      "notes": "From the OG-465 review."
+      "notes": "From the OG-465 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-468",
@@ -10627,9 +10627,9 @@
     },
     {
       "id": "OG-488",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Debug stack follow-ups from OG-459: split vulkan.cpp presentImages (104 KiB) and its update lambda (220 KiB), the last frames keeping the Debug opening above 512 KiB; move retailCityExplosionQuery's b2World to the heap; split loadCityOpening (3,600 lines) with a context for its command vectors and lambdas.",
-      "notes": "From OG-459 and its review. Part 1 done (BATCH156): vulkan.cpp presentImages' smoke blocks and its update lambda's post-fight, walking (21 script steps) and menu-load blocks moved into named [&] lambdas by a line-moving generator (port/build/reviews/OG-488/scripts/og488.sh); the menu-load CityOpening and retailCityExplosionQuery's physics scratch on the heap. Debug frames: update lambda 225,256 -> 16,392 B; presentImages 106,872 -> 15,432; retailCityExplosionQuery 104,288 -> 992. The Debug opening smoke now runs with a 176 KiB reserve (minimum between 144 and 176; was 576). Remaining: loadCityOpening (139 KiB, one 3,600-line function) and the 314 test functions over 64 KiB."
+      "notes": "From OG-459 and its review. Part 1 done (BATCH156): vulkan.cpp presentImages' smoke blocks and its update lambda's post-fight, walking (21 script steps) and menu-load blocks moved into named [&] lambdas by a line-moving generator (port/build/reviews/OG-488/scripts/og488.sh); the menu-load CityOpening and retailCityExplosionQuery's physics scratch on the heap. Debug frames: update lambda 225,256 -> 16,392 B; presentImages 106,872 -> 15,432; retailCityExplosionQuery 104,288 -> 992. The Debug opening smoke now runs with a 176 KiB reserve (minimum between 144 and 176; was 576). Remaining: loadCityOpening (139 KiB, one 3,600-line function) and the 314 test functions over 64 KiB. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-489",
@@ -10663,9 +10663,9 @@
     },
     {
       "id": "OG-494",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender NPC shadows and fight-NPC blood puddles: give fight NPCs a Character root matrix so their puddle draws, and draw the NPC shadow as the original does (OG-490 open items).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-495",
@@ -10777,15 +10777,15 @@
     },
     {
       "id": "OG-513",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Cooper driver Loco_00 is not hit when the Cooper explodes: no CityRender Character for him (OG-509 FU-3).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-514",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Port PlayerTest::updateCarInteraction entry test so the player cannot enter an exploded car; a CityPlayback-exploded car handed back to its slot must fade (OG-509 FU-4).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-515",
@@ -10807,21 +10807,21 @@
     },
     {
       "id": "OG-518",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Cooper / race rival wrecks draw the explode animator: per-node ranges in the opening actor geometry reusing citySpawnCarNodes, plus a harness that wrecks either car (OG-511 review follow-up; port/build/reviews/OG-511/review/review.md).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-519",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityPlayback car smoke / fire from its Vehicle words: replace damageEffect looping particles with the shared stepCityVehicleEffect (duplicate implementation of Vehicle::Update 0x313b01 damage branch). Pins move: diagnostic toggle and three identical runs per moved case (OG-511 review follow-up).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-521",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Port the RPG (weapon 7) for CityRender: PlayerTest::attack 0x305a1d projectile branch, Character::shoot 0x2f55d1, Weapon::shootProjectile / reloadRocket, Rocket (metatype 126) Load / launch / Update / explode through the CityRender explosion path; clips 65, 66, 67, 69, 70, 72 and 169 / 192 / 206. Script sources 40 / 60 / 41. See port/build/reviews/OG-504/review/review.md.",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-522",
@@ -10849,9 +10849,9 @@
     },
     {
       "id": "OG-526",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender drive-by: run retailVehicleShoot (Vehicle::shoot 0x310909 gun tail after 0x310962) over a CityRender RetailPlayerAttackWorld with the car as shooter (OG-525 review A).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-527",
@@ -10861,9 +10861,9 @@
     },
     {
       "id": "OG-528",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Route keyboard / gamepad driving through CDrivingControlHandler so lock and cinematic drops apply (OG-525 review C; decide keyboard-event vs stick semantics, pins move).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-529",
@@ -10873,9 +10873,9 @@
     },
     {
       "id": "OG-530",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Fold the weapon (OG-497) and sniper (OG-504) buttons into the CityRender HUD routing pass (OG-525 review E).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-531",
@@ -10897,9 +10897,9 @@
     },
     {
       "id": "OG-534",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Put SpawnPoint pedestrians into the getAttackableTarget list-0 walk (MeleeNpc::attackableTarget; COMBAT.md OG-423) (OG-524 review 4).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-535",
@@ -10951,9 +10951,9 @@
     },
     {
       "id": "OG-543",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Other CHudManager show / hide callers (GSFade, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSInGameMenu::update, Vehicle::onCameraEnter, StartRace show 0x33bbb2), the race wanted store / restore, a failure during a timeline scene (rewind cinematic action 0x339b4c; GSFailure resets the phase without 3 / 0), and case 16 other statements (PlayerTest +0xf0 mask, Vehicle::startDriving, unsetScriptObjectAction(0x200)) (OG-505 follow-ups 5, 6).",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-544",
@@ -10981,51 +10981,51 @@
     },
     {
       "id": "OG-548",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "FatCop draw capacity: crewNoSlot / meshShortfalls past six live FatCops; crewCarGone should write the pooled Vehicle words (OG-537 review FU-5, FU-6). Low priority.",
-      "notes": ""
+      "notes": "Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-549",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Mission timeline tracks (camera/actor actions started by commands 12/13/6/25/26/60) keep running during a cinematic bars span as GS3DStuff::update 0x2e078c does; only Wait-57 script time is held. Needs a world clock across track consumers and shifting later entries.",
-      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-550",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Per-command order at one scene time in CityPlayback timelines, and optionally a per-retail-tick timeline advance (needs matrix re-baseline).",
-      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-551",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Share the ScriptManager cinematic bar switch with CityStartupPlayback 4->5->6->0 startup bars.",
-      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-552",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Pedestrian-hit smoke: keep the parked mission car out of the OG-531/537 cop phases line of fire (labelled move or Vehicle::repair 0x30b9a5) so stray crew rounds cannot fail the protect-car condition.",
-      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md)."
+      "notes": "From OG-539 review (port/build/reviews/OG-539/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-553",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Run pre-scene CinematicStart (15) inside the retail update script loop instead of the frame HUD sync, keep script 27 deferred StopObject after #86..#88 of the same update, and start a pending scene in its trigger frame (OG-540 open items).",
-      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md)."
+      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-554",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Carry the frame time the pre-scene FadeOut leaves into the scene first advance exactly once, and do the same for every faded pending-scene start (frames over 200 ms currently double-count leftover time).",
-      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md)."
+      "notes": "From OG-540 review (port/build/reviews/OG-540/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-555",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Route the CityRender 2D pass through the retail ScriptManager::draw model (retail_script_manager_draw.h, OG-354) instead of the duplicate CityDrawLayer order: pause from every state that sets +0x4c (GSBlockingTutorial, GSInGameMenu, GSBustedMenu, GSCarRentalMenu, GSSideMissionMenu, GSFade) skipping bars, portraits, intro and skip button; integer s_fadeIntensity instead of the product of port fades; draw the vehicle name +0x34, skip button +0x48 and Revive::draw2d; HUD drawables in CHudManager::regDrawableComponents order.",
-      "notes": "From OG-542 review (port/build/reviews/OG-542/review/review.md). OG-656 review: placeCash (the revive cash) is not placed."
+      "notes": "From OG-542 review (port/build/reviews/OG-542/review/review.md). OG-656 review: placeCash (the revive cash) is not placed. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-556",
@@ -11035,21 +11035,21 @@
     },
     {
       "id": "OG-557",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Mission skip button leftovers: failure cutscenes 90/91 skip button drawn and pressable; skip during OG-540 pre-scene FadeOut/StopObject; commands after a skipped 16 start in the same frame; check whether the original draw2d draws frame 1 rectangle part of the cinematics_hud skip raster (port draws an opaque grey square); sound 214 played twice when touch release and Esc land in one frame.",
-      "notes": "From OG-541 review."
+      "notes": "From OG-541 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-558",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Mission cinematic skip: walks, path walks (34/35) and drives already running at the skip press, or path walks read during the skip, keep moving in real time from where the actor stands as in the original (CityRender currently samples their timeline track at the 16). Needs a real-time anchor per run, sampling at the travel-position sites, and gameplay owners for walks that outlive the scene (NPC walkToLocation for fight bodies, PlayerTest for the Player). Reachable: weaponShopCinematic skipped in State2, postLcAmbush Loco path walks skipped in State1. See port/build/reviews/OG-556/review/review.md.",
-      "notes": "From OG-556 review."
+      "notes": "From OG-556 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-559",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Mission cinematic skip moveObject details: map the disabled-object early return exactly, give a skipped NPC walk PhysicAttributes::Init an owner, and give a skipped drive car zero speed and the marker material/triangle instead of the ground triangle (OG-556 open items 2/3).",
-      "notes": "From OG-556 review."
+      "notes": "From OG-556 review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-560",
@@ -11095,15 +11095,15 @@
     },
     {
       "id": "OG-567",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Check whether the minimap blip animation should restart when the rewound script 18 re-enables its entrance checkpoint; also factor the failure-ending lines shared by rewindFailedAttempt and rewindRunningScriptsOnly.",
-      "notes": "From OG-561 review follow-ups 3 and 4."
+      "notes": "From OG-561 review follow-ups 3 and 4. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-568",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Move the player death branch into the object pass at the PlayerTest::Update slot (GS3DStuff::update after the list-0 walk, before Vehicle::Update and ScriptManager::update) so detection frame and the death-sound lrand48 draw order match retail. Expect cp36 to move.",
-      "notes": "From OG-565 open item 3 / review F2."
+      "notes": "From OG-565 open item 3 / review F2. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-569",
@@ -11113,15 +11113,15 @@
     },
     {
       "id": "OG-570",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "On-foot death in water for the player.",
-      "notes": "From OG-565 open item 2."
+      "notes": "From OG-565 open item 2. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-571",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Undo showBloodPuddle shadow hide on Respawn; tighten the death-pose hold so a stale lastAnimation 175/86 cannot match on a later seated death.",
-      "notes": "From OG-565 open item 1 / review F4."
+      "notes": "From OG-565 open item 1 / review F4. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-572",
@@ -11137,15 +11137,15 @@
     },
     {
       "id": "OG-574",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Smokes for the remaining route-intro failure stages: FadeOut stage, scripts 32/33/36 arrival fade, titles 1 and >=3, and an arrest during the intro.",
-      "notes": "From OG-566 open item 2 / review follow-up 3."
+      "notes": "From OG-566 open item 2 / review follow-up 3. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-575",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Mission scene actors should outlive a scene dropped by a failure rewind, as retail world objects keep walking (CityRender scene actors are timeline tracks that vanish with the scene).",
-      "notes": "From OG-572 open item 5 / review N2."
+      "notes": "From OG-572 open item 5 / review N2. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-576",
@@ -11155,15 +11155,15 @@
     },
     {
       "id": "OG-577",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Smokes for scene failures: a failure from title 4 on, a seated player (enterMode 2), an OG-540 pre-scene CinematicStart, and a failure cutscene script waiting on the bars-up span.",
-      "notes": "From OG-572 open item 4 / review follow-up 3."
+      "notes": "From OG-572 open item 4 / review follow-up 3. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-578",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "(Low) cityInCinematic should follow ScriptManager +16 (0) while a failure holds a scene under GSFailure.",
-      "notes": "From OG-572 review N1."
+      "notes": "From OG-572 review N1. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-579",
@@ -11221,9 +11221,9 @@
     },
     {
       "id": "OG-588",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Route the CityRender driving HUD radio button (+0x80): add it to cityDrivingHudSlots, give cityDrivingButtonRaise a RetailButtonType::radio case that raises the press into CDrivingControlHandler (which drops type 11 as retail does), keep it unrouted under legacy 480, smoke it, and correct HUD.md ~1018/1067/1102.",
-      "notes": "OG-529 follow-up; seven steps in port/build/reviews/OG-529/notes.md. Today a touch on the button goes to the camera."
+      "notes": "OG-529 follow-up; seven steps in port/build/reviews/OG-529/notes.md. Today a touch on the button goes to the camera. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-589",
@@ -11245,15 +11245,15 @@
     },
     {
       "id": "OG-592",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Smokes that reach titles 1 and 2 after their intro and fail there, exercising rewindCityTitleMission; optionally list the dead guard and Loco_00 in the rewind diagnostic.",
-      "notes": "OG-573 review FU-2/3."
+      "notes": "OG-573 review FU-2/3. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-593",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Wire OG-545 into CityRender: CityVehicleCallees playerMoveTargetIs (object-word compare) and playerStopMovingTo, Impl::playerMoveTarget answering the car; make CityPlayerCarHost::setAnim safe inside ~RetailVehicle; tests for ~RetailVehicle and isDrivenByPlayer.",
-      "notes": "OG-545 notes.md and review.md."
+      "notes": "OG-545 notes.md and review.md. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-594",
@@ -11275,15 +11275,15 @@
     },
     {
       "id": "OG-597",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Gang-member CityRender smoke for CivAgressiveController (punch -> state 6, 8-1-2-1 cycle, EvPlayer 9/10 car/player retarget); guard car retarget smoke once CityFightAi has a car LevelObject.",
-      "notes": "OG-533 notes.md."
+      "notes": "OG-533 notes.md. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-598",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Release BRES-loaded texture names at GS3DStuff::unload so a second in-process session numbers its textures in its own load order, as retail frees them (OG-585 FU-1). Release only names whose CResFile dies with no live SMaterial store holding the texture (car_texture_damage too); check session 2 reports its BRES loads again through registerCityImageOwners. Add a quit-to-menu smoke check.",
-      "notes": "From OG-585 notes.md FU-1 and review/review.md. OG-582 added cityBresTextureLoads / releaseCityBresTextureLoads(kept) / releaseCityTextureLoad in city_assets; remaining: wire into ApplicationWorld::quitToMainMenu after session.beginUnload(); quit(); plus minimap_map.bmp and prison_map.bmp releases; check whether a stored car_texture outlives its CResFile (pass in kept); world_host_boundary session-2 test; compare quit smoke (OG-582 notes.md FU-1)."
+      "notes": "From OG-585 notes.md FU-1 and review/review.md. OG-582 added cityBresTextureLoads / releaseCityBresTextureLoads(kept) / releaseCityTextureLoad in city_assets; remaining: wire into ApplicationWorld::quitToMainMenu after session.beginUnload(); quit(); plus minimap_map.bmp and prison_map.bmp releases; check whether a stored car_texture outlives its CResFile (pass in kept); world_host_boundary session-2 test; compare quit smoke (OG-582 notes.md FU-1). Delivered (port/build/reviews/OG-743/), in review; the script 52 deviation is adopted. Reviewed and accepted (port/build/reviews/OG-743/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-599",
@@ -11299,9 +11299,9 @@
     },
     {
       "id": "OG-601",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Wire OG-522 into CityRender: script tutorial commands 47/48 call retailMenuScriptShowTutorial / HideTutorial; sniper path and Checkpoint::enable use the MenuManager; drop the raster captions; fire/weapon buttons respect consumedCursorCount. Use separate hooks: popAll to menuManager().popAll and menuStateDepth to retailMenuScriptTutorialDepth (retail_mission.cpp routes menuPopTo and menuPopAll to hideTutorial today). Run the drafted world_host_menu newmenu.swf tap test.",
-      "notes": "From OG-522 notes.md follow-ups 1-2 and review/review.md."
+      "notes": "From OG-522 notes.md follow-ups 1-2 and review/review.md. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-602",
@@ -11347,9 +11347,9 @@
     },
     {
       "id": "OG-609",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Win32TouchInput: give E / pad A a real driving-button finger and delete the key-tap posting; move tests off the old 1-argument Stop and 2-argument fpsEnter signatures; remove WANTED.md OG-532 open item; smokes for a held lock at Stop, Respawn, arrest and FPSCamera::enter (OG-604 follow-ups 1, 5, 6, 7).",
-      "notes": "From OG-604 notes.md. OG-604 review: OG-605 code is executed by no automated run (no lock held at Stop/Respawn/arrest/FPSCamera::enter); a mutation would survive every gate. Smoke needed."
+      "notes": "From OG-604 notes.md. OG-604 review: OG-605 code is executed by no automated run (no lock held at Stop/Respawn/arrest/FPSCamera::enter); a mutation would survive every gate. Smoke needed. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-610",
@@ -11371,9 +11371,9 @@
     },
     {
       "id": "OG-613",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "OG-487: port GetPosition of a car target that left the vehicle world (a despawned SpawnPoint car), then drop the OG-602 ped-smoke hold that keeps the fight NPC 1500 cm ahead of the run-up car and the expl victim hold.",
-      "notes": "From OG-602 notes.md; the smoke holds exist only to avoid this unported throw. OG-602 review F2: OG-487 is DONE in the queue, so this ticket tracks the remaining despawned-car-target GetPosition gap. Shared part landed in BATCH223: Vehicle::cleanTargets (0x30a491) has one body (retailVehicleCleanCharacterTargets / retailVehicleCleanVehicleTarget over RetailVehicleCleanTargetsCharacter). CityRender wiring is OG-617."
+      "notes": "From OG-602 notes.md; the smoke holds exist only to avoid this unported throw. OG-602 review F2: OG-487 is DONE in the queue, so this ticket tracks the remaining despawned-car-target GetPosition gap. Shared part landed in BATCH223: Vehicle::cleanTargets (0x30a491) has one body (retailVehicleCleanCharacterTargets / retailVehicleCleanVehicleTarget over RetailVehicleCleanTargetsCharacter). CityRender wiring is OG-617. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-614",
@@ -11413,9 +11413,9 @@
     },
     {
       "id": "OG-620",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Port car taps: CameraManager::tappedTarget's second getClickedTarget pass (0x33307a) accepts s_type 3 objects and processTouchRelease calls _SetTarget(hit, true). Together with OnDespawn's +0x108 player row, which CityRender throws on today.",
-      "notes": "From the OG-617 review. CityPlayback::tappedTarget offers only lock Characters; cleanPlayerVehicleRows guards on playerCombat.vehicleTarget, which must test whichever word stores the tapped car."
+      "notes": "From the OG-617 review. CityPlayback::tappedTarget offers only lock Characters; cleanPlayerVehicleRows guards on playerCombat.vehicleTarget, which must test whichever word stores the tapped car. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-621",
@@ -11437,9 +11437,9 @@
     },
     {
       "id": "OG-624",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Regression test for OG-614c's +16 sync predicate in syncCityMissionCinematicState (no scene restart between GSFailure's press and the ScriptManager::update rewind, 0x33ec05 / 0x33f6a2).",
-      "notes": "No smoke or test reaches it on the BATCH228 build; logs/debug in port/build/reviews/OG-614c/ show the intermediate failure it fixes."
+      "notes": "No smoke or test reaches it on the BATCH228 build; logs/debug in port/build/reviews/OG-614c/ show the intermediate failure it fixes. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-625",
@@ -11467,9 +11467,9 @@
     },
     {
       "id": "OG-629",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Play the melee sounds inline in CControlManager::update (0x304fc2) before the world step, as the original does, instead of queuing them for stepFrameAfterWorld; correct COMBAT.md's \"belong after the world step\".",
-      "notes": "From the OG-626 review. Only audio order within a frame changes; needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER."
+      "notes": "From the OG-626 review. Only audio order within a frame changes; needs a legacy toggle implied by OG626_LEGACY_CONTROL_ORDER. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-630",
@@ -11521,9 +11521,9 @@
     },
     {
       "id": "OG-638",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Model PlayerTest::Update's on-foot 0x8000 turn toward the destination (test 0x305112, turnToward 0x305126, arrival 0x305656 / startTurn 0x30566c) and the keyboard-key moves (+0x17a..+0x17d, PlayerTest::move) in CityRender's per-pass loop, between the reload and the lock block.",
-      "notes": "From the OG-633 review; today only the cinematic walk code and the standalone fixture model the turn. Related to OG-622 (PlayerTest::move)."
+      "notes": "From the OG-633 review; today only the cinematic walk code and the standalone fixture model the turn. Related to OG-622 (PlayerTest::move). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-639",
@@ -11545,9 +11545,9 @@
     },
     {
       "id": "OG-642",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "OG-589's city_view / vulkan half: remove readCityCopLightsClip's CVisibility append and cityParticleClip's staged exception; give applyAnimationChannel CPositionX/Y, unblended CVisibility and explicit CFloat cases; drop the class filter in cityLoadPlayerJumpOutClips.",
-      "notes": "Patch: port/build/reviews/OG-589/OG-589-followup-city_view.patch; rebase notes in OG-589/review/review.md. Needs its own review."
+      "notes": "Patch: port/build/reviews/OG-589/OG-589-followup-city_view.patch; rebase notes in OG-589/review/review.md. Needs its own review. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-643",
@@ -11611,15 +11611,15 @@
     },
     {
       "id": "OG-653",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Switch away from a weapon that cannot be used in a car on entering one (0x3042f4, vulkan.cpp:7214); do with OG-526.",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-654",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender tire trails (cosmetic), after OG-651.",
-      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md)."
+      "notes": "From OG-645's audit (port/build/reviews/OG-645/audit.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-655",
@@ -11635,15 +11635,15 @@
     },
     {
       "id": "OG-657",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "PlayerTest +0xf0 exists twice in CityRender (door machine word and Character clock); merge them.",
-      "notes": "From OG-622's review; recorded in COMBAT.md."
+      "notes": "From OG-622's review; recorded in COMBAT.md. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-658",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender never shows ScriptManager::update's weapon tutorial (0x33f708..0x33f784); the session does since OG-650. Do with OG-601.",
-      "notes": "From OG-650."
+      "notes": "From OG-650. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-659",
@@ -11695,9 +11695,9 @@
     },
     {
       "id": "OG-667",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: script 28's LocoGuard_02 is often posed 180 degrees away from the player in the frame its shot lands. Find whether the original faces the target when it fires.",
-      "notes": "From OG-659 review (port/build/reviews/OG-659/review/review.md). Older than OG-659."
+      "notes": "From OG-659 review (port/build/reviews/OG-659/review/review.md). Older than OG-659. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-668",
@@ -11761,9 +11761,9 @@
     },
     {
       "id": "OG-678",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "Destructors that can end the process, from OG-665's audit: (1) BodyUpdate in updateFightNpc (city_view.cpp:10548) does work that can throw in a destructor and so replaces the real error; (2) the AI controller destructors (retail_ai.cpp:133, 187, 238, 391, 476, 601) throw once 200 detaches are pending, which AIManager::clean may reach with 50 to 100 live controllers: check what the original does at 200; (3) ~RetailWorldSession (world_session.cpp:1695) has teardown steps without an error report.",
-      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Parts 2 and 3 landed in BATCH254; part 1 (BodyUpdate, city_view.cpp) is open. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
+      "notes": "port/build/reviews/OG-665/notes.md, audit table. Read from code, not reproduced. Part 1 needs city_view.cpp. Implemented: port/build/reviews/OG-704/, in review. Part 1 (BodyUpdate in city_view.cpp) is still open. Accepted in review (port/build/reviews/OG-704/review/), waiting for BATCH254. Parts 2 and 3 landed in BATCH254; part 1 (BodyUpdate, city_view.cpp) is open. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-679",
@@ -11815,9 +11815,9 @@
     },
     {
       "id": "OG-687",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender calls that do nothing: a stolen car is not recorded for the achievement (vulkan.cpp:7360; 0x301759 / 0x345a79); the wanted level tutorial is not shown (vulkan.cpp:4708, texts 0x3080 / 0x3081); the car name banner is not shown (vulkan.cpp:7135; 0x33d141); the last used car's mark, spawn type 11, is not stored (vulkan.cpp:7379; 0x301f01).",
-      "notes": "From OG-674. Taken out of the umbrella ticket OG-289. Stolen-car record included in OG-686-1.patch, in review; the other three calls stay open. OG-686 does the stolen-car achievement; wanted tutorial, car name banner and spawn type 11 stay open."
+      "notes": "From OG-674. Taken out of the umbrella ticket OG-289. Stolen-car record included in OG-686-1.patch, in review; the other three calls stay open. OG-686 does the stolen-car achievement; wanted tutorial, car name banner and spawn type 11 stay open. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-688",
@@ -11887,9 +11887,9 @@
     },
     {
       "id": "OG-699",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: the prison scripts 46 and 48 to 51 cannot run: PlayerTest::switchContext 0x301a75 is unbound (retail_mission.cpp:622), so the game would end there; the retro film also needs the Player's context, an additive full-screen pass and a host for the shared draw2d body.",
-      "notes": "From OG-695 (port/build/reviews/OG-695/notes.md), by reading. First find out how far CityRender's story goes and whether play reaches these scripts there."
+      "notes": "From OG-695 (port/build/reviews/OG-695/notes.md), by reading. First find out how far CityRender's story goes and whether play reaches these scripts there. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-700",
@@ -11947,9 +11947,9 @@
     },
     {
       "id": "OG-709",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender: when the player uses the doors of a level car, they move with CityRender's own clip instead of the shared RetailVehicle door functions that SpawnPoint cars use since OG-546.",
-      "notes": "From the OG-546 notes (port/build/reviews/OG-546/notes.md). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
+      "notes": "From the OG-546 notes (port/build/reviews/OG-546/notes.md). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-710",
@@ -11989,9 +11989,9 @@
     },
     {
       "id": "OG-716",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail session, script 57 commands 106 and 107: if the player kills YakuzaA_00 while he runs to his marker, the wait never ends and the mission does not fail. By the review this is the original's own dead end; the way out is the pause menu. To decide: keep and document it, or deviate.",
-      "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md."
+      "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md. Decision: deviate as in the other lock-ups (smallest documented form)."
     },
     {
       "id": "OG-717",
@@ -12001,9 +12001,9 @@
     },
     {
       "id": "OG-718",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender: in the Player's car enter, exit and pull-out clips the body waits at the door while the picture moves, up to 1.1 m. Cause: the door action's own placement, not the root motion of OG-696.",
-      "notes": "From OG-668 notes. Belongs with OG-709 (shared RetailVehicle door functions). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
+      "notes": "From OG-668 notes. Belongs with OG-709 (shared RetailVehicle door functions). Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-719",
@@ -12025,27 +12025,27 @@
     },
     {
       "id": "OG-722",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender: explosion damage still takes the player at the ground instead of about 95 cm above it (57 health lost at 650 cm, the original gives 49). One line in appendExplosionWorldVictims and one in the script 36 smoke in vulkan.cpp, to land together.",
-      "notes": "From the OG-668 review (port/build/reviews/OG-668/review/review.md), open point 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
+      "notes": "From the OG-668 review (port/build/reviews/OG-668/review/review.md), open point 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-723",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender: RetailVehicle's wreck fade timer starts at 0 on every spawn (city_vehicle_physics.cpp), so a new wreck's fire shows as black squares for up to a second. The original stores -5000 on repair and despawn; its first-life value is undefined.",
-      "notes": "From OG-675 (port/build/reviews/OG-675/notes.md), open item 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields."
+      "notes": "From OG-675 (port/build/reviews/OG-675/notes.md), open item 1. Delivered (port/build/reviews/OG-709/), in review. Delivered (port/build/reviews/OG-709/), in review. Accepted in review (port/build/reviews/OG-709/review/), waiting for BATCH258; merged with OG-713 by hand in CityPlayerCarHost::vehicleFields. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-724",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Application::Pause is not ported: when the original loses focus or is hidden it pauses the game and saves; the port plays on. Port Pause and Resume (sound, menu, save, timers) for a window that loses focus or is minimised. Automated background runs must not be paused by it.",
-      "notes": "From OG-648 (port/build/reviews/OG-648/notes.md)."
+      "notes": "From OG-648 (port/build/reviews/OG-648/notes.md). Delivered (port/build/reviews/OG-724/), in review. Reviewed and accepted (port/build/reviews/OG-724/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-725",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender's remaining raster stand-ins for original menus: the blocking tutorials, the failure title and its prompt, the text of the skip button, and the old bribe panel (diagnostic, off by default). Use the shared menus of the retail session.",
-      "notes": "From OG-717 (port/build/reviews/OG-648/notes.md). Do with OG-601."
+      "notes": "From OG-717 (port/build/reviews/OG-648/notes.md). Do with OG-601. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-726",
@@ -12055,9 +12055,9 @@
     },
     {
       "id": "OG-727",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "Clean-up after OG-675 and OG-680: remove the dead switches OPENGANGSTAR_OG502_STORE_ONLY and OPENGANGSTAR_OG539_NO_BARS_SPAN with their pins, cityVehiclePoolNodeTime and the test-only particle helpers; add a test for the follow camera's height; the OG-537 crew smoke counts every crew's exitVehicle calls.",
-      "notes": "From the OG-675 review (port/build/reviews/OG-675/review/review.md)."
+      "notes": "From the OG-675 review (port/build/reviews/OG-675/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-728",
@@ -12067,105 +12067,165 @@
     },
     {
       "id": "OG-729",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: the story ends after script 36; the scripts after it and script 43 do not run (city_assets.cpp, vulkan.cpp, retail_save.cpp).",
-      "notes": "Finding N1. Worth doing only if CityRender stays the main mode. From the ticket check (port/build/reviews/TRIAGE/triage.md). Put behind the retail session work: the user chose the session as the default on 2026-12-25."
+      "notes": "Finding N1. Worth doing only if CityRender stays the main mode. From the ticket check (port/build/reviews/TRIAGE/triage.md). Put behind the retail session work: the user chose the session as the default on 2026-12-25. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-730",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: no pause menu (pushInGameMenu and pauseAllSounds are unbound), so no map, options, help or quit during play.",
-      "notes": "Finding N3. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+      "notes": "Finding N3. From the ticket check (port/build/reviews/TRIAGE/triage.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-731",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: only the weapon shop of script 18 and the repair shop of the script work; no other shops, no car rental.",
-      "notes": "Finding N4. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+      "notes": "Finding N4. From the ticket check (port/build/reviews/TRIAGE/triage.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-732",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Check: does play reach the stop \"OG-477 despawned the SpawnPoint car the player is seated in\" (CityRender), or the throw of RetailActorParticleSystem::animate with a bound force (retail session)?",
-      "notes": "Findings N5 and N10. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+      "notes": "Findings N5 and N10. From the ticket check (port/build/reviews/TRIAGE/triage.md). The CityRender part (N5) is dropped. Delivered (port/build/reviews/OG-743/), in review; the script 52 deviation is adopted. Reviewed and accepted (port/build/reviews/OG-743/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-733",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Small differences: CLightSceneNode is not ported (both modes), CityRender's route arrow has no original counterpart, no back-face culling for shared scene actors, saves CityRender cannot continue.",
-      "notes": "Findings N6 to N9. From the ticket check (port/build/reviews/TRIAGE/triage.md)."
+      "notes": "Findings N6 to N9. From the ticket check (port/build/reviews/TRIAGE/triage.md). The CityRender parts (N6, N8, N9) are dropped. Delivered (port/build/reviews/OG-743/), in review; the script 52 deviation is adopted. Reviewed and accepted (port/build/reviews/OG-743/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-734",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender, script 26 (checkpoint 25:2): an arrest just before a scene starts leaves the cinematic state at 3; the next scene stops the program with an OG-502 error.",
-      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-735",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender, checkpoint 27:4: an arrest during the mission title stops the program with an OG-482 error. The probe forced the arrest; whether an officer can make it there is open.",
-      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-736",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "CityRender: after a death during a mission title with a wanted level, the level is still there after the respawn. Not compared with the original yet.",
-      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md)."
+      "notes": "From the OG-720 review (port/build/reviews/OG-720/review/review.md). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-737",
-      "status": "IN_PROGRESS",
+      "status": "DROPPED",
       "description": "Evidence rows for the 26 or so undecided throws of the hosts that OG-717 added (RetailGSMenusHost, RetailMenuInGameHost, RetailShopHost on the CityRender path).",
-      "notes": "From BATCH257."
+      "notes": "From BATCH257. Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-738",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: \"Could not allocate retail cliff body\" ends the game when a car hits a player who has just fired the rocket launcher near an edge of the ground (reloadRocket creates a body during b2World::Step; the original uses the NULL body unchecked). Blocking.",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Delivered (port/build/reviews/OG-738/), in review. Reviewed and accepted (port/build/reviews/OG-738/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-739",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: closing the window during a game does not save; the original saves in Application::Quit unless the mission state is 4. Blocking. Tested patch: OG-728-followup-quit-save.patch.",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Done with OG-724."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Done with OG-724. Delivered (port/build/reviews/OG-724/), in review. Reviewed and accepted (port/build/reviews/OG-724/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-740",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: the 3D picture is drawn at 569x320 and enlarged to 854x480; the original draws on the whole surface. Blocking.",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Delivered (port/build/reviews/OG-738/), in review. Reviewed and accepted (port/build/reviews/OG-738/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-741",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: the death and arrest screen shows only its texts; tint and animation of GSFailure::draw2d are recorded but not drawn. Blocking. Tested patch: OG-728-followup-failure-screen.patch. CityRender draws grey boxes and blue instead of red (see OG-725).",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Delivered (port/build/reviews/OG-738/), in review. Reviewed and accepted (port/build/reviews/OG-738/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-742",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session, script 57: a guard blocks the scripted walk of a cutscene (57@71) in 4 of 8 runs; only Skip gets out. Find out what the original does.",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Delivered (port/build/reviews/OG-738/), in review. By its code the original gets stuck too; the deviation (let the player pass NPCs when a scripted walk in a cinematic stands still for 2 s) is adopted. Reviewed and accepted (port/build/reviews/OG-738/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-743",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Launcher: notice a program that is older than the source. Session: script 52 waits for ever after a quick tap (the original's own); memory grows by about 0.35 MB per minute; saves of the city game are not carried over.",
-      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md)."
+      "notes": "From OG-728 (port/build/reviews/OG-728/readiness.md). Delivered (port/build/reviews/OG-743/), in review; the script 52 deviation is adopted. Reviewed and accepted (port/build/reviews/OG-743/review/), waits for BATCH258. Landed in BATCH258."
     },
     {
       "id": "OG-744",
-      "status": "TODO",
+      "status": "DROPPED",
       "description": "CityRender: cityItemFrame uses occupied for +0xf0 bit 0x400 during the entry clip, and three places in city_view.cpp treat the player as seated while he still gets in; script 27's fight smoke moves the downed player as script 28's did; SCRIPT_VM.md names the removed vehicleCharacterFrame.",
-      "notes": "From the OG-709 review (port/build/reviews/OG-709/review/review.md, \"Open\")."
+      "notes": "From the OG-709 review (port/build/reviews/OG-709/review/review.md, \"Open\"). Dropped 2026-12-25: the user dropped the city game (CityRender); only the retail session continues. See OG-746."
     },
     {
       "id": "OG-745",
-      "status": "TODO",
-      "description": "Make the complete game (retail session) the launcher default: DEFAULT_WINDOWS_MODE = \"complete\", with the test and README.md. Only after OG-738 to OG-741 and OG-726 have landed and the session passes a final check.",
-      "notes": "User decision, 2026-12-25. An explicit choice a player saved in the launcher stays."
+      "status": "DONE",
+      "description": "Make the complete game (retail session) the launcher default: DEFAULT_WINDOWS_MODE = \"complete\", with the test and README.md. Only after OG-738 to OG-741, OG-751 and OG-726 have landed and the session passes a final check.",
+      "notes": "User decision, 2026-12-25. An explicit choice a player saved in the launcher stays. Landed in BATCH258."
+    },
+    {
+      "id": "OG-746",
+      "status": "IN_PROGRESS",
+      "description": "Remove the city game (CityRender): its rendering, playback, smokes, tests, documents and the launcher choice. Keep what the retail session uses (city_assets, city_particles, parts of city_view and vulkan.cpp) and give it fitting names. The program then starts the retail session without an option. Do not touch players' OpenGangstar.sav files.",
+      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748."
+    },
+    {
+      "id": "OG-747",
+      "status": "DONE",
+      "description": "Retail session: when the first death or arrest of a game comes while script 84 waits for its child 80 (script 18's scene), the rewind starts 84 again beside the failure script 90 or 91; the failure Dialog then stays open until the next mission starts (the player is free meanwhile). The original does the same by reading (0x33ec05, 0x33ec70, 0x33f584); not executed yet. Execute it, then deviate as OG-711 does. Add OG-736-wanted-test.patch (test only).",
+      "notes": "From OG-734 (port/build/reviews/OG-734/notes.md). Delivered (port/build/reviews/OG-748/), in review. Landed in BATCH258."
+    },
+    {
+      "id": "OG-748",
+      "status": "DONE",
+      "description": "Retail session: short automated checks of single mission scripts and failures in the real program, from prepared saves, in place of the city game's checkpoint matrix; the session proofs of OG-746 (lost-proofs.md) that have no other test.",
+      "notes": "Step 3a of OG-746. Delivered (port/build/reviews/OG-748/), in review. Landed in BATCH258."
+    },
+    {
+      "id": "OG-749",
+      "status": "DONE",
+      "description": "Automated runs that minimise and restore the real window (ctests vulkan_recovery_city, _session, _validation_*) can take the foreground, which the user forbids. No automated run may do so.",
+      "notes": "From OG-724 (port/build/reviews/OG-724/notes.md). Reviewed and accepted (port/build/reviews/OG-724/review/), waits for BATCH258. Landed in BATCH258."
+    },
+    {
+      "id": "OG-750",
+      "status": "DONE",
+      "description": "Retail session: when the focus returns while a caption is open and the caption is closed within 150 ms, the Map stays open over the running game (the original does the same); a bribe question then opened over it and the keys found no way out. Also: Windows ending the session (WM_QUERYENDSESSION) does not save.",
+      "notes": "From OG-724 (port/build/reviews/OG-724/notes.md). Reviewed and accepted (port/build/reviews/OG-724/review/), waits for BATCH258. Landed in BATCH258."
+    },
+    {
+      "id": "OG-751",
+      "status": "DONE",
+      "description": "Retail session: leaving a car can stop the game with \"LevelObject GetFront requires its current scene.\" (updateCarInteraction, goToSide, RetailPlayerCameraHost::front, RetailLevelObject::getFront with no scene). Soak seed 743005, frame 4113, script 19. Blocking for OG-745.",
+      "notes": "From OG-743 (port/build/reviews/OG-743/notes.md, \"Found on the way\"). Reviewed and accepted (port/build/reviews/OG-743/review/), waits for BATCH258. Landed in BATCH258."
+    },
+    {
+      "id": "OG-752",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: the 2D layers are still painted on the CPU after reading the 3D picture back; move them to the GPU (port/build/reviews/OG-738/notes.md says what it needs). No visible difference; less work per frame.",
+      "notes": "From OG-740."
+    },
+    {
+      "id": "OG-753",
+      "status": "DONE",
+      "description": "Retail session: MissionConditionStayWithin 0x3381a9 puts its target on the minimap (0x3381d8) and highlights it (0x3381e0); missionRegisterCondition does neither (opcode 71, for example script 48). Check every other mission condition constructor for left-out calls, too: script 1 could not be won because of one (OG-748).",
+      "notes": "From OG-748 (port/build/reviews/OG-748/notes.md). Landed in BATCH258."
+    },
+    {
+      "id": "OG-754",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: after Continue at the save point (-25132, -26798, 41) the camera looks into a wall. Compare with the original (camera state after a load) and check every other save point.",
+      "notes": "From the OG-738 review."
+    },
+    {
+      "id": "OG-755",
+      "status": "IN_PROGRESS",
+      "description": "Retail session picture: present() scales to other window sizes with nearest filtering, and logo, splash and the main menu before the world are still drawn at 569x320 and enlarged (OG-740 changed only the running world).",
+      "notes": "From the OG-738 review."
     }
   ],
   "orchestrator_resources": [

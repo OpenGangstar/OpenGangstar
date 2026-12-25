@@ -81,17 +81,17 @@ class LauncherTest(unittest.TestCase):
         return started[0]
 
     def test_default_is_one_constant(self):
-        self.assertEqual(self.module.DEFAULT_WINDOWS_MODE, "city")
-        self.assertEqual(self.module.windows_mode({}), "city")
-        self.assertEqual(self.open().windows_mode.get(), "city")
-        with mock.patch.object(self.module, "DEFAULT_WINDOWS_MODE", "complete"):
-            self.assertEqual(self.module.windows_mode({}), "complete")
-            self.assertEqual(self.open().windows_mode.get(), "complete")
-            self.assertEqual(self.module.windows_mode({"windows_mode": "city"}), "city")
+        self.assertEqual(self.module.DEFAULT_WINDOWS_MODE, "complete")
+        self.assertEqual(self.module.windows_mode({}), "complete")
+        self.assertEqual(self.open().windows_mode.get(), "complete")
+        with mock.patch.object(self.module, "DEFAULT_WINDOWS_MODE", "city"):
+            self.assertEqual(self.module.windows_mode({}), "city")
+            self.assertEqual(self.open().windows_mode.get(), "city")
+            self.assertEqual(self.module.windows_mode({"windows_mode": "complete"}), "complete")
 
     def test_unknown_mode_is_the_default(self):
         self.module.SETTINGS.write_text('{"windows_mode": "prison"}', encoding="utf-8")
-        self.assertEqual(self.open().windows_mode.get(), "city")
+        self.assertEqual(self.open().windows_mode.get(), "complete")
 
     def test_choice_is_remembered_beside_the_paths(self):
         self.module.save_settings(windows_assets="C:/data")
