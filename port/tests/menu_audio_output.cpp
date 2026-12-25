@@ -18,10 +18,12 @@ struct Device {
     std::vector<int16_t> samples;  // what it played, silence included
     std::vector<bool> written;     // false: the device had no buffer for that sample
     bool open = true;
+    bool paused = false;
 };
 std::vector<std::unique_ptr<Device>> devices;
 std::vector<int32_t> mix; // every open device's sum, one entry per sample
 bool present = true;      // an output device exists
+Device* gone = nullptr;   // its calls fail: the output device was unplugged
 
 MMRESULT open(HWAVEOUT* handle, UINT, const WAVEFORMATEX* format, DWORD_PTR, DWORD_PTR, DWORD)
 {
@@ -38,6 +40,18 @@ MMRESULT reset(HWAVEOUT handle)
     for (auto* header : of(handle).queue) header->dwFlags |= WHDR_DONE;
     of(handle).queue.clear();
     of(handle).read = 0;
+    return MMSYSERR_NOERROR;
+}
+MMRESULT pause(HWAVEOUT handle)
+{
+    if (&of(handle) == gone) return MMSYSERR_NODRIVER;
+    of(handle).paused = true;
+    return MMSYSERR_NOERROR;
+}
+MMRESULT restart(HWAVEOUT handle)
+{
+    if (&of(handle) == gone) return MMSYSERR_NODRIVER;
+    of(handle).paused = false;
     return MMSYSERR_NOERROR;
 }
 MMRESULT close(HWAVEOUT handle)
@@ -71,7 +85,7 @@ void play(size_t count)
     const size_t first = mix.size();
     mix.resize(first + count);
     for (const auto& device : devices) {
-        if (!device->open) continue;
+        if (!device->open || device->paused) continue; // a paused player keeps its place
         for (size_t i = 0; i < count; ++i) {
             int16_t sample = 0;
             const bool has = !device->queue.empty();
@@ -98,6 +112,8 @@ void play(size_t count)
 #define waveOutPrepareHeader output::prepare
 #define waveOutUnprepareHeader output::unprepare
 #define waveOutWrite output::write
+#define waveOutPause output::pause
+#define waveOutRestart output::restart
 #include "../retail_audio.cpp"
 
 #include "filesystem.h"
@@ -295,6 +311,49 @@ void menuOutput(const std::filesystem::path& root, const std::filesystem::path& 
     require(audio.musicVolume() == 0.25f && audio.effectsVolume() == 0.75f && audio.mixGain(music) == 0.25f,
             "muting changed a volume");
     menu.enterGame();
+
+    // OG-724: CityRender without the focus. Every player stands still and goes on at the next sample, and the time between
+    // is none of isMediaPlaying's (the radio's track does not end in it).
+    {
+        audio.play(ambient, true);
+        auto& street2 = *output::devices.back();
+        audio.attachRadio(loadRetailRadio(files), random);
+        audio.playRadio(2);
+        auto& radio2 = *output::devices.back();
+        const auto station = audio.radioTrackId();
+        frames(1, game);
+        const size_t heard = street2.samples.size(), heardRadio = radio2.samples.size();
+        audio.suspendOutput();
+        audio.suspendOutput();
+        mark = now();
+        frames(1, nothing);
+        clock.advance(3600 * 1000);
+        silent(mark, "The city without the focus");
+        require(street2.samples.size() == heard && radio2.samples.size() == heardRadio, "a suspended player went on");
+        require(audio.playing(ambient) && audio.playing(unsigned(station)), "a suspended player is gone");
+        audio.continueOutput();
+        audio.continueOutput();
+        frames(1, game);
+        require(audio.radioTrackId() == station && audio.playing(unsigned(station)), "the radio's track ended in the pause");
+        require(street2.samples.size() > heard + rate / 2, "the ambient sound did not go on");
+        for (const auto* player : {&street2, &radio2})
+            for (size_t i = 0; i < player->samples.size(); ++i)
+                require(player->written[i], "a gap after the pause at sample " + std::to_string(i));
+        // The output device of one player is unplugged meanwhile: it is dropped with an error, the other one goes on.
+        audio.suspendOutput();
+        output::gone = &street2;
+        bool failed = false;
+        try {
+            audio.continueOutput();
+        } catch (const std::runtime_error&) {
+            failed = true;
+        }
+        output::gone = nullptr;
+        require(failed && !audio.playing(ambient) && audio.playing(unsigned(station)) && !radio2.paused,
+                "a lost output device of one player");
+        audio.stopRadio();
+        audio.stopAll();
+    }
 
     // The output device went away: the main menu opens silent, and has its music again once there is one.
     output::present = false;

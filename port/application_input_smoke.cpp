@@ -180,18 +180,21 @@ public:
     }
 
     // Script 17's cinematics, dialogs and captions, by the back and confirm controls alone.
-    void opening()
+    void opening(const std::function<void()>& firstCinematic = {})
     {
         int skipped = 0, confirmed = 0, steady = 0;
         for (int waited = 0; steady < 30; ++waited) {
             if (waited > 6000) fail("the opening did not end.");
             if (g.session.scriptManagerHost().skipButton().isVisible()) {
+                if (!skipped && firstCinematic) firstCinematic();
                 hands.hold(Control::back, true);
                 run(3);
                 hands.hold(Control::back, false);
                 until("end of the skipped cinematic", 60, [&] { return !g.session.scriptManagerHost().skipButton().isVisible(); });
                 if (top(kindInGameMenu)) fail("the skip also opened the pause menu.");
                 ++skipped;
+            } else if (waited % 30 == 29 && top(kindInGameMenu)) {
+                press(Control::menu); // OG-724: a soak's loss of the focus opened it, and confirm goes deeper into it
             } else if (waited % 30 == 29 && !playable()) {
                 press(Control::confirm);
                 ++confirmed;
@@ -515,7 +518,7 @@ public:
         if (!g.hud.componentVisible(hudRadio) || !playable()) fail("the HUD shows no Radio.");
     }
 
-    void drive()
+    void takeCar()
     {
         // The street is alive: a passing car can knock the player over beside the door, so there are a few cars to try.
         std::vector<const RetailVehicle*> tried;
@@ -541,6 +544,11 @@ public:
             }
         }
         until("end of the car entry", 200, [&] { return player().carState().carState == 0 && playable(); });
+    }
+
+    void drive()
+    {
+        takeCar();
         auto& car = g.session.npcVehicles().vehicle(*player().getVehicle());
         if (!g.hud.drivingActive()) fail("no driving HUD in the car.");
         const auto start = car.getPosition();
@@ -974,12 +982,13 @@ public:
     }
 
     // The failure screen has no button: it waits for a press of the screen.
-    void failure()
+    void failure(const std::function<void()>& shown = {})
     {
         w.player().damageDisabled = false;
         w.player().setHealth(0);
         w.until("failure screen", 600, [&] { return w.top(kindFailure); });
         w.run(150);
+        if (shown) shown();
         if (!w.top(kindFailure)) w.fail("the failure screen went without a press.");
         picture("Failure");
         int presses = 0;
@@ -1122,6 +1131,102 @@ void runSessionMenuSmoke(const SessionInputSmoke& game, bool everyButton)
     game.menu.bindBrowser({});
 }
 
+void runSessionPauseSmoke(const SessionInputSmoke& game, const LoseFocus& away)
+{
+    game.sound.setBusVolumes(0, 0);
+    Keys keys(game);
+    Walkthrough w(game, keys);
+    MenuHands menus(game, keys, w);
+    w.opening([&] {
+        if (!game.session.host().inCinematic()) w.fail("the skip button is up without a cinematic.");
+        away("a cinematic", AfterPause::same);
+    });
+    w.player().damageDisabled = true;
+    // The menu that came with the return, and back to the game.
+    const auto closePause = [&] {
+        menus.waitFor("Map");
+        menus.back("");
+    };
+    for (int loss = 0; loss < 6; ++loss) { // every kind of loss
+        away("the game on foot", AfterPause::pauseMenu);
+        closePause();
+    }
+    keys.hold(Control::forward, true);
+    w.run(10);
+    away("the game with a key held", AfterPause::pauseMenu);
+    closePause();
+    w.standing("after the return, with the key still down");
+    keys.hold(Control::forward, false);
+    // The menu that opens is not opened twice.
+    for (const int frames : {0, 1, 5}) {
+        away("the game on foot", AfterPause::pauseMenu);
+        w.run(frames);
+        away("the pause menu " + std::to_string(frames) + " frames after its push", AfterPause::same);
+        closePause();
+    }
+    for (const char* page : {"Map", "OptionVolumes", "InfoHelp", "ServiceWeaponShop"}) {
+        menus.open(page);
+        away(std::string("the pause menu's page ") + page, AfterPause::map);
+        menus.waitFor("Map");
+    }
+    menus.press("btnMenu3");
+    menus.waitFor("Confirm");
+    away("the quit question", AfterPause::map);
+    menus.waitFor("Map");
+    menus.back("");
+    const int cash = game.session.reviveHost().playerCash();
+    game.session.reviveHost().setPlayerCash(100000);
+    for (const char* menu : {"InGameWeaponShop", "InGameCarRental", "CarRepair", "CopBribe"}) {
+        menus.open(menu);
+        away(menu, AfterPause::same);
+        menus.waitFor(menu);
+        menus.back("");
+    }
+    game.session.reviveHost().setPlayerCash(cash);
+    game.session.tutorial().setTutorialIds(12422, 12423);
+    game.session.tutorial().pushBlockingTutorial();
+    w.until("blocking tutorial", 60, [&] { return w.top(kindBlockingTutorial) && menus.page() == "BlockingTutorial"; });
+    menus.settle();
+    away("a blocking tutorial", AfterPause::same);
+    menus.waitFor("BlockingTutorial");
+    w.press(Control::confirm);
+    menus.leave("BlockingTutorial");
+    game.menu.menuManager().setTutorialIds(12422, 12423);
+    game.menu.menuManager().push("Tutorial", true);
+    menus.settle();
+    away("a caption over the game", AfterPause::pauseMenu); // the Map comes over the caption
+    menus.waitFor("Map");
+    menus.back("Tutorial");
+    w.until("the game under the caption", 60, [&] { return w.top(kindGameplay); });
+    w.press(Control::confirm);
+    menus.leave("Tutorial");
+    menus.failure([&] { away("the failure screen", AfterPause::same); });
+    w.takeCar();
+    keys.hold(Control::gas, true);
+    w.run(30);
+    away("the game in a car", AfterPause::pauseMenu);
+    closePause();
+    keys.hold(Control::gas, false);
+    if (!w.seated()) w.fail("the player lost the car in the pause.");
+}
+
+// The quit question over the pause menu's Map. Its Yes ends the session, which is no part of a soak.
+static bool quitQuestion(const SessionInputSmoke& game)
+{
+    const auto& stack = game.menu.menuHost().menuFXStack().stack;
+    return stack.size() >= 2 && stack.back()->name == "Confirm" && stack[stack.size() - 2]->name == "Map";
+}
+
+// The pause menu fades in over a caption. GSInGameMenu::ctor has counted the caption (0x2e28de): when it is closed before
+// the Map comes 150 ms later, the pause ends at once (0x2e27f4) and the Map stays open over the running game. The original
+// does the same. The soaks press nothing meanwhile.
+static bool pauseOverCaption(const SessionInputSmoke& game)
+{
+    StateBase* const top = retailStateMachineTop(game.states);
+    const auto& stack = game.menu.menuHost().menuFXStack().stack;
+    return top && top->isKindOf(kindInGameMenu) && !stack.empty() && stack.back()->name == "Tutorial";
+}
+
 void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t frames)
 {
     game.sound.setBusVolumes(0, 0);
@@ -1151,16 +1256,13 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
         pad.apply();
         if (std::exchange(mouse, false)) game.touch.message(game.window, WM_LBUTTONUP, 0, MAKELPARAM(pointer[0], pointer[1]));
     };
-    // The quit question's Yes ends the session, which is no part of this.
-    const auto quitting = [&] {
-        auto& stack = game.menu.menuHost().menuFXStack().stack;
-        return stack.size() >= 2 && stack.back()->name == "Confirm" && stack[stack.size() - 2]->name == "Map";
-    };
+    const auto quitting = [&] { return quitQuestion(game); };
     // Out of whatever is open, by the back and confirm controls alone.
     const auto comeBack = [&] {
         letGo();
         for (int tries = 0; !helper.playable(); ++tries) {
             if (tries > 200) helper.fail("no way back from " + name() + " (" + helper.state() + ").");
+            while (pauseOverCaption(game)) helper.run(1);
             const bool confirms = helper.top(kindGameplay) || helper.top(kindBlockingTutorial) || helper.top(kindFailure);
             helper.press(name() == "Map" ? Control::menu
                          : confirms && !game.session.scriptManagerHost().skipButton().isVisible() ? Control::confirm
@@ -1202,6 +1304,12 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
             }
             for (; stay > 0 && frame < frames; --stay, ++frame) {
                 if (name().empty() && roll(20) == 0) break;
+                if (pauseOverCaption(game)) {
+                    letGo();
+                    game.step();
+                    ++counts["frames of a pause over a caption"];
+                    continue;
+                }
                 const bool ask = quitting();
                 if (ask) {
                     // Accept only while No has the focus.
@@ -1331,11 +1439,28 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
     uint32_t frame = 0;
     try {
         for (; frame < frames; ++frame) {
+            if (pauseOverCaption(game)) {
+                letGo();
+                game.step();
+                ++counts["frames of a pause over a caption"];
+                continue;
+            }
             const bool gameplay = helper.top(kindGameplay);
+            const bool ask = quitQuestion(game); // its confirm keys and button are let go, and not pressed
+            if (ask) {
+                for (const WPARAM code : {WPARAM(VK_RETURN), WPARAM(VK_SPACE)})
+                    if (std::exchange(down[code], false)) keys.key(code, false);
+                if (pad.state.wButtons & XINPUT_GAMEPAD_A) {
+                    pad.state.wButtons &= WORD(~XINPUT_GAMEPAD_A);
+                    pad.apply();
+                }
+                ++counts["frames in the quit question"];
+            }
             if (roll(4) == 0) {
                 const auto code = codes[size_t(roll(int(codes.size())))];
                 const bool menuKey = code == VK_ESCAPE || code == VK_APPS;
-                if (!menuKey || down[code] || roll(12) == 0) {
+                if (ask && (code == VK_RETURN || code == VK_SPACE)) {
+                } else if (!menuKey || down[code] || roll(12) == 0) {
                     down[code] = !down[code];
                     keys.key(code, down[code]);
                     last = (down[code] ? "key down " : "key up ") + std::to_string(code);
@@ -1353,6 +1478,7 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
                 default: {
                     const WORD button = buttons[size_t(roll(int(buttons.size())))];
                     const bool menuButton = button == XINPUT_GAMEPAD_B || button == XINPUT_GAMEPAD_START;
+                    if (ask && button == XINPUT_GAMEPAD_A) break;
                     if (!menuButton || (pad.state.wButtons & button) || roll(12) == 0) pad.state.wButtons ^= button;
                 }
                 }
@@ -1377,6 +1503,8 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
             }
             if (mouse[0] || mouse[1]) {
                 pointer = {std::clamp(pointer[0] + roll(61) - 30, 0, 853), std::clamp(pointer[1] + roll(61) - 30, 0, 479)};
+                // A finger that was down before the question and lifts over Yes presses it, as in the original.
+                if (ask) pointer = {2, 2};
                 game.touch.message(game.window, WM_MOUSEMOVE, (mouse[0] ? MK_LBUTTON : 0) | (mouse[1] ? MK_RBUTTON : 0),
                                    MAKELPARAM(pointer[0], pointer[1]));
             } else {

@@ -134,6 +134,15 @@ void menuAndGame(ResourceFileSystem& assets)
         refused = true;
     }
     check(refused, "A backend without an output answered muteOutput.");
+    for (const auto call : {&RetailAudio::suspendOutput, &RetailAudio::continueOutput}) { // OG-724
+        refused = false;
+        try {
+            (audio.*call)();
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        check(refused, "A backend without an output answered suspendOutput or continueOutput.");
+    }
     std::cout << "Main menu music, game start, pause and quit on one SoundManager passed.\n";
 }
 }

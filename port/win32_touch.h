@@ -114,6 +114,9 @@ public:
     void touchEnded(const Point2D<short>& point, long id) override;
     void touchCancelled(const Point2D<short>& point, long id) override;
     bool message(HWND window, UINT type, WPARAM key, LPARAM coordinates);
+    // OG-724: Application::Resume 0x2d4e89's TouchScreenBase::clear 0x34c399 for the fingers, keys and buttons of this
+    // class: nothing from before the return acts after it, the click that brought the window back included.
+    void applicationResumed(HWND window);
     bool takePress();
     bool takeCutsceneSkip();
     bool takeVehiclePress();

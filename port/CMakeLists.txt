@@ -144,6 +144,7 @@ add_executable(gangstar-wch
     startup_logo.cpp
     vulkan.cpp
     vulkan_recovery.cpp
+    window_pause.cpp
     ${city_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
@@ -154,7 +155,7 @@ endif()
 target_compile_definitions(gangstar-wch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
 target_include_directories(gangstar-wch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${VULKAN_HEADERS}" "${WIN32_GAME_SOURCE}/ai"
     "${WIN32_GAME_SOURCE}/input" "${WCH_SOURCE}/persistence")
-target_link_libraries(gangstar-wch PRIVATE gdi32 mfplat mfreadwrite mfuuid ole32 user32 winmm xinput9_1_0
+target_link_libraries(gangstar-wch PRIVATE gdi32 mfplat mfreadwrite mfuuid ole32 user32 winmm wtsapi32 xinput9_1_0
     ZLIB::ZLIBSTATIC gameswf_core opengangstar_assets opengangstar_physics)
 
 opengangstar_copy_jpeg_notice(gangstar-wch)
@@ -173,6 +174,13 @@ if(BUILD_TESTING)
     target_compile_definitions(private_desktop_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(private_desktop_test PRIVATE user32)
     add_test(NAME private_desktop COMMAND private_desktop_test)
+    # OG-724: the window messages that pause and resume the application.
+    add_executable(window_pause_test tests/window_pause.cpp window_pause.cpp)
+    target_compile_features(window_pause_test PRIVATE cxx_std_17)
+    target_compile_definitions(window_pause_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(window_pause_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(window_pause_test PRIVATE user32 wtsapi32)
+    add_test(NAME window_pause COMMAND window_pause_test)
     add_executable(retail_actor_deformation_test tests/retail_actor_deformation.cpp)
     target_link_libraries(retail_actor_deformation_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)
@@ -2908,6 +2916,24 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
             "-DMODE=${mode_options}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
         set_tests_properties(menu_keys_${mode} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
+    # OG-724: the window loses the focus, is minimised, locked and put to sleep in every state the run reaches, by messages
+    # to the run's own window (STATE_MACHINE.md "Pause and resume").
+    foreach(mode session prison city)
+        set(mode_options "--focus-pause-smoke-test")
+        if(NOT mode STREQUAL "city")
+            string(APPEND mode_options " --retail-session")
+        endif()
+        if(mode STREQUAL "prison")
+            string(APPEND mode_options " --prison-smoke-test")
+        endif()
+        add_test(NAME focus_pause_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/focus-pause-smoke-test-${mode}"
+            "-DMODE=${mode_options}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(focus_pause_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
     # OG-686: a Continue at script 18, then the player takes traffic cars by both doors and a police car (MISSIONS.md

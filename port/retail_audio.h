@@ -328,6 +328,11 @@ public:
     virtual void pump() = 0;
     // Port-only: from now on every player's output is silence. Volumes, positions and the clock are not affected.
     virtual void muteOutput() { throw std::logic_error("This media backend has no output to mute."); }
+    // Port-only (OG-724, CityRender without the focus): every player stands still where it is, and goes on from there. The
+    // time between is no time of isMediaPlaying. Both throw std::runtime_error for a player whose device is gone, after
+    // the others were handled; that player is dropped.
+    virtual void suspendOutput() { throw std::logic_error("This media backend has no output to suspend."); }
+    virtual void continueOutput() { throw std::logic_error("This media backend has no output to continue."); }
 };
 
 // SoundManager (Android build) over the GLMediaPlayer backend.
@@ -395,6 +400,8 @@ public:
     void recreate();
     // Port-only, for automated runs: this SoundManager's output is silent from now on, with every volume as it is.
     void muteOutput() { media->muteOutput(); }
+    void suspendOutput() { media->suspendOutput(); }   // OG-724
+    void continueOutput() { media->continueOutput(); } // OG-724
     // GLMediaPlayer.setVolumeBig: absolute player volume.
     void setGain(unsigned id, float gain);
     // Port-only backend capability; the Android SoundManager never changes pitch.

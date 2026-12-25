@@ -706,6 +706,44 @@ void verifyPlayInput()
             "The gamepad state was not normalised.");
 }
 
+// OG-724: Application::Resume's TouchScreenBase::clear for everything this class keeps.
+void verifyApplicationResumed(HWND window)
+{
+    const auto at = [](int x, int y) { return MAKELPARAM(x, y); };
+    Win32TouchInput input(480, 320);
+    input.startAndroidKeys();
+    input.startPlayInput();
+    input.message(window, WM_KEYDOWN, 'W', 0);
+    input.message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300));
+    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(420, 300));
+    require(input.getTouchIDList().count == 2 && input.pointerDown(), "The two fingers are not down.");
+    input.applicationResumed(window);
+    require(input.getTouchIDList().count == 0 && !input.pointerDown() && !input.takePointer(), "A finger outlived the pause.");
+    const auto keys = input.takePlayKeys();
+    require(keys.size() == 1 && keys[0].kind == PlayKeyEvent::focusLost, "A key press outlived the pause.");
+    require(input.takeAndroidKeys() == std::vector<AndroidKeyEvent>{{4, true}, {4, false}}, "The Back key is still down.");
+    require(!input.takePress() && !input.takeConfirmPress() && input.takeCameraTouchReleases().empty(), "A press outlived the pause.");
+    input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // the click that brought the window back ends
+    input.message(window, WM_RBUTTONUP, 0, at(420, 300));
+    require(input.getTouchIDList().count == 0 && input.takeCameraTouchReleases().empty(), "The old click's end did something.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300));
+    require(input.getTouchIDList().count == 1, "The next click is no finger.");
+    input.message(window, WM_LBUTTONUP, 0, at(400, 300));
+
+    // A menu that saw the press sees the finger gone, and no press that it has not seen yet.
+    Win32TouchInput menu(480, 320);
+    menu.startMenuPointer();
+    menu.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300));
+    menu.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    menu.applicationResumed(window);
+    require(menu.menuPointerEvents().size() == 1 && !menu.menuPointerEvents()[0].down && !menu.menuPointerEvents()[0].motion,
+            "The menu's pointer is not released once.");
+    const auto menuKeys = menu.takeMenuKeys();
+    require(menuKeys.size() == 1 && menuKeys[0].kind == PlayKeyEvent::focusLost && !menu.takeMenuNavigation().accept,
+            "A menu key outlived the pause.");
+}
+
 int main() try {
     verifyCapturedTouch();
     Win32TouchInput input(480, 320);
@@ -796,6 +834,13 @@ int main() try {
     verifyDeviceScreenTouch();
     verifyMenuKeys();
     verifyPlayInput();
+    {
+        const HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr); // never shown
+        require(window != nullptr, "Could not create a window.");
+        verifyApplicationResumed(window);
+        DestroyWindow(window);
+    }
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

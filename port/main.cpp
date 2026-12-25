@@ -11,6 +11,7 @@
 #include "startup_logo.h"
 #include "vulkan.h"
 #include "win32_touch.h"
+#include "window_pause.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -291,15 +292,22 @@ void compositePreview(Image& image)
     }
 }
 
+// Who reads the window's messages.
+struct WindowInput {
+    Win32TouchInput& touch;
+    WindowPause& pause; // OG-724
+};
+
 LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_NCCREATE) {
         const auto* creation = reinterpret_cast<const CREATESTRUCTW*>(lParam);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(creation->lpCreateParams));
     }
-    auto* touch = reinterpret_cast<Win32TouchInput*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (touch && touch->message(window, message, wParam, lParam))
-        return 0;
+    if (auto* input = reinterpret_cast<WindowInput*>(GetWindowLongPtrW(window, GWLP_USERDATA))) {
+        input->pause.message(message, wParam);
+        if (input->touch.message(window, message, wParam, lParam)) return 0;
+    }
     if (message == WM_CLOSE) {
         PostQuitMessage(0);
         return 0;
@@ -330,7 +338,7 @@ bool backgroundWindowRequested()
 
 // The client area is width x height, scaled down to fit 1024 x 700 (OG-508: the game's is the surface, sWindowWidth x
 // sWindowHeight, 854 x 480 at the .data default, so it is never scaled; the --texture preview's is the image).
-HWND createWindow(uint32_t clientWidth, uint32_t clientHeight, Win32TouchInput& touch, bool background)
+HWND createWindow(uint32_t clientWidth, uint32_t clientHeight, WindowInput& input, bool background)
 {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW windowClass{};
@@ -349,7 +357,7 @@ HWND createWindow(uint32_t clientWidth, uint32_t clientHeight, Win32TouchInput& 
     AdjustWindowRect(&area, style, FALSE);
     HWND window = CreateWindowExW(background ? WS_EX_NOACTIVATE : 0, windowClass.lpszClassName, L"OpenGangstar - West Coast Hustle",
                                  style, CW_USEDEFAULT, CW_USEDEFAULT, area.right - area.left,
-                                 area.bottom - area.top, nullptr, nullptr, instance, &touch);
+                                 area.bottom - area.top, nullptr, nullptr, instance, &input);
     if (!window)
         throw std::runtime_error("Could not create the OpenGangstar window.");
     return window;
@@ -408,6 +416,7 @@ int wmain(int argc, wchar_t** argv)
     bool parkCarTest = false;      // OG-579: --park-car-smoke-test (any mission checkpoint with a script car)
     bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test (with --retail-session)
     bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test (both city modes)
+    bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test (both city modes)
     bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
     bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
     std::filesystem::path texture;
@@ -514,6 +523,14 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 menuKeysTest = true;
+            } else if (std::wcscmp(argv[i], L"--focus-pause-smoke-test") == 0) {
+                // OG-724: the messages of a window that loses the focus, is minimised, locked or put to sleep, sent to the
+                // game's own window in every state the run reaches: with --retail-session from the intro movie to the
+                // menus of the running game, otherwise on CityRender over its own script 18 checkpoint. The window is
+                // never activated. OPENGANGSTAR_OG724_SOAK=<seed>:<frames> plays with random input instead.
+                smokeTest = true;
+                openingSmokeTest = true;
+                focusPauseTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue in either city mode over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -641,7 +658,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
                                          "--prison-smoke-test, "
-                                         "--session-keys-smoke-test, --menu-keys-smoke-test, "
+                                         "--session-keys-smoke-test, --menu-keys-smoke-test, --focus-pause-smoke-test, "
                                          "--retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
@@ -726,6 +743,14 @@ int wmain(int argc, wchar_t** argv)
                              arriveSeatedTest || parkCarTest || takeCarTest))
             throw std::runtime_error("--menu-keys-smoke-test runs the Continue of either city mode alone.");
         if (menuKeysTest && !saves.empty()) requireFreshSaveDirectory(saves, "--menu-keys-smoke-test");
+        if (focusPauseTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+                               savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
+                               sessionKeysTest || menuKeysTest || leaveCarTest || drivingControlsTest || arrestTest ||
+                               playerGunTest || playerSniperTest || pedestrianHitTest || explosionVictimsTest ||
+                               arriveSeatedTest || parkCarTest || takeCarTest))
+            throw std::runtime_error("--focus-pause-smoke-test runs the Continue of either city mode alone, or with "
+                                     "--prison-smoke-test in the prison.");
+        if (focusPauseTest) requireFreshSaveDirectory(saves, "--focus-pause-smoke-test"); // it writes and deletes saves
         if (savedOptionsTest &&
             (quitToMenuTest || pauseResumeTest || missionStartTest || openingRetryTest || lostRaceTest ||
              continueTest || continueFallbackEmpty || leaveCarTest || drivingControlsTest || arrestTest || playerGunTest ||
@@ -741,7 +766,7 @@ int wmain(int argc, wchar_t** argv)
         const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
                                          !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest &&
-                                         !menuKeysTest;
+                                         !menuKeysTest && !focusPauseTest;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -775,7 +800,7 @@ int wmain(int argc, wchar_t** argv)
             assets.replaceSaveFile(retailPreferencesFilename, options);
         }
         if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || sessionKeysTest ||
-            ((savedOptionsTest || menuKeysTest) && retailSession)) {
+            ((savedOptionsTest || menuKeysTest || (focusPauseTest && !prisonTest)) && retailSession)) {
             // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
             // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
             const auto bytes = readShippedRetailSave(assets);
@@ -785,7 +810,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (missionStartTest) writeMissionStartSave(assets, saves);
         if (prisonTest) writePrisonSave(assets, saves);
-        if ((continueTest || menuKeysTest) && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
+        if ((continueTest || menuKeysTest || focusPauseTest) && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
         if (continueFallbackEmpty && retailSession)
             writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
         if (continueFallbackEmpty && !retailSession)
@@ -829,7 +854,7 @@ int wmain(int argc, wchar_t** argv)
                                 pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
                                 driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
-                                takeCarTest || prisonTest || sessionKeysTest || menuKeysTest;
+                                takeCarTest || prisonTest || sessionKeysTest || menuKeysTest || focusPauseTest;
         std::optional<PrivateDesktop> desktop; // OG-749: outlives the window
         if (background) {
             if (backgroundWindowRequested() && !smokeTest)
@@ -837,8 +862,16 @@ int wmain(int argc, wchar_t** argv)
                              "on a desktop of its own and cannot be seen. OPENGANGSTAR_BACKGROUND_WINDOW=0 shows it.\n";
             desktop.emplace(PrivateDesktop::processName());
         }
-        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, touch, background),
+        WindowPause pause;
+        WindowInput input{touch, pause};
+        std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(createWindow(clientWidth, clientHeight, input, background),
                                                                                      DestroyWindow);
+        // OG-724: only a game that a player started stops without the focus. An automated run's window never has it.
+        std::optional<WindowPauseNotices> pauseNotices;
+        if (game && !background) {
+            pause.listen(true);
+            pauseNotices.emplace(window.get());
+        }
         if (texture.empty()) {
             // Application::LogoDraw 0x2d4a6d on the device screen, at sWindowWidth / 3 (OG-508).
             const auto logo = readStartupLogo(assets, uint32_t(screen.width), uint32_t(screen.height),
@@ -851,7 +884,7 @@ int wmain(int argc, wchar_t** argv)
                            pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
                            drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
                            driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                           prisonTest, sessionKeysTest, menuKeysTest);
+                           prisonTest, sessionKeysTest, menuKeysTest, &pause, focusPauseTest);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

@@ -63,11 +63,14 @@ semaphore.
 The original stands still while it is hidden: `onPause` and a lost window focus stop the sounds and call `appPause`
 0x2d2731, whose `Application::Pause` 0x2d4269 also saves (MENUS.md on `Application::Resume`).
 
-- **Without the focus** the port plays on, as before. Held keys are let go.
-- **Minimised**, or while there is nothing to draw on, the game stands still. A 16 ms timer looks for the window; the
-  processor has nothing to do. Afterwards the game goes on where it stood, without the time that passed. The sounds
-  stop within 0.3 s, when their queued buffers are played, and go on from there. The intro movie follows its own sound track and has moved on.
-- Neither saves nor opens the pause menu. `Application::Pause` and `Application::Resume` are not ported.
+- **Without the focus, minimised, locked or asleep** the application is paused, as the original's (OG-724;
+  STATE_MACHINE.md "Pause and resume"). A 16 ms timer looks for the window; the processor has nothing to do. The time that
+  passed is none of the game's.
+- **The pause does not wait for the display device**, the resume does: `Application::Resume` runs in the first frame in
+  which the window has an area and the device is back. The 30 seconds below do not run while the player is away. A loss
+  of the focus inside a frame that waits for the device is answered after that frame; until then the sounds go on.
+- **Automated runs** are not paused by these messages. Minimised, or while there is nothing to draw on, they stand still
+  without a pause: the sounds stop within 0.3 s, when their queued buffers are played, and go on from there.
 - A program that is started without an area waits for one.
 
 ## A lost device
@@ -84,7 +87,7 @@ The pictures after it are the same to the last byte as without the loss (`vulkan
 
 Limits: after a driver reset Windows may refuse a new device for a while. The game tries for 30 seconds and then ends with
 the error report. It does not save at that moment: the original saves only in `Application::Pause` and at its own save
-points, and the port has no pause to do it in, so the player continues from the last save. A real driver restart was
+points, and a lost device is neither, so the player continues from the last save. A real driver restart was
 never provoked. The tests inject the results.
 
 ## Tests

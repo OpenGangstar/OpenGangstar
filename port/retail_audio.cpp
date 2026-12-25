@@ -14,8 +14,11 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <exception>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 std::string retailSoundPath(unsigned id)
@@ -964,8 +967,35 @@ public:
         }
     }
     void muteOutput() override { muted = true; }
+    void suspendOutput() override
+    {
+        if (suspendedAt) return;
+        suspendedAt = now();
+        eachVoice([](Voice& voice) { checkWaveOutput(waveOutPause(voice.device), "Pause game audio output"); });
+    }
+    void continueOutput() override
+    {
+        if (!suspendedAt) return;
+        const auto away = now() - *std::exchange(suspendedAt, std::nullopt);
+        for (auto& entry : clock) entry.second.begin += away;
+        eachVoice([](Voice& voice) { checkWaveOutput(waveOutRestart(voice.device), "Continue game audio output"); });
+    }
 
 private:
+    template <class Call> void eachVoice(const Call& call)
+    {
+        std::exception_ptr failure;
+        for (auto voice = voices.begin(); voice != voices.end();) {
+            try {
+                call(*voice->second);
+                ++voice;
+            } catch (const std::runtime_error&) {
+                if (!failure) failure = std::current_exception();
+                voice = voices.erase(voice);
+            }
+        }
+        if (failure) std::rethrow_exception(failure);
+    }
     struct Clock {
         long long begin = -1;     // beginPlay
         long long duration = -1;  // durationPlay
@@ -988,6 +1018,7 @@ private:
     FileSystemBase& assets;
     RetailScenePoolTimer* clockSource;
     bool muted = false; // the voices read it: declared before them
+    std::optional<long long> suspendedAt; // now() at suspendOutput
     std::map<unsigned, std::unique_ptr<Voice>> voices;
     std::map<unsigned, Clock> clock;
 };

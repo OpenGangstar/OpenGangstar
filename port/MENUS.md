@@ -543,7 +543,8 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
 - Damaged file. On a block ID outside -1..6 the original peeks at the same block forever. The port prints that
   `Gangstar2.preferences` is damaged and how to reset it, then continues as for a false return. Since OG-647 it prints the
   same for an empty file and for one cut short, and none of them stops the start.
-- `Application::Resume` 0x2d4e89 is not ported. Except on its first call, and only while `needInterruptReload` is set, it
+- `Application::Resume` 0x2d4e89 is `RetailApplication::resume` (OG-724; STATE_MACHINE.md "Pause and resume") without its
+  texture reload. Except on its first call, and only while `needInterruptReload` is set, the original
   unloads every texture, reinitializes the driver and starts the global resume screen; it then calls
   `preloadGlyphs(true)` 0x2d4fae when the top state is a GSSplash (`isKindOf(0x15)`). `needInterruptReload` is set by the
   Android renderer's `nativeInit` when the activity returns with a new GL surface. It never calls `enableAsianFont`.
@@ -551,8 +552,10 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
   in-game menu when the minimap is visible and the HUD unlocked (0x2d4ea0..0x2d4fa6).
 - The Windows port has no event for that reload: the window keeps its Vulkan device and textures while it is in the
   background, and it has no minimize button (`WS_CAPTION | WS_SYSMENU`). A lost device, a lost surface and an out-of-date
-  swapchain are recovered, and the game stands still while the window is minimised (VULKAN_RECOVERY.md). On `WM_KILLFOCUS`, win32_touch.cpp releases the
-  held keys, gamepad and touches; nothing runs when the focus returns, and the game does not pause or save.
+  swapchain are recovered (VULKAN_RECOVERY.md). On `WM_KILLFOCUS`, win32_touch.cpp releases the
+  held keys, gamepad and touches.
+- In the retail session the game therefore comes back in the pause menu when the minimap was up. A page, a shop's question
+  or the quit question over the pause menu's Map is closed (`popTo("Map", false, true)`); every other menu stays.
 
 ## Limitations
 

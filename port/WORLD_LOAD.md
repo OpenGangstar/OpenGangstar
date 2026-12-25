@@ -2261,7 +2261,7 @@ opening smoke also runs it after its recorded frames, "Retail session quit: ..."
 
 | Original | Native |
 | --- | --- |
-| 0x2d4cda isGameLoaded, SaveGame::SampleAndSave unless Mission state 4 (0x2d4dfc..0x2d4e26) | documented gap: no native quit save |
+| 0x2d4cda isGameLoaded, SaveGame::SampleAndSave unless Mission state 4 (0x2d4dfc..0x2d4e26) | OG-739: `RetailApplication::saveOnQuit`, when the window is closed, after `Application::Pause`, as on Android |
 | 0x2d4ce6 stopSoundThread 0x2d4440, 0x2d4cf4 UnRegisterForUpdate(SoundManager) | OG-679: `RetailAudio::stopSoundThread` on the application's RetailAudio; its update is a call of ApplicationWorld::update |
 | 0x2d4cfe AchievementManager::clear 0x345e54 | documented gap: RetailAchievementState is the session's, released with it |
 | 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession); the legacy CityRender is released here |

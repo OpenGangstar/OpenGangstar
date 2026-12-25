@@ -59,6 +59,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <cstdint>
 #include <memory>
@@ -281,6 +282,26 @@ class RetailApplicationKeyBinding final : public RetailApplicationKeyHost {
     RetailApplicationKeyOwners o;
 };
 
+// ---------------------------------------------------------------- OG-724: the pause without the focus
+// What Application::Pause 0x2d4269 and Application::Resume 0x2d4e89 reach outside RetailApplication, resolved per call
+// (vulkan.cpp binds them, STATE_MACHINE.md "Pause and resume"). pause() and resume() throw std::logic_error before
+// bindPauseOwners. All are needed.
+struct RetailApplicationPauseOwners {
+    // GLMediaPlayer.stopAllSounds, which Gangstar.pause and GameGLSurfaceView.onWindowFocusChanged(false) call first.
+    std::function<void()> stopAllSounds;
+    std::function<bool()> gameLoaded;    // GSLoading::isGameLoaded 0x2e2b19 (false without a world)
+    std::function<void()> sampleAndSave; // SaveGame::SampleAndSave(GetDefaultFilename()) 0x344821
+    std::function<std::int32_t()> missionState; // OG-739: ScriptManager +0x3c -> Mission::getState 0x335c99
+    // PlayerTest::GetPlayer 0x300dc9 -> +0xf0 (nothing without a Player), and its vt+0xc PlayerTest::Stop 0x301a3d.
+    std::function<std::optional<std::uint32_t>()> playerFlags;
+    std::function<void()> stopPlayer;
+    std::function<void()> restartClock; // Application +0x5c, lastUpdateTime = getRealTime()
+    // The top state is GSSplash (kind 21) or GSMainMenu (kind 18), which the port runs without a state of its own; and
+    // SoundManager::playLowFpsMusic(29, true) 0x352ba9.
+    std::function<bool()> menuMusicPlays;
+    std::function<void()> playMenuMusic;
+};
+
 class RetailApplication {
   public:
     // Application::InitWin32 0x2d5821 -> Application::Init 0x2d5591 -> SetOrientation(GetOrientation()), the
@@ -352,6 +373,20 @@ class RetailApplication {
     // StateMachine, MenuManager and iAdditionMenuDepth, and the owners bindKeyOwners gives.
     RetailApplicationKeys &keys() { return keysObject; }
     void bindKeyOwners(RetailApplicationKeyOwners owners) { keyBinding.bind(std::move(owners)); }
+    // OG-724: Gangstar.pause -> nativePause 0x2d13f5 -> Application::Pause 0x2d4269, and Gangstar.resume -> nativeResume
+    // 0x2d13d9 -> appRun 0x2d269d -> Application::Resume 0x2d4e89, for a window without the focus or minimised. A second
+    // pause does nothing (Gangstar.isPaused), nor does a resume without one. The original always has a texture reload
+    // pending in resume (nativeInit 0x2d1409 sets needInterruptReload when the surface comes back), so SoundManager::
+    // resumeAllSounds 0x352dc9 is never reached and GlobalResumingUpdate 0x2d4bc1 ends with the music of the splash and
+    // the main menu. The reload itself is Android's: a window keeps its textures (VULKAN_RECOVERY.md).
+    void bindPauseOwners(RetailApplicationPauseOwners owners) { pauseOwners = std::move(owners); }
+    void pause();
+    void resume();
+    bool paused() const { return pausedFlag; }
+    // OG-739: the save of Application::Quit 0x2d4cda, 0x2d4dfc..0x2d4e22, for a player who closes the window: a loaded
+    // game, unless the Mission's state is 4 (pause() has no such condition). The rest of Quit is vulkan.cpp's
+    // quitApplication, which runs after it.
+    void saveOnQuit();
 
   private:
     RetailApplicationOwners o;
@@ -376,4 +411,6 @@ class RetailApplication {
     std::unique_ptr<RetailWorldPreferences> preferencesObject; // OG-395: over the members above
     RetailApplicationKeyBinding keyBinding{*this};             // OG-479
     RetailApplicationKeys keysObject{keyBinding};               // OG-479: +lastPressedKey
+    RetailApplicationPauseOwners pauseOwners;                   // OG-724
+    bool pausedFlag = false;                                    // OG-724: Gangstar.isPaused
 };

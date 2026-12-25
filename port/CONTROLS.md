@@ -261,6 +261,8 @@ Rules, each with a check in `tests/retail_controls.cpp` or `tests/win32_input.cp
   button, which would take the player out of the car.
 - **Focus loss** lets every key and button go. A finger on a button slides off first, so the button is canceled and not
   released.
+- **The return of the focus** starts with no finger, key or button down (OG-724): a click on the game's window only brings
+  it back, and a key that is still held counts again after it was let go, or with Windows' next key repeat.
 - **Two gamepads** are one: the buttons are added, and the stick or trigger that is out further counts. One that is
   unplugged takes only its own part away. An empty XInput slot is asked every two seconds.
 - **The touch screen has eight slots.** `GSInGameMenu` and others clear it; a held control lands again.

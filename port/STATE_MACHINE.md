@@ -333,6 +333,77 @@ vulkan.cpp constructs it. The world session is still not constructed: the owners
 `port/build/reviews/OG-319/notes.md`; when one exists, bind `session.applicationStates()` to
 `application.gsMenus()` (the session builds a second RetailApplicationStates over the same machine).
 
+## Pause and resume (OG-724)
+
+The original's activity is paused when its window loses the focus or is hidden. The Java side stops every sound and calls
+the native side; addresses are libsanangeles.so's.
+
+| Step | Original | Port |
+| --- | --- | --- |
+| Focus lost, `onPause` | `GameGLSurfaceView.onWindowFocusChanged(false)` / `Gangstar.pause` (once, `isPaused`): `GLMediaPlayer.stopAllSounds`, `nativePause` 0x2d13f5, `moveTaskToBack` | `RetailApplication::pause`; the window is not minimised |
+| Pause | `appPause` 0x2d2731, `Application::Pause` 0x2d4269: `StateMachine::sleep` 0x2d6305 (every state's is empty), then with `GSLoading::isGameLoaded` 0x2e2b19 `SaveGame::SampleAndSave` 0x344821 to Gangstar2.sav | the same |
+| Paused | `onDrawFrame` sleeps 20 ms: no update, no picture | no frame |
+| Focus back | `Gangstar.resume`, `nativeResume` 0x2d13d9; the next `appRun` 0x2d269d runs `Application::Resume` 0x2d4e89 and no `Application::Update` | `RetailApplication::resume`, a frame without an update |
+| Resume 1 | a texture reload with the splash's loading picture (`StartGlobalResuming` 0x2d4209), always pending because the surface is new | none: a window keeps its textures |
+| Resume 2 | `PlayerTest::Stop` 0x301a3d unless +0xf0 bit 0 is set or the HUD is locked; `lastUpdateTime` +0x5c = now; `TouchScreenBase::clear` 0x34c399; `StateMachine::wakeup` 0x2d61cd (`GS3DStuff::wakeup` 0x2dc32d: `lastTime` = now) | the same |
+| Resume 3 | minimap visible 0x323621 and HUD not locked 0x3235f5: `pushState<GSInGameMenu>` 0x2d40ad; else `MenuManager::isInGameMenu` 0x2e3f15: `popTo("Map", false, true)` 0x2e6419; else `resumeAllSounds` 0x352dc9, but never while a reload is pending | the same, without the last |
+| Resume 4 | `GlobalResumingUpdate` 0x2d4bc1: `playLowFpsMusic(29, true)` with GSSplash or GSMainMenu on top | the same |
+
+What the player finds after the return:
+
+| State | Saved | Afterwards |
+| --- | --- | --- |
+| Intro movie | no | `MyVideoView.VideoPause` / `VideoResume`: the movie goes on from its position; the native side is not called |
+| Logo, splash, main menu | no | as before; the music starts again |
+| Loading | from step 11 of `GS3DStuff::load` on (`setGameLoaded`) | goes on |
+| Playing, on foot or in a car | yes | the pause menu |
+| Cinematic | yes | goes on, without the sounds that were playing |
+| Pause menu | yes | its Map; the pages and questions over it are closed |
+| Weapon shop, rental, repair, bribe, blocking tutorial, failure screen | yes | as before |
+| Prison | yes | the pause menu |
+
+A caption (`Tutorial`) over the game does not keep the pause menu away: the Map comes over it. `GSInGameMenu::ctor`
+counts the caption (`getDepth` 0x2e28de), so when the player closes it within the 150 ms before the Map is pushed, the
+pause ends at once (0x2e27f4) and the Map stays open over the running game until it is closed. The original does the same.
+
+The save has no other condition. `Application::Quit` 0x2d4cd0 leaves it out in Mission state 4, `Pause` does not. The
+port writes the same file through the same `retailSampleAndSave`, and replaces the old file only when the new one is
+complete. A file that cannot be written is reported on stderr and the game goes on; the original ignores it.
+
+**The Windows events** (`WindowPause`, window_pause.h). The application is paused while any of these holds:
+
+| Reason | Begins | Ends |
+| --- | --- | --- |
+| another window is active | `WM_ACTIVATE` `WA_INACTIVE` | `WM_ACTIVATE` active |
+| minimised | `WM_SIZE` `SIZE_MINIMIZED` | `SIZE_RESTORED`, `SIZE_MAXIMIZED` |
+| Windows is locked | `WM_WTSSESSION_CHANGE` `WTS_SESSION_LOCK` | `WTS_SESSION_UNLOCK` |
+| sleep | `WM_POWERBROADCAST` `PBT_APMSUSPEND` | `PBT_APMRESUMEAUTOMATIC`, `PBT_APMRESUMESUSPEND` |
+
+- `WM_KILLFOCUS` and `WM_ACTIVATEAPP` are not used: both come with `WM_ACTIVATE`. `WM_KILLFOCUS` still lets the keys go.
+- A quick Alt+Tab, over before the next frame, is a pause and a resume: the original gets both calls too.
+- Moving the window, its size and other windows in front of it are no loss of the focus.
+- A game that starts without the focus plays until it has had it and loses it.
+- The handlers only note the reason. The frame loop pauses and resumes, never inside an update.
+- With a display device that is being recovered the pause runs at once and the resume waits (VULKAN_RECOVERY.md).
+- **Automated runs do not listen**: every `--*-smoke-test`, and every run whose window is made in the background
+  (`backgroundWindowRequested`). The run's mode decides, not the focus.
+
+**CityRender** (the default) has no pause menu (OG-730) and no `SaveGame::SampleAndSave` source. Its clock stands still,
+its sounds stand still and go on (AUDIO.md), and the touches are cleared. The pause menu after the return, the save and
+the `PlayerTest::Stop` are missing. Its main menu is the original's in both modes.
+
+**Closing the window** (OG-739): `RetailApplication::saveOnQuit`, `Application::Quit` 0x2d4cda and 0x2d4dfc..0x2d4e22. A
+loaded game is saved unless the Mission's state is 4, which is every running mission. The Android activity is always paused
+before it ends (`onPause`; Java never calls `nativeDone`, and the only other caller of `Quit` is the main menu's own question,
+0x2ea722, where no game is loaded), so the original has saved in state 4 too by then. The port does the same:
+`Application::Pause` first, then the Quit, which writes the same bytes again or, in state 4, keeps the pause's save. A close
+of the game that is already paused is the Quit alone. CityRender saves nothing, and a smoke's end is no close of the window.
+
+`--focus-pause-smoke-test` (ctest `focus_pause_session`, `focus_pause_prison`, `focus_pause_city`) sends the messages to
+its own window in every state above and compares the save with the game's state, byte for byte. In the same states it
+closes the window, and loses the display device or the swapchain while the game is away. It never activates the window. `OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]` does it at random times under the random input of the other soaks.
+`window_pause_test` holds the reasons, `retail_application_test` the order of the calls.
+
 ## Tests
 
 `retail_state_machine` compares, against `retail_state_machine_original.inc` (234 rows, unicorn

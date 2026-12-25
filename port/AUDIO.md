@@ -576,7 +576,14 @@ every ApplicationWorld. Before, the menu, the CityRender and each ApplicationWor
 music never played, a menu sound ran on for the quarter of a second already queued, and a volume changed in the game did
 not reach the main menu.
 
-**Difference.** The port does not stop or restart the music when its window loses and regains the focus.
+**Without the focus** (OG-724; STATE_MACHINE.md "Pause and resume"). `GLMediaPlayer.stopAllSounds` ends every player, and
+`playLowFpsMusic(29, true)` starts the music of the splash and the main menu again, from its beginning. In a game nothing
+is started again: `resumeAllSounds` 0x352dc9 is not reached while a texture reload is pending, which on Android is always.
+The radio picks its next track, the pause menu's end starts the ambient sound, and a speech or a loop that a cinematic
+had started stays silent, as in the original. The intro movie's sound stands still and goes on
+(`IntroMovie::pauseAudio`, `resumeAudio`). CityRender has no pause menu, so its players stand still and go on:
+`RetailAudio::suspendOutput` and `continueOutput`, which only the WaveOut backend has. The time between is none of
+`isMediaPlaying`'s.
 
 `retail_audio_test` (`retail_audio_calls`) and `menu_sound_test` (`menu_sound_assets`) hold the calls and their order over a recording media
 backend. `menu_audio_output_test` (`menu_audio_output`) runs the same way (movie, splash, main menu, game, pause, main menu,

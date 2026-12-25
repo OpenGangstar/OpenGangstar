@@ -347,6 +347,18 @@ void Win32TouchInput::androidKey(int key, bool down)
     androidKeyEvents.push_back({key, down});
 }
 
+void Win32TouchInput::applicationResumed(HWND window)
+{
+    playKeys.clear();
+    menuKeys.clear();
+    message(window, WM_KILLFOCUS, 0, 0); // queues the loss, which lets go what was held
+    pressed = false;
+    pointerClicked = false;
+    pointerEvents.clear();
+    recordPointer({-1, -1, false, false}); // a menu that saw the press sees the finger gone
+    clear();
+}
+
 void Win32TouchInput::recordPointer(MenuPointerEvent event)
 {
     if (!menuPointer) return;

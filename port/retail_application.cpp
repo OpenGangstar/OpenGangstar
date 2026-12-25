@@ -5,6 +5,7 @@
 #include "retail_audio.h"
 #include "retail_camera.h"
 #include "retail_menu.h"
+#include "retail_minimap.h"
 #include "retail_state_machine.h"
 #include "retail_video_rect.h"
 #include "world_host_boundary.h"
@@ -447,3 +448,39 @@ void RetailApplicationKeyBinding::mainMenuSetPause() {}
 
 // nativeNotifyPause 0x2d1835 (GSSplash's Back release): the Android activity's background, none on Windows; nothing.
 void RetailApplicationKeyBinding::notifyPause() {}
+
+void RetailApplication::pause()
+{
+    if (!pauseOwners.stopAllSounds)
+        throw std::logic_error("RetailApplication::pause: Application::Pause 0x2d4269 has no owners (bindPauseOwners).");
+    if (pausedFlag) return;
+    pausedFlag = true;
+    pauseOwners.stopAllSounds();
+    machine.sleep(); // vt+0x18 0x2d6305: every state's sleep, StateBase's empty one
+    // No other condition: Application::Quit 0x2d4cd0 leaves the save out in Mission state 4, Pause does not.
+    if (pauseOwners.gameLoaded()) pauseOwners.sampleAndSave();
+}
+
+void RetailApplication::resume()
+{
+    if (!pausedFlag) return;
+    pausedFlag = false;
+    auto &chud = hud("Application::Resume 0x2d4e89 CHudManager +0x4c");
+    if (const auto flags = pauseOwners.playerFlags(); flags && !(*flags & 1u) && !chud.isLocked()) // 0x2d4eac, 0x2d4f86
+        pauseOwners.stopPlayer();
+    pauseOwners.restartClock();
+    touchScreen().clear();
+    machine.wakeup(); // vt+0x1c 0x2d61cd: GS3DStuff::wakeup 0x2dc32d, StateBase's empty one
+    if (chud.minimap().element.isVisible() && !chud.isLocked()) // isMinimapVisible 0x323621, isLocked 0x3235f5
+        states().pushInGameMenu();                              // 0x2d40ad
+    else if (menuManagerObject && menuManagerObject->mapView != 0) // isInGameMenu 0x2e3f15; no MenuManager before the menu
+        menuManagerObject->popTo("Map", false, true);              // 0x2d4f80
+    if (pauseOwners.menuMusicPlays()) pauseOwners.playMenuMusic(); // GlobalResumingUpdate 0x2d4bc1
+}
+
+void RetailApplication::saveOnQuit()
+{
+    if (!pauseOwners.gameLoaded)
+        throw std::logic_error("RetailApplication::saveOnQuit: Application::Quit 0x2d4cd0 has no owners (bindPauseOwners).");
+    if (pauseOwners.gameLoaded() && pauseOwners.missionState() != 4) pauseOwners.sampleAndSave();
+}

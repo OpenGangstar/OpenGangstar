@@ -6,6 +6,7 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstring>
 #include <deque>
 #include <iostream>
@@ -58,7 +59,7 @@ private:
 
 class MovieAudio {
 public:
-    explicit MovieAudio(const std::filesystem::path& path)
+    MovieAudio(const std::filesystem::path& path, bool silent) : silent(silent)
     {
         check(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader), "Open intro audio");
         check(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE), "Reset intro audio streams");
@@ -93,6 +94,8 @@ public:
         if (!firstTimestamp) throw std::runtime_error("The intro audio has no PCM samples.");
         checkWaveOutput(waveOutRestart(device), "Start intro audio output");
     }
+    void pause() { checkWaveOutput(waveOutPause(device), "Pause intro audio output"); }
+    void resume() { checkWaveOutput(waveOutRestart(device), "Continue intro audio output"); }
 
     std::optional<double> positionMs()
     {
@@ -145,6 +148,7 @@ private:
             if (!firstTimestamp) firstTimestamp = double(timestamp) / 10000;
             auto& chunk = pending.emplace_back();
             chunk.bytes.assign(locked.bytes, locked.bytes + locked.length);
+            if (silent) std::fill(chunk.bytes.begin(), chunk.bytes.end(), BYTE(0));
             chunk.header.lpData = reinterpret_cast<LPSTR>(chunk.bytes.data());
             chunk.header.dwBufferLength = locked.length;
             checkWaveOutput(waveOutPrepareHeader(device, &chunk.header, sizeof chunk.header), "Prepare intro PCM sample");
@@ -153,6 +157,7 @@ private:
     }
 
     ComPtr<IMFSourceReader> reader;
+    bool silent;
     HWAVEOUT device = nullptr;
     std::deque<Chunk> pending;
     std::optional<double> firstTimestamp;
@@ -216,10 +221,10 @@ uint32_t IntroMovie::width() const { return decoder->width; }
 uint32_t IntroMovie::height() const { return decoder->height; }
 double IntroMovie::durationMs() const { return decoder->duration; }
 
-void IntroMovie::startAudio()
+void IntroMovie::startAudio(bool silent)
 {
     try {
-        decoder->sound = std::make_unique<MovieAudio>(decoder->path);
+        decoder->sound = std::make_unique<MovieAudio>(decoder->path, silent);
         decoder->sound->start();
     } catch (const std::runtime_error& error) {
         decoder->sound.reset();
@@ -236,6 +241,28 @@ std::optional<double> IntroMovie::audioPositionMs()
         stopAudio();
         std::cerr << "Intro audio interrupted: " << error.what() << '\n';
         return std::nullopt;
+    }
+}
+
+void IntroMovie::pauseAudio()
+{
+    if (!decoder->sound) return;
+    try {
+        decoder->sound->pause();
+    } catch (const std::runtime_error& error) {
+        stopAudio();
+        std::cerr << "Intro audio interrupted: " << error.what() << '\n';
+    }
+}
+
+void IntroMovie::resumeAudio()
+{
+    if (!decoder->sound) return;
+    try {
+        decoder->sound->resume();
+    } catch (const std::runtime_error& error) {
+        stopAudio();
+        std::cerr << "Intro audio interrupted: " << error.what() << '\n';
     }
 }
 

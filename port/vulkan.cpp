@@ -42,6 +42,7 @@
 #include "startup_logo.h"
 #include "vulkan_recovery.h" // OG-648
 #include "win32_touch.h"
+#include "window_pause.h"
 #include "StateMachine.h"
 #include "retail_application.h" // OG-319
 #include "filesystem.h"
@@ -22655,7 +22656,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                    bool playerSniperTest = false, bool driveRadioTest = false, bool savedOptionsTest = false,
                    bool arriveSeatedTest = false, bool skipAimTest = false,
                    bool parkCarTest = false, bool takeCarTest = false, bool prisonTest = false, bool sessionKeysTest = false,
-                   bool menuKeysTest = false)
+                   bool menuKeysTest = false, WindowPause* windowPause = nullptr, bool focusPauseTest = false)
 {
     // A background (automated) run's window never activates and is on a desktop of its own (main.cpp
     // backgroundWindowRequested; OG-749).
@@ -22911,8 +22912,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // the retail-session opening smoke runs it too, after its recorded frames, so the sequence is exercised),
     // in the original's order (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so):
     //   0x2d4cda GSLoading::isGameLoaded; when loaded and Mission::getState() != 4, SaveGame::SampleAndSave(
-    //            GetDefaultFilename()) (0x2d4dfc..0x2d4e26). Documented gap: no native quit save (the retail-session
-    //            world has no SaveGame::SampleAndSave owner yet), so quitting saves nothing.
+    //            GetDefaultFilename()) (0x2d4dfc..0x2d4e26): RetailApplication::saveOnQuit (OG-739), which the end of the
+    //            message loop calls before this. The smokes end without it: no player closed their window.
     //   0x2d4ce6 Application::stopSoundThread 0x2d4440 (when +0x98: the sound thread stop, SoundManager::stopLowFpsMusic,
     //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): SoundManager::update (OG-664) is a call in
     //            ApplicationWorld::update, which does not run after this.
@@ -27325,6 +27326,109 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         touch->takePress();
         return false;
     };
+    // OG-724 (STATE_MACHINE.md "Pause and resume"): the window without the focus, minimised, locked or asleep.
+    if (application)
+        application->bindPauseOwners(RetailApplicationPauseOwners{
+            [&] { applicationSound->stopAll(); },
+            [&] { return applicationWorld && applicationWorld->session().loader().gameLoaded(); },
+            [&] {
+                // The original ignores a file it cannot write.
+                try {
+                    RetailSaveGame(*assets, applicationWorld->session().saveSource()).sampleAndSave();
+                } catch (const std::runtime_error& error) {
+                    std::cerr << "The game was not saved: " << error.what() << '\n';
+                }
+            },
+            [&] {
+                const auto* mission = applicationWorld->session().host().mission();
+                if (!mission)
+                    throw std::logic_error("Application::Quit 0x2d4e04: Mission::getState 0x335c99 reads ScriptManager +0x3c, "
+                                           "which is NULL.");
+                return mission->getState();
+            },
+            [&]() -> std::optional<std::uint32_t> {
+                const auto player = applicationWorld ? applicationWorld->session().player() : nullptr;
+                if (!player) return std::nullopt;
+                return player->flags240();
+            },
+            [&] { applicationWorld->session().player()->stop(); },
+            [&] { applicationClock = 0; },
+            // GSSplash (kind 21) from the movie's end to the menu, GSMainMenu (kind 18) after it.
+            [&] { return (introFinished || menu) && !cityRender && !applicationWorld; },
+            [&] {
+                playOnApplication([](RetailAudio& sound) { sound.playLowFpsMusic(RetailAudio::mainMenuMusic, true); });
+            }});
+    // MyVideoView plays intro.mp4 beside the native application: only the movie stops, and goes on where it was.
+    const auto moviePlays = [&] {
+        return logo && !logoFrame && !introFinished && !menu && !cityRender && !applicationWorld;
+    };
+    const auto pauseApplication = [&] {
+        if (moviePlays()) movie->pauseAudio();
+        // CityRender has no GSInGameMenu to come back to (OG-730): its clock and its sounds stand still and go on.
+        else if (cityRender) playOnApplication([](RetailAudio& sound) { sound.suspendOutput(); });
+        else if (application) application->pause();
+    };
+    const auto resumeApplication = [&] {
+        if (touch) {
+            touch->applicationResumed(window);
+            // The Android keys: a press from before the return is lost, and with it its own release. The release of a key
+            // that the application has seen going down stays.
+            const auto taken = touch->takeAndroidKeys();
+            applicationKeyQueue.insert(applicationKeyQueue.end(), taken.begin(), taken.end());
+            std::vector<AndroidKeyEvent> kept;
+            std::array<bool, 2> lost{};
+            for (const auto& event : applicationKeyQueue) {
+                bool& gone = lost[event.key == RetailApplicationKeys::keyBack ? 0 : 1];
+                if (event.down) gone = true;
+                else if (!std::exchange(gone, false)) kept.push_back(event);
+            }
+            applicationKeyQueue = std::move(kept);
+        }
+        if (moviePlays()) movie->resumeAudio();
+        else if (cityRender) playOnApplication([](RetailAudio& sound) { sound.continueOutput(); });
+        else if (application) application->resume();
+    };
+    // OG-739: the player closes the window. Android pauses the activity before it ends it, so Application::Pause comes first
+    // and saves in Mission state 4 too, where Application::Quit alone does not.
+    const auto closeApplication = [&] {
+        if (!application) return;
+        application->pause();
+        application->saveOnQuit();
+    };
+    auto lastTick = std::chrono::steady_clock::now();
+    bool unseen = false; // OG-648: the window has lost its picture
+    std::chrono::steady_clock::duration dispatched{}; // in message handlers: moving the window keeps one busy till it ends
+    const auto lookUnseen = [&] {
+        RECT client{};
+        unseen |= vk.loss != VulkanRecovery::none || vk.suboptimal || IsIconic(window) ||
+                  (GetClientRect(window, &client) && (uint32_t(client.right) != viewport.extent.width ||
+                                                      uint32_t(client.bottom) != viewport.extent.height));
+    };
+    // The frame that is not run: its time is no time of the game.
+    const auto standStill = [&] {
+        lastTick = std::chrono::steady_clock::now();
+        if (cityRender) cityRender->lastTick = lastTick;
+        vk.waited = dispatched = {};
+    };
+    // OG-724: true when the application is paused and this frame is not run. Application::Pause runs at once, whatever the
+    // display device does; Application::Resume waits for the device, and its frame has no Application::Update (appRun
+    // 0x2d269d). The device's 30 seconds (recoverVulkan) do not run while the player is away.
+    const auto pausedTick = [&] {
+        if (!windowPause) return false;
+        if (windowPause->takePause()) pauseApplication();
+        if (!windowPause->paused()) return false;
+        if (!windowPause->wantsResume()) {
+            vk.lostSince.reset();
+        } else {
+            lookUnseen();
+            if (!IsIconic(window) && recoverVulkan(vk)) {
+                windowPause->resumed();
+                resumeApplication();
+            }
+        }
+        standStill();
+        return true;
+    };
     // OG-602: the smoke harness's enter press at a car (cityPressEnterAtSmokeCar), the E key through the window.
     const auto pressEnterAtSmokeCar = [&](CityRender& render, CityVehiclePose& car) {
         cityPressEnterAtSmokeCar(render, car, [&](double ms) { update(ms); },
@@ -27333,7 +27437,260 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     };
     if (smokeTest) {
         if (logo) {
+            // OG-724 (--focus-pause-smoke-test): the messages of a window that loses the focus, sent to this run's own window,
+            // which is never activated. `kind` 0 to 5: another window is activated, minimised, the session locked, asleep, a
+            // loss that is over before the next frame, minimised by the player (both messages, given back one by one).
+            struct {
+                int cycles = 0, saves = 0, menus = 0, maps = 0;
+                int closed = 0, closedInMission = 0; // OG-739
+                int displays = 0;
+            } awayCounts;
+            const auto sendAway = [&](int kind, bool lose) {
+                const auto activation = [&] {
+                    // HIWORD 1 (minimised): DefWindowProc then leaves the keyboard focus where it is.
+                    SendMessageW(window, WM_ACTIVATE, lose ? WPARAM(WA_INACTIVE) : MAKEWPARAM(WA_ACTIVE, 1), 0);
+                    if (lose) SendMessageW(window, WM_KILLFOCUS, 0, 0);
+                };
+                // Messages only: ShowWindow's minimise and restore of the real window took the foreground.
+                const auto size = [&] { SendMessageW(window, WM_SIZE, lose ? SIZE_MINIMIZED : SIZE_RESTORED, 0); };
+                if (kind == 1) size();
+                else if (kind == 2) SendMessageW(window, WM_WTSSESSION_CHANGE, lose ? WTS_SESSION_LOCK : WTS_SESSION_UNLOCK, 0);
+                else if (kind == 3) SendMessageW(window, WM_POWERBROADCAST, lose ? PBT_APMSUSPEND : PBT_APMRESUMEAUTOMATIC, 0);
+                else activation();
+                if (kind == 5) {
+                    if (!lose && (!pausedTick() || !windowPause->paused()))
+                        throw std::runtime_error("Focus pause smoke: the minimised window's activation ended the pause.");
+                    size();
+                }
+            };
+            // One loss and return. Without `expected`, the original's rule on the state before gives it.
+            const auto awayCycle = [&](const std::string& state, int kind, std::optional<AfterPause> expected, int ticks) {
+                const auto fail = [&](const std::string& what) {
+                    throw std::runtime_error("Focus pause smoke, " + state + ", loss " + std::to_string(kind) + ": " + what + '.');
+                };
+                const auto sounds = [&] {
+                    std::vector<unsigned> playing;
+                    for (unsigned id = 0; id < applicationSound->soundSlots().size(); ++id)
+                        if (applicationSound->playing(id)) playing.push_back(id);
+                    return playing;
+                };
+                const auto background = [&] {
+                    if (!onPrivateDesktop()) fail("the window is not on a desktop of its own"); // OG-749
+                };
+                auto* const session = applicationWorld ? &applicationWorld->session() : nullptr;
+                auto* const runtime = menu ? menu.get() : cityRender ? cityRender->menu.get() : nullptr;
+                const auto depth = [&] { return runtime ? runtime->menuHost().depth() : 0; };
+                const auto mapView = [&] { return runtime ? runtime->menuManager().mapView : 0; };
+                const auto& hud = applicationHud->hud;
+                if (!expected)
+                    expected = cityRender ? AfterPause::same
+                               : hud.minimap().element.isVisible() && !hud.isLocked() ? AfterPause::pauseMenu
+                               : mapView() ? AfterPause::map : AfterPause::same;
+                const bool quick = kind == 4, mainMenu = !session && !cityRender;
+                const bool loaded = session && session->loader().gameLoaded();
+                const auto file = std::filesystem::u8path(assets->getSaveFilesPath()) / retailSaveFilename;
+                std::optional<SaveBytes> sampled;
+                std::optional<std::filesystem::file_time_type> written;
+                const auto savedState = [&] {
+                    const std::unique_ptr<IFileStream> stream(assets->openSavedFile(retailSaveFilename));
+                    if (!stream) fail("the game was not saved");
+                    SaveBytes bytes(static_cast<size_t>(stream->size()));
+                    stream->seek(0);
+                    if (stream->read(bytes.data(), bytes.size()) != bytes.size() || bytes != *sampled)
+                        fail("the save is not the game's state");
+                    (void)decodeRetailSave(bytes);
+                };
+                if (loaded) {
+                    sampled = retailSampleAndSave(session->saveSource());
+                    if (!sampled) fail("a loaded game has nothing to save");
+                    std::filesystem::remove(file); // the smoke's own
+                    if (awayCounts.cycles % 2) {
+                        // OG-739: the player closes the window here, in any Mission state. The loss that follows finds the
+                        // application paused and must not write again.
+                        const auto* const mission = session->host().mission();
+                        if (!mission) fail("a loaded game has no Mission");
+                        closeApplication();
+                        savedState();
+                        ++awayCounts.closed;
+                        awayCounts.closedInMission += mission->getState() == 4;
+                    }
+                } else if (std::filesystem::exists(file)) {
+                    written = std::filesystem::last_write_time(file);
+                }
+                const auto saved = [&] {
+                    if (loaded) {
+                        savedState();
+                    } else if (std::filesystem::exists(file) != written.has_value() ||
+                               (written && std::filesystem::last_write_time(file) != *written)) {
+                        fail("a save was written that the original does not write");
+                    }
+                };
+                StateBase* const top = retailStateMachineTop(machine);
+                const auto frame = vk.frame;
+                const auto depthBefore = depth();
+                const auto soundsBefore = sounds();
+                const auto cityElapsed = cityRender ? cityRender->playback.elapsedMs : 0;
+                const auto cityPlayer = cityRender && cityRender->playback.player
+                                            ? cityRender->playback.player->position : std::array<float, 3>{};
+                background();
+                // The hours away, and the part of a millisecond before them. A smoke counts its own time and does not see these.
+                lastTick -= std::chrono::hours(1);
+                applicationClock = 0.5;
+                vk.waited = dispatched = std::chrono::hours(1);
+                // Every fifth loss loses the display too, the device or the swapchain by turns.
+                const bool displayLost = !quick && awayCounts.cycles % 5 == 2;
+                const auto displayLoss = awayCounts.cycles % 2 ? VulkanRecovery::device : VulkanRecovery::swapchain;
+                if (displayLost) vk.loss = displayLoss;
+                sendAway(kind, true);
+                if (quick) sendAway(kind, false);
+                for (int tick = 0; !quick && tick < ticks; ++tick) {
+                    if (!pausedTick() || !windowPause->paused()) fail("a frame ran");
+                    if (session) smokeClock.advance(20000);
+                    if (cityRender) cityMediaClock.advance(20000);
+                    if (vk.frame != frame) fail("a picture was drawn");
+                    if (displayLost && vk.loss != displayLoss) fail("the display came back while the game was away");
+                    if (cityRender ? sounds() != soundsBefore : !sounds().empty()) fail("a sound plays on");
+                    if (retailStateMachineTop(machine) != top || depth() != depthBefore) fail("the pause changed the state");
+                    saved();
+                }
+                if (loaded && !quick) { // OG-739: the paused window is closed: the pause's save stays as it is
+                    closeApplication();
+                    saved();
+                }
+                if (!quick) sendAway(kind, false);
+                // The click and the keys that a returning player presses before the first frame.
+                touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(427, 240));
+                touch->message(window, WM_LBUTTONUP, 0, MAKELPARAM(427, 240));
+                touch->message(window, WM_KEYDOWN, VK_ESCAPE, 0);
+                touch->message(window, WM_KEYUP, VK_ESCAPE, 0);
+                touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
+                for (int tick = 0;; ++tick) {
+                    if (tick == 500) fail("the application did not come back");
+                    if (!pausedTick()) fail("the return ran a frame");
+                    if (!windowPause->paused()) break;
+                    Sleep(10); // the display device
+                }
+                background();
+                saved();
+                if (vk.frame != frame) fail("the return drew a picture");
+                if (vk.loss != VulkanRecovery::none) fail("the return did not wait for the display device");
+                awayCounts.displays += displayLost;
+                if (std::chrono::steady_clock::now() - lastTick > std::chrono::seconds(5)) fail("the time away would be played");
+                if (vk.waited.count() || dispatched.count()) fail("the time away would be taken off the game's");
+                if ((session || mainMenu) && !moviePlays() && applicationClock != 0) fail("the clock's rest is not gone");
+                if (touch->pointerDown() || touch->getTouchIDList().count) fail("a finger is on the screen after the return");
+                if (session && session->gameState() && session->lastTime() != smokeClock.getRealTime())
+                    fail("the time away is the game's time");
+                StateBase* const topNow = retailStateMachineTop(machine);
+                if (*expected == AfterPause::pauseMenu) {
+                    if (topNow == top || !topNow || !topNow->isKindOf(16)) fail("the pause menu did not open");
+                } else if (topNow != top) {
+                    fail("the state changed");
+                }
+                if (*expected == AfterPause::map && !mapView()) fail("the pause menu's Map is gone");
+                if (*expected == AfterPause::same && depth() != depthBefore) fail("the menus changed");
+                if (mainMenu && sounds() != std::vector<unsigned>{RetailAudio::mainMenuMusic}) fail("the menu's music is not back");
+                if (cityRender) {
+                    const auto& playback = cityRender->playback;
+                    if (sounds() != soundsBefore) fail("the sounds are not the ones of before");
+                    if (playback.elapsedMs != cityElapsed || (playback.player && playback.player->position != cityPlayer))
+                        fail("the city went on");
+                    if (std::chrono::steady_clock::now() - cityRender->lastTick > std::chrono::seconds(5))
+                        fail("the time away is the city's time");
+                }
+                ++awayCounts.cycles;
+                awayCounts.saves += loaded;
+                awayCounts.menus += *expected == AfterPause::pauseMenu;
+                awayCounts.maps += *expected == AfterPause::map;
+            };
+            const auto away = [&](const std::string& state, AfterPause expected) {
+                const int kind = awayCounts.cycles % 6;
+                awayCycle(state, kind, expected, 3);
+                std::cout << "Focus pause smoke: " << state << ", loss " << kind << ": "
+                          << (expected == AfterPause::pauseMenu ? "the pause menu" : expected == AfterPause::map ? "back to the map"
+                                                                                                             : "as before")
+                          << ".\n" << std::flush;
+            };
+            // OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]: another soak's random input, with random losses between its frames.
+            unsigned awaySeed = 0, awayFrames = 0, awayOther = 0;
+            if (const char* soak = focusPauseTest ? std::getenv("OPENGANGSTAR_OG724_SOAK") : nullptr;
+                soak && sscanf_s(soak, "%u:%u:%u", &awaySeed, &awayFrames, &awayOther) < 2)
+                throw std::runtime_error("OPENGANGSTAR_OG724_SOAK is <seed>:<frames>[:1].");
+            std::minstd_rand awayRandom(awaySeed + 724);
+            std::vector<std::string> awayHistory; // the soak's losses, printed when it fails
+            const auto awayPlace = [&] {
+                StateBase* const top = retailStateMachineTop(machine);
+                std::string text = "state";
+                for (int kind = 0; top && kind < 32; ++kind)
+                    if (top->isKindOf(kind)) text += ' ' + std::to_string(kind);
+                if (auto* const runtime = menu ? menu.get() : cityRender ? cityRender->menu.get() : nullptr) {
+                    text += ", menus";
+                    for (const auto& page : runtime->menuHost().menuFXStack().stack) text += ' ' + std::string(page->name);
+                    text += ", map view " + std::to_string(runtime->menuManager().mapView);
+                }
+                const auto& hud = applicationHud->hud;
+                return text + (hud.isLocked() ? ", HUD locked" : "") +
+                       (hud.minimap().element.isVisible() ? ", minimap" : "");
+            };
+            uint32_t awayFrame = 0;
+            const auto soakAway = [&] {
+                ++awayFrame;
+                if (!awayFrames || awayRandom() % 150 != 0) return;
+                const int kind = int(awayRandom() % 6);
+                awayHistory.push_back("frame " + std::to_string(awayFrame) + ", loss " + std::to_string(kind) + ": " + awayPlace());
+                awayCycle("soak", kind, std::nullopt, 1 + int(awayRandom() % 3));
+                awayHistory.back() += " -> " + awayPlace();
+            };
+            const auto awayFailed = [&] {
+                std::cerr << "The last losses before frame " << awayFrame << " (now " << awayPlace() << "):\n";
+                for (size_t i = awayHistory.size() - std::min<size_t>(awayHistory.size(), 12); i < awayHistory.size(); ++i)
+                    std::cerr << "  " << awayHistory[i] << '\n';
+            };
+            const auto awayDone = [&] {
+                std::cout << "Focus pause smoke: " << awayCounts.cycles << " losses, " << awayCounts.saves << " saves, "
+                          << awayCounts.menus << " pause menus, " << awayCounts.maps << " returns to the map; closed "
+                          << awayCounts.closed << " times with a save, " << awayCounts.closedInMission << " of them in Mission state 4; "
+                          << awayCounts.displays << " with a lost display.\n"
+                          << std::flush;
+            };
             update(logoDuration);
+            const auto startupAwaySmoke = [&] {
+                if (!windowPause) throw std::logic_error("Focus pause smoke: no WindowPause.");
+                for (int kind = 0; kind < 4; ++kind) { // an automated run does not listen
+                    if (windowPause->listening()) throw std::runtime_error("Focus pause smoke: an automated run listens.");
+                    sendAway(kind, true);
+                    if (pausedTick()) throw std::runtime_error("Focus pause smoke: an automated run was paused.");
+                    sendAway(kind, false);
+                }
+                windowPause->listen(true);
+                if (!moviePlays()) throw std::runtime_error("Focus pause smoke: the startup is not at the movie.");
+                movie->startAudio(true);
+                for (int waited = 0; waited < 300 && movie->audioPositionMs().value_or(1e9) <= 0; ++waited) Sleep(10);
+                if (const auto playing = movie->audioPositionMs()) {
+                    sendAway(0, true);
+                    if (!pausedTick()) throw std::runtime_error("Focus pause smoke: the movie was not paused.");
+                    const auto stopped = movie->audioPositionMs();
+                    Sleep(300);
+                    const auto later = movie->audioPositionMs();
+                    if (!stopped || !later || *stopped < *playing || *later - *stopped > 60)
+                        throw std::runtime_error("Focus pause smoke: the movie's sound went on.");
+                    sendAway(0, false);
+                    if (!pausedTick() || windowPause->paused()) throw std::runtime_error("Focus pause smoke: the movie did not go on.");
+                    Sleep(300);
+                    const auto on = movie->audioPositionMs();
+                    if (!on || *on <= *later) throw std::runtime_error("Focus pause smoke: the movie's sound did not go on.");
+                    std::cout << "Focus pause smoke: the movie's sound stood still and went on.\n" << std::flush;
+                } else {
+                    std::cout << "Focus pause smoke: no audio output, the movie's sound was not checked.\n" << std::flush;
+                }
+                movie->stopAudio();
+                // GSSplash: the smokes do not wait for its tap, so its state is set here.
+                introFinished = true;
+                applicationSound->playLowFpsMusic(RetailAudio::mainMenuMusic, true);
+                for (int kind = 0; kind < 6; ++kind) away("the splash", AfterPause::same);
+                introFinished = false;
+            };
+            if (focusPauseTest) startupAwaySmoke();
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, application->strings(), retailSession,
                                                  &*applicationSound);
             application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
@@ -27355,6 +27712,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 menu->pointer(centre->first, centre->second, false);
                 menuFrames(30);
             };
+            if (focusPauseTest)
+                for (int kind = 0; kind < 6; ++kind) {
+                    away("the main menu", AfterPause::same);
+                    menuFrames(5);
+                }
+            std::function<void()> afterSessionFrame; // OG-724
             // OG-474 / OG-476: Application::Update frames of 33 ms on the retail session until `done` (Application::Update,
             // then _Draw: the session frame; the light pass needs the draw). Returns the update that met it.
             const auto runSession = [&](const char* what, const std::function<bool()>& done, int32_t limit = 400) {
@@ -27369,6 +27732,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                              "before ") + what + '.');
                     }
                     if (!switched) drawState();
+                    if (afterSessionFrame) afterSessionFrame();
                     if (done()) return updates;
                 }
                 throw std::runtime_error(std::string("The retail session smoke test did not reach ") + what + '.');
@@ -27612,21 +27976,46 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 continueFallbackSmoke();
                 return;
             }
-            const auto sessionKeysSmoke = [&] { // OG-677, OG-705 (menuKeysTest)
+            const auto sessionKeysSmoke = [&] { // OG-677, OG-705 (menuKeysTest), OG-724 (focusPauseTest)
                 uint32_t smokeDraws = 0;
+                int awayStep = -1;
+                if (focusPauseTest)
+                    afterSessionFrame = [&] {
+                        auto& loading = applicationWorld->session();
+                        if (const auto at = loading.loading().step(); !loading.gameState() && at != awayStep) {
+                            awayStep = at;
+                            away("load step " + std::to_string(at) + (loading.loader().gameLoaded() ? " with a loaded game" : ""),
+                                 AfterPause::same);
+                        }
+                    };
                 sessionContinue(readSessionSave());
                 auto& session = applicationWorld->session();
                 runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
+                afterSessionFrame = {};
                 const SessionInputSmoke game{session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(),
                                              machine, applicationWorld->cameraManager(), [&] {
                                                  smokeClock.advance(33);
                                                  // OG-705: a menu's frame is slow to draw and tells its smoke nothing new.
-                                                 skipSmokeDraws = menuKeysTest && menu->menuHost().depth() > 0 &&
+                                                 skipSmokeDraws = (menuKeysTest || focusPauseTest) && menu->menuHost().depth() > 0 &&
                                                                   ++smokeDraws % 8 != 0 && !std::getenv("OPENGANGSTAR_FRAME_DUMP");
                                                  updateWorld(33);
                                                  if (!applicationWorld)
                                                      throw std::runtime_error("Session keys smoke: the run quit to the main menu.");
+                                                 soakAway(); // OG-724
                                              }};
+                if (focusPauseTest) {
+                    try {
+                        if (awayFrames && awayOther) runSessionMenuSoak(game, awaySeed, awayFrames);
+                        else if (awayFrames) runSessionInputSoak(game, awaySeed, awayFrames);
+                        else runSessionPauseSmoke(game, away);
+                    } catch (...) {
+                        if (awayFrames && applicationWorld) awayFailed();
+                        throw;
+                    }
+                    awayDone();
+                    quitApplication();
+                    return;
+                }
                 const char* soak = std::getenv(menuKeysTest ? "OPENGANGSTAR_OG705_SOAK" : "OPENGANGSTAR_OG677_SOAK");
                 unsigned seed = 0, frames = 0;
                 if (menuKeysTest) {
@@ -28144,6 +28533,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     prisonState("Continue in the prison", true);
                     if (session->host().scripts()->vm().commandIndex(48) != 1)
                         throw std::runtime_error("Prison smoke: script 48 does not wait at its first checkpoint.");
+                    if (focusPauseTest) { // OG-724
+                        away("the prison", AfterPause::pauseMenu);
+                        frames("the pause menu of the return", 200, [&] {
+                            return menu->menuHost().depth() > 0 && menu->menuHost().currentStateName() == "Map";
+                        });
+                        frames("the Map input delay", 30, [n = 0]() mutable { return ++n == 20; });
+                        const auto back = menu->centreOf("btnBack");
+                        if (!back) throw std::runtime_error("Focus pause smoke: the pause menu has no btnBack.");
+                        tap(float(back->first), float(back->second), "the prison after the return", [&] {
+                            return menu->menuHost().depth() == 0 && applicationHud->hud.isVisible();
+                        });
+                        frames("the HUD pause button", 200, [&] { return pauseButtonUp(); });
+                    }
                 }
                 const auto shownAt = frame;
                 const auto tapMenu = [&](const char* name, const char* what, const std::function<bool()>& done) {
@@ -28701,7 +29103,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 sessionStateSmoke();
                 return;
             }
-            if (openingSmokeTest && retailSession && (sessionKeysTest || menuKeysTest)) {
+            if (openingSmokeTest && retailSession && (sessionKeysTest || menuKeysTest || focusPauseTest)) {
                 sessionKeysSmoke();
                 return;
             }
@@ -29154,6 +29556,91 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
+                        const auto cityAwaySmoke = [&] { // OG-724
+                            const auto same = [&](const char* state) { away(state, AfterPause::same); };
+                            const auto key = [&](WPARAM code, bool down) {
+                                touch->message(window, down ? WM_KEYDOWN : WM_KEYUP, code, 0);
+                            };
+                            if (awayFrames) {
+                                const auto step = [&](double ms) {
+                                    update(ms);
+                                    soakAway();
+                                };
+                                render.parkDetourUpdate = [&](double ms, bool press) {
+                                    update(ms, press);
+                                    soakAway();
+                                };
+                                if (awayOther) citySmokeTakeCarSoak(render, step, key, awaySeed, awayFrames);
+                                else
+                                    cityMenuKeysSoak(render, step, citySmokeWindowInput(window, *touch),
+                                                     [&](const XINPUT_GAMEPAD& state) { touch->updateGamepad(state); }, awaySeed,
+                                                     awayFrames);
+                                awayDone();
+                                throw CitySmokeDone{};
+                            }
+                            for (int kind = 0; kind < 6; ++kind) {
+                                same("the city on foot");
+                                for (int step = 0; step < 5; ++step) update(16);
+                            }
+                            // A key held at the loss is let go.
+                            const auto distance = [&](int steps) {
+                                const auto from = playback.player->position;
+                                for (int step = 0; step < steps; ++step) update(16);
+                                const auto& to = playback.player->position;
+                                return std::hypot(to[0] - from[0], to[1] - from[1]);
+                            };
+                            key('W', true);
+                            const float walked = distance(30);
+                            same("the city with a key held");
+                            for (int step = 0; step < 20; ++step) update(16);
+                            const float after = distance(30);
+                            key('W', false);
+                            if (walked < 20 || after > 5)
+                                throw std::runtime_error("Focus pause smoke: the player walked " + std::to_string(walked) +
+                                                         " units before the loss and " + std::to_string(after) + " after it.");
+                            bool shown = false;
+                            cityArrestSmoke(render, [&](double ms, bool press) {
+                                update(ms, press);
+                                if (render.bustedMenu && !std::exchange(shown, true)) same("the city's bribe");
+                            }, citySmokeWindowInput(window, *touch), false);
+                            for (int rest = 0; rest < 60; ++rest) update(16);
+                            shown = false;
+                            cityDeathSmoke(render, [&](double ms, bool press) {
+                                update(ms, press);
+                                if (playback.missionFailure && !std::exchange(shown, true)) same("the city's failure screen");
+                            }, "without the focus");
+                            for (int rest = 0; rest < 60; ++rest) update(16);
+                            CityShopSmoke shop{render, [&](double ms) { update(ms); }, citySmokeWindowInput(window, *touch), "shop"};
+                            triggerCityWeaponShop(render, *mission.weaponShopEntranceMarker);
+                            shop.opened(true);
+                            same("the city's weapon shop");
+                            if (!render.gsMenu) shop.fail("the return closed it");
+                            shop.leave(CityShopSmoke::keys);
+                            placeSmokePlayer(render, mission.marker.position);
+                            update(0);
+                            if (!render.nextMissionFadeMs) throw std::runtime_error("Focus pause smoke: no mission fade.");
+                            update(16);
+                            same("the city's mission fade");
+                            for (int step = 0; step < 1000 && !render.postFightCinematic; ++step) update(16);
+                            if (!render.postFightCinematic) throw std::runtime_error("Focus pause smoke: no cinematic.");
+                            for (int step = 0; step < 60; ++step) update(16);
+                            same("the city's cinematic");
+                            for (int step = 0; step < 6000 && render.postFightCinematic; ++step) update(16, step % 20 == 0);
+                            update(16);
+                            if (render.postFightCinematic || !playback.vehicle)
+                                throw std::runtime_error("Focus pause smoke: the cinematic did not go on to its end.");
+                            pressEnterAtSmokeCar(render, *playback.vehicle);
+                            for (int step = 0; step < 600 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step)
+                                update(16);
+                            if (!playback.vehicle->occupied) throw std::runtime_error("Focus pause smoke: no seat in the car.");
+                            for (int rest = 0; rest < 30; ++rest) update(16);
+                            same("the city in a car");
+                            for (int rest = 0; rest < 30; ++rest) update(16);
+                            if (!playback.vehicle->occupied) throw std::runtime_error("Focus pause smoke: the player lost the car.");
+                            awayDone();
+                            throw CitySmokeDone{};
+                        };
+                        if (focusPauseTest) cityAwaySmoke();
                         if (menuKeysTest) {
                             // OG-705: two arrests before script 18's entrance, whose bribes the gamepad refuses and the
                             // keyboard pays.
@@ -35079,25 +35566,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     }
 
     constexpr UINT_PTR startupTimer = 1;
-    auto lastTick = std::chrono::steady_clock::now();
+    lastTick = std::chrono::steady_clock::now();
     if (!SetTimer(window, startupTimer, 16, nullptr))
         throw std::runtime_error("Could not start the Win32 startup timer.");
-    bool unseen = false; // OG-648: the window has lost its picture
-    std::chrono::steady_clock::duration dispatched{}; // in message handlers: moving the window keeps one busy till it ends
     MSG message{};
     BOOL result;
     while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         if (message.hwnd == window && message.message == WM_TIMER && message.wParam == startupTimer) {
+            if (pausedTick()) continue; // OG-724
             // OG-648 (VULKAN_RECOVERY.md): a minimised window has nothing to draw on. The game stands still, as the
             // original's does without its surface, and this timer looks for the window 60 times a second.
-            RECT client{};
-            unseen |= vk.loss != VulkanRecovery::none || vk.suboptimal || IsIconic(window) ||
-                      (GetClientRect(window, &client) && (uint32_t(client.right) != viewport.extent.width ||
-                                                          uint32_t(client.bottom) != viewport.extent.height));
+            lookUnseen();
             if (IsIconic(window) || !recoverVulkan(vk)) {
-                lastTick = std::chrono::steady_clock::now();
-                if (cityRender) cityRender->lastTick = lastTick;
-                vk.waited = dispatched = {};
+                standStill();
                 continue;
             }
             // The time that a lost device or a moved window took is no time of the game.
@@ -35123,6 +35604,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         dispatched += std::chrono::steady_clock::now() - handled;
     }
     if (result < 0) throw std::runtime_error("Could not read the Win32 message queue.");
+    closeApplication(); // OG-739
     quitApplication();
 }
 }
@@ -35141,14 +35623,14 @@ void presentStartup(HWND window, const StartupLogo& logo, IntroMovie& movie, con
                     bool leaveCarTest, bool drivingControlsTest, bool arrestTest, bool deathTest,
                     bool arrestRefusedTest, bool playerGunTest, bool playerSniperTest, bool driveRadioTest,
                     bool savedOptionsTest, bool arriveSeatedTest, bool skipAimTest, bool parkCarTest, bool takeCarTest,
-                    bool prisonTest, bool sessionKeysTest, bool menuKeysTest)
+                    bool prisonTest, bool sessionKeysTest, bool menuKeysTest, WindowPause* windowPause, bool focusPauseTest)
 try {
     presentImages(window, &logo, &movie, splash.show, smokeTest, &splash, &touch, &assets, language, openingSmokeTest,
                   retailSession, openingRetryTest, lostRaceTest, continueFallbackTest, sessionContinueTest,
                   quitToMenuTest, pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest,
                   leaveCarTest, drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest,
                   playerSniperTest, driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                  prisonTest, sessionKeysTest, menuKeysTest);
+                  prisonTest, sessionKeysTest, menuKeysTest, windowPause, focusPauseTest);
 } catch (const WindowClosed&) { // before its message loop
 }
 

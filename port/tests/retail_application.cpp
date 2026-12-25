@@ -13,6 +13,7 @@
 #include "retail_camera.h"
 #include "retail_hud.h"
 #include "retail_menu.h"
+#include "retail_minimap.h"
 #include "retail_save.h"
 #include "retail_state_machine.h"
 #include "win32_touch.h"
@@ -75,7 +76,7 @@ struct RecordingScriptManager final : RetailWorldScriptManagerInstance {
 };
 
 // A MenuManager +0xbc host whose MenuFX stack depth is a fixed value; every other endpoint is unexpected.
-struct DepthMenuHost final : RetailMenuHost {
+struct DepthMenuHost : RetailMenuHost {
     [[noreturn]] static void unexpected(const char *what) { throw std::runtime_error(std::string("unexpected ") + what); }
     int32_t depth() override { return 7; }
     double timeStamp() override { unexpected("timeStamp"); }
@@ -810,10 +811,143 @@ void keyChecks() {
     require(retailStateMachineTop(*machine) == nullptr, "popState empties it again");
 }
 
+// OG-724: Application::Pause 0x2d4269 and Application::Resume 0x2d4e89. The push of GSInGameMenu needs the world's owners:
+// --focus-pause-smoke-test covers it.
+void pauseChecks() {
+    const auto root = freshDirectory("og724_retail_application");
+    std::ofstream(root / "TextStyles.gmap", std::ios::binary).write("\0\0\0\0", 4);
+    const auto saves = freshDirectory("og724_retail_application_saves");
+    ResourceFileSystem files(root, saves);
+    Win32TouchInput touch(480, 320);
+    RetailApplication app(RetailApplicationOwners{files, touch, RetailLanguage::english, {480, 320}});
+    requireThrows([&] { app.pause(); }, {"Application::Pause 0x2d4269", "bindPauseOwners"}, "a pause without owners");
+    require(!app.paused(), "the refused pause is none");
+
+    using Log = std::vector<std::string>;
+    Log log;
+    bool loaded = false, music = false;
+    std::int32_t missionState = 1;
+    std::optional<std::uint32_t> player;
+    requireThrows([&] { app.saveOnQuit(); }, {"Application::Quit 0x2d4cd0", "bindPauseOwners"}, "a quit without owners");
+    app.bindPauseOwners({[&] { log.push_back("stopAllSounds"); },
+                         [&] { log.push_back("isGameLoaded"); return loaded; },
+                         [&] { log.push_back("SampleAndSave"); },
+                         [&] { log.push_back("getState"); return missionState; },
+                         [&] { return player; },
+                         [&] { log.push_back("Stop"); },
+                         [&] { log.push_back("clock"); },
+                         [&] { return music; },
+                         [&] { log.push_back("music 29"); }});
+    RetailSprite sprite;
+    sprite.modules.push_back({0, 0, 0, 64, 64});
+    sprite.parts.push_back({0, 0, 0, 0, 0});
+    for (int i = 0; i < 512; ++i)
+        sprite.frames.push_back({0, 1, "", {}});
+    for (std::uint16_t i = 0; i < 128; ++i) {
+        sprite.animations.push_back({i, 1, {}, {}});
+        sprite.animationFrames.push_back({0, {4, 0, 0, 0, 0, 0, 0}});
+    }
+    RetailHud chud(sprite);
+    app.bindHud(&chud);
+    chud.minimap().element.hide();
+
+    struct Sleeper final : StateBase {
+        Log &log;
+        explicit Sleeper(Log &l) : log(l) {}
+        void sleep(const StateMachine *) override { log.push_back("sleep"); }
+        void wakeup(const StateMachine *) override { log.push_back("wakeup"); }
+    };
+    auto *state = new Sleeper(log);
+    app.stateMachine()._pushState(state);
+    const auto cycle = [&] {
+        log.clear();
+        app.pause();
+        require(app.paused(), "paused");
+        const auto once = log;
+        app.pause();
+        require(log == once, "a second pause does nothing");
+        log.push_back("|");
+        app.resume();
+        require(!app.paused(), "resumed");
+        const auto all = log;
+        app.resume();
+        require(log == all, "a second resume does nothing");
+        require(retailStateMachineTop(app.stateMachine()) == state, "the state stays");
+        return all;
+    };
+    log.clear();
+    app.resume();
+    require(log.empty(), "a resume without a pause does nothing");
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "|", "clock", "wakeup"}, "no game, no menu");
+    music = true;
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "|", "clock", "wakeup", "music 29"},
+            "GSSplash and GSMainMenu have their music again");
+    music = false;
+    loaded = true;
+    player = 0u;
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "SampleAndSave", "|", "Stop", "clock", "wakeup"},
+            "a loaded game is saved, and its player stopped");
+    player = 1u;
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "SampleAndSave", "|", "clock", "wakeup"},
+            "PlayerTest +0xf0 bit 0: no Stop");
+    player = 0u;
+    chud.lock();
+    chud.minimap().element.show();
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "SampleAndSave", "|", "clock", "wakeup"},
+            "a locked HUD: no Stop and no pause menu");
+    chud.unlock();
+    chud.minimap().element.hide();
+    // OG-739: Application::Quit's save: a loaded game, but not in Mission state 4, where a pause saves.
+    const auto quit = [&] {
+        log.clear();
+        app.saveOnQuit();
+        return log;
+    };
+    require(quit() == Log{"isGameLoaded", "getState", "SampleAndSave"}, "closing the window saves a loaded game");
+    missionState = 4;
+    require(quit() == Log{"isGameLoaded", "getState"}, "Mission state 4: no save");
+    require(cycle() == Log{"stopAllSounds", "sleep", "isGameLoaded", "SampleAndSave", "|", "Stop", "clock", "wakeup"},
+            "Mission state 4: a pause saves");
+    loaded = false;
+    require(quit() == Log{"isGameLoaded"}, "no game: no save, and no Mission is read");
+    loaded = true;
+    missionState = 1;
+    // A finger from before the return is gone (TouchScreenBase::clear).
+    const HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 0, 0, 480, 320, nullptr, nullptr,
+                                        GetModuleHandleW(nullptr), nullptr); // never shown
+    require(window != nullptr, "a window for the finger");
+    touch.message(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(400, 200));
+    DestroyWindow(window);
+    require(touch.getTouchIDList().count == 1, "a finger is down");
+    (void)cycle();
+    require(touch.getTouchIDList().count == 0, "the finger is gone");
+    // MenuManager::isInGameMenu: back to the Map.
+    struct Stack final : DepthMenuHost {
+        std::vector<std::string> states;
+        int32_t depth() override { return int32_t(states.size()); }
+        std::string currentStateName() override { return states.back(); }
+        void popState() override { states.pop_back(); }
+        void refreshCurrentState() override {}
+    } menuHost;
+    RetailMenuManager manager(menuHost);
+    app.bindMenu(&manager, &menuHost);
+    menuHost.states = {"Tutorial"};
+    (void)cycle();
+    require(menuHost.states == Log{"Tutorial"}, "a caption without the pause menu stays");
+    menuHost.states = {"Map", "OptionVolumes", "Confirm"};
+    manager.mapView = 1;
+    (void)cycle();
+    require(menuHost.states == Log{"Map"}, "the pages over the Map are gone");
+    app.bindMenu(nullptr, nullptr);
+    app.stateMachine().popState();
+    app.bindHud(nullptr);
+}
+
 int wmain(int argc, wchar_t **argv) {
     try {
         unitChecks();
         keyChecks();
+        pauseChecks();
         if (argc == 3 && std::wstring(argv[1]) == L"--assets")
             assetChecks(argv[2]);
         else if (argc != 1)
