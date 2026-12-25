@@ -283,8 +283,9 @@ the menu when the depth is back at it. In the original, a caption whose close bu
 pause opens goes away after the depth was read: the menu closes at once, with its Map page still active under the game
 and its Quit button at (66, 240), under the stick. In the port the Android Back and Menu keys wait while a confirm press
 is on its way or a finger is on the caption's close button, so the pause opens after the caption is gone. No key is lost
-by the wait. The other way round (OG-705), a confirm press does not land on the caption while a Back or Menu key is down:
-the pause opens over the caption, which is still there after it.
+by the wait. A caption that is closed after the pause has begun leaves the pause open (OG-750, STATE_MACHINE.md). The other
+way round (OG-705), a confirm press does not land on the caption while a Back or Menu key is down: the pause opens over the
+caption, which is still there after it.
 The smoke test checks both.
 
 ### The menus by keyboard and gamepad

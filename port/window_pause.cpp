@@ -2,6 +2,7 @@
 
 #include <wtsapi32.h>
 
+#include <exception>
 #include <iostream>
 #include <utility>
 
@@ -33,6 +34,15 @@ void WindowPause::message(UINT type, WPARAM parameter)
     case WM_POWERBROADCAST:
         if (parameter == PBT_APMSUSPEND) set(suspended, true);
         else if (parameter == PBT_APMRESUMEAUTOMATIC || parameter == PBT_APMRESUMESUSPEND) set(suspended, false);
+        break;
+    case WM_ENDSESSION: // FALSE: another program kept the session
+        if (parameter && sessionEnd) {
+            try {
+                std::exchange(sessionEnd, nullptr)();
+            } catch (const std::exception& error) { // no exception may leave a window procedure
+                std::cerr << "The game could not be closed in order at the end of the Windows session: " << error.what() << '\n';
+            }
+        }
         break;
     default:
         break;

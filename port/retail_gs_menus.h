@@ -66,6 +66,9 @@ class RetailGSMenusHost {
     virtual void unlockHud() = 0;                 // CHudManager::unlock 0x3235ed
     // ---- MenuManager::getInstance 0x2e4895
     virtual std::int32_t menuDepth() = 0;         // getDepth 0x2e465d
+    // OG-750: the same number, asked where the original does not ask (retail_gs_menus.cpp). The test's host logs only
+    // the original's calls.
+    virtual std::int32_t pagesUnderMap() { return menuDepth(); }
     virtual void hideMenuTexts() = 0;             // hideTexts 0x2e4185
     virtual void showMenuTexts() = 0;             // showTexts 0x2e4161
     virtual void pushMenu(const char *name, bool silent) = 0; // push 0x2e64bd
@@ -128,7 +131,7 @@ class RetailGSMenuState : public StateBase {
     std::function<void()> releasedCallback;
 };
 
-// GSInGameMenu (0x14 bytes): +4 phase, +8 timer, +0xc duration, +0x10 menu depth at ctor.
+// GSInGameMenu (0x14 bytes): +4 phase, +8 timer, +0xc duration, +0x10 menu depth at ctor (OG-750: or below its Map).
 class RetailGSInGameMenu final : public RetailGSMenuState {
   public:
     explicit RetailGSInGameMenu(RetailGSMenusHost &, std::function<void()> released = {});

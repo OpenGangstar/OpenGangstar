@@ -146,6 +146,7 @@ struct Host final : RetailGSMenusHost {
         t(format("MenuManager::getDepth = %lld", c.depth));
         return c.depth;
     }
+    std::int32_t pagesUnderMap() override { return c.depth; } // OG-750: no call of the original's
     void hideMenuTexts() override { t("MenuManager::hideTexts"); }
     void showMenuTexts() override { t("MenuManager::showTexts"); }
     void pushMenu(const char *name, bool silent) override {
@@ -341,6 +342,50 @@ void statics() {
 }
 
 // ---------------------------------------------------------------- GSInGameMenu
+// OG-750 (deviation): a caption that the ctor counted and that is closed before the Map comes. The original's
+// (port/build/reviews/OG-724/review/arm/og750_oracle.py) leaves the pause at the first update after the Map's push.
+void captionClosedInTheFade() {
+    for (const int pages : {1, 2}) {
+        for (const int closed : {0, 1, 2}) {
+            if (closed > pages) continue;
+            Trace trace;
+            StateMachine sm;
+            Host host(trace, Config{}, sm);
+            host.c.depth = pages;
+            bool gone = false;
+            auto &s = retailPushGSInGameMenu(sm, host, [&] { gone = true; });
+            require(host.words.additionMenuDepth == pages, "0x2e28ec counts the pages under the pause");
+            sm.update(100.0);
+            host.c.depth = pages - closed;
+            sm.update(60.0); // pushes the Map
+            require(s.phase() == 1 && host.words.additionMenuDepth == pages - closed, "the Map's depth starts at the pages left");
+            host.c.depth = pages - closed + 1;
+            for (int i = 0; i < 5; ++i) sm.update(16.0);
+            require(s.phase() == 1, "the pause ended under its open Map");
+            host.c.depth = pages - closed;
+            sm.update(16.0);
+            require(s.phase() == 2, "the pause did not end with its Map");
+            sm.update(400.0);
+            require(gone, "the pause did not pop itself");
+        }
+    }
+    // A caption that opens in that time keeps the pause until it is closed too, as in the original.
+    Trace trace;
+    StateMachine sm;
+    Host host(trace, Config{}, sm);
+    host.c.depth = 0;
+    auto &s = retailPushGSInGameMenu(sm, host);
+    host.c.depth = 1;
+    sm.update(150.0);
+    require(host.words.additionMenuDepth == 0, "a caption that came later is not counted");
+    host.c.depth = 1; // the Map is closed, the caption is open
+    sm.update(16.0);
+    require(s.phase() == 1, "the caption is under the pause");
+    host.c.depth = 0;
+    sm.update(16.0);
+    require(s.phase() == 2, "the pause ends with the caption");
+}
+
 void inGameMenu() {
     struct Step {
         double ms;
@@ -915,6 +960,7 @@ int main() {
     try {
         statics();
         inGameMenu();
+        captionClosedInTheFade();
         shops();
         carRepair();
         fade();

@@ -1200,6 +1200,29 @@ void runSessionPauseSmoke(const SessionInputSmoke& game, const LoseFocus& away)
     w.until("the game under the caption", 60, [&] { return w.top(kindGameplay); });
     w.press(Control::confirm);
     menus.leave("Tutorial");
+    // OG-750: the player closes the caption with the first click after the return, before the Map comes. The pause must stay,
+    // and one way back must lead out of it.
+    game.menu.menuManager().setTutorialIds(12422, 12423);
+    game.menu.menuManager().push("Tutorial", true);
+    menus.settle();
+    const auto close = game.menu.centreOf("btnClose");
+    if (!close) w.fail("the caption has no close button.");
+    away("a caption that is closed after the return", AfterPause::pauseMenu);
+    auto& pages = game.menu.menuHost();
+    const auto click = game.touch.clientPoint(short(close->first), short(close->second), RECT{0, 0, 854, 480});
+    game.touch.message(game.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(click.x, click.y));
+    w.run(1);
+    game.touch.message(game.window, WM_LBUTTONUP, 0, MAKELPARAM(click.x, click.y));
+    bool closed = false;
+    for (int waited = 0; pages.depth() == 0 || pages.currentStateName() != "Map"; ++waited) {
+        if (waited == 30) w.fail("no Map after the return (" + w.state() + ").");
+        closed |= pages.depth() == 0;
+        w.run(1);
+    }
+    if (!closed) w.fail("the caption was not closed before the Map came.");
+    w.run(30);
+    if (!w.top(kindInGameMenu) || pages.depth() != 1) w.fail("the Map is open over the running game (" + w.state() + ").");
+    closePause();
     menus.failure([&] { away("the failure screen", AfterPause::same); });
     w.takeCar();
     keys.hold(Control::gas, true);
@@ -1217,14 +1240,14 @@ static bool quitQuestion(const SessionInputSmoke& game)
     return stack.size() >= 2 && stack.back()->name == "Confirm" && stack[stack.size() - 2]->name == "Map";
 }
 
-// The pause menu fades in over a caption. GSInGameMenu::ctor has counted the caption (0x2e28de): when it is closed before
-// the Map comes 150 ms later, the pause ends at once (0x2e27f4) and the Map stays open over the running game. The original
-// does the same. The soaks press nothing meanwhile.
-static bool pauseOverCaption(const SessionInputSmoke& game)
+// OG-750: the pause menu's Map is up while the game under it runs: no key leads out of that.
+static bool mapWithoutPause(const SessionInputSmoke& game)
 {
     StateBase* const top = retailStateMachineTop(game.states);
-    const auto& stack = game.menu.menuHost().menuFXStack().stack;
-    return top && top->isKindOf(kindInGameMenu) && !stack.empty() && stack.back()->name == "Tutorial";
+    if (!top || top->isKindOf(kindInGameMenu)) return false;
+    for (const auto& page : game.menu.menuHost().menuFXStack().stack)
+        if (page->name == "Map") return true;
+    return false;
 }
 
 void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t frames)
@@ -1262,7 +1285,6 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
         letGo();
         for (int tries = 0; !helper.playable(); ++tries) {
             if (tries > 200) helper.fail("no way back from " + name() + " (" + helper.state() + ").");
-            while (pauseOverCaption(game)) helper.run(1);
             const bool confirms = helper.top(kindGameplay) || helper.top(kindBlockingTutorial) || helper.top(kindFailure);
             helper.press(name() == "Map" ? Control::menu
                          : confirms && !game.session.scriptManagerHost().skipButton().isVisible() ? Control::confirm
@@ -1304,12 +1326,7 @@ void runSessionMenuSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t f
             }
             for (; stay > 0 && frame < frames; --stay, ++frame) {
                 if (name().empty() && roll(20) == 0) break;
-                if (pauseOverCaption(game)) {
-                    letGo();
-                    game.step();
-                    ++counts["frames of a pause over a caption"];
-                    continue;
-                }
+                if (mapWithoutPause(game)) helper.fail("the Map is open over the running game (" + helper.state() + ").");
                 const bool ask = quitting();
                 if (ask) {
                     // Accept only while No has the focus.
@@ -1439,12 +1456,7 @@ void runSessionInputSoak(const SessionInputSmoke& game, uint32_t seed, uint32_t 
     uint32_t frame = 0;
     try {
         for (; frame < frames; ++frame) {
-            if (pauseOverCaption(game)) {
-                letGo();
-                game.step();
-                ++counts["frames of a pause over a caption"];
-                continue;
-            }
+            if (mapWithoutPause(game)) helper.fail("the Map is open over the running game (" + helper.state() + ").");
             const bool gameplay = helper.top(kindGameplay);
             const bool ask = quitQuestion(game); // its confirm keys and button are let go, and not pressed
             if (ask) {

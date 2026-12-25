@@ -362,9 +362,18 @@ What the player finds after the return:
 | Weapon shop, rental, repair, bribe, blocking tutorial, failure screen | yes | as before |
 | Prison | yes | the pause menu |
 
-A caption (`Tutorial`) over the game does not keep the pause menu away: the Map comes over it. `GSInGameMenu::ctor`
-counts the caption (`getDepth` 0x2e28de), so when the player closes it within the 150 ms before the Map is pushed, the
-pause ends at once (0x2e27f4) and the Map stays open over the running game until it is closed. The original does the same.
+A caption (`Tutorial`) over the game does not keep the pause menu away: the Map comes over it.
+
+**A caption closed while the pause menu opens** (OG-750, a deliberate deviation). `GSInGameMenu::ctor` counts the open
+pages (`getDepth` 0x2e28de), the caption too, and pushes the Map 150 ms later. The pause ends when the count is back at that
+number (0x2e27f4). In the original, a caption that the player closes within the 150 ms makes the Map itself the counted
+page: the pause ends at the next update, the game runs, and the Map stays open over it. The Android Back and Menu keys do
+not lead out: they open a second pause menu, whose end finds the same Map again. Only a finger on the Map's own back
+button does. The original's code, executed, does all of this. On a phone it takes an interruption; on a PC every
+Alt+Tab followed by a click on the caption would do it, and a question that opened over that Map left the keys no way out.
+The port corrects the count just before it pushes the Map: never more than the pages that are open then. The pause is then
+the plain pause, one Back leads out of it, and nothing else changes: without a caption closed in that time the number is
+the original's.
 
 The save has no other condition. `Application::Quit` 0x2d4cd0 leaves it out in Mission state 4, `Pause` does not. The
 port writes the same file through the same `retailSampleAndSave`, and replaces the old file only when the new one is
@@ -388,6 +397,12 @@ complete. A file that cannot be written is reported on stderr and the game goes 
 - **Automated runs do not listen**: every `--*-smoke-test`, and every run whose window is made in the background
   (`backgroundWindowRequested`). The run's mode decides, not the focus.
 
+**The end of the Windows session** (OG-750): sign out, shutdown and restart. `WM_QUERYENDSESSION` is answered with yes and
+saves nothing, since another program can still say no. `WM_ENDSESSION` with TRUE saves as closing the window does, inside
+the message: Windows may end the process as soon as it is answered, and waits about five seconds for the answer. If the
+process lives on, the message loop ends as after a close, which at most writes the same bytes again. Automated runs ignore it, apart
+from the end of the loop. During the loading nothing is saved before `setGameLoaded`, as with a close.
+
 **CityRender** (the default) has no pause menu (OG-730) and no `SaveGame::SampleAndSave` source. Its clock stands still,
 its sounds stand still and go on (AUDIO.md), and the touches are cleared. The pause menu after the return, the save and
 the `PlayerTest::Stop` are missing. Its main menu is the original's in both modes.
@@ -401,7 +416,8 @@ of the game that is already paused is the Quit alone. CityRender saves nothing, 
 
 `--focus-pause-smoke-test` (ctest `focus_pause_session`, `focus_pause_prison`, `focus_pause_city`) sends the messages to
 its own window in every state above and compares the save with the game's state, byte for byte. In the same states it
-closes the window, and loses the display device or the swapchain while the game is away. It never activates the window. `OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]` does it at random times under the random input of the other soaks.
+closes the window, ends the Windows session, and loses the display device or the swapchain while the game is away. It also
+closes a caption while the pause menu opens. It never activates the window. `OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]` does it at random times under the random input of the other soaks.
 `window_pause_test` holds the reasons, `retail_application_test` the order of the calls.
 
 ## Tests

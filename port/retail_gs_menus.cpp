@@ -81,6 +81,11 @@ void RetailGSInGameMenu::update(StateMachine *sm) {
         if (timerWord > 0)
             return;
         phaseWord = 1;                       // 0x2e2830
+        // OG-750, a deliberate deviation (STATE_MACHINE.md "A caption closed while the pause menu opens"): a caption that the
+        // ctor counted can be closed in the 150 ms before this. The original then takes its own Map for that caption: the
+        // pause ends at the next update and the Map stays open over the running game.
+        if (const auto under = host.pagesUnderMap(); under < depthWord)
+            host.statics().additionMenuDepth = depthWord = under;
         host.topMenuSetVisible(false);       // 0x2e283a
         host.pushMenu(mapMenu, false);       // 0x2e2848
         host.clearTouchScreen();             // 0x2e2850

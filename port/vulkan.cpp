@@ -27395,6 +27395,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         application->pause();
         application->saveOnQuit();
     };
+    // OG-750: the same when Windows ends the session, in time: the process may not live on to the end of the message loop.
+    struct SessionEnd {
+        WindowPause* pause;
+        ~SessionEnd() { if (pause) pause->onSessionEnd(nullptr); } // it borrows closeApplication
+    } sessionEnd{windowPause};
+    if (windowPause) windowPause->onSessionEnd(closeApplication);
     auto lastTick = std::chrono::steady_clock::now();
     bool unseen = false; // OG-648: the window has lost its picture
     std::chrono::steady_clock::duration dispatched{}; // in message handlers: moving the window keeps one busy till it ends
@@ -27443,6 +27449,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             struct {
                 int cycles = 0, saves = 0, menus = 0, maps = 0;
                 int closed = 0, closedInMission = 0; // OG-739
+                int sessionsEnded = 0;               // OG-750
+                std::chrono::steady_clock::duration slowestEnd{};
                 int displays = 0;
             } awayCounts;
             const auto sendAway = [&](int kind, bool lose) {
@@ -27509,7 +27517,32 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // application paused and must not write again.
                         const auto* const mission = session->host().mission();
                         if (!mission) fail("a loaded game has no Mission");
-                        closeApplication();
+                        if (awayCounts.cycles % 4 == 1) {
+                            closeApplication();
+                        } else {
+                            // OG-750: Windows asks, another program says no, Windows asks again and ends the session.
+                            windowPause->onSessionEnd(closeApplication); // it is called once
+                            const auto quits = [] { // Windows gives WM_QUIT after every other message
+                                MSG next{};
+                                while (PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE)) {
+                                    if (next.message == WM_QUIT) return true;
+                                    DispatchMessageW(&next);
+                                }
+                                return false;
+                            };
+                            for (const BOOL ends : {FALSE, TRUE}) {
+                                if (!SendMessageW(window, WM_QUERYENDSESSION, 0, 0)) fail("the game does not let the session end");
+                                if (std::filesystem::exists(file)) fail("Windows' question alone saved the game");
+                                const auto asked = std::chrono::steady_clock::now();
+                                if (SendMessageW(window, WM_ENDSESSION, WPARAM(ends), 0) != 0) fail("WM_ENDSESSION was not answered");
+                                // Printed, not judged: the save waits for the disk, which other programs may keep busy.
+                                awayCounts.slowestEnd = std::max(awayCounts.slowestEnd, std::chrono::steady_clock::now() - asked);
+                                if (std::filesystem::exists(file) != bool(ends)) fail("the session's end did not decide the save");
+                                if (quits() != bool(ends))
+                                    fail("the session's end did not decide the end of the program");
+                            }
+                            ++awayCounts.sessionsEnded;
+                        }
                         savedState();
                         ++awayCounts.closed;
                         awayCounts.closedInMission += mission->getState() == 4;
@@ -27649,8 +27682,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto awayDone = [&] {
                 std::cout << "Focus pause smoke: " << awayCounts.cycles << " losses, " << awayCounts.saves << " saves, "
                           << awayCounts.menus << " pause menus, " << awayCounts.maps << " returns to the map; closed "
-                          << awayCounts.closed << " times with a save, " << awayCounts.closedInMission << " of them in Mission state 4; "
+                          << awayCounts.closed << " times with a save, " << awayCounts.closedInMission << " of them in Mission state 4 and "
+                          << awayCounts.sessionsEnded << " by the end of the Windows session; "
                           << awayCounts.displays << " with a lost display.\n"
+                          << "Focus pause smoke timing: the end of the Windows session took "
+                          << std::chrono::duration_cast<std::chrono::milliseconds>(awayCounts.slowestEnd).count()
+                          << " ms at most; Windows waits about 5000.\n"
                           << std::flush;
             };
             update(logoDuration);

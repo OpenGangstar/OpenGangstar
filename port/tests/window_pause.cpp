@@ -112,11 +112,46 @@ void others()
 }
 }
 
+namespace {
+// OG-750: the end of the Windows session.
+void sessionEnd()
+{
+    int calls = 0;
+    const auto count = [&] { ++calls; };
+    WindowPause pause;
+    pause.onSessionEnd(count);
+    pause.message(WM_ENDSESSION, TRUE);
+    require(calls == 0, "A window that does not listen saved at the end of the session.");
+    pause.listen(true);
+    pause.message(WM_QUERYENDSESSION, 0);
+    pause.message(WM_ENDSESSION, FALSE);
+    require(calls == 0, "Windows' question, or a session that goes on, saved the game.");
+    pause.message(WM_ENDSESSION, TRUE);
+    require(calls == 1, "The end of the session did not save the game in the message.");
+    pause.message(WM_ENDSESSION, TRUE);
+    require(calls == 1, "The end of the session saved twice.");
+    require(!pause.reasons() && !pause.takePause(), "The end of the session is a reason to pause.");
+    pause.onSessionEnd(count);
+    pause.onSessionEnd(nullptr);
+    pause.message(WM_ENDSESSION, TRUE);
+    require(calls == 1, "A forgotten call ran.");
+    pause.onSessionEnd([] { throw std::runtime_error("the test's own error"); });
+    pause.message(WM_ENDSESSION, TRUE); // reported, and not thrown through Windows
+    // The paused game: the call comes all the same.
+    pause.message(WM_ACTIVATE, WA_INACTIVE);
+    require(pause.takePause(), "no pause");
+    pause.onSessionEnd(count);
+    pause.message(WM_ENDSESSION, TRUE);
+    require(calls == 2, "The end of the session did not reach a paused game.");
+}
+}
+
 int main()
 try {
     eachReason();
     together();
     others();
+    sessionEnd();
     std::cout << "window_pause: " << checks << " checks passed\n";
     return 0;
 } catch (const std::exception& error) {

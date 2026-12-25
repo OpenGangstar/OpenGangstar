@@ -99,8 +99,10 @@ The reason goes to three places:
   Launcher takes the output, so its log box shows the reason instead. A crash shows none.
 
 No dialog appears with any smoke test option, with any other option unless `--error-dialog` is there too, with
-`OPENGANGSTAR_BACKGROUND_WINDOW=1` or `OPENGANGSTAR_FRAME_DUMP`, or with `OPENGANGSTAR_ERROR_DIALOG=0`. An automated run
-that neither redirects its output nor has a smoke test option should set the last one. `OPENGANGSTAR_ERROR_DIALOG=print` writes the dialog's
+`OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP` or `OPENGANGSTAR_VULKAN_FAULTS`, or with
+`OPENGANGSTAR_ERROR_DIALOG=0`. All of these but the last also count as automated: the window opens on a Windows desktop of
+its own, where nobody sees it and it cannot take the foreground ([VULKAN_RECOVERY.md](VULKAN_RECOVERY.md)). The same goes
+for a run whose output is redirected to a file: to play and keep a log, set `OPENGANGSTAR_BACKGROUND_WINDOW=0`. `OPENGANGSTAR_ERROR_DIALOG=print` writes the dialog's
 text to stderr instead (`tests/error_report.cmake`). The C runtime's own message boxes are off, and every test program
 links `tests/quiet_crt.cpp`, so a failed assertion there ends the program with exit code 3 and its text on stderr.
 

@@ -11,6 +11,9 @@
 // frame, outside every message handler.
 #include <windows.h>
 
+#include <functional>
+#include <utility>
+
 class WindowPause {
 public:
     enum Reason : unsigned { inactive = 1, minimised = 2, locked = 4, suspended = 8 };
@@ -29,11 +32,17 @@ public:
     bool wantsResume() const { return stopped && !held; }
     void resumed() { stopped = false; }
 
+    // OG-750: Windows ends the session (WM_ENDSESSION TRUE) and may end the process as soon as the message is answered, so
+    // `call` saves the game inside the handler, once. It runs between two frames, or in a frame that waits for the
+    // display device: never inside an update. An exception of it is reported on stderr.
+    void onSessionEnd(std::function<void()> call) { sessionEnd = std::move(call); }
+
 private:
     bool on = false;
     bool lost = false;    // a reason came up since the last takePause
     bool stopped = false; // between takePause's true and resumed()
     unsigned held = 0;
+    std::function<void()> sessionEnd;
 };
 
 // Asks Windows for the messages that a window does not get by itself: the session lock, and the sleep of a computer with

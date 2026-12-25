@@ -308,7 +308,8 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
         input->pause.message(message, wParam);
         if (input->touch.message(window, message, wParam, lParam)) return 0;
     }
-    if (message == WM_CLOSE) {
+    // WM_QUERYENDSESSION: DefWindowProc says yes. WM_ENDSESSION TRUE (OG-750): the game is saved by now (WindowPause).
+    if (message == WM_CLOSE || (message == WM_ENDSESSION && wParam)) {
         PostQuitMessage(0);
         return 0;
     }
