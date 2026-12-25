@@ -280,6 +280,17 @@ class RetailRevive {
 public:
     // Revive::Revive(bool) 0x338e79; `text` receives the message172 request of update.
     RetailRevive(RetailReviveHost& host, RetailMissionTextState& text, bool busted);
+    // OG-757: the Revive of the game before the quit to the main menu goes on in the next one (RetailScriptManagerKept).
+    struct Words {
+        int32_t state;             // +0
+        bool busted;               // +0x10
+        int32_t cashAnimationTime; // +0x14
+        int32_t penalty;
+    };
+    RetailRevive(RetailMissionTextState& text, const Words& kept)
+        : state(kept.state), busted(kept.busted), cashAnimationTime(kept.cashAnimationTime), penalty(kept.penalty),
+          text(text) {}
+    Words words() const { return {state, busted, cashAnimationTime, penalty}; }
     bool update(RetailReviveHost& host, int32_t elapsed); // 0x338c41
     void finishCashLostAnims() { cashAnimationTime = 0; } // 0x338b55
 

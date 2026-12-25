@@ -748,8 +748,57 @@ void boundaries() {
 }
 } // namespace
 
+// OG-757: ScriptManager::unload 0x33fcb0 (the quit to the main menu) leaves the application ScriptManager's +0x40 Revive, so
+// the next game's update goes on with it: after a quit at any frame of the police bill the weapons and the armour still go.
+void reviveOverQuit() {
+    const auto frames = [](std::optional<int> quitAfter) {
+        RetailScriptManagerTutorialsWord application; // RetailApplication's
+        RetailScriptManagerKept &kept = *application.kept();
+        std::vector<std::string> rows;
+        std::optional<World> game;
+        std::optional<RetailWorldReviveHost> parts;
+        std::optional<RetailWorldMissionManagerHost> host;
+        const auto start = [&] {
+            host.reset();
+            parts.reset();
+            game.emplace();
+            game->session.words.cash = 500;
+            parts.emplace(game->owners);
+            host.emplace(game->owners, *parts);
+        };
+        start();
+        host->respawnFromBustedOrDie(true);
+        game->log.clear();
+        for (int i = 0; i < 400 && host->revive(); ++i) {
+            if (quitAfter == i) {
+                kept.revive = host->takeRevive();
+                require(kept.revive && !host->revive() && !parts->constructed(), "OG-757: the quit takes the Revive");
+                start();
+                host->restoreRevive(*kept.revive, game->session.text);
+                kept = {};
+            }
+            host->updateRevive(16);
+            game->flush();
+            if (host->revive())
+                game->revive(*host->revive(), *parts);
+            else
+                game->out(fmt("= ended, armor=%d", game->session.armor[0]));
+            rows.insert(rows.end(), game->rows.begin(), game->rows.end());
+            game->rows.clear();
+        }
+        return rows;
+    };
+    const auto whole = frames(std::nullopt);
+    require(whole.size() > 100 && whole[whole.size() - 2] == "lockAllWeapons" && whole.back() == "= ended, armor=0",
+            "OG-757: the bill of an arrest ends with the weapons and the armour gone");
+    for (const int quitAfter : {0, 1, 5, 60})
+        require(frames(quitAfter) == whole, "OG-757: a quit to the main menu changes the Revive's course");
+    ++checkedSections;
+}
+
 int main() {
     try {
+        reviveOverQuit();
         rewardConstructor();
         rewardUpdates();
         reviveConstructor();

@@ -46,6 +46,7 @@
 #include "retail_world_load.h"
 #include "retail_world_resources.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -355,6 +356,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // (ScriptManager::message 0x33e8c1).
     RetailMission *mission() { return missionObject.get(); }
     const RetailMissionTextState &missionText() const { return text; }
+    RetailMissionTextState &missionText() { return text; }
     const RetailScriptExecution *scripts() const { return scriptExecution.get(); }
     // OG-198: the same ScriptManager for its writers (the K10 ScriptManager::taggedKilled 0x33cfed).
     RetailScriptExecution *scripts() { return scriptExecution.get(); }
@@ -384,6 +386,10 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // Before loadMissions / loadScript the pointers are NULL and the deletes are skipped, as the original's NULL
     // tests do. Throws RetailMissionError when the conditions and the Mission's count disagree.
     void unloadScriptManager(RetailMissionHost &host, const RetailMissionConditions &conditions);
+    // OG-757: +0x54 / +0x58, the animations of the cinematic bars that the last Dialog chose (Script VM); before loadScript
+    // the ones that it will start with. unload and loadScript leave them alone in the original.
+    std::array<std::int32_t, 2> barAnimations() const;
+    void setBarAnimations(const std::array<std::int32_t, 2> &value) { firstBarAnimations = value; }
     const RetailBulletTraceManager *bulletManager() const { return bullets.get(); }
     const std::optional<RetailSessionFog> &fog() const { return fogValue; }
     // GS3DStuff::s_perfConfig / s_phonePerformanceProfile (OG-167).
@@ -412,6 +418,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailPlayerObject *scriptPlayerTest = nullptr; // ScriptManager::s_playerTest (.bss)
     std::int32_t cinematic = 0;                   // +0x10
     std::int32_t unknown92 = 0;                   // +0x5c
+    std::array<std::int32_t, 2> firstBarAnimations{1, 0}; // +0x54 / +0x58 (ctor 0x33cfb9)
     std::optional<RetailRace> raceObject;         // +0x44
     RetailMissionTextState text;
     std::unique_ptr<RetailMission> missionObject; // +0x3c

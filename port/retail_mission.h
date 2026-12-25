@@ -617,6 +617,12 @@ public:
     // (s_fadeIntensity / s_fadeTime = -999, s_me, s_raceTimer, s_raceTimeSeconds = 0) are the Script VM's
     // ManagerState, which goes with the scripts; s_failureTime has no native field.
     void clearFailure() { failureFlags = 0; }
+    // OG-757: +0x50 vehicleNameTimer and +0x68 (the achievement widget's time) of the application's ScriptManager, which
+    // ScriptManager::unload leaves as they are (RetailScriptManagerKept).
+    void restoreTimers(int32_t vehicleName, int32_t achievement) {
+        nameTimer = vehicleName;
+        unknown104 = achievement;
+    }
 
 private:
     bool paused = false;

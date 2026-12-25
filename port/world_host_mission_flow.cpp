@@ -383,6 +383,23 @@ void RetailWorldMissionManagerHost::deleteRevive() {
     reviveHost.release();
 }
 
+std::optional<RetailScriptManagerKept::Revive> RetailWorldMissionManagerHost::takeRevive() {
+    if (!reviveSlot)
+        return std::nullopt;
+    RetailScriptManagerKept::Revive kept{reviveSlot->words(), reviveHost.animationObject(RetailReviveHost::cashLost),
+                                         reviveHost.animationObject(RetailReviveHost::cashRemaining),
+                                         reviveHost.cashObject()};
+    deleteRevive();
+    return kept;
+}
+
+void RetailWorldMissionManagerHost::restoreRevive(const RetailScriptManagerKept::Revive &kept,
+                                                  RetailMissionTextState &text) {
+    deleteRevive();
+    reviveHost.restore(kept);
+    reviveSlot.emplace(text, kept.words);
+}
+
 void RetailWorldMissionManagerHost::respawnFromBustedOrDie(bool busted) {
     deleteRevive();
     reviveHost.construct();

@@ -1698,3 +1698,46 @@ The port locks the waiting scripts that have a parent after the rewind, but only
 them again when it gets there. Without a failure scene nothing changes: 84 plays to its end on its own, as in the original.
 
 Tests: tests/retail_script_scene_end.cpp (`testFailureWhileAChildWaits`: death, arrest, and a failure without a scene).
+
+# OG-757: loading, drawing and saving, and what the ScriptManager keeps over the quit to the main menu
+
+The 194 calls of ScriptManager's loading, drawing and saving that OG-748 had not compared are compared
+(`port/build/reviews/OG-757/calls.tsv`, one result per call). One was different.
+
+The original's ScriptManager lives as long as the application. `ScriptManager::unload` 0x33fcb0, which the quit to the main
+menu runs, deletes the scripts, the Race and the Mission, but not the Revive (+0x40), the intro AnimObject (+0x28), the time
+of the car's name (+0x50), the time of the achievement widget (+0x68) or the animations of the cinematic bars (+0x54, +0x58,
+which an open or skipped Dialog low on the screen leaves at those of the high bars). So the next game's `ScriptManager::update` goes on with a police or hospital bill that was counting
+down at the quit, and `Revive::update` 0x338c41 takes the weapons and the armour at its end. The port rebuilt them with each
+world session, so a player who quit during the bill of an arrest and continued kept the weapons. The achievement widget
+belongs to the MenuManager, which lives on too: without +0x68 nothing would hide a widget that was on screen at the quit.
+
+`RetailScriptManagerKept` (world_host_script_manager.h) is the application's copy: `RetailWorldSession::unloadScriptManager`
+fills it and the next session's constructor takes it. `world_host_mission_flow_test` compares the bill's course with a quit
+at several frames against the course without one, and `world_host_script_manager_test` quits a loaded session and checks all
+of them in the next one.
+
+It does not matter how the next game starts. `loadScript` 0x33ef8d, `loadGame` 0x33ef25, `resetGame` 0x33ed95 and `loadMissions`
+0x33e91d write only +0, +4, +8, +0x3c, +0x44 and +0x5c, so in the original too a bill goes on in a new game and after another
+save is loaded. The kept objects hold numbers only; none of them points into the world that is gone.
+
+| Member | After `unload` 0x33fcb0 | Port |
+| --- | --- | --- |
+| +0 scripts, +8 count, +0x3c Mission, +0x44 Race | deleted, 0 | gone with the session |
+| +4 capacity, +0x5c started scripts | kept, but `loadScript` writes them before anything reads them | new |
+| +0xc | never read | none |
+| +0x10 cinematic state, +0x14 skipped blocking commands, +0x4c paused, +0x4d cutscene skipped, +0x48 skip button's visibility | kept; the in-game menu that quits cannot be opened in a cinematic, a fade or a failure, and the quit runs `endCutscene`, so they have their first values | new, first values |
+| +0x18 screen pressed | kept, but written before it is read | new |
+| +0x1c, +0x20, +0x24 sprites | kept | loaded again, same files |
+| +0x28 intro AnimObject, +0x40 Revive, +0x50, +0x54, +0x58, +0x68 | kept | carried over |
+| +0x2c, +0x30, +0x34, +0x38 AnimObjects | animation -1 | new, animation -1 |
+| +0x4e tutorials | kept | the application's word |
+| +0x60, +0x64 | kept | **not carried over**, see below |
+
+A car's name that is on screen at the quit leaves +0x50 above 0 with animation -1. `update` counts it only while the animation
+runs, so the weapon tutorial waits until the player has driven again. That is the original's behaviour.
+
+Two more words survive in the original and are not carried over: `taggedCount` (+0x60) and the saved objective text (+0x64).
+A quit during a "kill the marked targets" mission leaves the count of the targets that were still alive. The next mission of
+that kind then adds its own and cannot end until a script with actions is rewound, which sets the count to 0. The port starts
+both words fresh, which is a deviation.

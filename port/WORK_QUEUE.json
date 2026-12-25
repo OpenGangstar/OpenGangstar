@@ -11989,9 +11989,9 @@
     },
     {
       "id": "OG-716",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session, script 57 commands 106 and 107: if the player kills YakuzaA_00 while he runs to his marker, the wait never ends and the mission does not fail. By the review this is the original's own dead end; the way out is the pause menu. To decide: keep and document it, or deviate.",
-      "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md. Decision: deviate as in the other lock-ups (smallest documented form)."
+      "notes": "From the OG-704 review (port/build/reviews/OG-704/review/review.md). Documented in AI.md. Decision: deviate as in the other lock-ups (smallest documented form). Reviewed and corrected (port/build/reviews/OG-754/review/); Landed in BATCH259."
     },
     {
       "id": "OG-717",
@@ -12171,7 +12171,7 @@
       "id": "OG-746",
       "status": "IN_PROGRESS",
       "description": "Remove the city game (CityRender): its rendering, playback, smokes, tests, documents and the launcher choice. Keep what the retail session uses (city_assets, city_particles, parts of city_view and vulkan.cpp) and give it fitting names. The program then starts the retail session without an option. Do not touch players' OpenGangstar.sav files.",
-      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748."
+      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748. Steps 1, 2a, 2b, 3b delivered (port/build/reviews/OG-746/steps-a/); in independent review. Steps 1 to 3b reviewed and accepted (steps-a/review/); wait for the next batch. Step 3c in work: the remaining kept tests that use city code. Step 3c delivered (steps-c/), in review. Steps 2c and 4 in work. Steps 1 to 3b landed in BATCH259."
     },
     {
       "id": "OG-747",
@@ -12205,9 +12205,9 @@
     },
     {
       "id": "OG-752",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: the 2D layers are still painted on the CPU after reading the 3D picture back; move them to the GPU (port/build/reviews/OG-738/notes.md says what it needs). No visible difference; less work per frame.",
-      "notes": "From OG-740."
+      "notes": "From OG-740. Patches delivered (port/build/reviews/OG-752/); in independent review. Reviewed and corrected (port/build/reviews/OG-752/review/); in BATCH259. Landed in BATCH259."
     },
     {
       "id": "OG-753",
@@ -12217,15 +12217,51 @@
     },
     {
       "id": "OG-754",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: after Continue at the save point (-25132, -26798, 41) the camera looks into a wall. Compare with the original (camera state after a load) and check every other save point.",
-      "notes": "From the OG-738 review."
+      "notes": "From the OG-738 review. Reviewed and corrected (port/build/reviews/OG-754/review/); Landed in BATCH259."
     },
     {
       "id": "OG-755",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session picture: present() scales to other window sizes with nearest filtering, and logo, splash and the main menu before the world are still drawn at 569x320 and enlarged (OG-740 changed only the running world).",
-      "notes": "From the OG-738 review."
+      "notes": "From the OG-738 review. Patches delivered (port/build/reviews/OG-752/); in independent review. Reviewed and corrected (port/build/reviews/OG-752/review/); in BATCH259. Landed in BATCH259."
+    },
+    {
+      "id": "OG-756",
+      "status": "DONE",
+      "description": "Retail session: driving into walls left the player's car at 500 health in the driven runs of script 86. Compare the damage of a car by collisions (walls, other cars, actors) with the original and correct any difference.",
+      "notes": "From the OG-748 review. Result: equal to the original; the 500 came from the check, which refills ProtectCar cars. A test pins it. In review. Reviewed (port/build/reviews/OG-756/review/, OG-757/review/; three more kept words); Landed in BATCH259."
+    },
+    {
+      "id": "OG-757",
+      "status": "DONE",
+      "description": "Compare the 194 calls of ScriptManager loading, drawing and saving that the OG-748 review did not compare (calls.tsv) with the original and correct any difference.",
+      "notes": "From the OG-748 review (port/build/reviews/OG-748/review/calls.tsv). 168 same, 25 not needed, 1 different and corrected (Revive, intro AnimObject and car name timer survive a quit to the main menu). Decision: taggedCount and the saved objective text stay per game (documented deviation, as with the other lock-ups). In review. Reviewed (port/build/reviews/OG-756/review/, OG-757/review/; three more kept words); Landed in BATCH259."
+    },
+    {
+      "id": "OG-758",
+      "status": "IN_PROGRESS",
+      "description": "Retail session: every actor texture is filtered trilinearly; the original gives mipmaps only to city parts, the Player and repaired vehicles (GS3DStuff::SetMaterialFiltering 0x2dc4a9), other actor textures keep GL_LINEAR. Compare every texture's filter, wrap and mipmap state with the original and correct it.",
+      "notes": "From the OG-754 review (states.tsv). Result: the original gives no 3D texture mipmaps at all (GL_LINEAR, one level, GL_REPEAT; the sky GL_CLAMP_TO_EDGE). Corrected; in review (port/build/reviews/OG-758/). Reviewed (OG-758/review/); decision: textures keep GL_LINEAR after a pause (the original goes to GL_NEAREST when Android resumes it; documented deviation as in OG-724). Waits for the next batch."
+    },
+    {
+      "id": "OG-759",
+      "status": "IN_PROGRESS",
+      "description": "The test private_desktop fails under load (5 of 40 runs beside a Debug build): 'The thread did not come back.' and 'The desktop outlived its owner.' Find the cause; correct the private desktop or the test.",
+      "notes": "From the OG-756/757 review. Cause: Windows text services hold the thread on the desktop until the process ends. Test corrected (port/build/reviews/OG-759/), in review."
+    },
+    {
+      "id": "OG-760",
+      "status": "IN_PROGRESS",
+      "description": "Session: decide every throw and seam row that the inventory calls unported or undecided on the session path although it counts it as not reached (RetailCharacterCombat::combatThrowOutDriver, combatHijacked, combatExitVehicle and others; throws outside host methods). Prove from the original whether play can reach it; implement what can be reached, correct the record of the rest.",
+      "notes": "From the check of the OG-746 plan: the city game's 17 gaps go with it, but these rows are the session's."
+    },
+    {
+      "id": "OG-761",
+      "status": "TODO",
+      "description": "STATUS.md still has old statements (unresolved systems that are finished since). Rewrite it as a true, short record: implemented, partial, validated, unresolved, deviations, limits.",
+      "notes": "After OG-746."
     }
   ],
   "orchestrator_resources": [

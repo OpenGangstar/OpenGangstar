@@ -306,11 +306,34 @@ class RetailScriptManagerMissionFlow {
 // Menus::OptionGameSettings::Notify (0x2eb036 / 0x2eb062) and Preferences::LoadAndApply 0x343a39 block 3
 // (0x343c16 stores 1, 0x343c5c stores 0) write it. Its readers (K32 scriptTutorialsArmed, K27 Checkpoint::enable,
 // K41 Preferences::SampleAndSave 0x343996, the K29 ScriptManager::update callees) reach it through this view.
+struct RetailScriptManagerKept;
 class RetailScriptManagerTutorials {
   public:
     virtual ~RetailScriptManagerTutorials() = default;
     virtual bool tutorialsEnabled() = 0;              // the readers' ldrb +0x4e
     virtual void setTutorialsEnabled(bool value) = 0; // the writers' strb +0x4e
+    // OG-757: the application's kept words below; NULL for an owner that is not the application's.
+    virtual RetailScriptManagerKept *kept() { return nullptr; }
+};
+
+// OG-757: the ScriptManager is one object for the application's life, and ScriptManager::unload 0x33fcb0 (the quit to the
+// main menu) does not touch its +0x40 Revive, +0x28 intro AnimObject, +0x50 vehicle name timer, +0x68 achievement timer and
+// +0x54 / +0x58 (the bars' animations, which a skipped or an open Dialog leaves at those of the high bars): the next game's ScriptManager::update goes on with them. Without the Revive a player who quits while the hospital or police
+// bill counts down keeps the weapons that Revive::update 0x338c41 takes at its end. Without +0x68 nothing hides the
+// achievement widget (MenuManager's, which lives on as well) that was on screen at the quit. A world session owns these
+// natively, so its unload puts them here and the next session takes them (RetailWorldSession). SCRIPT_VM.md "OG-757" lists
+// every member.
+struct RetailScriptManagerKept {
+    struct Revive {
+        RetailRevive::Words words;
+        RetailAnimObject cashLost, cashRemaining; // +4 / +8
+        RetailHudCash cash;                       // +0x18
+    };
+    std::optional<Revive> revive;       // +0x40
+    RetailAnimObject intro;             // +0x28
+    std::int32_t vehicleNameTimer = 0;  // +0x50
+    std::int32_t achievementTimer = 0;  // +0x68
+    std::array<std::int32_t, 2> barAnimations{1, 0}; // +0x54 / +0x58
 };
 
 // OG-398: the byte's one owner. ScriptManager::getInstance 0x33d361 is a function-local static (__cxa_guard), first
@@ -322,9 +345,11 @@ class RetailScriptManagerTutorialsWord final : public RetailScriptManagerTutoria
   public:
     bool tutorialsEnabled() override { return value; }
     void setTutorialsEnabled(bool enabled) override { value = enabled; }
+    RetailScriptManagerKept *kept() override { return &keptWords; }
 
   private:
     bool value = true; // +0x4e (ctor 0x33cfc6)
+    RetailScriptManagerKept keptWords;
 };
 
 // The application, session and other-cluster owners (borrowed; each outlives the host).

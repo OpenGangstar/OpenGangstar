@@ -1722,6 +1722,15 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                        o.hudInCutscene, *worldHud, o.mission.hudSprite, *missionHostObject,
                                        *missionManagerHostPart, o.scriptManagerTutorials},
         loadRetailScriptManagerSprites(o.files, o.windowWidth));
+    // OG-757: what the application's ScriptManager still holds from the game before (RetailScriptManagerKept).
+    if (auto *kept = o.scriptManagerTutorials ? o.scriptManagerTutorials->kept() : nullptr) {
+        if (kept->revive)
+            missionManagerHostPart->restoreRevive(*kept->revive, sessionHost->missionText());
+        scriptManagerHostPart->introAnimationObject() = kept->intro;
+        sessionHost->scriptManagerInstance().restoreTimers(kept->vehicleNameTimer, kept->achievementTimer);
+        sessionHost->setBarAnimations(kept->barAnimations);
+        *kept = {};
+    }
     // OG-280b (K33, OG-270 / OG-292): the Script VM's RetailScriptHost facade over the K33..K38 parts, in the
     // world_host_script_facade.h order: the parts (their owners resolve this session per call), the facade over
     // its world-row owners (ScriptManager::s_playerTest, GetPlayer, s_gom, s_type, SoundManager, WantedLevelManager,
@@ -2179,8 +2188,17 @@ void RetailWorldSession::unloadScriptManager() {
     k29.unknown48Animation().setAnim(-1);
     // 0x33fce0..0x33fd76: s_playerTest, the Race, the Mission (its conditions' D0s through the K30 host), the scripts
     // and the statics (RetailSessionHost::unloadScriptManager). The K37 Race view goes with the Race.
+    const auto barAnimations = sessionHost->barAnimations(); // the Script VM's, which goes with the scripts
     sessionHost->unloadScriptManager(*missionHostObject, missionHostObject->conditions());
     scriptFlowPart->deleteRace();
+    // OG-757: unload leaves the +0x40 Revive, the +0x28 intro AnimObject, +0x50, +0x54, +0x58 and +0x68 to the next game.
+    if (auto *kept = o.scriptManagerTutorials ? o.scriptManagerTutorials->kept() : nullptr) {
+        kept->revive = missionManagerHostPart->takeRevive();
+        kept->intro = k29.introAnimationObject();
+        kept->vehicleNameTimer = sessionHost->scriptManagerInstance().vehicleNameTimer();
+        kept->achievementTimer = sessionHost->scriptManagerInstance().achievementTimer();
+        kept->barAnimations = barAnimations;
+    }
 }
 
 void RetailWorldSession::enterLoading() {

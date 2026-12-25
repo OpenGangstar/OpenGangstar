@@ -166,6 +166,13 @@ void RetailSessionHost::unloadScriptManager(RetailMissionHost &host, const Retai
     scriptManager.clearFailure();
 }
 
+std::array<std::int32_t, 2> RetailSessionHost::barAnimations() const {
+    if (!scriptExecution)
+        return firstBarAnimations;
+    const auto &manager = scriptExecution->vm().manager();
+    return {manager.unknown84, manager.unknown88};
+}
+
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
 void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(wantedState.host()); }
@@ -257,6 +264,7 @@ void RetailSessionHost::loadScript(const char *path, bool continuing) {
     scriptExecution = std::make_unique<RetailScriptExecution>(loadCityScriptProgram(o.files));
     if (scriptHost)
         scriptExecution->vm().setOwner(*scriptHost);
+    scriptExecution->vm().setBarAnimations(firstBarAnimations);
     unknown92 = 0;
     const auto &vm = scriptExecution->vm();
     for (std::uint32_t id = 0; id < vm.scriptCount(); ++id) {

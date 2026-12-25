@@ -388,6 +388,8 @@ public:
     const ManagerState& manager() const { return m; }
     // OG-354: ScriptManager::draw 0x33fe71's clamp stores into s_fadeIntensity (0x33ff96 / 0x33ffa6).
     void setFadeIntensity(int32_t value) { m.fadeIntensity = value; }
+    // OG-757: +0x54 / +0x58 of the application's ScriptManager, which a new game's loadScript does not write.
+    void setBarAnimations(const std::array<int32_t, 2>& value) { m.unknown84 = value[0]; m.unknown88 = value[1]; }
     void taggedKilled() { if (m.taggedCount > 0) --m.taggedCount; } // ScriptManager::taggedKilled 0x0033cfed
     float driveBadPoints() const { return driveBad.points; }
 

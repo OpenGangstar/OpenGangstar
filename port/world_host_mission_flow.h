@@ -340,6 +340,9 @@ class RetailWorldReviveHost final : public RetailReviveHost {
     // ~Revive 0x338be9: delete cashLost, cashRemaining and cash.
     void release() { parts.reset(); }
     bool constructed() const { return parts.has_value(); }
+    void restore(const RetailScriptManagerKept::Revive &kept) { // OG-757
+        parts.emplace(Parts{kept.cashLost, kept.cashRemaining, kept.cash});
+    }
 
     std::int32_t wantedLevel() override;
     std::int32_t playerCash() override;
@@ -408,6 +411,9 @@ class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, pub
         if (reviveSlot)
             reviveSlot->finishCashLostAnims();
     }
+    // OG-757: the +0x40 slot over the quit to the main menu (RetailScriptManagerKept).
+    std::optional<RetailScriptManagerKept::Revive> takeRevive();
+    void restoreRevive(const RetailScriptManagerKept::Revive &kept, RetailMissionTextState &text);
 
   private:
     void deleteRevive(); // SafeDelete<Revive> 0x33e795

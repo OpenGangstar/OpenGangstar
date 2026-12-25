@@ -1943,7 +1943,10 @@ void rentEnds(Application &, RetailWorldSession &session) {
 void run(const std::filesystem::path &directory) {
     // As tests/retail_script_manager_draw.cpp: the session goes first, then the application.
     const auto app = std::make_unique<Application>(directory);
-    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    auto owners = app->owners();
+    RetailScriptManagerTutorialsWord application; // RetailApplication's ScriptManager words
+    owners.scriptManagerTutorials = &application;
+    auto session = std::make_unique<RetailWorldSession>(owners);
     app->hosts.bind(*session);
     app->session = session.get();
     load(*app, *session);
@@ -1968,6 +1971,48 @@ void run(const std::filesystem::path &directory) {
             failures += std::string("\n  ") + name + ": " + e.what();
         }
     require(failures.empty(), "on a loaded session:" + failures);
+    // OG-757: the quit to the main menu (ScriptManager::unload 0x33fcb0) and the next game's session.
+    {
+        auto &intro = session->scriptManagerHost().introAnimationObject();
+        intro.setAnim(2);
+        intro.x = 12.0f;
+        intro.y = 34.0f;
+        intro.frame = 1.0f;
+        session->host().scriptManagerInstance().restoreTimers(1234, 4321);
+        session->host().scripts()->vm().setBarAnimations({8, 7}); // an open Dialog low on the screen
+        session->missionManagerHost().respawnFromBustedOrDie(true);
+        const auto revive = session->missionManagerHost().revive()->words();
+        session->beginUnload();
+        session.reset();
+        app->session = nullptr;
+        session = std::make_unique<RetailWorldSession>(owners);
+        app->hosts.bind(*session);
+        app->session = session.get();
+        const auto &next = session->scriptManagerHost().introAnimationObject();
+        require(next.animation == 2 && next.frame == 1 && next.x == 12.0f && next.y == 34.0f,
+                "OG-757: the next game's ScriptManager has the intro AnimObject (+0x28) of the last one");
+        const auto &manager = session->host().scriptManagerInstance();
+        require(manager.vehicleNameTimer() == 1234, "OG-757: ... the time of the car's name (+0x50)");
+        require(manager.achievementTimer() == 4321, "OG-757: ... the time of the achievement widget (+0x68)");
+        const auto *bill = session->missionManagerHost().revive();
+        require(bill && bill->words().state == revive.state && bill->words().busted && bill->words().penalty == revive.penalty,
+                "OG-757: ... the Revive (+0x40)");
+        require(session->scriptManagerHost().vehicleNameAnimationObject().animation == -1 && !session->host().mission() &&
+                    !session->host().scripts(),
+                "OG-757: what unload resets or deletes is not kept");
+        require(!application.kept()->revive && application.kept()->vehicleNameTimer == 0 &&
+                    application.kept()->achievementTimer == 0,
+                "OG-757: the words belong to the new session");
+        require(session->host().barAnimations() == std::array{8, 7}, "OG-757: ... the bars' animations (+0x54 / +0x58)");
+        session->host().scriptManagerInstance().restoreTimers(0, 0); // this rig has no achievement widget to hide
+        session->scriptManagerHost().introAnimationObject().setAnim(-1);
+        app->drawAll = false; // Application +0x68, which the loading screen of a new game finds clear
+        load(*app, *session);
+        require(session->host().scripts()->vm().manager().unknown84 == 8 &&
+                    session->host().scripts()->vm().manager().unknown88 == 7,
+                "OG-757: loadScript leaves the bars' animations alone");
+        std::cout << "  the next session goes on with the ScriptManager words that the quit leaves\n";
+    }
     session.reset();
     app->session = nullptr;
 }
