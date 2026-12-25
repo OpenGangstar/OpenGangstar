@@ -6204,6 +6204,7 @@ uint32_t w(float value) {
 struct Object {
     V position{}, front{}, right{}, zAxis{}, basisX{}, basisY{};
     float height = 0, speed = 0, physicsHeight = 0;
+    bool scene = true;
     int32_t velocityDirection = 0;
     V offset{0, 0, 0};
     std::array<float, 4> rotation{0, 0, 0, 1};
@@ -6225,10 +6226,11 @@ struct TestHost final : RetailCameraHost {
         require(found != objects.end(), "host call on an unknown object " + std::to_string(id));
         return found->second;
     }
-    V position(RetailCameraObject o) override { return at(o).position; }
-    V front(RetailCameraObject o) override { return at(o).front; }
-    V right(RetailCameraObject o) override { return at(o).right; }
-    bool hasSceneNode(RetailCameraObject o) override { return (void)at(o), true; }
+    Object& placed(RetailCameraObject o) { return require(at(o).scene, "a placement read without a scene node"), at(o); }
+    V position(RetailCameraObject o) override { return placed(o).position; }
+    V front(RetailCameraObject o) override { return placed(o).front; }
+    V right(RetailCameraObject o) override { return placed(o).right; }
+    bool hasSceneNode(RetailCameraObject o) override { return at(o).scene; }
     V sceneNodeZAxis(RetailCameraObject o) override { return at(o).zAxis; }
     float heightAboveGround(RetailCameraObject o) override { return at(o).height; }
     V cameraOffset(RetailCameraObject o) override { return at(o).offset; }
@@ -6588,6 +6590,27 @@ void synthetic() {
         threw = true;
     }
     require(threw, "mode 3 without a scene camera is rejected (original NULL dereference)");
+
+    // OG-751, a recorded deviation (CAMERA.md): the camera still has an earlier car, and that car has despawned.
+    Object car;
+    car.position = {100, 200, 30};
+    car.front = {0, -1, 0};
+    car.right = {-1, 0, 0};
+    car.settings = {300, 500, 200, 100, 50};
+    host.objects[7] = car;
+    RetailCameraManager side;
+    side.vehicle.init(host, 7, 0);
+    const V before = side.vehicle.position, beforeLook = side.vehicle.lookAt;
+    host.at(7).scene = false;
+    side.goToSide(host, true);
+    require(side.vehicle.position == before && side.vehicle.lookAt == beforeLook && side.vehicle.vehicle == 7,
+            "OG-751: a car without a scene moves nothing");
+    require(side.positionTransition.start == before && side.positionTransition.end == before &&
+                side.positionTransition.duration == 0.3f && side.targetTransition.end == beforeLook,
+            "OG-751: the transitions begin as they do without a car");
+    host.at(7).scene = true;
+    side.goToSide(host, true);
+    require(side.vehicle.position == V{600, 200, 30}, "OG-751: a car with its scene is shown from the side");
 }
 } // namespace
 

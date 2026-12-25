@@ -316,7 +316,9 @@ void RetailVehicleCamera::init(RetailCameraHost& host, RetailCameraObject object
 }
 
 void RetailVehicleCamera::goToSide(RetailCameraHost& host, bool left) {
-    if (vehicle == retailCameraNull)
+    // OG-751, a recorded deviation (CAMERA.md): the original tests only the vehicle for NULL, and GetFront 0x31782d then
+    // reads through the NULL scene node of a despawned one. init 0x33530d has this scene test.
+    if (vehicle == retailCameraNull || !host.hasSceneNode(vehicle))
         return;
     const RetailCameraVehicleSettings s = host.vehicleSettings(vehicle);
     const V f = host.front(vehicle);

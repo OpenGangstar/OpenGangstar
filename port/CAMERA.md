@@ -861,6 +861,21 @@ oracle's PhysicInfo has no selected node; the native core is the
 HEIGHT_SEARCH.md one). The pool index words are not compared (see binding
 time).
 
+## Leaving a car while the camera holds an earlier one (OG-751)
+
+This is a deliberate deviation. `VehicleCamera::goToSide` 0x3351dd tests its vehicle (+0x1c) for NULL only. The
+original then calls `LevelObject::GetFront` 0x31782d, which reads through the scene node (+0x10) at 0x317834. A
+despawned car has no scene node, and the original reads address 0 there (run on the original code:
+port/build/reviews/OG-743/review/arm/og751_oracle.py).
+
+- **How the camera comes to hold such a car.** Nothing clears +0x1c when a car despawns; only `VehicleCamera::init` sets
+  it. PlayerTest state 5 calls `CControlManager::enterCar` with "change the camera" off when the player sits down during a
+  cinematic. The camera then keeps the car of an earlier ride. If the cinematic ends without a camera command, the player
+  drives on in the new car, and state 6 calls `goToSide` when they get out.
+- **What the port does.** `RetailVehicleCamera::goToSide` returns when the vehicle has no scene node, as it does for no
+  vehicle. `VehicleCamera::init` 0x33530d has the same test in the original. The manager's two transitions still begin and
+  have equal ends, and `exitCar` then gives the camera back to the player.
+
 ## World camera host part (OG-202)
 
 HOST_INVENTORY.md cluster K24: the 16 `RetailCameraHost` callees whose
