@@ -11,6 +11,7 @@
 #include "startup_logo.h"
 #include "startup_loop.h"
 #include "session_script_checks.h"
+#include "session_achievement_smoke.h"
 #include "session_smokes.h"
 #include "win32_touch.h"
 #include "window_pause.h"
@@ -351,6 +352,7 @@ int wmain(int argc, wchar_t** argv)
     bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test
     bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test
     bool carDamageTest = false;    // OG-536: --car-damage-smoke-test
+    bool achievementTest = false;  // OG-581: --achievement-smoke-test
     SessionScriptCheckRequest scriptCheck; // OG-748: --session-script-smoke-test
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -457,6 +459,13 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 carDamageTest = true;
+            } else if (std::wcscmp(argv[i], L"--achievement-smoke-test") == 0) {
+                // OG-581: the quit-to-menu smoke over a save in which one more kill completes two achievements
+                // (session_achievement_smoke.h).
+                smokeTest = true;
+                openingSmokeTest = true;
+                quitToMenuTest = true;
+                achievementTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -482,7 +491,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--mission-start-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--skip-aim-smoke-test, --prison-smoke-test, --session-keys-smoke-test, "
                                          "--session-script-smoke-test <script>[:<case>], --menu-keys-smoke-test, "
-                                         "--focus-pause-smoke-test, --car-damage-smoke-test, --retail-session, --error-dialog, or "
+                                         "--focus-pause-smoke-test, --car-damage-smoke-test, --achievement-smoke-test, --retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
         }
@@ -583,6 +592,7 @@ int wmain(int argc, wchar_t** argv)
         if (prisonTest) writePrisonSave(assets, saves);
         if (scriptCheck.script >= 0) writeSessionScriptSave(assets, scriptCheck.script);
         if (carDamageTest) writeSessionScriptSave(assets, 18); // it waits at a checkpoint and shows no cinematic
+        if (achievementTest) writeSessionAchievementSave(assets);
         if (continueFallbackEmpty) writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
         if (!language) {
             try {
@@ -657,6 +667,7 @@ int wmain(int argc, wchar_t** argv)
             smokes.menuKeysTest = menuKeysTest;
             smokes.focusPauseTest = focusPauseTest;
             smokes.carDamageTest = carDamageTest;
+            smokes.achievementTest = achievementTest;
             if (scriptCheck.script >= 0) smokes.scriptCheck = &scriptCheck;
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
                            language.value_or(RetailLanguage::english), smokes, &pause);

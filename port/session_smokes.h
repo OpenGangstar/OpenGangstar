@@ -33,6 +33,7 @@ struct SessionSmokeOptions {
     bool menuKeysTest = false;
     bool focusPauseTest = false;
     bool carDamageTest = false;
+    bool achievementTest = false; // OG-581: with quitToMenuTest
     const SessionScriptCheckRequest* scriptCheck = nullptr;
 };
 

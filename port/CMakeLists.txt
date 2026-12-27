@@ -154,6 +154,7 @@ add_executable(gangstar-wch
     session_frame_renderer.cpp
     session_script_checks.cpp
     session_damage_smoke.cpp
+    session_achievement_smoke.cpp
     session_smokes.cpp
     error_report.cpp
     intro_movie.cpp
@@ -3001,6 +3002,15 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         "-DMODE=--car-damage-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_car_damage PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    # OG-581: one kill completes two achievements; their popups, the quit to the main menu and Continue (STATE_MACHINE.md "A
+    # completed achievement").
+    add_test(NAME retail_session_achievement COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/achievement-smoke-test"
+        "-DMODE=--achievement-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_achievement PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-664: the drive above, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
     add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"

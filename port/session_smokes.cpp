@@ -11,6 +11,7 @@
 #include "retail_mission.h"
 #include "retail_save.h"
 #include "retail_script_vm.h"
+#include "session_achievement_smoke.h"
 #include "session_damage_smoke.h"
 #include "startup_logo.h"
 #include "startup_movie_skip.h"
@@ -1244,7 +1245,8 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
         // The run starts with Continue over the game data's Gangstar2.sav, which main.cpp copied into the fresh
         // save directory (script 17 running, the player on foot with the HUD up): New Game's opening keeps
         // the HUD hidden (its cinematics and blocking tutorials) for as long as no player input drives it.
-        const char* smoke = quitToMenuTest     ? "Quit-to-menu smoke"
+        const char* smoke = achievementTest    ? "Achievement smoke"
+                            : quitToMenuTest   ? "Quit-to-menu smoke"
                             : missionStartTest ? "Mission start smoke"
                             : driveRadioTest   ? "Drive-radio smoke"
                             : skipAimTest      ? "Skip-aim smoke"
@@ -1704,6 +1706,15 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
                 });
                 frames("the HUD pause button", 200, [&] { return pauseButtonUp(); });
             }
+        }
+        const auto achievementGame = [&]() -> SessionInputSmoke {
+            return {*session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(), machine,
+                    applicationWorld->cameraManager(), step};
+        };
+        if (achievementTest) { // OG-581
+            runSessionAchievementSmoke(achievementGame(), application->strings());
+            steady = 0;
+            frames("the HUD pause button", 600, pauseButtonUp);
         }
         const auto shownAt = frame;
         const auto tapMenu = [&](const char* name, const char* what, const std::function<bool()>& done) {
@@ -2194,6 +2205,7 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
             throw std::runtime_error("GS3DStuff::ctor did not show the application HUD in the second session.");
         std::cout << "Quit-to-menu smoke: the second session switched to GS3DStuff " << secondAt
                   << " updates after step 12, with the application HUD shown again.\n" << std::flush;
+        if (achievementTest) checkSessionAchievementsKept(achievementGame()); // OG-581
         if (prisonTest) {
             // The smoke only chooses the story script; its own SwitchContext (opcodes 109 / 110) does the rest,
             // inside ScriptManager::update.

@@ -477,6 +477,22 @@ materials with the textures of the draws that reach the device. Until OG-536 the
 texture that `setTexture` stored (OG-599), but `SessionFrameRenderer` drew the one of the car's file, so a damaged car looked
 new. The original's material renderers bind the stored word (SOLID 0x2cbea9 passes `*(material + 8)` to `setTexture` 0x2c6df5).
 
+## A completed achievement (OG-581)
+
+`--achievement-smoke-test` (ctest `retail_session_achievement`) continues a save with 9 of 10 kills for achievement 15 and 99 of
+100 for achievement 19. The player shoots one passer-by, which completes both in one update: `AchievementManager::recordDeath`
+0x345ba5 counts statistic 2 before statistic 1, so 15 comes first. The smoke then checks what `ScriptManager::update`
+0x33f511 does with them:
+
+- The popup (widget 10) shows the retail texts 0x308c and the achievement's title, the icon frame `performance` and starts sound 0xd9.
+- It stays for 5000 ms, which is 152 updates of 33 ms. The next popup comes one update after the first one goes.
+- After the quit to the main menu and Continue both achievements are complete. No popup comes, not even after one more kill.
+
+`Menus::Achievement::SetAchievement` 0x2e7d51 takes the icon of a category 3 to 12 from the table of the help pages, which
+follows its own three entries. `newmenu.swf` has those ten frame labels in `widgetHelp.icon`, but not one of them in
+`widgetAchievement.anim.icon`, so `GotoFrame` would leave the popup's icon as it was. `Achievements.gmap` has only the categories 0 to
+2, so the game never gets there.
+
 ## Tests
 
 `retail_state_machine` compares, against `retail_state_machine_original.inc` (234 rows, unicorn
