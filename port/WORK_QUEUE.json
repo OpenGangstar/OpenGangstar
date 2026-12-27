@@ -10909,7 +10909,7 @@
     },
     {
       "id": "OG-536",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Retail-session smoke with a damaged car so the OG-515 layer-0 re-sync after setTexture is exercised end to end (OG-515 review FU-2).",
       "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap."
     },
@@ -11179,7 +11179,7 @@
     },
     {
       "id": "OG-581",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "Smoke that completes an achievement so the live Menus::Achievement popup (widget 10, sound 0xd9, 5000 ms) is exercised end to end; also check the swf frame-label path for help-icon categories 3..12.",
       "notes": "From the OG-401 review; only unit tests cover the popup today."
     },
@@ -12171,7 +12171,7 @@
       "id": "OG-746",
       "status": "IN_PROGRESS",
       "description": "Remove the city game (CityRender): its rendering, playback, smokes, tests, documents and the launcher choice. Keep what the retail session uses (city_assets, city_particles, parts of city_view and vulkan.cpp) and give it fitting names. The program then starts the retail session without an option. Do not touch players' OpenGangstar.sav files.",
-      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748. Steps 1, 2a, 2b, 3b delivered (port/build/reviews/OG-746/steps-a/); in independent review. Steps 1 to 3b reviewed and accepted (steps-a/review/); wait for the next batch. Step 3c in work: the remaining kept tests that use city code. Step 3c delivered (steps-c/), in review. Steps 2c and 4 in work. Steps 1 to 3b landed in BATCH259."
+      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748. Steps 1, 2a, 2b, 3b delivered (port/build/reviews/OG-746/steps-a/); in independent review. Steps 1 to 3b reviewed and accepted (steps-a/review/); wait for the next batch. Step 3c in work: the remaining kept tests that use city code. Step 3c delivered (steps-c/), in review. Steps 2c and 4 in work. Steps 1 to 3b landed in BATCH259. Step 3c reviewed, 13 missing proofs added (steps-c/review/). Step 3d in work: last three tests, open rows of proofs.tsv. Steps 2c and 4 written (steps-2c4/), in review: CityRender is out of the program and the launcher. Step 3d written (steps-d/), in review; the same agent then writes step 5, the deletion of the city_* files. Steps 2c and 4 reviewed (steps-2c4/review/); steps 3c, 2c and 4 run in BATCH260. Steps 3c, 2c and 4 landed in BATCH260."
     },
     {
       "id": "OG-747",
@@ -12241,27 +12241,51 @@
     },
     {
       "id": "OG-758",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail session: every actor texture is filtered trilinearly; the original gives mipmaps only to city parts, the Player and repaired vehicles (GS3DStuff::SetMaterialFiltering 0x2dc4a9), other actor textures keep GL_LINEAR. Compare every texture's filter, wrap and mipmap state with the original and correct it.",
-      "notes": "From the OG-754 review (states.tsv). Result: the original gives no 3D texture mipmaps at all (GL_LINEAR, one level, GL_REPEAT; the sky GL_CLAMP_TO_EDGE). Corrected; in review (port/build/reviews/OG-758/). Reviewed (OG-758/review/); decision: textures keep GL_LINEAR after a pause (the original goes to GL_NEAREST when Android resumes it; documented deviation as in OG-724). Waits for the next batch."
+      "notes": "From the OG-754 review (states.tsv). Result: the original gives no 3D texture mipmaps at all (GL_LINEAR, one level, GL_REPEAT; the sky GL_CLAMP_TO_EDGE). Corrected; in review (port/build/reviews/OG-758/). Reviewed (OG-758/review/); decision: textures keep GL_LINEAR after a pause (the original goes to GL_NEAREST when Android resumes it; documented deviation as in OG-724). Waits for the next batch. Landed in BATCH260."
     },
     {
       "id": "OG-759",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "The test private_desktop fails under load (5 of 40 runs beside a Debug build): 'The thread did not come back.' and 'The desktop outlived its owner.' Find the cause; correct the private desktop or the test.",
-      "notes": "From the OG-756/757 review. Cause: Windows text services hold the thread on the desktop until the process ends. Test corrected (port/build/reviews/OG-759/), in review."
+      "notes": "From the OG-756/757 review. Cause: Windows text services hold the thread on the desktop until the process ends. Test corrected (port/build/reviews/OG-759/), in review. Reviewed (OG-746/steps-c/review/). Never run many copies at once: 18 copies stalled the text services of the whole Windows session for four minutes. Landed in BATCH260."
     },
     {
       "id": "OG-760",
       "status": "IN_PROGRESS",
       "description": "Session: decide every throw and seam row that the inventory calls unported or undecided on the session path although it counts it as not reached (RetailCharacterCombat::combatThrowOutDriver, combatHijacked, combatExitVehicle and others; throws outside host methods). Prove from the original whether play can reach it; implement what can be reached, correct the record of the rest.",
-      "notes": "From the check of the OG-746 plan: the city game's 17 gaps go with it, but these rows are the session's."
+      "notes": "From the check of the OG-746 plan: the city game's 17 gaps go with it, but these rows are the session's. Written: 86 method rows and 864 throws decided, no real gap; the gate counts them now. In review, with the places where the port stops and the original plays on (random walk of cars off the road, 50 physics objects, 13th cliff body). Reviewed with changes (OG-760/review/): five stops that play can reach are gone (random walk of cars and pedestrians far from a sidewalk, pool of 50, six digits of ammunition), each recorded as in NPC.md. Waits for the next batch."
     },
     {
       "id": "OG-761",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "description": "STATUS.md still has old statements (unresolved systems that are finished since). Rewrite it as a true, short record: implemented, partial, validated, unresolved, deviations, limits.",
-      "notes": "After OG-746."
+      "notes": "With the document part of OG-746 step 8, and a check of the BLOCKED tickets. Written (82 documents), review after the code of OG-746 and OG-760 is settled. BLOCKED tickets: OG-005 obsolete, OG-040, OG-135, OG-151 done (evidence in OG-761/notes.md)."
+    },
+    {
+      "id": "OG-762",
+      "status": "IN_PROGRESS",
+      "description": "A missing or lost sound device ends the running game (Voice in retail_audio.cpp throws, nothing catches it in play). The game must go on silently and get its sound back when a device is there again.",
+      "notes": "Found by OG-761 in the code. Fixed (silence, a new try each second, sounds go on where they would be), in review."
+    },
+    {
+      "id": "OG-763",
+      "status": "IN_PROGRESS",
+      "description": "The intro (about 70 seconds) cannot be skipped. Find out from the original whether and how it can be skipped there, and do the same.",
+      "notes": "Found by OG-761. Needs startup_loop.*, after OG-746 steps 2c/4."
+    },
+    {
+      "id": "OG-764",
+      "status": "IN_PROGRESS",
+      "description": "Two unknown facts about the original: which camera is active at the second load in one process; whether the second vertex colour stream (51 meshes) is used when drawing.",
+      "notes": "Found by OG-761. Answered: no active camera at the second load, as in the port; the second colour stream is never drawn. In review with OG-762."
+    },
+    {
+      "id": "OG-765",
+      "status": "IN_PROGRESS",
+      "description": "Judge each of the 1083 throws of the inventory's class guard: a stop that play can reach where the original plays on must go. A comment alone must not make an empty method pass the gate.",
+      "notes": "From the review of OG-760."
     }
   ],
   "orchestrator_resources": [

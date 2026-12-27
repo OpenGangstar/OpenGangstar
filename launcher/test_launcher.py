@@ -1,4 +1,4 @@
-"""Tests of the launcher's Windows game mode and of its notice about an old program. No window is shown.
+"""Tests of the launcher's start of the Windows game and of its notice about an old program. No window is shown.
 
     python -I launcher/test_launcher.py
 
@@ -71,74 +71,30 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(window.state(), "withdrawn")
         return launcher
 
-    def play(self, mode):
+    def play(self):
         """What run_windows_play starts, with the process itself replaced."""
         launcher = self.open()
         started = []
         launcher.run_command = lambda *arguments: started.append(arguments) or 0
-        launcher.run_windows_play(str(self.data), mode)
+        launcher.run_windows_play(str(self.data))
         self.assertEqual(len(started), 1)
         return started[0]
 
-    def test_default_is_one_constant(self):
-        self.assertEqual(self.module.DEFAULT_WINDOWS_MODE, "complete")
-        self.assertEqual(self.module.windows_mode({}), "complete")
-        self.assertEqual(self.open().windows_mode.get(), "complete")
-        with mock.patch.object(self.module, "DEFAULT_WINDOWS_MODE", "city"):
-            self.assertEqual(self.module.windows_mode({}), "city")
-            self.assertEqual(self.open().windows_mode.get(), "city")
-            self.assertEqual(self.module.windows_mode({"windows_mode": "complete"}), "complete")
+    def test_the_complete_game_starts(self):
+        # An older launcher asked for a game mode and remembered it. The entry means nothing now and is left alone.
+        old = {"windows_mode": "city", "toolchain": "C:/tools"}
+        self.module.save_settings(**old)
+        # The program does not need the option, but one older than the launcher starts the removed shorter game without it.
+        self.assertEqual(self.play(), ([str(self.module.WINDOWS_EXE), str(self.data), "--retail-session"],
+                                       self.module.WINDOWS_EXE.parent))
+        self.assertEqual(self.settings(), {**old, "windows_assets": str(self.data)})
 
-    def test_unknown_mode_is_the_default(self):
-        self.module.SETTINGS.write_text('{"windows_mode": "prison"}', encoding="utf-8")
-        self.assertEqual(self.open().windows_mode.get(), "complete")
-
-    def test_choice_is_remembered_beside_the_paths(self):
-        self.module.save_settings(windows_assets="C:/data")
-        launcher = self.open()
-        self.assertEqual(len(launcher.mode_buttons), 2)
-        launcher.mode_buttons[0].invoke()
-        self.assertEqual(self.settings(), {"windows_assets": "C:/data", "windows_mode": "complete"})
-        self.assertEqual(self.open().windows_mode.get(), "complete")
-        launcher.mode_buttons[1].invoke()
-        self.assertEqual(self.settings()["windows_mode"], "city")
-
-    def test_the_choice_names_its_save_file(self):
-        launcher = self.open()
-        for button, save, other in ((0, "Gangstar2.sav", "OpenGangstar.sav"), (1, "OpenGangstar.sav", "Gangstar2.sav")):
-            launcher.mode_buttons[button].invoke()
-            text = launcher.windows_mode_text.get()
-            self.assertIn(save, text)
-            self.assertNotIn(other, text)
-            self.assertIn("own save file", text)
-
-    def test_the_program_gets_the_mode(self):
-        program = str(self.module.WINDOWS_EXE)
-        self.assertEqual(self.play("city")[0], [program, str(self.data)])
-        self.assertEqual(self.play("complete")[0], [program, str(self.data), "--retail-session"])
-
-    def test_play_passes_the_chosen_mode(self):
+    def test_play_starts_the_windows_game(self):
         launcher = self.open()
         launcher.windows_assets.set(str(self.data))
-        launcher.mode_buttons[0].invoke()
         with mock.patch.object(launcher, "start_job") as start:
             launcher.start_play()
-        self.assertEqual(start.call_args.args[2:], (launcher.run_windows_play, str(self.data), "complete"))
-
-    def test_a_shell_variable_does_not_change_the_mode(self):
-        with mock.patch.dict(os.environ, {"OPENGANGSTAR_RETAIL_SESSION": "1", "OPENGANGSTAR_OTHER": "kept"}):
-            environment = self.play("city")[2]
-        self.assertNotIn("OPENGANGSTAR_RETAIL_SESSION", environment)
-        self.assertEqual(environment["OPENGANGSTAR_OTHER"], "kept")
-
-    def test_the_mode_cannot_change_during_a_job(self):
-        launcher = self.open()
-        with mock.patch.object(self.module, "Thread"):
-            launcher.start_job("Windows launch", "", None)
-        self.assertTrue(all(button.instate(["disabled"]) for button in launcher.mode_buttons))
-        launcher.events.put(("done", 0))
-        launcher.poll_build()
-        self.assertTrue(all(button.instate(["!disabled"]) for button in launcher.mode_buttons))
+        self.assertEqual(start.call_args.args[2:], (launcher.run_windows_play, str(self.data)))
 
     def source(self, name, seconds, text=""):
         """A source file that is `seconds` newer than the program."""
@@ -173,7 +129,7 @@ class LauncherTest(unittest.TestCase):
             launcher.start_play()
         self.assertEqual(start.call_args.args[2], launcher.run_windows_play)
         # The program itself starts, and nothing is built.
-        self.assertEqual(self.play("city")[0], [str(self.module.WINDOWS_EXE), str(self.data)])
+        self.assertEqual(self.play()[0], [str(self.module.WINDOWS_EXE), str(self.data), "--retail-session"])
 
     def test_shaders_and_build_files_count(self):
         for name in ("CMakeLists.txt", "main.cpp", "shaders/city.frag", "cmake/Box2D.cmake"):

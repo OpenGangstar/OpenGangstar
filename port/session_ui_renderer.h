@@ -1,10 +1,10 @@
 #pragma once
 
 // OG-752 (HUD.md "The 2D layers on the graphics device"): draws a SessionUiDraws list with Vulkan into the session's
-// picture, over the 3D scene that vulkan.cpp's SessionFrameRenderer drew there. It knows neither the window nor the swapchain: vulkan.cpp gives
+// picture, over the 3D scene that SessionFrameRenderer drew there. It knows neither the window nor the swapchain: SessionPicture gives
 // it a device and a command buffer, submits that, and copies the picture to the window.
 //
-// The caller waits for the queue after every submission (vulkan.cpp finishFrame), so each object exists once.
+// The caller waits for the queue after every submission (vulkan_device.cpp finishFrame), so each object exists once.
 
 #include "session_ui_draws.h"
 #include "texture.h"

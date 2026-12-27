@@ -347,11 +347,11 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
     if (calls.empty() && batchDraws.empty() && vertexDraws.empty() && meshDraws.empty() && bulletDraws.empty())
         return result;
     if (pictureGeneration != picture.generation)
-        throw std::logic_error("Application::_Draw 0x2d4fe1: the picture changed under the switch-on 3D frame.");
+        throw std::logic_error("Application::_Draw 0x2d4fe1: the picture changed under the 3D frame.");
     const auto& driverFog = boundary.driver().fog;
     if (driverFog.glMode != fog.glMode || driverFog.glStart != fog.glStart || driverFog.glEnd != fog.glEnd ||
         driverFog.glColor != fog.glColor)
-        throw std::logic_error("CCommonGLDriver::setFog 0x2c54d1 changed the GL fog after the switch-on 3D frame's "
+        throw std::logic_error("CCommonGLDriver::setFog 0x2c54d1 changed the GL fog after the 3D frame's "
                                "pipelines were built (their fog constants are GS3DStuff::load step 12's).");
 
     // Each record list in call order: the i-th call of a kind names the i-th record of its list.
@@ -360,7 +360,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
         auto& counter = next.at(static_cast<size_t>(kind));
         if (index != counter || index >= size)
             throw std::logic_error(std::string("RetailVideoDriverState::callOrder does not index the ") + list +
-                                   " taken in the same frame (the switch-on 3D frame's submission order).");
+                                   " taken in the same frame (the 3D frame's submission order).");
         ++counter;
     };
     cameras.clear();
@@ -374,7 +374,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
     // matching draws share one batch, so either way they reach the screen in call order under the camera and depth
     // range of their flush (setTransform's VIEW / PROJECTION cases and setDepthRange flush first).
     std::vector<std::pair<RetailVideoDriverCall::Kind, size_t>> pendingBatch;
-    // OG-286c: this frame's actor draws (retailActorDrawListMesh / retailActorDrawListSkin, the switch-off list's one
+    // OG-286c: this frame's actor draws (retailActorDrawListMesh / retailActorDrawListSkin, the actor list's one
     // conversion): world-space CityVertex streams and u32 indices relative to them.
     RetailActorDrawList actorDraws;
     const auto* actorRenderers = boundary.sceneManager().materialRenderers();
@@ -396,7 +396,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
         const auto key = cityTextureBinding(surface);
         if ((!std::get<1>(key).empty() || std::get<2>(key) != cityIdentityTextureTransform ||
              std::get<3>(key) != cityIdentityTextureTransform) && !materialBindings.count(key))
-            throw std::logic_error("A switch-on SMaterial's texture layer / matrix binding was not reserved by the "
+            throw std::logic_error("An SMaterial's texture layer / matrix binding was not reserved by the "
                                    "session-fed CityStaticBatches surfaces.");
         texture(surface.texture);
         if (!std::get<1>(key).empty()) texture(std::get<1>(key));
@@ -412,8 +412,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
         sessionFrameDigest(digest, &kind, 1);
         commands.push_back(command);
     };
-    // A vertex draw as drawVertexPrimitiveList's arguments: the world transform applied (as updateCitySky poses the
-    // same vertices on the switch-off path), u16 indices relative to the frame's dynamic vertices.
+    // A vertex draw as drawVertexPrimitiveList's arguments: the world transform applied (the sky's too), u16 indices relative to the frame's dynamic vertices.
     const auto vertexCommand = [&](const RetailVideoDriverVertexDraw& record, const CitySurface& surface,
                                    VkPipeline pipeline, bool sky) {
         if (record.indices.size() != size_t(record.primitiveCount) * 3)
@@ -463,7 +462,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
         // CBillboardSceneNode::render 0x252759's SMaterial (+0x16c): step 8's setMaterialType(13) trans_add.
         if (record.material.type != static_cast<uint32_t>(CityMaterialMode::additive))
             throw std::logic_error("CBillboardSceneNode::render 0x252759: a sun glow SMaterial of type " +
-                                   std::to_string(record.material.type) + " (the switch-on frame has the type-13 "
+                                   std::to_string(record.material.type) + " (the frame has the type-13 "
                                    "trans_add pipeline only).");
         CitySurface surface{};
         surface.texture = textureNameOf(record.material.textures[0]);
@@ -475,7 +474,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
     // OG-286c: BulletTraceManager::render 0x2f09c5's drawVertexPrimitiveList(vertices, vertexCount, indices,
     // primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT) under setMaterial(BulletTraceManager() 0x2f0f89's SMaterial)
     // and setTransform(ETS_WORLD, identity) (RetailBulletTraceDraw). OG-431: the record's checks and its S3DVertex draw are
-    // retailBulletTraceVertexDraw's (world_host_boundary.h), shared with CityRender's traces (city_combat_draw.h).
+    // retailBulletTraceVertexDraw's (world_host_boundary.h).
     const auto submitBulletTrace = [&](const RetailBulletTraceDraw& record) {
         const auto draw = retailBulletTraceVertexDraw(record);
         CitySurface surface{};
@@ -575,8 +574,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
                 // OG-286c: an actor node's drawMeshBuffer: CColladaMeshSceneNode::render 0x2a2f5d (actorMesh: the
                 // resource's current streams under +0x24) or CSkinnedMeshSceneNode::render 0x2b26c9 (actorSkin: the
                 // CMeshBufferProxy's process streams at the call, under the identity unless skinning is disabled with
-                // no process buffers), converted by the switch-off list's one conversion and drawn with the node's
-                // CMaterial through the same material pipelines and descriptors as CityRender's actor surfaces.
+                // no process buffers), converted by the actor list's one conversion and drawn with the node's
+                // CMaterial through the same material pipelines and descriptors as the batches.
                 // OG-663: a particle node's drawVertexPrimitiveList (collada::CParticleSystemSceneNode::render 0x2ab2a0)
                 // goes through the same conversion; its batching rule is the mesh draws' above, so it is drawn in call
                 // order too.
@@ -703,7 +702,7 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
     if (next[0] != batchDraws.size() || next[1] != vertexDraws.size() || next[2] != meshDraws.size() ||
         next[3] != bulletDraws.size())
         throw std::logic_error("RetailVideoDriverState::callOrder does not name every record taken this frame (the "
-                               "switch-on 3D frame would drop records).");
+                               "3D frame would drop records).");
 
     // This frame's dynamic vertices (the S3DVertex draws', then OG-286c the actor draws'), u16 indices and (OG-286c)
     // the actor draws' u32 indices, 4-aligned after them. An actor command's vertexOffset is the actor block's start.

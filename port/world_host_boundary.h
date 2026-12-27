@@ -367,7 +367,7 @@ struct RetailVideoDriverState {
     RetailVideoDriverDepthRange depthRange; // OG-377
     RetailVideoDriverTransforms transforms; // OG-377
     RetailVideoDriverDynamicBatch dynamicBatch; // OG-381
-    // OG-381: the batch grid's draws since the last take (drawn by vulkan.cpp's switch-on 3D frame, OG-286b).
+    // OG-381: the batch grid's draws since the last take (drawn by session_frame_renderer.cpp's switch-on 3D frame, OG-286b).
     std::vector<RetailVideoDriverBatchDraw> batchDraws;
     // OG-391: the sun glow's, the sky box's and (OG-651) the trails' draws since the last take (drawn by the switch-on 3D
     // frame, OG-286b; the switch-off CityRender poses the same RetailSkyBox / RetailIrrBillboard renders itself).

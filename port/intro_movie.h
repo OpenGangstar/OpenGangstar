@@ -19,7 +19,7 @@ public:
     uint32_t height() const;
     double durationMs() const;
     std::optional<MovieFrame> next();
-    // `silent`: the track plays as zeros (the smokes).
+    // `silent`: the track plays as zeros (automated runs).
     void startAudio(bool silent = false);
     // OG-724: MyVideoView.VideoPause and VideoResume: the movie stands still and goes on from its position. The pictures
     // follow the audio position, or the caller's clock without audio.

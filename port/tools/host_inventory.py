@@ -36,17 +36,16 @@ Rules (details in HOST_INVENTORY.md "How the inventory was computed" and the gen
   below), or when the port's library classes (production code outside world_host_* / world_session*,
   the application files and the fallbacks) do not implement it natively (the OG-184 75% rule).
   Everything else is a *seam*.
-* Status (every method, OG-656): one per production path, `session` (--retail-session) and `cityrender`, and the
-  worse of the two as the method's own. A status comes from every throw of the body and of the bodies it forwards
-  to (any number of hops), each put in one class: guard, unported, undecided, or the mark of a row in
-  port/host_inventory_evidence.tsv. Only a guard rule or an evidence row takes a method out of partial / strict.
-  CITY_ADAPTERS (OG-641) lists port-side CityRender interfaces the session must not bind (`adapter`).
+* Status (every method, OG-656): the one on the production path `session`. It comes from every throw of the body and
+  of the bodies it forwards to (any number of hops), each put in one class: guard, unported, undecided, or the mark
+  of a row in port/host_inventory_evidence.tsv. Only a guard rule or an evidence row takes a method out of partial /
+  strict. The city_* sources are not part of the program since OG-746: their bodies are on no path.
 * Cluster (every host method): the OG-184 assignment for the baseline interfaces; for newer
   interfaces an explicit entry, else the first `Kxx` named in the interface's doc comment, else the
   cluster that reserves the declaring header.
 * Acceptance gate: host methods of the interfaces RetailWorldSession reaches (named in
   world_session.h/.cpp or in the world_host_*.h headers it includes, transitively, plus their
-  bases) whose session status is strict, noop, unbound or adapter; owner = the WORK_QUEUE.json task that names the
+  bases) whose session status is strict, noop or unbound; owner = the WORK_QUEUE.json task that names the
   strict stop's address, else the interface / method, else the strict stop's file, else the
   cluster's own task.
 """
@@ -394,7 +393,7 @@ def body_after_initializers(s, p, e, limit, head, pairs):
 def parse_port(port):
     ifaces = {}
     headers = sorted(glob.glob(os.path.join(port, '*.h')))
-    for path in headers:
+    for path in [h for h in headers if not os.path.basename(h).startswith('city_')]:  # OG-746: not in the program
         fname = os.path.basename(path)
         raw = open(path, encoding='utf-8', errors='replace').read()
         s, comments = strip(raw)
@@ -1241,42 +1240,27 @@ def declared_type(P, rel, recv):
 
 # ------------------------------------------------------------------- production paths
 
-PATHS = ('session', 'cityrender')
-# Classes of vulkan.cpp / city_*.cpp that belong to the --retail-session application, by an enclosing scope.
-SESSION_SCOPES = ('ApplicationWorld',)
-CITY_FILES = ('vulkan.cpp', 'city_')
+# OG-746: the program has one game. `city_*` sources are out of its link and wait for their removal.
+PATHS = ('session',)
+CITY_FILES = ('city_',)
 SESSION_FILES = ('world_host_', 'world_session', 'application_world', 'session_frame_renderer')
-# Library classes that only the CityRender start builds. assign_paths() exits when a session source names one.
+# Library classes that only the former city game built. assign_paths() exits when a session source names one.
 CITY_ONLY = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
              ('retail_mission.cpp', 'RetailMissionScriptHost'), ('retail_mission_car_explosion.cpp', 'Host'),
              ('world_static_batches.cpp', 'CityVisibilityHost')}
 
 
 def assign_paths(P):
-    """f['paths'] = the production paths that can run a function's body: vulkan.cpp / city_* bodies are
-    CityRender's unless they are nested in ApplicationWorld; world_host_* / world_session* bodies and those of
-    application_world and session_frame_renderer the session's,
-    and CityRender's too when a city_* source or a City* class of vulkan.cpp names the class; a library body
-    counts for both."""
-    city = [s for f, s in P['texts'].items() if f.startswith('city_')]
-    city += [f['s'] for f in P['functions'] if f['file'] == 'vulkan.cpp' and f['scope'] and f['scope'][0].startswith('City')]
-    named = set(re.findall(r'\bRetail\w+', '\n'.join(city)))
+    """f['paths'] = the production paths that can run a function's body: none for a city_* body and for the classes in
+    CITY_ONLY, the session for every other."""
     session = [s for f, s in P['texts'].items() if f.startswith(SESSION_FILES)]
-    session += [f['s'] for f in P['functions'] if f['file'] == 'vulkan.cpp' and set(f['scope']) & set(SESSION_SCOPES)]
     session_named = set(re.findall(r'\b\w+', '\n'.join(session)))
     for file, cls in CITY_ONLY:
         if len(cls) > 4 and cls in session_named:
             sys.exit(f'CITY_ONLY: a session source names {file} {cls}')
     for f in P['functions']:
-        if f['file'].startswith(CITY_FILES):
-            f['paths'] = ('session',) if set(f['scope']) & set(SESSION_SCOPES) else ('cityrender',)
-        elif f['file'].startswith(SESSION_FILES):
-            both = f['scope'] and f['scope'][0] in named and f['scope'][0] not in P['ifaces']
-            f['paths'] = PATHS if both else ('session',)
-        elif any(f['file'] == a and b in f['scope'] for a, b in CITY_ONLY):
-            f['paths'] = ('cityrender',)
-        else:
-            f['paths'] = PATHS
+        city = f['file'].startswith(CITY_FILES) or any(f['file'] == a and b in f['scope'] for a, b in CITY_ONLY)
+        f['paths'] = () if city else PATHS
 
 
 def path_mark(f, path):
@@ -1305,88 +1289,10 @@ def load_evidence_rows(path):
     return rows
 
 
-def script_opcodes(P):
-    """(the opcodes of the scripts that CityRender gives to the Script VM, sorted; the places that this could not read).
-    CityRender builds each program from literal opcodes: `CityScriptProgram{{{64, payload}}}`, and the `...Commands`
-    lists of city_assets.cpp, whose opcodes stand in the call or in the list of the loop around it. A function that
-    takes the scripts of the game's data whole (loadCityScriptProgram: the startup, the failure scenes, Continue) is an
-    entry of its own, with its name and the number of calls; what it runs was read by hand."""
-    out, unread = set(), []
-
-    def number(text):
-        m = re.fullmatch(r'\s*(\d+)u?\s*', text)
-        return m and int(m.group(1))
-
-    def after_else(s, end, at):
-        """Whether `at` lies in the `else` block that follows the block closing at `end`."""
-        m = re.compile(r'\}\s*else\s*\{').match(s, end)
-        return bool(m) and match_brace(s, m.end() - 1) > at
-
-    def of_variable(s, name, at):
-        """The values of the opcode variable at a call: those that the loop or the `if`s around the call leave."""
-        loops = [m for m in re.finditer(r'for \(const auto ' + name + r' : \{([^{}]*)\}\) \{', s[:at])
-                 if match_brace(s, m.end() - 1) > at]
-        start = loops[-1].end() if loops else max(s.rfind('\n}', 0, at), 0)
-        values = {number(v) for v in loops[-1].group(1).split(',')} if loops else None
-        only = None
-        for m in re.finditer(r'if \(' + name + r' == (\d+)u?\b([^{};]*)\)\s*\{', s[start:at]):
-            opening = start + m.end() - 1
-            end, value = match_brace(s, opening), int(m.group(1))
-            if '||' in m.group(2):
-                continue
-            if end > at:
-                only = {value}
-            elif values and not m.group(2) and (s[opening:end].rstrip().endswith('continue;') or after_else(s, end, at)):
-                values.discard(value)
-        return only or values
-
-    for rel in APP_FILES:
-        s = P['texts'].get(rel, '')
-        where = lambda at: f'{rel}:{s.count(chr(10), 0, at) + 1}'
-        framing = [(f['open'], f['close']) for f in P['functions'] if f['file'] == rel and f['qual'] == 'loadCityScriptProgram']
-        calls = [(m.start(), m.group(1))
-                 for m in re.finditer(r'\b\w*[cC]ommands\s*\.\s*(?:emplace|push)_back\(\s*\{?\s*(\w+)\s*,', s)
-                 if not any(a < m.start() < b for a, b in framing)]
-        for m in re.finditer(r'\bCityScriptProgram\s*(?=\{)|\b\w*Commands\s*=\s*(?=\{)|\bCityScriptProgram \w+\([^()]*\)\s*\{\s*return\s*(?=\{)', s):
-            literal = s[m.end():match_brace(s, m.end()) + 1]
-            if literal.strip('{} \n') and not re.search(r'\{\s*\w+\s*,', literal):
-                unread.append(where(m.start()))
-            calls += [(m.end() + e.start(1), e.group(1)) for e in re.finditer(r'\{\s*(\w+)\s*,', literal)]
-        for at, opcode in calls:
-            values = {number(opcode)} if number(opcode) else of_variable(s, opcode, at)
-            if not values and opcode == 'opcode' and re.search(r'capture = \[&\]\(uint32_t opcode', s[:at]):
-                values = {int(v) for v in re.findall(r'\bcapture\((\d+)', s)}
-            if values:
-                out |= values
-            else:
-                unread.append(where(at))
-        # A program filled from a list: each list that the loop names must be a `...Commands` one, which is read above.
-        for m in re.finditer(r'\[opcode, payload\] : ([^;{}]*?)\)\s*(?:\{\s*)?program\b', s):
-            if any(not re.search(r'ommands\s*$', part) for part in re.split(r'[?:]', m.group(1))[-2 if '?' in m.group(1) else -1:]):
-                unread.append(where(m.start()))
-    for f in P['functions']:
-        whole = len(re.findall(r'\bloadCityScriptProgram\(', f['code'])) if f['file'] in APP_FILES else 0
-        if whole and f['qual'] != 'loadCityScriptProgram':
-            out.add(f"{f['qual']} ({whole})")
-    return sorted(out, key=lambda v: (isinstance(v, str), v)), unread
-
-
-OPCODES_ANCHOR = 'opcodes cityrender'
-
-
-def opcodes_anchor(opcodes):
-    return OPCODES_ANCHOR + '=' + norm_hash(','.join(map(str, opcodes)))
-
-
 def apply_evidence(T, rows):
     """Put the marks on the functions; returns the errors. A row is an error when its function is gone, when
     no body of that name has the recorded hash, when an anchor changed, or when it cites no ticket."""
     errors, used = [], {}
-    pinned = [r for r in rows if OPCODES_ANCHOR + '=' in r.get('anchors', '')]
-    opcodes, unread = script_opcodes(T.P) if pinned else ([], [])
-    if unread:
-        errors.append(f"{len(pinned)} evidence rows rest on the opcodes that CityRender runs, and those of a script cannot "
-                      f"be read: {', '.join(unread)}")
 
     def find(file, qual, digest, what):
         fns = [f for f in T.by_file_name.get((file, qual.split('::')[-1]), []) if f['qual'] == qual]
@@ -1405,8 +1311,7 @@ def apply_evidence(T, rows):
         if r['cells'] != len(EVIDENCE_COLUMNS):
             errors.append(where + f"{r['cells']} cells, expected {len(EVIDENCE_COLUMNS)}")
             continue
-        paths = PATHS if r['path'] == 'both' else (r['path'],)
-        if r['mark'] not in MARKS or any(p not in PATHS for p in paths):
+        if r['mark'] not in MARKS or r['path'] not in PATHS:
             errors.append(where + f"unknown mark or path: {r['mark']} {r['path']}")
             continue
         if not re.search(r'\bOG-\d+\b', r['evidence']) or not r['reason'].strip():
@@ -1419,12 +1324,6 @@ def apply_evidence(T, rows):
             continue
         r['targets'] = []
         for a in filter(None, r['anchors'].split(';')):
-            if a.strip().startswith(OPCODES_ANCHOR + '='):
-                if a.strip() != opcodes_anchor(opcodes):
-                    errors.append(where + 'the opcodes of the scripts that CityRender runs changed; the row rests on that '
-                                  f"list, so check the mark again, then write {opcodes_anchor(opcodes)} "
-                                  f"(now {', '.join(map(str, opcodes))})")
-                continue
             m = re.fullmatch(r'\s*(\S+) (\S+)=(\w+)\s*', a)
             target, err = find(*m.groups(), 'the anchor') if m else (None, f'malformed anchor {a!r}')
             if err:
@@ -1435,22 +1334,22 @@ def apply_evidence(T, rows):
             errors.append(where + f"{r['function']} " + ('forwards to nothing that needs a row' if r['targets'] else
                           'has a forwards mark without an anchor'))
             continue
-        for p in paths:
-            if p not in f['paths']:
-                errors.append(where + f"{r['function']} is not a body of the {p} path")
-            elif p in f['mark']:
-                errors.append(where + f"{r['function']} already has a mark ({p}, row {f['mark'][p]['row']})")
-            else:
-                f['mark'][p] = r
+        p = r['path']
+        if p not in f['paths']:
+            errors.append(where + f"{r['function']} is not a body of the {p} path")
+        elif p in f['mark']:
+            errors.append(where + f"{r['function']} already has a mark ({p}, row {f['mark'][p]['row']})")
+        else:
+            f['mark'][p] = r
     return errors
 
 
 # =================================================================== implementations
 
-APP_FILES = ('vulkan.cpp', 'city_view.cpp', 'city_assets.cpp')
+APP_FILES = ('city_view.cpp', 'city_assets.cpp')
 FALLBACK = {('retail_mission.h', 'NativeHost'), ('retail_events.cpp', 'IndexCreators'),
             ('retail_radio.cpp', 'NoVehicleHost')}
-HOST_FILES = ('world_host_', 'world_session')
+HOST_FILES = ('world_host_', 'world_session', 'application_world')
 NATIVE_KINDS = ('real', 'empty', 'recorded')
 # OG-183: library classes that serve only the CityRender start (Continue's ScriptManager::loadGame over the Windows
 # checkpoint, retailCheckpointLoadGame in retail_mission.cpp). They are counted with the CityRender application
@@ -1458,18 +1357,6 @@ NATIVE_KINDS = ('real', 'empty', 'recorded')
 # CityVisibilityHost is the scene host of the city's CityStaticBatches::update; it goes with CityRender (OG-746).
 CITY_LIB = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
             ('world_static_batches.cpp', 'CityVisibilityHost')}
-# OG-641: port-side adapters over the CityRender playback's words, not original interfaces. RetailWorldSession must not
-# bind them: it answers the same original calls on its own objects, in the production body named for each method
-# (WORLD_LOAD.md "OG-641"). Their status is `adapter`, not `unbound`: nothing is missing. assemble() exits unless
-# every method is listed and each named body is the working production body of the interface given here, and
-# `adapter` stays in GATE, so a session that came to reach such an interface would still fail the gate.
-CITY_ADAPTERS = {'CharacterBodyHost': ('RetailContactHost', 'RetailWorldContactHost', {
-    'front': 'front', 'right': 'right', 'dying': 'dying', 'dead': 'dead', 'health': 'health', 'hitByCar': 'hitByCar',
-    'setTarget': 'setTarget', 'lockPlayerControls': 'lockPlayerControls',
-    'killedByPlayerVehicle': 'playerOnObjectKilled', 'playerCarState372': 'character', 'npcCategory428': 'npc',
-    'npcHasPathToFollow': 'npc', 'npcFlags356': 'npc', 'position': 'position', 'destination': 'destination',
-    'setDestination': 'setDestination', 'runToLocation': 'runToLocationBase'})}
-
 
 def _city(e):
     return _file(e) in APP_FILES or (_file(e), e['cls']) in CITY_LIB
@@ -1859,7 +1746,7 @@ def backing(x, library_only=False):
 
 def role_of(records):
     """host: an OG-184 host, or an interface the port's library classes (outside world_host_* /
-    world_session*) do not implement natively (>= 75% native, or all native / partial)."""
+    world_session* / application_world*) do not implement natively (>= 75% native, or all native / partial)."""
     c = {}
     for x in records:
         c.setdefault(x['interface'], Counter())[backing(x, library_only=True)] += 1
@@ -1993,7 +1880,7 @@ cl('K01', 'World-load frontier: steps 0-6, 9, 10 bindings and GSLoading', [
        '(RetailLevelObjectFactory) and the RetailScenePoolTimer (device clock).')
 cl('K02', 'Session boundary: sky / glow / trail / fog / bullet renderer statements', [
     'port/world_host_boundary.h', 'port/world_host_boundary.cpp (OG-191: production)'], ['K01'],
-   'RetailSessionBoundary + RetailBulletTraceHost. Replaces vulkan.cpp CityRender::sky / sunGlow (duplicates).')
+   'RetailSessionBoundary + RetailBulletTraceHost.')
 cl('K03', 'Lock and targeting (Lock singleton, LevelObject target / highlight hosts)', [
     'port/retail_lock.h', 'port/retail_lock.cpp (new: Lock 0x2fd079 ctor billboard, getInstance, setTarget)',
     'port/world_host_targets.h', 'port/world_host_targets.cpp'], ['K01'],
@@ -2008,7 +1895,7 @@ cl('K05', 'Player object frame host (PlayerTest update callees, observer, shop, 
    progress='OG-203: done; OG-603: moveTo runs RetailPlayer::moveTo over the K05 door reads')
 cl('K06', 'Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side)', [
     'port/world_host_player_vehicle.h', 'port/world_host_player_vehicle.cpp'], ['K04', 'K09'],
-   'vulkan.cpp CityPlayerCarHost implements RetailPlayerHost over city_view playback: consolidation target.')
+   '')
 cl('K07', 'Player host: script / camera / animation / collision side (RetailPlayerHost rest)', [
     'port/world_host_player_script.h', 'port/world_host_player_script.cpp'], ['K04'], progress='OG-205: done')
 cl('K08', 'Vehicle scene, material and timeline operations (load + teardown)', [
@@ -2023,13 +1910,13 @@ cl('K10', 'Vehicle player / mission / event callees (PlayerTest stats, ScriptMan
    progress='OG-198: done; K15, K21 dependencies')
 cl('K11', 'HUD manager callees (CHudManager, WantedMeter, gauges, weapon HUD) across world hosts', [
     'port/world_host_hud.h', 'port/world_host_hud.cpp'], ['K01'],
-   'Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMeter / hudMessage: consolidation.')
+   'Binds the native RetailHud (retail_hud.h).')
 cl('K12', 'SoundManager / CSound / CarSounds / radio callees across world hosts', [
     'port/world_host_sound.h', 'port/world_host_sound.cpp'], ['K01'],
-   'Binds RetailAudio (retail_audio.h) owned by vulkan.cpp CityRender::audio: consolidation.', progress='OG-199: done')
+   'Binds RetailAudio (retail_audio.h).', progress='OG-199: done')
 cl('K13', 'AchievementManager and PlayerTest stats callees across world hosts', [
     'port/world_host_achievements.h', 'port/world_host_achievements.cpp'], ['K01'],
-   'Binds RetailAchievementState; vulkan.cpp CityRender::achievements is the duplicate owner.')
+   'Binds RetailAchievementState.')
 cl('K14', 'WeaponManager / Weapon object hosts', ['port/world_host_weapon.h', 'port/world_host_weapon.cpp'],
    ['K01', 'K11'], progress="OG-210: done; K03, K05, K13 dependencies; K12 the session's, OG-199")
 cl('K15', 'Explosion host', ['port/world_host_explosion.h', 'port/world_host_explosion.cpp'], ['K08', 'K03'],
@@ -2069,16 +1956,16 @@ cl('K28', 'Script game world (ScriptManager::loadGame / resetGame callees) and s
 cl('K29', 'ScriptManager host (RetailScriptManagerHost)', ['port/world_host_script_manager.h', 'port/world_host_script_manager.cpp'],
    ['K28'])
 cl('K30', 'Mission host (Mission::idle / update callees)', ['port/world_host_mission.h', 'port/world_host_mission.cpp'],
-   ['K28', 'K11'], 'vulkan.cpp CityMissionHost implements it over the city playback: consolidation target.',
+   ['K28', 'K11'], '',
    progress="OG-217: done; K13, K31 / K33 / K41 dependencies; K12 the session's, OG-199")
 cl('K31', 'Revive / reward / mission manager hosts', ['port/world_host_mission_flow.h', 'port/world_host_mission_flow.cpp'],
-   ['K30'], 'vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targets.')
+   ['K30'], '')
 cl('K32', 'Wanted level and drive-well condition hosts', ['port/world_host_wanted.h', 'port/world_host_wanted.cpp'],
-   ['K11', 'K09'], 'vulkan.cpp CityWantedHost and retail_mission.h NativeHost fallback: consolidation.',
+   ['K11', 'K09'], 'retail_mission.h NativeHost fallback: consolidation.',
    progress='OG-219: done; K13, K38 / K42, K34 dependencies')
 cl('K33', 'Script VM host S1: level objects, GOM, items, shops, paths',
    ['port/world_host_script_objects.h', 'port/world_host_script_objects.cpp'],
-   ['K28'], 'RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound in vulkan.cpp.')
+   ['K28'], 'RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks, which only tests bind.')
 cl('K34', 'Script VM host S2: vehicles', ['port/world_host_script_vehicles.h', 'port/world_host_script_vehicles.cpp'], ['K33', 'K09'])
 cl('K35', 'Script VM host S3: NPCs, characters, AI', ['port/world_host_script_npcs.h', 'port/world_host_script_npcs.cpp'],
    ['K33', 'K17', 'K21'])
@@ -2426,8 +2313,8 @@ def is_fallback(e):
 
 
 def statuses_of(P, port, x, role, impl_functions):
-    """{path: dict(status, reason, detail, bodies)}. A path without a body is `none` for CityRender and for a seam,
-    `unbound` (or `adapter`) for a host method on the session path."""
+    """{path: dict(status, reason, detail, bodies)}. A path without a body is `none` for a seam, `unbound` for a
+    host method."""
     out = OrderedDict()
     for path in PATHS:
         verdicts = []
@@ -2437,27 +2324,22 @@ def statuses_of(P, port, x, role, impl_functions):
         if verdicts:
             st, reason = path_status(verdicts)
             detail = None
-        elif path == 'cityrender' or role != 'host':
+        elif role != 'host':
             st, reason, detail = 'none', None, 'no body on this path'
         else:
             city = sorted({e['cls'] + ' ' + e['at'] for e in x['production'] if not is_fallback(e)})
             st, reason = 'unbound', None
-            detail = ('only the CityRender path implements it (' + ', '.join(city) + ')' if city else
+            detail = ('only code that the program does not run implements it (' + ', '.join(city) + ')' if city else
                       'only a fallback adapter' if x['production'] else 'no production override')
-            if x['interface'] in CITY_ADAPTERS:
-                _, cls, methods = CITY_ADAPTERS[x['interface']]
-                st = 'adapter'
-                detail = (f"CityRender playback adapter ({', '.join(city)}), not to be bound by RetailWorldSession: the "
-                          f"session answers the same original call in {cls}::{methods.get(x['method'])} (OG-641)")
         out[path] = dict(status=st, reason=reason, detail=detail, verdicts=verdicts)
     return out
 
 
-COMBINE = ('unbound', 'noop', 'adapter', 'deviation', 'unreachable', 'guarded', 'documented-noop', 'routed', 'none')
+COMBINE = ('unbound', 'noop', 'deviation', 'unreachable', 'guarded', 'documented-noop', 'routed', 'none')
 
 
 def combined(paths):
-    """(status, reason) of a method over both paths: the worse one. `strict` only when no path has a body that
+    """(status, reason) of a method over its paths: the worst one. `strict` only when no path has a body that
     does the work."""
     ps = [p for p in paths.values() if p['status'] != 'none']
     for reason in UNFINISHED:
@@ -2524,15 +2406,13 @@ def session_reach(P, port, host_ifaces):
     return sorted(seen), reach
 
 
-CITY_STATEMENT = re.compile(r'\b(?:render|cityRender|city|r)\s*(?:->|\.)')
 BIND_TARGET = r'(?<![\w.>])(?:this->)?{}\s*(?:=(?!=)\s*(?!nullptr\s*;|\{{\s*\}}|std::nullopt|NULL)|' \
               r'\.\s*(?:reset\s*\(\s*[^)\s]|emplace\s*\())'
 
 
 def unbound_owners(T):
     """[(Class::member, [setters], [places that test it])]: members that a throw of the session path tests for absence,
-    that only methods of the class other than its constructor set, and whose setters no session code calls. A free
-    function of vulkan.cpp serves both starts; its statement counts for CityRender when it names a CityRender object.
+    that only methods of the class other than its constructor set, and whose setters no session code calls.
     A library constructor that calls a setter counts when session code constructs that class."""
     callers = defaultdict(list)
     for f in T.fns:
@@ -2540,17 +2420,11 @@ def unbound_owners(T):
             for w in {m.group(1), (m.group(2) or '').split('::')[-1]} - {''}:
                 callers[w].append((f, m.start()))
 
-    def session(k, at):
-        if k['cls'] or k['file'] != 'vulkan.cpp':
-            return 'session' in k['paths']
-        begin = max(k['s'].rfind(c, 0, at) for c in ';{}')
-        return not CITY_STATEMENT.search(k['s'][begin + 1:k['s'].find(';', at)])
-
-    def runs(k, at):
-        if not session(k, at):
+    def runs(k):
+        if 'session' not in k['paths']:
             return False
-        return k['name'] != k['cls'] or 'session' not in k['paths'] or k['file'].startswith(SESSION_FILES + CITY_FILES) \
-            or any(session(q, a) for q, a in callers[k['cls']] if q is not k)
+        return k['name'] != k['cls'] or k['file'].startswith(SESSION_FILES) \
+            or any('session' in q['paths'] for q, _ in callers[k['cls']] if q is not k)
 
     found = OrderedDict()
     for f in T.fns:
@@ -2567,7 +2441,7 @@ def unbound_owners(T):
                     pat = re.compile(BIND_TARGET.format(member))
                     set_by = [g for g in T.fns if g['cls'] == f['cls'] and member in g['s'] and pat.search(g['s'])]
                     dead = set_by and not any(g['name'] == g['cls'] or g is f for g in set_by) and not any(
-                        k is not g and runs(k, at) for g in set_by for k, at in callers[g['name']])
+                        k is not g and runs(k) for g in set_by for k, _ in callers[g['name']])
                     found[key] = (sorted({g['name'] for g in set_by}), []) if dead else None
                 if found[key]:
                     found[key][1].append(f"{f['file']}:{s['line']}")
@@ -2724,22 +2598,13 @@ def callee_status(x):
 APP_DUP = {
     'RetailCameraHost': 'city_view.cpp CityCameraHost (approximate playback)',
     'RetailVisibilityHost': 'world_static_batches.cpp CityVisibilityHost',
-    'RetailPlayerHost': 'vulkan.cpp CityPlayerCarHost / CityRender::scriptPlayerCar',
-    'RetailMissionHost': 'vulkan.cpp CityMissionHost / CityRender::mission, missionHost',
-    'RetailMissionManagerHost': 'vulkan.cpp CityMissionHost / CityRender::missionManager',
-    'RetailReviveHost': 'vulkan.cpp CityReviveHost / CityRender::revive',
-    'RetailRewardHost': 'vulkan.cpp CityRewardHost / CityRender::reward',
-    'RetailWantedHost': 'vulkan.cpp CityWantedHost / CityRender::wanted, wantedMeter (and the session RetailWantedState)',
-    'RetailCheckpointHost': 'vulkan.cpp CityCheckpointHost',
-    'RetailScriptHost': 'retail_mission.cpp RetailMissionScriptHost -> RetailMissionHooks / RetailTravelHooks std::functions bound in vulkan.cpp over city_view (CityRender::playback)',
-    'RetailSessionBoundary': 'vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor (the session builds its own RetailSkyBox / RetailSunGlow)',
-    'RetailWorldLoadHost': 'vulkan.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)',
+    'RetailScriptHost': 'retail_mission.cpp RetailMissionScriptHost -> RetailMissionHooks / RetailTravelHooks std::functions (only tests bind them)',
+    'RetailWorldLoadHost': 'world_static_batches.cpp CityStaticBatches / CityAssets district scenes (steps 3/4), city_view CitySpawnScheduler (step 5), city_view b2World (step 6)',
 }
 FRONTEND = {'RetailMenuHost', 'RetailMenuMapHost', 'RetailRenderFXHost', 'RetailFxEventListener'}
-STATUSES = ['routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict', 'noop', 'unbound',
-            'adapter']
+STATUSES = ['routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict', 'noop', 'unbound']
 OPEN = ('partial', 'strict', 'noop', 'unbound')
-GATE = ('strict', 'noop', 'unbound', 'adapter')
+GATE = ('strict', 'noop', 'unbound')
 
 
 def path_record(p):
@@ -2812,22 +2677,11 @@ def assemble(P, recs, port, queue_path):
             rec['strict_at'] = at
         if st in ('routed', 'guarded'):
             rec['routed_to'] = sorted({v['fn']['cls'] + (' -> ' + ', '.join(v['via']) if v['via'] else '')
-                                       for v in (paths['session']['verdicts'] or paths['cityrender']['verdicts'])})
+                                       for v in (paths['session']['verdicts'])})
         rec['consolidation_target'] = APP_DUP.get(x['interface'])
         out.append(rec)
 
     key = {(r['interface'], r['method']): r for r in out}
-    # OG-641: an adapter's named session body must be the production body of a session host method that works.
-    for iface, (host_iface, cls, methods) in CITY_ADAPTERS.items():
-        if set(methods) != {r['method'] for r in out if r['interface'] == iface}:
-            sys.exit(f'CITY_ADAPTERS: {iface} does not list exactly its methods')
-        for body in sorted(set(methods.values())):
-            # The class's own body: the row's status also counts city_vehicle_physics.cpp's Impl of the interface.
-            row = key.get((host_iface, body))
-            kinds = {k for e in row['production_implementations'] if e['cls'] == cls
-                     for k in base_kind(e['kind']).split('/')} if row else set()
-            if not kinds & {'real', 'recorded', 'mixed'}:
-                sys.exit(f'CITY_ADAPTERS: {iface}: {cls}::{body} is not a working production body of {host_iface}')
     # An unbound host method whose cluster already has a part class defining the same method (the
     # facade that would forward to it is missing): name the part.
     cfiles = {cid: {os.path.basename(f.split(' ')[0]) for f in c['resources']} for cid, c in CL.items()}
@@ -2860,6 +2714,8 @@ def assemble(P, recs, port, queue_path):
     T = P['throws']
     outside, sites, by_file = [], Counter(), defaultdict(Counter)
     for f in T.fns:
+        if not f['paths']:
+            continue
         inside = id(f) in P['host_bodies']
         marks = {m['mark']: m for m in f['mark'].values()}
         settled = '/'.join(sorted(k for k in marks if k != 'gap'))
@@ -2948,7 +2804,7 @@ def path_key(p):
 
 
 PATH_KEYS = [s + r for s in ('routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict',
-                             'noop', 'unbound', 'adapter', 'none')
+                             'noop', 'unbound', 'none')
              for r in ([f' ({u})' for u in UNFINISHED] if s in ('partial', 'strict') else [''])]
 
 
@@ -3145,14 +3001,12 @@ def gen_sections(d, notes=None):
     cr = t['cluster_rule_counts']
     w(f"| Host methods by cluster rule: {' / '.join(cr)} | {' / '.join(str(v) for v in cr.values())} |")
     w(f"| Host interfaces / methods reachable from RetailWorldSession | {len(t['session_reachable_host_interfaces'])} / {t['session_reachable_host_methods']} |")
-    w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound / adapter** | **{t['gate_methods']}** |")
+    w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound** | **{t['gate_methods']}** |")
     w(f"| Clusters | {t['clusters']} |")
     w('')
-    w('Status (OG-656). A method has one status on each production path: `session` is --retail-session')
-    w('(world_host_*, world_session*, application_world, session_frame_renderer), `cityrender` is the older start')
-    w('(city_*, the rest of vulkan.cpp). Library bodies count for both, except the few classes in CITY_ONLY. The')
-    w('method\'s own status is the worse of the two, so a method that is complete in the session and strict in')
-    w('CityRender reads `partial`, and the JSON `paths` entry shows both.\n')
+    w('Status (OG-656). A method has one status: the one of the bodies that the program can run. The program has one')
+    w('production path since OG-746, `session` (every production source but city_*, which the program does not link, and')
+    w('the few classes in CITY_ONLY).\n')
     w('* `routed`: the bodies work, and neither they nor the bodies they forward to throw. This is no proof that the')
     w('  original behaviour is complete (see "What the rules cannot decide").')
     w('* `guarded`: every throw is a guard: null, wrong type, wrong order, missing owner, out of range, or a fault of')
@@ -3169,10 +3023,6 @@ def gen_sections(d, notes=None):
     w('  * `unported`: the text of the throw says that behaviour is missing; nobody has recorded whether play reaches it.')
     w('  * `undecided`: no rule decides the throw. It may be a check, or a gap whose text does not say so.')
     w('* `unbound`: no body on the session path. `none` (per path): no body on that path, and none is required.')
-    w('* `adapter`: a method of a port-side interface over the CityRender playback, not of an original one (the')
-    w('  script\'s CITY_ADAPTERS table, OG-641). RetailWorldSession must not bind it: it answers the same original')
-    w('  call on its own objects, in the body that `status_detail` names. The script exits when such a body is')
-    w('  missing, throws or does nothing. Not open work, but in the gate if the session ever reaches the interface.')
     w('')
     w('How a throw is classified, first match wins (`ThrowIndex.classify`):\n')
     w('1. An evidence row for the body settles all its throws.')
@@ -3205,14 +3055,12 @@ def gen_sections(d, notes=None):
     w('  than one call deep or in another class. "Throws outside host methods" lists those whose text says "not ported",')
     w('  and counts the rest by file.\n')
     w('Evidence rows are in port/host_inventory_evidence.tsv. Each needs an OG ticket or audit reference and a reason,')
-    w('names one body and one path (or both), and carries a hash of that body (comments and white space do not count).')
+    w('names one body and its path, and carries a hash of that body (comments and white space do not count).')
     w('`anchors` can pin other bodies that the reason rests on. When a marked body or an anchor changes or disappears,')
     w('the script stops and writes nothing, and `--check` fails. A new caller of an `unreachable` body is not noticed')
     w('unless it is in an anchor. `--hash NAME` prints the current hashes. A `forwards` row settles a')
     w('`forward_unresolved` body: an anchor names the function it calls, and the throws of that function count. When the')
     w('target is a lambda, the anchor is the function that binds it, and the reason says what the lambda does.')
-    w('The anchor `opcodes cityrender=HASH` pins the list of script opcodes that CityRender runs (`--hash opcodes`')
-    w('prints it): a row that says "no program contains this opcode" becomes stale when a script adds or drops one.')
     w('')
     w('Generator rules (OG-287; they supersede the counts and the role / backing rules quoted in "How the')
     w('inventory was computed", whose interface, implementation, phase and callee rules still apply):\n')
@@ -3225,7 +3073,7 @@ def gen_sections(d, notes=None):
     w('  through members, accessors, template facades, base classes and host interfaces, for any number of hops.')
     w('* A body that does nothing (`{}`, or only `(void)x;` / `static_cast<void>(x);` / `return;`) is `empty`;')
     w('  `documented-noop` when a comment says why, else `noop`.')
-    w('* Backing `app` now means only vulkan.cpp / city_view.cpp / city_assets.cpp (menu_runtime*.cpp is the K42 /')
+    w('* Backing `app` now means only city_view.cpp / city_assets.cpp (menu_runtime*.cpp is the K42 /')
     w('  K43 production owner). Backing decides the role only, not the status.')
     w('* Role: the 71 OG-184 host interfaces stay hosts; another interface is a host unless library classes')
     w('  outside world_host_* / world_session* implement it natively (>= 75%, or every method native or partial).')
@@ -3340,7 +3188,7 @@ def gen_sections(d, notes=None):
     L = []
     w = L.append
     w('## Acceptance gate: open host methods reachable from RetailWorldSession\n')
-    w('Gate: no host method reachable from the session is `strict`, `noop`, `unbound` or `adapter`. Reach is')
+    w('Gate: no host method reachable from the session is `strict`, `noop` or `unbound`. Reach is')
     w('interface-level and conservative: a host interface is reachable when its name appears in')
     w(', '.join(f"`{f}`" for f in t['session_reach_files']) + ' (world_session.h/.cpp and the world_host_*.h')
     w('headers they include, transitively), or it is a base of one that does. Every method of a reachable')
@@ -3665,16 +3513,10 @@ def main():
     ap.add_argument('--evidence', default=None, help='port/host_inventory_evidence.tsv')
     ap.add_argument('--json', default=None)
     ap.add_argument('--md', default=None)
-    ap.add_argument('--hash', metavar='NAME', help='print file, function and hash of the bodies whose name ends in NAME; `opcodes` prints the '
-                    'anchor of the script opcodes that CityRender runs')
+    ap.add_argument('--hash', metavar='NAME', help='print file, function and hash of the bodies whose name ends in NAME')
     ap.add_argument('--check', action='store_true', help='exit 1 when an output file would change')
     a = ap.parse_args()
     port = a.port
-    if a.hash == 'opcodes':
-        P = parse_port(port)
-        opcodes, unread = script_opcodes(P)
-        print(opcodes_anchor(opcodes), ', '.join(map(str, opcodes)), *(f'not read: {u}' for u in unread))
-        return
     if a.hash:
         for f in parse_port(port)['functions']:
             if ('::' + f['qual']).endswith('::' + a.hash):

@@ -15,14 +15,11 @@
 #include "world_session.h"
 
 // ---------------------------------------------------------------- OG-284: the application's world session
-// The run-time switch (STATE_MACHINE.md "OG-284"): `--retail-session` or OPENGANGSTAR_RETAIL_SESSION=1 replaces the
-// MainMenu Continue / New Game CityRender start with a production RetailWorldSession on the application
-// StateMachine. Off (the default) the old CityRender path runs unchanged until OG-288 / OG-289 / OG-290 retire it.
+// The MainMenu's Continue / New Game starts a production RetailWorldSession on the application StateMachine
+// (STATE_MACHINE.md "OG-284").
 //
 // ApplicationWorld holds the Application::Init 0x2d5591 owners that RetailApplication does not hold yet, in Init
-// order, and the RetailWorldSession over them. They are not RetailApplication members while the switch exists:
-// with it off, CityRender keeps its own RetailHud / RetailCameraManager (the OG-151 duplicates). OG-290 removes the
-// switch and moves them into RetailApplication. OG-679: the SoundManager is the application's one already
+// order, and the RetailWorldSession over them. They are not RetailApplication members yet. OG-679: the SoundManager is the application's one already
 // (presentImages). The rows whose original object is the world's are facades that resolve the session at the
 // call (the session is built after them and borrows them); a row reached with no session, or before the world
 // load step that creates its object, throws std::logic_error naming the original function.
@@ -77,7 +74,7 @@ class ApplicationWorld {
     // draws, over its scene). Unported layers throw std::logic_error naming the original function.
     void drawOverlays(SessionUiDraws& frame);
     // OG-407: the HUD draw list the last drawOverlays drew (CHudManager's draw2d calls, in issue order): the
-    // retail-session smoke pins it (the frame's pixels over the GPU's 3D scene are not reproducible across devices).
+    // opening smoke pins it (the frame's pixels over the GPU's 3D scene are not reproducible across devices).
     const RetailHudDrawList& lastHudDraw() const { return hudDrawn; }
     // OG-479: bIsInCutscene 0x4b67b0 as this world's session writes it (Application::appKeyPressed / appKeyReleased).
     bool inCutscene() const { return hudInCutscene; }

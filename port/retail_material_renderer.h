@@ -49,8 +49,8 @@ enum class RetailMaterialRendererClass : std::uint8_t {
 
 // How the native Vulkan renderer reproduces a class.
 enum class RetailVulkanMaterialPath : std::uint8_t {
-    cityMaterial, // vulkan.cpp city.materialPipelines[type] + city.frag materialMode == type
-    skyDecal,     // vulkan.cpp city.skyPipeline + city.frag materialMode 28 (GL_DECAL)
+    cityMaterial, // world_material_pipelines.cpp city.materialPipelines[type] + city.frag materialMode == type
+    skyDecal,     // world_material_pipelines.cpp city.skyPipeline + city.frag materialMode 28 (GL_DECAL)
     gameSwf,      // menu_swf.cpp / menu_raster.cpp (the GameSWF render handler's own raster)
     none,         // no Vulkan path: selecting it throws
 };

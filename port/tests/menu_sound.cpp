@@ -63,7 +63,7 @@ void menuSound(const std::filesystem::path& root, const std::filesystem::path& s
     strings.switchPack(0);
     RetailAudio audio(readRetailSoundIndex(files), std::make_unique<Recorder>(log, true));
     {
-        MenuRuntime menu(files, exports, strings, false, &audio);
+        MenuRuntime menu(files, exports, strings, &audio);
         if (&menu.soundManager() != &audio) throw std::runtime_error("The menu does not play on the application's SoundManager.");
         expect("play 29 loop; ", "GSMainMenu::ctor: a silent push(\"MainMenu\", true), then the music");
         menu.advance(1000.0 / 30);
@@ -82,7 +82,7 @@ void menuSound(const std::filesystem::path& root, const std::filesystem::path& s
     }
     // Without an output device the main menu opens, silent.
     RetailAudio silent(readRetailSoundIndex(files), std::make_unique<Recorder>(log, false));
-    MenuRuntime menu(files, exports, strings, false, &silent);
+    MenuRuntime menu(files, exports, strings, &silent);
     if (menu.menuHost().currentStateName() != "MainMenu" || silent.soundThreadStarted())
         throw std::runtime_error("Without an output device the main menu must open, with no music counted as started.");
     menu.enterGame();

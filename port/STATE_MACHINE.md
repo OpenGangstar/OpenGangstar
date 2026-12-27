@@ -2,7 +2,7 @@
 
 The original game runs every screen as a state of one `StateMachine` (ai/StateMachine.cpp). This
 document records how the native port owns it, the semantics verified from the disassembly, the
-GSLoading and GS3DStuff states, and what vulkan.cpp (OG-151) must switch to.
+GSLoading and GS3DStuff states, and the plan of OG-151 for the application's switch to them.
 
 Files: `port/retail_state_machine.h/.cpp`, `port/world_session.h/.cpp` (the session's use),
 `port/tests/retail_state_machine.cpp`, `port/tests/retail_state_machine_original.inc`,
@@ -234,10 +234,13 @@ owner). Door vehicle, s_vehicles, s_pickables and the world step state are still
 
 `GS3DStuff::draw` is native since OG-347 (`Lock::render` 0x2fd291, `RetailLock::render`).
 
-## OG-151: what vulkan.cpp must switch to
+## OG-151: what vulkan.cpp had to switch to
 
-vulkan.cpp (read only for OG-249) still drives its own local `StateMachine machine` with
-`StartupFrame` states and never enters the session's states. To switch:
+This was the plan. It is done (OG-284 to OG-288 below), and vulkan.cpp is gone since OG-746: startup_loop.cpp drives the
+application's machine and application_world.cpp holds the owners.
+
+vulkan.cpp (read only for OG-249) still drove its own local `StateMachine machine` with
+`StartupFrame` states and never entered the session's states. To switch:
 
 1. Own one `StateMachine` as the application's (the Application +0x40 object) and pass it as
    `RetailWorldSessionOwners::stateMachine`; drive the startup / menu frames on that same machine
@@ -286,7 +289,7 @@ lives as long as the application); a world session borrows it as `RetailWorldSes
 first GSLoading::draw paints under that translation, not the identity: the screen records it on each PaintFrame
 command (`RetailHudCommand::transformed`), and `retail_loading_screen_assets` compares four draws and the Init
 matrix with original execution (`retail_loading_screen_init_original.inc`,
-port/build/reviews/OG-284b/og284b_oracle.py). vulkan.cpp presents a completed draw list on the frame whose
+port/build/reviews/OG-284b/og284b_oracle.py). startup_loop.cpp presents a completed draw list on the frame whose
 `StateMachine::draw` produced it (`drawState`: _Draw's black clear at the screen dimensions, then the list), which
 happens once a world session runs `enterLoading` on `application->stateMachine()`.
 
@@ -325,13 +328,13 @@ and are not modelled.
 ### OG-319: the application owner
 
 Step 1 is done: `RetailApplication` (retail_application.h) is the production Application of
-`Application::InitWin32` 0x2d5821 / `Application::Init` 0x2d5591. vulkan.cpp's game start path builds one and
+`Application::InitWin32` 0x2d5821 / `Application::Init` 0x2d5591. startup_loop.cpp's game start path builds one and
 runs its startup frames on `RetailApplication::stateMachine()` (Application +0x40); the `--texture` preview keeps
 a local machine. It also owns the Init StringManager (+0x44: loadPack / switchPack(+0x54),
 loadStyles("./TextStyles.gmap")), the video driver's K02 state with GS3DStuff's orientation (InitWin32's
 SetOrientation(GetOrientation()) runs after the StringManager), and `RetailApplicationGSMenus`, the production
 `RetailGSMenusHost`, bound into its own `RetailApplicationStates`. MenuRuntime is bound with `bindMenu` where
-vulkan.cpp constructs it. The world session is still not constructed: the owners it lacks are listed in
+startup_loop.cpp constructs it. The world session was not constructed then: the owners it lacked are listed in
 `port/build/reviews/OG-319/notes.md`; when one exists, bind `session.applicationStates()` to
 `application.gsMenus()` (the session builds a second RetailApplicationStates over the same machine).
 
@@ -405,18 +408,14 @@ the message: Windows may end the process as soon as it is answered, and waits ab
 process lives on, the message loop ends as after a close, which at most writes the same bytes again. Automated runs ignore it, apart
 from the end of the loop. During the loading nothing is saved before `setGameLoaded`, as with a close.
 
-**CityRender** (the default) has no pause menu (OG-730) and no `SaveGame::SampleAndSave` source. Its clock stands still,
-its sounds stand still and go on (AUDIO.md), and the touches are cleared. The pause menu after the return, the save and
-the `PlayerTest::Stop` are missing. Its main menu is the original's in both modes.
-
 **Closing the window** (OG-739): `RetailApplication::saveOnQuit`, `Application::Quit` 0x2d4cda and 0x2d4dfc..0x2d4e22. A
 loaded game is saved unless the Mission's state is 4, which is every running mission. The Android activity is always paused
 before it ends (`onPause`; Java never calls `nativeDone`, and the only other caller of `Quit` is the main menu's own question,
 0x2ea722, where no game is loaded), so the original has saved in state 4 too by then. The port does the same:
 `Application::Pause` first, then the Quit, which writes the same bytes again or, in state 4, keeps the pause's save. A close
-of the game that is already paused is the Quit alone. CityRender saves nothing, and a smoke's end is no close of the window.
+of the game that is already paused is the Quit alone. A smoke's end is no close of the window.
 
-`--focus-pause-smoke-test` (ctest `focus_pause_session`, `focus_pause_prison`, `focus_pause_city`) sends the messages to
+`--focus-pause-smoke-test` (ctest `focus_pause_session`, `focus_pause_prison`) sends the messages to
 its own window in every state above and compares the save with the game's state, byte for byte. In the same states it
 closes the window, ends the Windows session, and loses the display device or the swapchain while the game is away. It also
 closes a caption while the pause menu opens. It never activates the window. `OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]` does it at random times under the random input of the other soaks.
@@ -446,21 +445,19 @@ The oracle filters the std::vector buffer allocations (STLport growth 4 / 8 / 16
 comparison skips the allocator lines, the entry markers of functions whose first callee is logged,
 and the SoundManager / PlayerTest getters.
 
-## OG-284: the production world session behind a run-time switch
+## OG-284: the production world session
 
-vulkan.cpp constructs the application's `RetailWorldSession` at the MainMenu Continue / New Game load start when the
-switch is on. **Switch:** `gangstar-wch.exe <data> --retail-session` or the environment variable
-`OPENGANGSTAR_RETAIL_SESSION=1` (`retailSessionRequested`, vulkan.h). Off (the default), the old CityRender start
-runs unchanged; OG-288 / OG-289 / OG-290 retire it and OG-290 removes the switch.
+startup_loop.cpp constructs the application's `RetailWorldSession` at the MainMenu Continue / New Game load start. Until OG-746 a
+second game, CityRender, stood beside it and `--retail-session` or `OPENGANGSTAR_RETAIL_SESSION=1` chose the session. The
+option is still accepted and does nothing; the variable is not read.
 
-`ApplicationWorld` (vulkan.cpp, before `presentImages`) holds, in Application::Init 0x2d5591 order, the owners
+`ApplicationWorld` (application_world.h) holds, in Application::Init 0x2d5591 order, the owners
 `RetailApplication` does not hold yet: the CNullDriver option word, Application +0x58 (Init 0x2d56f0 stores 60), the
 MaterialRenderer registry with the GameSWF handler (id 27) and `s_materialRenderer`, the SoundManager
 (`RetailAudio` with Preferences::LoadAndApply's bus volumes), the CameraManager, the MainMenu +0x68 byte
 (Menus::MainMenu::Notify 0x2ea478: 1 for Continue only), CHudManager (`RetailHud` over `./huds.bsprite`) and
 bIsInCutscene, irr::os::Randomizer, the lrand48 stream, GSFailure's cutscene statics and the K21 `RetailWorldAi`.
-They are not RetailApplication members while the switch exists: with it off CityRender keeps its own audio / HUD /
-camera (the OG-151 duplicates), and a second SoundManager would open a second output. The application's
+They are not RetailApplication members yet. The application's
 StateMachine, StringManager, video driver state, orientation, sprite globals and `RetailApplicationLoadingScreen`
 (OG-284b) are RetailApplication's and are lent as they are; the MenuManager is MenuRuntime's.
 
@@ -489,14 +486,14 @@ draw (a GS* menu push / pop still draws on its change frame: documented gap). Sh
 (popping its states, while the application's ScriptManager binding is still bound for the GS* menu dtors), then the
 application binding is cleared, before the menu runtime and the application.
 
-Switch-on opening smoke (`--opening-smoke-test --retail-session`, fresh save directory: New Game): GSLoading steps
+The opening smoke as it was first (`--opening-smoke-test`, fresh save directory: New Game): GSLoading steps
 0..13 complete over the retail data, steps 14..16 count, update 34 switches to GS3DStuff. Stops, recorded strictly:
 * `_Draw`, update 1: `ASprite::PaintModule 0x349e15` setTransform(1, s_global_transform) under Init's (-0.375,
   -0.375) translation is not rasterised (GL_LINEAR draw2DImage 0x2c5a91; OG-337).
 * `_Update`, update 35 (the first GS3DStuff::update; the smoke runs _Update only after the draw stop):
   `ScriptManager::setState 0x33f1ed` has no native owner (OG-327).
 
-## OG-288: the application HUD and menu routing (switch on)
+## OG-288: the application HUD and menu routing
 
 Application::_Update 0x2d4a01 runs the IUpdatables in registration order: InitWin32's TouchScreenWin32 /
 AccelerometerWin32 (not composed: `Win32TouchInput` is polled by the caller), then the CHudManager components
@@ -537,7 +534,7 @@ session dies. The MaterialRenderer registry is MenuRuntime's renderer's (`MenuRu
 registry; id 27 built once).
 
 OG-353: the GS* menus' CHudManager / SoundManager / CameraManager callees are no longer `RetailApplicationWorldRows`
-facades in vulkan.cpp. `RetailApplicationGSMenus` calls the bound owners itself: CHudManager::hide 0x323d69 / show
+facades in ApplicationWorld. `RetailApplicationGSMenus` calls the bound owners itself: CHudManager::hide 0x323d69 / show
 0x3235b1 / lock 0x3235e5 / unlock 0x3235ed on the session's K11 `RetailWorldHud` (the CHudManager view of the
 application's `RetailHud` with bIsInCutscene, CDrivingHud::show's Player read and the accelerometer controls; built in
 the RetailWorldSession constructor, so it lives as long as the world), SoundManager::pauseAllSounds 0x353349 /
@@ -565,9 +562,6 @@ OG-366 (with OG-354 ScriptManager::draw on the base): the root walk runs over th
 (SCENE_MANAGER.md "The root's Children"). The switch-on smoke completes 3 GSLoading draws, then `_Draw` stops in the
 scene update at the city node's OnAnimate (`ISceneNode::OnAnimate 0x273335 on GS3DStuff::loadCityPart 0x2df1f5's city
 node ...`); `_Update` still runs 400 updates without a stop (GS3DStuff at update 34).
-
-CityRender keeps its own HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`: the default
-(switch-off) path still uses them, so none is retired until OG-290 removes the switch.
 
 OG-343: `_Draw`'s `scene->update` / `drawAll` are not called on the switch-on path. The scene manager's
 render lists have a native owner (`RetailSceneManager`, SCENE_MANAGER.md) and the BulletTraceManager

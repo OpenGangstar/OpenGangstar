@@ -1,7 +1,7 @@
 # Lost swapchains, surfaces and devices (OG-648)
 
 A resized, minimised or moved window, a sleeping display, a changed display mode and a restarted driver make Vulkan calls
-fail. The game used to end with the VkResult. It now gets the picture back and goes on (`recoverVulkan` in `vulkan.cpp`,
+fail. The game used to end with the VkResult. It now gets the picture back and goes on (`recoverVulkan` in `vulkan_device.cpp`,
 `vulkan_recovery.h`).
 
 ## What each result does
@@ -27,7 +27,7 @@ fail. The game used to end with the VkResult. It now gets the picture back and g
 | `vkQueueWaitIdle`, `vkDeviceWaitIdle` | device lost, out of memory | `finishFrame`, `submitAndWait`, the menu text layer; the ones before a destruction ignore it |
 
 All presenting paths end in `beginFrame` and `finishFrame`: `SessionPicture::show` for the logo, the intro movie, the splash,
-the main menu, the loading screens and the retail session (OG-752, OG-755), and `presentCity` for CityRender.
+the main menu, the loading screens and the game (OG-752, OG-755).
 
 ## A frame
 
@@ -79,9 +79,7 @@ The original stands still while it is hidden: `onPause` and a lost window focus 
 The device is rebuilt, because everything on it has a source in memory or in the game data:
 
 - the model textures are read from the game data again (`prepareCityMaterialTextures`);
-- the HUD, caption and portrait textures keep their pixels (`CityTexture::source`);
-- the geometry is `CityRender::vertices` and `CityRender::indices`, with the last pose of everything that moves;
-- the retail session's `SessionFrameRenderer` is built again from the session, with the driver state that lasts from frame
+- `SessionFrameRenderer` is built again from the session with its textures and geometry, and with the driver state that lasts from frame
   to frame;
 - `SessionPicture` makes its picture and the 2D renderer's objects again, and the next frame's draws upload the textures they
   need: a draw names its pixels in memory. When only the surface or the window's size changed, the picture and the
@@ -104,9 +102,9 @@ retired all the same), the others are not called. Frames count from 1 over the w
 splash and menu are 1 to 4 in a smoke test. Each injected result, each loss and each recovery is a line on stderr.
 
 - `vulkan_recovery`: the results, their names, the switch, and what `SwapchainHistory` hands over, keeps and gives back.
-- `vulkan_recovery_city`, `vulkan_recovery_session` (`tests/vulkan_recovery.cmake`): every result in every presenting path,
+- `vulkan_recovery_session` (`tests/vulkan_recovery.cmake`): every result in every presenting path,
   losses during a recovery, the window's changes. The output and the pictures must be those of a run without them.
-- `vulkan_recovery_validation_city`, `vulkan_recovery_validation_session`: a mix of all under
+- `vulkan_recovery_validation_session`: a mix of all under
   `VK_LAYER_KHRONOS_validation`, without an error.
 
 ## The desktop of an automated run (OG-749)
@@ -114,13 +112,15 @@ splash and menu are 1 to 4 in a smoke test. Each injected result, each loss and 
 A window that is shown with `SW_SHOWNOACTIVATE` and has `WS_EX_NOACTIVATE` still took the foreground when it was minimised
 and restored. An automated run therefore opens its window on a Windows desktop of its own (`CreateDesktopW`,
 `SetThreadDesktop`; private_desktop.h), named `OpenGangstar-<process id>`. Nothing on it can reach the user's windows, the
-keyboard or the mouse. Swapchains, pictures, sound and the frame clock are the same there, and the logs of the session
+keyboard or the mouse. Swapchains, pictures and the frame clock are the same there, and the logs of the session
 smokes did not change.
 
 - A run is automated with any `--*-smoke-test`, with `OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP` or
   `OPENGANGSTAR_VULKAN_FAULTS`, or when its output or its errors go to a disk file. Its window cannot be seen; a run without
   a smoke option says so on stderr. `OPENGANGSTAR_BACKGROUND_WINDOW=0` shows the window of such a run, but not of a smoke
   test. A command that takes the output through a pipe, as the Launcher does, is no automated run.
+- An automated run is silent: the music, the game's sounds and the movie's sound play as zeros, so their clocks and the
+  volumes stay as they are. `background_start` measures it at the output device, from the movie to a New Game.
 - When Windows refuses the desktop the run ends with the reason and exit code 1. It never opens its window elsewhere.
 - The desktop goes with its last user: at the end of the run, or with the process after a crash or a kill.
 - `GetForegroundWindow` is never the window of such a run, so it does not read the gamepad.

@@ -1,6 +1,6 @@
 #pragma once
 
-// OG-748: --session-script-smoke-test <script>[:<case>] --retail-session. The retail session continues from a save that runs
+// OG-748: --session-script-smoke-test <script>[:<case>]. The retail session continues from a save that runs
 // one script, and the harness brings about what each of its commands waits for: it puts the player or his car on the checkpoint
 // (ScriptManager::moveObject), makes him take the car by the car button, deals the damage a target needs, sets the wanted level,
 // and taps the dialogs. It never writes a script's state, a command index or a result, so the script goes on by itself or stands.

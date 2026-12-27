@@ -134,14 +134,6 @@ class Rules(unittest.TestCase):
         self.check('if (n == 7) throw std::logic_error("Thing::run: a node is created twice."); total += n;',
                    ('guarded', 'guard'))
 
-    def test_script_hook(self):
-        host = ('#include "retail_thing.h"\nclass RetailMissionScriptHost final : public ThingHost {\n'
-                '    void run(int n) override { need(m().walk, "Thing::run")(n); }\n};\n')
-        bind = 'void bind(Hooks &hooks) { hooks.walk = [](int) {}; }\n'
-        for city, want in (('int unused() { return 0; }\n', 'unported'), (bind, 'undecided')):
-            port = Port(city=None, extra={'retail_mission.cpp': host, 'city_bind.cpp': city})
-            self.assertEqual(port.status("cityrender")[1], want)
-
     def test_unported_text_is_not_a_guard(self):
         self.check('if (!node) throw std::logic_error("Thing::run without a node is not ported."); total += n;',
                    ('partial', 'unported'))
@@ -189,16 +181,6 @@ class Rules(unittest.TestCase):
         self.assertEqual(port('').status(), ('noop', None))
         self.assertEqual(port(' /* done by the caller */ ').status(), ('documented-noop', None))
 
-    def test_counted_call(self):
-        def city(body):
-            return Port(city=None, extra={'city_thing.cpp': '#include "retail_thing.h"\nclass CityThing final : public ThingHost {\n'
-                                          '    void run(int n) override { ' + body + ' }\n'
-                                          '    void unbound(const char *what) { ++city.missionUnboundCalls[what]; }\n};\n'})
-        self.assertEqual(city('unbound("Thing::run");').status('cityrender'), ('strict', 'unported'))
-        self.assertEqual(city('if (!node) return unbound("Thing::run"); total += n;').status('cityrender'), ('partial', 'unported'))
-        self.assertEqual(city('++city.missionUnboundCalls["Thing::run"];').status('cityrender'), ('strict', 'unported'))
-        self.assertEqual(city('total += n;').status('cityrender'), ('routed', None))
-
     def test_gap_in_a_called_function(self):
         helper = 'total = helper(n); total += 1; } int helper(int n) { %s return n; '
         self.check(helper % 'if (n == 7) throw std::logic_error("Thing::run is not ported.");', ('partial', 'unported'))
@@ -219,12 +201,10 @@ class Owners(unittest.TestCase):
     def test_never_bound(self):
         self.assertEqual(self.found(), ['Radio::node'])
         self.assertEqual(self.found(city_radio_cpp='void f(Radio &r) { r.attach(nullptr); }\n'), ['Radio::node'])
-        self.assertEqual(self.found(vulkan_cpp='void f() { render->player = std::make_unique<Player>(*render->radio); }\n'),
-                         ['Radio::node'])
 
     def test_bound(self):
         self.assertEqual(self.found(world_host_radio_cpp='void f(Radio &r) { r.attach(nullptr); }\n'), [])
-        self.assertEqual(self.found(vulkan_cpp='void f() { player = std::make_unique<Player>(*radio); }\n'), [])
+        self.assertEqual(self.found(startup_loop_cpp='void f() { player = std::make_unique<Player>(*radio); }\n'), [])
 
 
 class Hooks(unittest.TestCase):
@@ -333,18 +313,21 @@ class Forwarding(unittest.TestCase):
 
 
 class Paths(unittest.TestCase):
-    def test_both_shown(self):
-        port = Port(city='throw std::logic_error("CityRender: Thing::run is not ported.");')
-        p = port.paths()
-        self.assertEqual((p['session']['status'], p['cityrender']['status']), ('routed', 'strict'))
-        self.assertEqual(H.combined(p), ('partial', 'unported'))
-
-    def test_missing_bodies(self):
-        self.assertEqual(Port(city=None).status('cityrender')[0], 'none')
+    def test_city_bodies_are_on_no_path(self):
+        port = Port(city='throw std::logic_error("Thing::run is not ported.");')
+        self.assertEqual(list(port.paths()), ['session'])
+        self.assertEqual(port.status(), ('routed', None))
         port = Port(extra={'city_part.cpp': '#include "retail_thing.h"\nclass CityPart final : public PartHost {\n'
                                             '    void part(int n) override { total += n; }\n    int total = 0;\n};\n'})
-        self.assertEqual(port.status('session', 'part')[0], 'unbound')
-        self.assertEqual(port.status('cityrender', 'part')[0], 'routed')
+        self.assertEqual(port.status(name='part')[0], 'unbound')
+
+    def test_an_interface_of_the_application_world_is_a_host(self):
+        rows = ('#include "retail_thing.h"\nclass Rows final : public PartHost {\n'
+                '    void part(int n) override { total += n; }\n    int total = 0;\n};\n')
+        for file, want in (('application_world.cpp', 'host'), ('world_host_rows.cpp', 'host'), ('retail_rows.cpp', 'seam')):
+            port = Port(extra={file: rows})
+            port.build()
+            self.assertEqual(H.role_of(port.recs)['PartHost'], want, file)
 
     def test_every_throw_is_indexed(self):
         port = Port(session='if (!node) throw std::logic_error("NULL"); total += n;')
@@ -404,7 +387,9 @@ class Evidence(unittest.TestCase):
         self.assertRegex(self.errors(row('guard', self.hash)[:-1])[0], 'cells')
 
     def test_wrong_path_and_duplicate(self):
-        self.assertRegex(self.errors(row('guard', self.hash, path='cityrender'))[0], 'not a body of the cityrender path')
+        self.assertRegex(self.errors(row('guard', self.hash, path='both'))[0], 'unknown mark or path')
+        city = row('guard', Port(session=THROWS).hash('CityThing::run'), file='city_thing.cpp', function='CityThing::run')
+        self.assertRegex(self.errors(city)[0], 'not a body of the session path')
         port = Port(session=THROWS, evidence=[row('guard', self.hash)] * 2)
         self.assertRegex(port.build()['evidence_errors'][0], 'already has a mark')
 
@@ -413,57 +398,6 @@ class Evidence(unittest.TestCase):
         r = row('guard', self.hash, anchors=f'world_host_part.h Deep::part={deep}')
         self.assertEqual(self.errors(r), [])
         self.assertRegex(self.errors(r, deep='total -= n;')[0], 'anchor .* changed')
-
-    LISTS = """std::vector<int> route() {
-    for (const auto expected : {21u, 70u, 25u, 89u}) {
-        auto payload = read(expected);
-        if (expected == 25) {
-            skip();
-            continue;
-        }
-        if (expected == 21) {
-            place();
-        } else {
-            route.driveCommands.emplace_back(expected, std::move(payload));
-        }
-    }
-    route.driveCommands.emplace_back(66, payload);
-}
-"""
-    PROGRAMS = """void start() {
-    script.emplace(CityScriptProgram{{{64, route.wait}, {%s, route.next}}});
-    CityScriptProgram program(1);
-    for (const auto& [opcode, payload] : route.%s)
-        program.front().push_back({opcode, payload});
-}
-"""
-
-    def opcodes(self, assets=LISTS, second='105', filled='driveCommands'):
-        port = Port(extra={'city_assets.cpp': assets, 'vulkan.cpp': self.PROGRAMS % (second, filled)})
-        port.build()
-        return H.script_opcodes(port.P)
-
-    def test_script_opcodes(self):
-        self.assertEqual(self.opcodes(), ([64, 66, 70, 89, 105], []))  # 21 and 25 are handled outside the programs
-
-    def test_script_opcodes_not_read(self):
-        self.assertEqual(self.opcodes(second='next')[1], ['vulkan.cpp:2'])
-        self.assertEqual(self.opcodes(filled='tail')[1], ['vulkan.cpp:4'])
-        whole = 'void start2() { run(loadCityScriptProgram(assets)); }\n'
-        self.assertIn('start2 (1)', self.opcodes(assets=self.LISTS + whole)[0])
-
-    def test_opcodes_anchor(self):
-        r = row('guard', self.hash, anchors=H.opcodes_anchor(self.opcodes()[0]))
-
-        def errors(**kw):
-            extra = {'city_assets.cpp': kw.get('assets', self.LISTS),
-                     'vulkan.cpp': self.PROGRAMS % (kw.get('second', '105'), 'driveCommands')}
-            return self.errors(r, extra=extra)
-        self.assertEqual(errors(), [])
-        self.assertEqual(errors(assets=self.LISTS.replace('{21u, 70u,', '{70u, 21u, 70u,')), [])  # the same opcodes
-        self.assertRegex(errors(second='114')[0], r'opcodes .* changed; .*\(now 64, 66, 70, 89, 114\)')
-        self.assertRegex(errors(assets=self.LISTS.replace('89u', '89u, 5u'))[0], 'opcodes .* changed')
-        self.assertRegex(errors(second='next')[0], 'cannot be read: vulkan.cpp:2')
 
     def test_command_stops_on_a_stale_row(self):
         port = Port(session=THROWS.replace('7', '8'))

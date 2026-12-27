@@ -36,13 +36,11 @@ class TouchScreenBase;
 class MenuRuntime {
 public:
     // `strings` is Application +0x44 (RetailApplication::strings), borrowed: it outlives the runtime.
-    // `retailSession`: the world session (--retail-session) loads Continue from Gangstar2.sav, so the main
-    // menu's FileStream::Exist answer is that file's (OG-183 review); otherwise the Windows checkpoint's.
     // OG-679: `applicationSound` is the application's one SoundManager (SoundManager::getInstance 0x2d40cd), borrowed: the
     // main menu starts and stops its music there, and everything the menus play goes to it, in the game too. Without it
     // (tests) the runtime plays on an own RetailAudio, without the music.
     MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                RetailStringManager& strings, bool retailSession = false, RetailAudio* applicationSound = nullptr);
+                RetailStringManager& strings, RetailAudio* applicationSound = nullptr);
     ~MenuRuntime();
     void advance(double milliseconds);
     // A touch (MenuManager::update's cursor 0): down while pressed. Moves without a press are not
@@ -56,8 +54,7 @@ public:
     // its +0x68 GameContinue byte: Continue (1) or New Game (0). Each take clears the request.
     bool takeNewGameRequest();
     bool takeContinueRequest();
-    // Menus::MainMenu::GotFocus's FileStream::Exist answer: the Windows checkpoint exists (the CityRender
-    // start), or Gangstar2.sav exists (the world session).
+    // Menus::MainMenu::GotFocus's FileStream::Exist answer: Gangstar2.sav exists.
     bool canContinue() const;
     // Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5 requested by Menus::MainMenu::Update.
     bool takeExitRequest();
@@ -142,7 +139,7 @@ public:
     static constexpr const char* twitterUrl =
         "http://ingameads.gameloft.com/redir/?from=GAN2&op=ANMP&game=GAN2&t=twitter"; // 0x413498
     // OG-288: the video driver's MaterialRenderer registry (Application::Init's createMaterialRenderers and the
-    // GameSWF render handler, id 27), built once by this runtime's renderer; the retail-session world borrows it
+    // GameSWF render handler, id 27), built once by this runtime's renderer; the world borrows it
     // rather than building a second one.
     RetailMaterialRendererRegistry& materialRenderers();
     const std::shared_ptr<RetailMaterialRenderer>& gameSwfMaterialRenderer();

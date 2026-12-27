@@ -9,7 +9,6 @@
 #include "retail_mission_car_explosion.h" // OG-427
 #include "retail_mission_lifecycle.h"
 #include "retail_player.h"
-#include "session_smokes.h"
 #include "world_static_batches.h"
 
 #include <array>

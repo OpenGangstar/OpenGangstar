@@ -156,11 +156,6 @@ add_executable(gangstar-wch
     session_script_checks.cpp
     session_smokes.cpp
     error_report.cpp
-    city_car_arrest_smoke.cpp
-    city_spy_target_smoke.cpp
-    city_combat_draw.cpp
-    city_items.cpp
-    city_view.cpp
     intro_movie.cpp
     main.cpp
     menu_font.cpp
@@ -172,7 +167,6 @@ add_executable(gangstar-wch
     session_ui_renderer.cpp
     startup_logo.cpp
     startup_loop.cpp
-    vulkan.cpp
     vulkan_device.cpp
     vulkan_recovery.cpp
     window_pause.cpp
@@ -182,10 +176,6 @@ add_executable(gangstar-wch
     ${session_ui_shaders}
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
-# vulkan.cpp exceeds the COFF section limit in Debug builds (C1128).
-if(MSVC)
-    set_source_files_properties(vulkan.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
-endif()
 target_compile_definitions(gangstar-wch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
 target_include_directories(gangstar-wch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${VULKAN_HEADERS}" "${WIN32_GAME_SOURCE}/ai"
     "${WIN32_GAME_SOURCE}/input" "${WCH_SOURCE}/persistence")
@@ -220,6 +210,16 @@ if(BUILD_TESTING)
     target_compile_definitions(private_desktop_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(private_desktop_test PRIVATE user32)
     add_test(NAME private_desktop COMMAND private_desktop_test)
+    # OG-746: a start without a smoke option (tests/background_start.cpp).
+    add_executable(background_start_test tests/background_start.cpp private_desktop.cpp)
+    target_compile_features(background_start_test PRIVATE cxx_std_17)
+    target_compile_definitions(background_start_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(background_start_test PRIVATE ole32 user32 winmm)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME background_start COMMAND background_start_test "$<TARGET_FILE:gangstar-wch>"
+            "${OPENGANGSTAR_RETAIL_ASSETS}" "${CMAKE_CURRENT_BINARY_DIR}/background_start/$<CONFIG>")
+        set_tests_properties(background_start PROPERTIES SKIP_REGULAR_EXPRESSION "OG-746 skip: " RUN_SERIAL TRUE TIMEOUT 300)
+    endif()
     # OG-724: the window messages that pause and resume the application.
     add_executable(window_pause_test tests/window_pause.cpp window_pause.cpp)
     target_compile_features(window_pause_test PRIVATE cxx_std_17)
@@ -579,7 +579,7 @@ if(BUILD_TESTING)
     add_executable(city_collision_test tests/city_collision.cpp tests/city_collision_world.cpp
         tests/city_collision_script.cpp tests/city_collision_fight.cpp tests/city_collision_lock.cpp
         tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp
-        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp session_smokes.cpp
+        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp
         world_static_batches.cpp)
     target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
     add_test(NAME city_collision COMMAND city_collision_test)
@@ -973,7 +973,7 @@ endif()
 
 # OG-746: the retail data readers and small shared rules the session's world is built from.
 if(BUILD_TESTING)
-    add_executable(retail_scene_data_test tests/retail_scene_data.cpp session_smokes.cpp world_static_batches.cpp)
+    add_executable(retail_scene_data_test tests/retail_scene_data.cpp world_static_batches.cpp)
     target_link_libraries(retail_scene_data_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)
         target_compile_options(retail_scene_data_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
@@ -2909,12 +2909,11 @@ if(BUILD_TESTING)
 endif()
 
 # OG-445: gangstar-wch.exe under VK_LAYER_KHRONOS_validation (tests/vulkan_validation.cmake): the startup smoke and
-# the opening smoke (the city material proof and the switch-off city frames) must log no validation error. Skipped
-# when the layer is not installed; needs a Vulkan GPU and a desktop session, as the smokes do. OG-452: the opening
-# retry smoke (the opening protection failed, retried and played to the payphone handoff) runs the same way; its exit
-# code is checked before the skip, so it still fails the test when the layer is missing.
+# the opening smoke (its frames and the material proof) must log no validation error. Skipped when the layer is not
+# installed; needs a Vulkan GPU and a desktop session, as the smokes do. A smoke's exit code is checked before the skip,
+# so it still fails the test when the layer is missing.
 if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-    foreach(mode smoke-test opening-smoke-test opening-retry-smoke-test)
+    foreach(mode smoke-test opening-smoke-test)
         add_test(NAME vulkan_validation_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
             "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/${mode}"
@@ -2922,12 +2921,37 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         set_tests_properties(vulkan_validation_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
+    # OG-474, OG-476: Continue over the game data's save, and over a save that cannot be read to its end.
+    foreach(start "continue" "continue-fallback empty" "continue-fallback truncated")
+        string(REPLACE " " ";" start_words "${start}")
+        list(POP_FRONT start_words start_option)
+        string(REPLACE " " "_" start_name "${start}")
+        string(REPLACE "-" "_" start_name "${start_name}")
+        add_test(NAME retail_session_${start_name} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/${start_name}"
+            "-DMODE=--${start_option}-smoke-test ${start_words}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(retail_session_${start_name} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
+    # OG-481: a mission started from the pause menu's list. OG-478: the pause menu, and back to the game.
+    foreach(smoke mission-start pause-resume)
+        string(REPLACE "-" "_" smoke_name "${smoke}")
+        add_test(NAME retail_session_${smoke_name} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/${smoke}-smoke-test"
+            "-DMODE=--${smoke}-smoke-test"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+        set_tests_properties(retail_session_${smoke_name} PROPERTIES
+            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
+    endforeach()
     # OG-664: the retail session's car entry, drive, radio stations, exit and quit to the main menu (AUDIO.md "OG-664"),
     # run the same way: the smoke's own checks decide the exit code.
     add_test(NAME retail_session_drive_radio COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/drive-radio-smoke-test"
-        "-DMODE=--drive-radio-smoke-test --retail-session"
+        "-DMODE=--drive-radio-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_drive_radio PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
@@ -2936,7 +2960,7 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     add_test(NAME retail_session_skip_aim COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/skip-aim-smoke-test"
-        "-DMODE=--skip-aim-smoke-test --retail-session"
+        "-DMODE=--skip-aim-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_skip_aim PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
@@ -2945,53 +2969,47 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     add_test(NAME retail_session_prison COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/prison-smoke-test"
-        "-DMODE=--prison-smoke-test --retail-session"
+        "-DMODE=--prison-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_prison PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-748: a second session after the quit to the main menu, as opening-retry-smoke-test has a second city.
+    # OG-748: a second session after the quit to the main menu.
     add_test(NAME retail_session_quit_to_menu COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/quit-to-menu-smoke-test"
-        "-DMODE=--quit-to-menu-smoke-test --retail-session"
+        "-DMODE=--quit-to-menu-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_quit_to_menu PROPERTIES
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-748: single mission scripts of the retail session, taken through their stages, and the failure cases
     # (MISSIONS.md "OG-748").
     foreach(check 1 17 33 18:death-in-scene 33:lost 33:arrest 33:arrest-refused 33:arrest-seated 33:crew
-            74:timeout)
+            74:timeout 18:traffic)
         string(REPLACE ":" "_" check_name "${check}")
         add_test(NAME retail_session_script_${check_name} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
             "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/script-${check_name}"
-            "-DMODE=--session-script-smoke-test ${check} --retail-session"
+            "-DMODE=--session-script-smoke-test ${check}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
         set_tests_properties(retail_session_script_${check_name} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
-    # OG-648: a lost swapchain, surface and device in every presenting path of both modes, and the window's changes
+    # OG-648: a lost swapchain, surface and device in every presenting path, and the window's changes
     # (VULKAN_RECOVERY.md); then a mix of them under the validation layer.
-    foreach(mode city session)
-        set(recovery_mode "--opening-smoke-test")
-        if(mode STREQUAL "session")
-            string(APPEND recovery_mode " --retail-session")
-        endif()
-        add_test(NAME vulkan_recovery_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
-            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
-            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_recovery/$<CONFIG>/${mode}" "-DMODE=${recovery_mode}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_recovery.cmake")
-        set_tests_properties(vulkan_recovery_${mode} PROPERTIES RUN_SERIAL TRUE)
-        add_test(NAME vulkan_recovery_validation_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
-            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
-            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/recovery-${mode}" "-DMODE=${recovery_mode}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
-        # OG-752: every 25th frame's 2D layers are also compared with the CPU reference (HUD.md "The 2D layers on the
-        # graphics device"), at the window's other sizes too; here and in the two tests below.
-        set_tests_properties(vulkan_recovery_validation_${mode} PROPERTIES
-            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=25;OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,createTargets:95:deviceLost,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
-            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    endforeach()
+    add_test(NAME vulkan_recovery_session COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_recovery/$<CONFIG>/session" "-DMODE=--opening-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_recovery.cmake")
+    set_tests_properties(vulkan_recovery_session PROPERTIES RUN_SERIAL TRUE)
+    add_test(NAME vulkan_recovery_validation_session COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/recovery-session" "-DMODE=--opening-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    # OG-752: every 25th frame's 2D layers are also compared with the CPU reference (HUD.md "The 2D layers on the
+    # graphics device"), at the window's other sizes too; here and in the two tests below.
+    set_tests_properties(vulkan_recovery_validation_session PROPERTIES
+        ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=25;OPENGANGSTAR_VULKAN_FAULTS=present:1:outOfDate,acquire:2:surfaceLost,present:3:deviceLost,present:4:suboptimal,acquire:20:outOfDate,window:30:640x360,window:40:minimize,window:44:restore,present:50:surfaceLost,acquire:60:deviceLost,submit:70:deviceLost,waitIdle:80:deviceLost,createSwapchain:81:outOfDate*2,createDevice:81:deviceLost,present:90:fullScreenLost,createSwapchain:91:outOfDate,window:95:854x480,createTargets:95:deviceLost,present:99:outOfDate,createSwapchain:100:outOfDate*2,acquire:104:timeout"
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-752: the renderer's test under the validation layer (it takes no arguments and ignores the script's).
     add_test(NAME session_ui_renderer_validation COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:session_ui_renderer_test>"
         "-DASSETS=none" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/session-ui-renderer" "-DMODE=--quick"
@@ -3002,34 +3020,24 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     add_test(NAME retail_session_keys COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/session-keys-smoke-test"
-        "-DMODE=--session-keys-smoke-test --retail-session"
+        "-DMODE=--session-keys-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_keys PROPERTIES
         ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=100"
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-705: the menus by keyboard and gamepad, in the retail session and on CityRender's bribe; OG-717: also by
-    # mouse and touch in CityRender's weapon shop and repair question (CONTROLS.md "The menus by keyboard and gamepad").
-    foreach(mode session city)
-        set(mode_options "--menu-keys-smoke-test")
-        if(mode STREQUAL "session")
-            string(APPEND mode_options " --retail-session")
-        endif()
-        add_test(NAME menu_keys_${mode} COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
-            "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
-            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/menu-keys-smoke-test-${mode}"
-            "-DMODE=${mode_options}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
-        set_tests_properties(menu_keys_${mode} PROPERTIES
-            ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=150"
-            SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    endforeach()
+    # OG-705: the menus by keyboard and gamepad (CONTROLS.md "The menus by keyboard and gamepad").
+    add_test(NAME menu_keys_session COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/menu-keys-smoke-test"
+        "-DMODE=--menu-keys-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(menu_keys_session PROPERTIES
+        ENVIRONMENT "OPENGANGSTAR_UI_COMPARE=150"
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-724: the window loses the focus, is minimised, locked and put to sleep in every state the run reaches, by messages
     # to the run's own window (STATE_MACHINE.md "Pause and resume").
-    foreach(mode session prison city)
+    foreach(mode session prison)
         set(mode_options "--focus-pause-smoke-test")
-        if(NOT mode STREQUAL "city")
-            string(APPEND mode_options " --retail-session")
-        endif()
         if(mode STREQUAL "prison")
             string(APPEND mode_options " --prison-smoke-test")
         endif()
@@ -3041,38 +3049,17 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         set_tests_properties(focus_pause_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
-    # OG-686: a Continue at script 18, then the player takes traffic cars by both doors and a police car (MISSIONS.md
-    # "OG-686"). The smoke's own checks decide the exit code; it makes its checkpoint save itself.
-    add_test(NAME take_traffic_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
-        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
-        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/take-car-smoke-test"
-        "-DMODE=--continue-smoke-test --take-car-smoke-test"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
-    set_tests_properties(take_traffic_car PROPERTIES
-        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-595: the same Continue, then an officer pulls the player out of the opening car and arrests them, up to the bribe
-    # (WANTED.md "OG-595").
-    add_test(NAME car_arrest COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
-        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
-        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/car-arrest-smoke-test"
-        "-DMODE=--continue-smoke-test --take-car-smoke-test"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
-    set_tests_properties(car_arrest PROPERTIES ENVIRONMENT "OPENGANGSTAR_OG595_CAR_ARREST=1"
-        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-664: the same start, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
+    # OG-664: the drive above, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
     add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/close-in-car"
-        "-DMODE=--drive-radio-smoke-test --retail-session"
+        "-DMODE=--drive-radio-smoke-test"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
     set_tests_properties(retail_session_close_in_car PROPERTIES ENVIRONMENT "OPENGANGSTAR_OG664_CLOSE_IN_CAR=1"
         SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
-    # OG-647: a start over saved options that are not the defaults, in both city modes (SAVES.md "OG-647").
-    foreach(mode city session drive)
+    # OG-647: a start over saved options that are not the defaults (SAVES.md "OG-647").
+    foreach(mode session drive)
         set(saved_options_mode "--saved-options-smoke-test")
-        if(NOT mode STREQUAL "city")
-            string(APPEND saved_options_mode " --retail-session")
-        endif()
         if(mode STREQUAL "drive") # the drive above, on the options' slides
             string(APPEND saved_options_mode " --drive-radio-smoke-test")
         endif()

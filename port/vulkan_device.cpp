@@ -6,6 +6,7 @@
 
 void check(VkResult result, const char* operation) { checkVulkan(result, operation); }
 
+namespace {
 // OG-648: true when the call did its work. Else its loss is kept for recoverVulkan; a fatal result throws.
 bool keepLoss(Vulkan& vk, VkResult result, const char* operation)
 {
@@ -22,7 +23,6 @@ bool keepLoss(Vulkan& vk, VkResult result, const char* operation)
     return false;
 }
 
-namespace {
 void destroySwapchains(Vulkan& vk, const std::vector<SwapchainHistory::Old>& swapchains)
 {
     for (const auto& old : swapchains) {
@@ -155,17 +155,14 @@ VkSurfaceCapabilitiesKHR surfaceCapabilities(Vulkan& vk)
 }
 
 // The extent is 0 x 0 while the surface has none (a minimised window): there is no swapchain to make then.
-VkSwapchainCreateInfoKHR swapchainInfo(Vulkan& vk, HWND window, bool renderScene)
+VkSwapchainCreateInfoKHR swapchainInfo(Vulkan& vk, HWND window)
 {
     const auto caps = surfaceCapabilities(vk);
     if (!caps.currentExtent.width || !caps.currentExtent.height)
         return {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (renderScene) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    constexpr VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT; // SessionPicture::show copies the picture there
     if ((caps.supportedUsageFlags & usage) != usage)
         throw std::runtime_error("The Vulkan surface does not support the required swapchain image usage.");
-    // OG-138 validation framebuffer dumps read the presented image back when the surface allows it.
-    if (renderScene) usage |= caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
     uint32_t count = 0;
     const auto getFormats = VK_CALL(vkGetPhysicalDeviceSurfaceFormatsKHR);
@@ -231,7 +228,7 @@ namespace {
 // until an image of the new one comes back from a presentation (beginFrame).
 bool createSwapchain(Vulkan& vk)
 {
-    auto info = swapchainInfo(vk, vk.window, vk.renderScene);
+    auto info = swapchainInfo(vk, vk.window);
     if (!info.imageExtent.width || !info.imageExtent.height) return false;
     info.oldSwapchain = vk.swapchains.handOver();
     // The implementation may free the images of a retired swapchain, also when the call fails: until there is a new one, no
@@ -248,8 +245,6 @@ bool createSwapchain(Vulkan& vk)
     info.oldSwapchain = VK_NULL_HANDLE;
     vk.suboptimal = false;
     vk.info = info;
-    vk.swapchainFormat = info.imageFormat;
-    vk.swapchainReadable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     destroySwapchains(vk, vk.swapchains.replace(next)); // before anything below can fail
     uint32_t count = 0;
     check(VK_CALL(vkGetSwapchainImagesKHR)(vk.device, next, &count, nullptr), "vkGetSwapchainImagesKHR");

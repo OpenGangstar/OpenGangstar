@@ -102,6 +102,13 @@ std::array<uint16_t, 2> cityTransformationTriangle(int32_t unknown72, int32_t un
 // (type 6 / 10 / 13) has no production GetMatID / GetTriID and throws.
 std::vector<CityCinematicPlacement> loadCityRespawnTargets(const CityAssets& city);
 
+// OG-468: PlayerTest::Respawn's choice among the metatype-125 objects of GameObjectManager list 2 (0x304ac4..0x304b7a,
+// loadCityRespawnTargets): first to last, the squared distance (dx * dx + dy * dy) + dz * dz from the player's
+// GetPosition in floats; the first object is taken, a later one only when strictly nearer (__aeabi_fcmplt, so a NaN
+// never replaces). Returns its index, or nothing for an empty list (no teleportTo call).
+std::optional<size_t> cityNearestRespawnTarget(const std::vector<CityCinematicPlacement>& targets,
+                                               const std::array<float, 3>& position);
+
 CityAssets loadCityAssets(FileSystemBase& assets);
 std::optional<std::array<float, 3>> findCityMissionTargetPosition(const CityAssets& city, const std::string& name);
 

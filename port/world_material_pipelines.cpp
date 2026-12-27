@@ -80,7 +80,7 @@ void releaseCityPipelines(CityMaterialPipelines& city)
         for (auto handle : city.materialPipelines[mode])
             if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
     city.materialPipelines = {};
-    for (auto* handle : {&city.captionPipeline, &city.skyPipeline, &city.sunGlowPipeline, &city.vehicleExteriorPipeline,
+    for (auto* handle : {&city.skyPipeline, &city.sunGlowPipeline, &city.vehicleExteriorPipeline,
                          &city.pipeline}) {
         if (*handle) VK_CALL(vkDestroyPipeline)(vk.device, *handle, nullptr);
         *handle = VK_NULL_HANDLE;
@@ -379,7 +379,7 @@ void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets
 
 // A texture-matrix binding's descriptor set from the city texture pool: its two textures (both loaded) and its
 // matrix region at `binding.offset` of `matrices`. OG-286c: prepareCityMaterialTextures writes the reserved ones; the
-// switch-on frame writes an actor material's at its first draw (SessionFrameRenderer::actorBinding).
+// session's frame writes an actor material's at its first draw (SessionFrameRenderer::actorBinding).
 void writeCityMaterialBinding(CityMaterialPipelines& city, const CityTextureBinding& key,
                               CityMaterialPipelines::Binding& binding, VkBuffer matrices)
 {
@@ -411,7 +411,7 @@ void writeCityMaterialBinding(CityMaterialPipelines& city, const CityTextureBind
 }
 
 // A city texture descriptor pool of `count` textureLayout sets (two combined image samplers and one uniform buffer
-// each). OG-286c review: also the switch-on frame's next pool when its driver-time sets fill one
+// each). OG-286c review: also the session frame's next pool when its driver-time sets fill one
 // (SessionFrameRenderer::reserveDriverSet).
 VkDescriptorPool createCityTexturePool(Vulkan& vk, uint32_t count)
 {
@@ -432,8 +432,6 @@ VkDescriptorPool createCityTexturePool(Vulkan& vk, uint32_t count)
 void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& assets, uint32_t extraSets)
 {
     auto& vk = city.context;
-    city.textureAssets = &assets; // OG-648
-    city.extraTextureSets = extraSets;
     const VkDescriptorSetLayoutBinding bindings[]{
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -744,14 +742,5 @@ void prepareCityPipeline(CityMaterialPipelines& city, VkExtent2D size, const Cit
         create(city.sunGlowPipeline, "vkCreateGraphicsPipelines (sun glow)");
         depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
         attachment.blendEnable = VK_FALSE;
-    }
-    if (options.overlay) {
-        depth.depthTestEnable = depth.depthWriteEnable = VK_FALSE;
-        attachment.blendEnable = VK_TRUE;
-        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        create(city.captionPipeline, "vkCreateGraphicsPipelines (caption)");
     }
 }

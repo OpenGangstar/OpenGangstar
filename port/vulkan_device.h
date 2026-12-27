@@ -41,13 +41,9 @@ struct Vulkan {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
     std::vector<VkImage> images;
-    // OG-138 validation: swapchain format and whether its images can be read back.
-    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
-    bool swapchainReadable = false;
 
     // OG-648 (VULKAN_RECOVERY.md).
     HWND window = nullptr;
-    bool renderScene = false;             // the swapchain images are color attachments too
     VkSwapchainCreateInfoKHR info{};      // the swapchain's, oldSwapchain NULL
     VulkanRecovery loss = VulkanRecovery::none; // what the last calls lost, until recoverVulkan has it back
     bool suboptimal = false;              // VK_SUBOPTIMAL_KHR since the swapchain was made
@@ -91,7 +87,6 @@ template<class Run> VkResult recoverable(Vulkan& vk, VulkanCall call, Run run)
     return result;
 }
 
-bool keepLoss(Vulkan& vk, VkResult result, const char* operation);
 VkDeviceMemory allocate(const Vulkan& vk, const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags);
 bool recoverVulkan(Vulkan& vk);
 bool waitForVulkan(Vulkan& vk);

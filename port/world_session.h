@@ -406,7 +406,7 @@ struct RetailWorldSessionOwners {
     // CIrrDeviceStub's ctor (initTimer 0x1e095c, reached from appInit 0x2d2758's createDevice 0x2d27ce) starts it once
     // at device creation, before Application::InitWin32 / Init; it runs for the device's life, so a later session
     // continues its time rather than restarting it at 0. The application owns it over the device clock
-    // (vulkan.cpp presentImages); a test injects its own. NULL: RetailWorldSession::virtualTimer() throws.
+    // (startup_loop.cpp presentImages); a test injects its own. NULL: RetailWorldSession::virtualTimer() throws.
     RetailVirtualTimer *virtualTimer = nullptr;
     // OG-398: ScriptManager +0x4e's application owner (RetailApplication::scriptManagerTutorials), handed to the K29
     // host. NULL (no application): the K29 host holds its own word.

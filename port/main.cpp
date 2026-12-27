@@ -9,8 +9,9 @@
 #include "private_desktop.h"
 #include "retail_device_screen.h"
 #include "startup_logo.h"
+#include "startup_loop.h"
 #include "session_script_checks.h"
-#include "vulkan.h"
+#include "session_smokes.h"
 #include "win32_touch.h"
 #include "window_pause.h"
 
@@ -27,50 +28,14 @@
 #include <utility>
 
 namespace {
-// OG-183: --continue-smoke-test writes its own Windows checkpoint (OpenGangstar.sav) into the fresh, empty
-// --save-dir before the menu reads it: script 18 (the opening checkpoint) at the shipped Gangstar2.sav's player
-// position (read from the game data, never written), as the matrix's make_checkpoint does. The opening smoke
-// test then takes Continue from it: ScriptManager::loadGame(false) 0x33ef25 over the checkpoint.
 void requireFreshSaveDirectory(const std::filesystem::path& saves, const char* flag)
 {
     if (saves.empty() || (std::filesystem::exists(saves) && !emptyButForErrorLog(saves)))
         throw std::runtime_error(std::string(flag) + " writes its own save: give a fresh, empty --save-dir.");
 }
 
-void writeContinueSmokeCheckpoint(ResourceFileSystem& assets, const std::filesystem::path& saves)
-{
-    requireFreshSaveDirectory(saves, "--continue-smoke-test");
-    const std::unique_ptr<IFileStream> shipped(assets.openResource(retailSaveFilename));
-    if (!shipped) throw std::runtime_error("--continue-smoke-test needs the game data's Gangstar2.sav position.");
-    const auto position = restoreRetailSavedState(readRetailSave(*shipped), 0).position;
-    if (!position) throw std::runtime_error("The game data's Gangstar2.sav has no player position.");
-    RetailSavedState state;
-    state.cash = 5000;
-    state.context = 0;
-    state.position = position;
-    state.armor[0] = 0;
-    state.completedScripts = {{windowsOpeningCheckpointScript, -1}};
-    // OG-492: the statics a checkpoint saved after a death and a lost mission carries (blocks 7, 9, 11 set and 10
-    // clear, so a swap with block 10 shows; verifyCheckpointFlags sets each block alone), which the Continue smoke
-    // checks CityRender restores.
-    const WindowsCheckpointFlags flags{true, true, false, true};
-    storeWindowsCheckpointFlags(state, flags);
-    writeWindowsOpeningCheckpoint(assets, state);
-    const auto menu = readWindowsOpeningCheckpoint(assets);
-    const auto game = loadWindowsCheckpointGame(assets, loadCityScriptProgram(assets));
-    const auto* loaded = game && game->loaded ? &game->state : nullptr;
-    if (!menu || !loaded || loaded->cash != state.cash || loaded->position != state.position ||
-        windowsCheckpointFlags(*loaded) != flags || windowsCheckpointFlags(*menu) != flags ||
-        loaded->armor != state.armor || loaded->completedScripts.size() != 1 ||
-        loaded->completedScripts.front().script != windowsOpeningCheckpointScript ||
-        requireWindowsCheckpointHandoff(*loaded) != windowsOpeningCheckpointScript)
-        throw std::runtime_error("The Continue smoke test checkpoint did not load back through ScriptManager::loadGame.");
-    std::cout << "Wrote a script 18 Windows checkpoint to the fresh save directory for the Continue smoke test.\n"
-              << std::flush;
-}
-
 // OG-476: the marker a smoke run leaves in the fresh save directory it was given, so that a later smoke can tell that
-// directory from a real one (a user's save directory never holds it). Written by --opening-smoke-test --retail-session
+// directory from a real one (a user's save directory never holds it). Written by --opening-smoke-test
 // (whose Gangstar2.sav the session Continue smoke continues) and --quit-to-menu-smoke-test, into a directory that
 // was absent or empty when the run started.
 constexpr char smokeSaveDirMarker[] = "OpenGangstar.smoke-save-dir";
@@ -111,8 +76,8 @@ SaveBytes readShippedRetailSave(ResourceFileSystem& assets)
     return bytes;
 }
 
-// OG-474: --continue-smoke-test --retail-session takes Continue on the session over a real Gangstar2.sav. The
-// --save-dir holds the save the session wrote itself in an earlier --opening-smoke-test --retail-session run into a
+// OG-474: --continue-smoke-test takes Continue on the session over a real Gangstar2.sav. The
+// --save-dir holds the save the session wrote itself in an earlier --opening-smoke-test run into a
 // fresh directory (Mission::start's SaveGame::SampleAndSave). OG-476: that directory must hold exactly that
 // Gangstar2.sav and the smoke marker the earlier run left (markSmokeSaveDirectory), so a user's save directory is
 // never continued. A fresh, empty --save-dir gets a copy of the game data's shipped Gangstar2.sav instead (read
@@ -124,20 +89,20 @@ void writeSessionContinueSave(ResourceFileSystem& assets, const std::filesystem:
         const auto entries = saves.empty() ? 0 : std::distance(std::filesystem::directory_iterator(saves), {});
         if (saves.empty() || entries != 2 || !std::filesystem::is_regular_file(saves / retailSaveFilename) ||
             !hasSmokeSaveDirectoryMarker(saves))
-            throw std::runtime_error("--continue-smoke-test --retail-session needs a --save-dir holding the "
-                                     "Gangstar2.sav and the marker an earlier --opening-smoke-test --retail-session "
+            throw std::runtime_error("--continue-smoke-test needs a --save-dir holding the "
+                                     "Gangstar2.sav and the marker an earlier --opening-smoke-test "
                                      "run left there, or a fresh, empty one.");
         std::cout << "Continuing the retail session over the save directory's own Gangstar2.sav.\n" << std::flush;
         return;
     }
-    requireFreshSaveDirectory(saves, "--continue-smoke-test --retail-session");
+    requireFreshSaveDirectory(saves, "--continue-smoke-test");
     const auto bytes = readShippedRetailSave(assets);
     assets.replaceSaveFile(retailSaveFilename, bytes);
     std::cout << "Copied the game data's Gangstar2.sav (" << bytes.size()
               << " bytes) to the fresh save directory for the session Continue smoke test.\n" << std::flush;
 }
 
-// OG-481: --mission-start-smoke-test --retail-session continues from a save that lists available missions: the game
+// OG-481: --mission-start-smoke-test continues from a save that lists available missions: the game
 // data's shipped Gangstar2.sav (read only) decoded with the port's save codec, its block 15 (the running root scripts,
 // SaveGame::SampleAndSave's (script ID, Script +0x38 context) pairs) replaced by scripts 18 and 19 in context 0, and
 // encoded again (encodeRetailSave) into the fresh, empty --save-dir. Scripts 18 / 19 start with WaitCheckpoint
@@ -166,7 +131,7 @@ void writeMissionStartSave(ResourceFileSystem& assets, const std::filesystem::pa
               << std::flush;
 }
 
-// OG-702: --prison-smoke-test --retail-session continues in the prison: the shipped save with block 12 (PlayerTest's
+// OG-702: --prison-smoke-test continues in the prison: the shipped save with block 12 (PlayerTest's
 // context) 1 and block 15 (the running root scripts) script 48 in context 1, the story's first prison script, and scripts
 // 21 and 43 in context 0, the optional races of the city. A spliced test state, as writeMissionStartSave's.
 void writePrisonSave(ResourceFileSystem& assets, const std::filesystem::path& saves)
@@ -190,13 +155,13 @@ void writePrisonSave(ResourceFileSystem& assets, const std::filesystem::path& sa
               << "fresh save directory for the prison smoke test.\n" << std::flush;
 }
 
-// OG-476: --continue-fallback-smoke-test <empty|truncated> --retail-session writes a Gangstar2.sav SaveGame::
+// OG-476: --continue-fallback-smoke-test <empty|truncated> writes a Gangstar2.sav SaveGame::
 // LoadAndApply 0x34425d refuses into the fresh, empty --save-dir: an empty file, or the game data's shipped save with
 // its last byte cut (Persistence::ReadBlock's short read in its last block). The session's Continue is then the New
 // Game ScriptManager::loadGame 0x33ef25 makes with resetGame(false, -1), over what the blocks before the cut applied.
 void writeSessionContinueFallbackSave(ResourceFileSystem& assets, const std::filesystem::path& saves, bool empty)
 {
-    requireFreshSaveDirectory(saves, "--continue-fallback-smoke-test --retail-session");
+    requireFreshSaveDirectory(saves, "--continue-fallback-smoke-test");
     SaveBytes bytes;
     if (!empty) {
         bytes = readShippedRetailSave(assets);
@@ -205,33 +170,6 @@ void writeSessionContinueFallbackSave(ResourceFileSystem& assets, const std::fil
     assets.replaceSaveFile(retailSaveFilename, bytes);
     std::cout << "Wrote " << (empty ? "an empty" : "a truncated") << " Gangstar2.sav (" << bytes.size()
               << " bytes) to the fresh save directory for the session Continue fallback smoke test.\n" << std::flush;
-}
-
-// OG-474: --continue-fallback-smoke-test <empty|truncated> writes an OpenGangstar.sav that SaveGame::LoadAndApply
-// 0x34425d refuses into the fresh, empty --save-dir: an empty file (FileStream::Size() <= 0) or the script 18
-// checkpoint with its last byte cut (Persistence::ReadBlock's short read). The main menu still offers Continue
-// (FileStream::Exist), and Continue is the New Game ScriptManager::loadGame 0x33ef25 makes with resetGame(false, -1)
-// at 0x33ef74: the opening smoke then presses Continue and expects the New Game digest.
-void writeContinueFallbackCheckpoint(ResourceFileSystem& assets, const std::filesystem::path& saves, bool empty)
-{
-    requireFreshSaveDirectory(saves, "--continue-fallback-smoke-test");
-    SaveBytes bytes;
-    if (!empty) {
-        RetailSavedState state;
-        state.cash = 5000;
-        state.context = 0;
-        state.position = SavePosition{0.f, 0.f, 0.f};
-        state.armor[0] = 0;
-        state.completedScripts = {{windowsOpeningCheckpointScript, -1}};
-        bytes = encodeRetailSave(sampleRetailSave(state, windowsOpeningCheckpointVersion, 0));
-        bytes.pop_back();
-    }
-    assets.replaceSaveFile(windowsCheckpointFilename, bytes);
-    const auto game = loadWindowsCheckpointGame(assets, loadCityScriptProgram(assets));
-    if (!game || game->loaded)
-        throw std::runtime_error("SaveGame::LoadAndApply accepted the Continue fallback smoke test checkpoint.");
-    std::cout << "Wrote " << (empty ? "an empty" : "a truncated") << " Windows checkpoint (" << bytes.size()
-              << " bytes) to the fresh save directory for the Continue fallback smoke test.\n" << std::flush;
 }
 
 SplashLayer readSplashLayer(FileSystemBase& assets, const SwfBitmap& shape)
@@ -328,7 +266,7 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
 // OPENGANGSTAR_BACKGROUND_WINDOW=1, OPENGANGSTAR_FRAME_DUMP or OPENGANGSTAR_VULKAN_FAULTS, or writes its standard output or
 // error to a disk file (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground window, but not for a
 // --*-smoke-test. Port-only: the original is an Android activity. presentImages shows the window with SW_SHOWNOACTIVATE
-// when WS_EX_NOACTIVATE is set.
+// when WS_EX_NOACTIVATE is set, and mutes the game's and the movie's sound then.
 bool backgroundWindowRequested()
 {
     wchar_t value[8]{};
@@ -400,47 +338,28 @@ int wmain(int argc, wchar_t** argv)
     startErrorReport(argc, argv);
     bool smokeTest = false;
     bool openingSmokeTest = false;
-    bool openingRetryTest = false; // OG-452: --opening-retry-smoke-test
-    bool lostRaceTest = false;     // OG-460: --lost-race-smoke-test (with a script 33 checkpoint)
-    bool continueTest = false;     // OG-183: --continue-smoke-test (writes its own checkpoint)
+    bool continueTest = false;     // OG-474: --continue-smoke-test
     std::optional<bool> continueFallbackEmpty; // OG-474: --continue-fallback-smoke-test <empty|truncated>
-    bool quitToMenuTest = false;   // OG-476: --quit-to-menu-smoke-test (with --retail-session)
-    bool pauseResumeTest = false;  // OG-478: --pause-resume-smoke-test (with --retail-session)
-    bool missionStartTest = false; // OG-481: --mission-start-smoke-test (with --retail-session)
-    bool pedestrianHitTest = false; // OG-489: --pedestrian-hit-smoke-test (the City path's Continue)
-    bool explosionVictimsTest = false; // OG-427: --explosion-victims-smoke-test (the City path's Continue)
-    bool leaveCarTest = false;     // OG-500: --leave-car-smoke-test (with a script 19, 20 or 33 checkpoint)
-    bool drivingControlsTest = false; // OG-525: --driving-controls-smoke-test (with a script 19 checkpoint)
-    bool arrestTest = false;       // OG-532: --arrest-smoke-test (with a script 33 checkpoint; OG-561: or script 18)
-    bool deathTest = false;        // OG-565: --death-smoke-test (with a script 18 checkpoint; OG-576: or script 26)
-    bool arrestRefusedTest = false; // OG-596: --arrest-refused-smoke-test (--arrest-smoke-test, CopBribe refused)
-    bool playerGunTest = false;    // OG-634: --player-gun-smoke-test (with a script 18 checkpoint)
-    bool playerSniperTest = false; // OG-634: --player-sniper-smoke-test (with a script 18 checkpoint)
-    bool driveRadioTest = false;   // OG-664: --drive-radio-smoke-test (with --retail-session)
-    bool prisonTest = false;       // OG-702: --prison-smoke-test (with --retail-session)
-    bool skipAimTest = false;      // OG-355: --skip-aim-smoke-test (with --retail-session)
-    bool savedOptionsTest = false; // OG-647: --saved-options-smoke-test (both city modes)
-    bool arriveSeatedTest = false; // OG-671: --arrive-seated-smoke-test (any mission checkpoint, script 18 to 36)
-    bool parkCarTest = false;      // OG-579: --park-car-smoke-test (any mission checkpoint with a script car)
-    bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test (with --retail-session)
-    bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test (both city modes)
-    bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test (both city modes)
-    SessionScriptCheckRequest scriptCheck; // OG-748: --session-script-smoke-test (with --retail-session)
-    bool takeCarTest = false;      // OG-686: --take-car-smoke-test (as parkCarTest)
-    bool retailSession = retailSessionRequested(); // OG-284: OPENGANGSTAR_RETAIL_SESSION=1
+    bool quitToMenuTest = false;   // OG-476: --quit-to-menu-smoke-test
+    bool pauseResumeTest = false;  // OG-478: --pause-resume-smoke-test
+    bool missionStartTest = false; // OG-481: --mission-start-smoke-test
+    bool driveRadioTest = false;   // OG-664: --drive-radio-smoke-test
+    bool prisonTest = false;       // OG-702: --prison-smoke-test
+    bool skipAimTest = false;      // OG-355: --skip-aim-smoke-test
+    bool savedOptionsTest = false; // OG-647: --saved-options-smoke-test
+    bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test
+    bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test
+    bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test
+    SessionScriptCheckRequest scriptCheck; // OG-748: --session-script-smoke-test
     std::filesystem::path texture;
     std::filesystem::path saves;
     std::optional<RetailLanguage> language;
     if (argc < 2) {
         std::cerr << "Usage: gangstar-wch.exe <extracted game data folder> [--language <name>] [--save-dir <folder>] "
-                     "[--texture <file>] [--smoke-test | --opening-smoke-test | --opening-retry-smoke-test | "
-                     "--lost-race-smoke-test | --continue-smoke-test | --continue-fallback-smoke-test "
-                     "<empty|truncated> | --quit-to-menu-smoke-test | --pause-resume-smoke-test | --mission-start-smoke-test | "
-                     "--pedestrian-hit-smoke-test | --explosion-victims-smoke-test | --leave-car-smoke-test | "
-                     "--driving-controls-smoke-test | --arrest-smoke-test | --arrest-refused-smoke-test | "
-                     "--death-smoke-test | --player-gun-smoke-test | --player-sniper-smoke-test | "
-                     "--drive-radio-smoke-test | --saved-options-smoke-test] "
-                     "[--retail-session] [--error-dialog]\n";
+                     "[--texture <file>] [--smoke-test | --opening-smoke-test | --continue-smoke-test | "
+                     "--continue-fallback-smoke-test <empty|truncated> | --quit-to-menu-smoke-test | "
+                     "--pause-resume-smoke-test | --mission-start-smoke-test | --drive-radio-smoke-test | "
+                     "--saved-options-smoke-test] [--error-dialog]\n";
         recordFatalError("No game data folder was given. Start the game from the Launcher, or drop the folder with the "
                          "extracted game data onto gangstar-wch.exe.");
         return 2;
@@ -454,28 +373,15 @@ int wmain(int argc, wchar_t** argv)
             } else if (std::wcscmp(argv[i], L"--opening-smoke-test") == 0) {
                 smokeTest = true;
                 openingSmokeTest = true;
-            } else if (std::wcscmp(argv[i], L"--opening-retry-smoke-test") == 0) {
-                // OG-452: the opening smoke's New Game start, then the opening protection failed, retried and
-                // played on to the payphone handoff with real input (MISSIONS.md "OG-452").
-                smokeTest = true;
-                openingSmokeTest = true;
-                openingRetryTest = true;
-            } else if (std::wcscmp(argv[i], L"--lost-race-smoke-test") == 0) {
-                // OG-460: the opening smoke's Continue from a script 33 checkpoint, then script 33's race lost with
-                // real input (the player leaves the car) and the failure retried (MISSIONS.md "OG-460").
-                smokeTest = true;
-                openingSmokeTest = true;
-                lostRaceTest = true;
             } else if (std::wcscmp(argv[i], L"--continue-smoke-test") == 0) {
-                // OG-183: the opening smoke's Continue from a script 18 checkpoint this run writes into the fresh
-                // --save-dir (writeContinueSmokeCheckpoint).
+                // OG-474: the opening smoke's Continue over a real Gangstar2.sav (writeSessionContinueSave).
                 smokeTest = true;
                 openingSmokeTest = true;
                 continueTest = true;
             } else if (std::wcscmp(argv[i], L"--continue-fallback-smoke-test") == 0 && i + 1 < argc &&
                        (std::wcscmp(argv[i + 1], L"empty") == 0 || std::wcscmp(argv[i + 1], L"truncated") == 0)) {
-                // OG-474: the opening smoke's Continue from an OpenGangstar.sav LoadAndApply refuses, which is the
-                // New Game (writeContinueFallbackCheckpoint).
+                // OG-474: the opening smoke's Continue from a Gangstar2.sav LoadAndApply refuses, which is the
+                // New Game (writeSessionContinueFallbackSave).
                 smokeTest = true;
                 openingSmokeTest = true;
                 continueFallbackEmpty = std::wcscmp(argv[++i], L"empty") == 0;
@@ -488,33 +394,33 @@ int wmain(int argc, wchar_t** argv)
                 openingSmokeTest = true;
                 quitToMenuTest = true;
             } else if (std::wcscmp(argv[i], L"--pause-resume-smoke-test") == 0) {
-                // OG-478: Continue on the retail session over the game data's Gangstar2.sav, the HUD pause button
+                // OG-478: Continue over the game data's Gangstar2.sav, the HUD pause button
                 // (GSInGameMenu, Menus::Map), then the IGMenu btnBack back to GS3DStuff, over a fresh --save-dir.
                 smokeTest = true;
                 openingSmokeTest = true;
                 pauseResumeTest = true;
             } else if (std::wcscmp(argv[i], L"--mission-start-smoke-test") == 0) {
-                // OG-481: Continue on the retail session over a save running scripts 18 and 19 (writeMissionStartSave),
+                // OG-481: Continue over a save running scripts 18 and 19 (writeMissionStartSave),
                 // the pause, ServiceMissions and its btnStartMission (Widgets::Mission::OnEvent 0x2ed215), then the
                 // resumed world's WaitCheckpoint and MissionStart, over a fresh --save-dir.
                 smokeTest = true;
                 openingSmokeTest = true;
                 missionStartTest = true;
             } else if (std::wcscmp(argv[i], L"--drive-radio-smoke-test") == 0) {
-                // OG-664: Continue on the retail session over the game data's Gangstar2.sav, then touches on the HUD: the
+                // OG-664: Continue over the game data's Gangstar2.sav, then touches on the HUD: the
                 // enter-car button, the pedals, two swipes on the Radio, the exit button, and the in-game menu's quit to
                 // the main menu, over a fresh --save-dir.
                 smokeTest = true;
                 openingSmokeTest = true;
                 driveRadioTest = true;
             } else if (std::wcscmp(argv[i], L"--skip-aim-smoke-test") == 0) {
-                // OG-355: Continue on the retail session over the game data's Gangstar2.sav, then touches on the skip
+                // OG-355: Continue over the game data's Gangstar2.sav, then touches on the skip
                 // button of script 17's cinematic and on the sight of the sniper rifle and the camera.
                 smokeTest = true;
                 openingSmokeTest = true;
                 skipAimTest = true;
             } else if (std::wcscmp(argv[i], L"--prison-smoke-test") == 0) {
-                // OG-702: Continue on the retail session in the prison while two races wait in the city, the quit to the
+                // OG-702: Continue in the prison while two races wait in the city, the quit to the
                 // main menu, Continue again, then the story's way out of the prison and into it, over a fresh --save-dir.
                 smokeTest = true;
                 openingSmokeTest = true;
@@ -526,133 +432,33 @@ int wmain(int argc, wchar_t** argv)
                 openingSmokeTest = true;
                 sessionKeysTest = true;
             } else if (std::wcscmp(argv[i], L"--session-script-smoke-test") == 0) {
-                // OG-748: --session-script-smoke-test <script>[:<case>]: Continue on the retail session from a save that runs
+                // OG-748: --session-script-smoke-test <script>[:<case>]: Continue from a save that runs
                 // this one script, which is then taken through its stages (session_script_checks.h), over a fresh --save-dir.
                 if (++i == argc) throw std::runtime_error("--session-script-smoke-test expects <script>[:<case>].");
                 smokeTest = true;
                 openingSmokeTest = true;
                 scriptCheck = parseSessionScriptCheck(std::filesystem::path(argv[i]).u8string());
             } else if (std::wcscmp(argv[i], L"--menu-keys-smoke-test") == 0) {
-                // OG-705: the menus by the window's key messages and by pad states: with --retail-session every menu of the
-                // running game (application_input_smoke.cpp), otherwise the bribe of two arrests on CityRender, over its own
-                // script 18 checkpoint. OPENGANGSTAR_OG705_SOAK=<seed>:<frames> gives the session random input instead.
+                // OG-705: the menus by the window's key messages and by pad states: every menu of the running game
+                // (application_input_smoke.cpp). OPENGANGSTAR_OG705_SOAK=<seed>:<frames> gives random input instead.
                 smokeTest = true;
                 openingSmokeTest = true;
                 menuKeysTest = true;
             } else if (std::wcscmp(argv[i], L"--focus-pause-smoke-test") == 0) {
                 // OG-724: the messages of a window that loses the focus, is minimised, locked or put to sleep, sent to the
-                // game's own window in every state the run reaches: with --retail-session from the intro movie to the
-                // menus of the running game, otherwise on CityRender over its own script 18 checkpoint. The window is
-                // never activated. OPENGANGSTAR_OG724_SOAK=<seed>:<frames> plays with random input instead.
+                // game's own window in every state the run reaches: from the intro movie to the menus of the running
+                // game. The window is never activated. OPENGANGSTAR_OG724_SOAK=<seed>:<frames> plays with random input instead.
                 smokeTest = true;
                 openingSmokeTest = true;
                 focusPauseTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
-                // OG-647: Continue in either city mode over a saved Gangstar2.preferences whose options are not the
+                // OG-647: Continue over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
                 smokeTest = true;
                 openingSmokeTest = true;
                 savedOptionsTest = true;
-            } else if (std::wcscmp(argv[i], L"--pedestrian-hit-smoke-test") == 0) {
-                // OG-489: the Continue smoke's script 18 checkpoint (writeContinueSmokeCheckpoint, fresh --save-dir),
-                // then the player's car driven into SpawnPoint pedestrians on the real assets: a hit under 50 km/h to
-                // the get-up, one at 50 km/h or more to NPC::die, the dead body's release and fade (VEHICLE.md "OG-489").
-                smokeTest = true;
-                openingSmokeTest = true;
-                continueTest = true;
-                pedestrianHitTest = true;
-            } else if (std::wcscmp(argv[i], L"--explosion-victims-smoke-test") == 0) {
-                // OG-427: the Continue smoke's script 18 checkpoint (fresh --save-dir), then the Hummer explodes beside a
-                // SpawnPoint pedestrian and a traffic car: Explosion::applyExplosionDamage over the CityRender world
-                // (NPC::applyDamage with EvNPC 9, Vehicle::applyDamage per shape; VEHICLE.md "OG-427").
-                smokeTest = true;
-                openingSmokeTest = true;
-                continueTest = true;
-                explosionVictimsTest = true;
-            } else if (std::wcscmp(argv[i], L"--leave-car-smoke-test") == 0) {
-                // OG-500: the opening smoke's Continue from a script 19, 20 or 33 checkpoint; the player leaves the
-                // mission car while the drive's WaitCheckpointCar (105) waits, then gets back in (MISSIONS.md "OG-500").
-                smokeTest = true;
-                openingSmokeTest = true;
-                leaveCarTest = true;
-            } else if (std::wcscmp(argv[i], L"--arrive-seated-smoke-test") == 0) {
-                // OG-671: the opening smoke's Continue from a mission checkpoint; the player arrives at the script's
-                // entrance seated in the car an earlier script leaves, and finishes script 19 seated (MISSIONS.md "OG-671").
-                smokeTest = true;
-                openingSmokeTest = true;
-                arriveSeatedTest = true;
-            } else if (std::wcscmp(argv[i], L"--park-car-smoke-test") == 0) {
-                // OG-579: the opening smoke's Continue from a mission checkpoint; the player takes a parked SpawnPoint car
-                // while the script's own car is in the world (MISSIONS.md "OG-579").
-                smokeTest = true;
-                openingSmokeTest = true;
-                parkCarTest = true;
-            } else if (std::wcscmp(argv[i], L"--take-car-smoke-test") == 0) {
-                // OG-686: the opening smoke's Continue from a mission checkpoint; the player pulls the driver out of a
-                // traffic car and takes it, before script 18 or beside a running script's own car (MISSIONS.md "OG-686").
-                smokeTest = true;
-                openingSmokeTest = true;
-                takeCarTest = true;
-            } else if (std::wcscmp(argv[i], L"--driving-controls-smoke-test") == 0) {
-                // OG-525: the opening smoke's Continue from a script 19 checkpoint; the driving IHud's pedals, radio
-                // toggle, Radio, attack and exit buttons are touched while the drive's WaitCheckpointCar waits
-                // (CONTROLS.md "OG-525").
-                smokeTest = true;
-                openingSmokeTest = true;
-                drivingControlsTest = true;
-            } else if (std::wcscmp(argv[i], L"--arrest-smoke-test") == 0) {
-                // OG-532: the opening smoke's Continue from a script 33 checkpoint; at its entrance marker a police
-                // officer arrests the knocked-down player (NPC::_arrest), then GSFailure's BUSTED, the press, Revive(true),
-                // GSBustedMenu's CopBribe and the rewind back to the marker, before script 33 is played on (WANTED.md
-                // "OG-532"). OG-561: from a script 18 checkpoint, an arrest right after the Continue and one after
-                // Script 18's closing, each rewound to the waiting route script's entrance (MISSIONS.md "OG-561").
-                smokeTest = true;
-                openingSmokeTest = true;
-                arrestTest = true;
-            } else if (std::wcscmp(argv[i], L"--arrest-refused-smoke-test") == 0) {
-                // OG-596 (closes OG-563): --arrest-smoke-test with GSBustedMenu's "CopBribe" refused: Esc, the Windows
-                // adaptation's tap on the dialog's btnNo (WANTED.md "OG-532"), instead of the btnYes tap; GSBustedMenu::
-                // update's refused path (sound 219, WeaponManager::lockAllWeapons, the context armour 0) then runs.
-                smokeTest = true;
-                openingSmokeTest = true;
-                arrestTest = true;
-                arrestRefusedTest = true;
-            } else if (std::wcscmp(argv[i], L"--death-smoke-test") == 0) {
-                // OG-565: --arrest-smoke-test's script 18 windows with a death instead of the arrest: right after the
-                // Continue and after Script 18's closing, the player is killed (a labelled harness damage), dies on
-                // PlayerTest::Update's path (Character::die, the death clip), and ScriptManager::update's ungated death
-                // test takes GSFailure, the press, Revive and PlayerTest::Respawn, then the waiting route script's
-                // entrance rewind (MISSIONS.md "OG-565"). OG-566: then a third death in script 25's intro (its entrance
-                // passed, the MissionStart title showing), rewound to script 25's entrance with the fade and title ended
-                // (MISSIONS.md "OG-566"). OG-572: then a fourth death while script 25's intro scene plays, rewound with
-                // Script::rewind's cinematic action (the bars-up span, the camera back to the player) and the scene
-                // dropped (MISSIONS.md "OG-572"). OG-576: with a script 26 checkpoint instead, one death while mission
-                // title 3's intro scene plays after the title end's Hummer Enable, rewound with the cinematic action and
-                // Script::rewind's Vehicle::disable of the Hummer; script 26's marker then stages the title, the Hummer
-                // and the scene again (MISSIONS.md "OG-576"). OG-573: the restarted script then runs on to a second
-                // death in its Cooper chase (mission title 3's attempt), rewound to script 26's entrance with
-                // Script::rewind's action walk (the Hummer, the Cooper and its driver disabled, the escape marks
-                // cleared), not a mid-mission stage; its marker then stages the title and scene again (MISSIONS.md
-                // "OG-573").
-                smokeTest = true;
-                openingSmokeTest = true;
-                arrestTest = true;
-                deathTest = true;
-            } else if (std::wcscmp(argv[i], L"--player-gun-smoke-test") == 0) {
-                // OG-634: the opening smoke's Continue from a script 18 checkpoint; at script 18's weapon shop approach
-                // the --pedestrian-hit-smoke-test Beretta phase (OG-496) alone: a harness Beretta Item, then the held
-                // attack button until the empty clip reloads (COMBAT.md "OG-634").
-                smokeTest = true;
-                openingSmokeTest = true;
-                playerGunTest = true;
-            } else if (std::wcscmp(argv[i], L"--player-sniper-smoke-test") == 0) {
-                // OG-634: the same place with the --pedestrian-hit-smoke-test sniper phase (OG-504), its attack button
-                // touched in the sight until the clip reloads (COMBAT.md "OG-634").
-                smokeTest = true;
-                openingSmokeTest = true;
-                playerSniperTest = true;
             } else if (std::wcscmp(argv[i], L"--retail-session") == 0) {
-                retailSession = true; // OG-284: the production RetailWorldSession start (STATE_MACHINE.md)
+                // OG-746: the game has no other mode. The launcher still passes it, for a program older than itself.
             } else if (std::wcscmp(argv[i], L"--texture") == 0 && i + 1 < argc && texture.empty()) {
                 texture = argv[++i];
             } else if (std::wcscmp(argv[i], L"--language") == 0 && i + 1 < argc) {
@@ -665,134 +471,66 @@ int wmain(int argc, wchar_t** argv)
                 saves = argv[++i];
             } else {
                 throw std::runtime_error("Expected --language <name>, --save-dir <folder>, --smoke-test, "
-                                         "--opening-smoke-test, --opening-retry-smoke-test, --lost-race-smoke-test, "
-                                         "--continue-smoke-test, --continue-fallback-smoke-test <empty|truncated>, "
-                                         "--quit-to-menu-smoke-test, --pause-resume-smoke-test, --mission-start-smoke-test, "
-                                         "--pedestrian-hit-smoke-test, --explosion-victims-smoke-test, "
-                                         "--leave-car-smoke-test, --driving-controls-smoke-test, --arrest-smoke-test, "
-                                         "--arrest-refused-smoke-test, --death-smoke-test, --player-gun-smoke-test, "
-                                         "--player-sniper-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
-                                         "--arrive-seated-smoke-test, --park-car-smoke-test, --take-car-smoke-test, "
-                                         "--prison-smoke-test, "
-                                         "--session-keys-smoke-test, --menu-keys-smoke-test, --focus-pause-smoke-test, "
-                                         "--retail-session, --error-dialog, or "
+                                         "--opening-smoke-test, --continue-smoke-test, --continue-fallback-smoke-test "
+                                         "<empty|truncated>, --quit-to-menu-smoke-test, --pause-resume-smoke-test, "
+                                         "--mission-start-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
+                                         "--skip-aim-smoke-test, --prison-smoke-test, --session-keys-smoke-test, "
+                                         "--session-script-smoke-test <script>[:<case>], --menu-keys-smoke-test, "
+                                         "--focus-pause-smoke-test, --retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
         }
         if (openingSmokeTest && !texture.empty())
             throw std::runtime_error("--opening-smoke-test requires the game startup path.");
-        if (openingRetryTest && retailSession)
-            throw std::runtime_error("--opening-retry-smoke-test runs the City path's New Game, not --retail-session.");
-        if (lostRaceTest && (retailSession || openingRetryTest))
-            throw std::runtime_error("--lost-race-smoke-test runs the City path's Continue alone.");
-        if (pedestrianHitTest && retailSession)
-            throw std::runtime_error("--pedestrian-hit-smoke-test runs the City path's Continue (no --retail-session).");
-        if (explosionVictimsTest && (retailSession || pedestrianHitTest))
-            throw std::runtime_error("--explosion-victims-smoke-test runs the City path's Continue alone.");
-        if (leaveCarTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--leave-car-smoke-test runs the City path's Continue alone.");
-        if (arriveSeatedTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
-                                 leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
-                                 pedestrianHitTest || explosionVictimsTest || savedOptionsTest))
-            throw std::runtime_error("--arrive-seated-smoke-test runs the City path's Continue alone.");
-        if (parkCarTest && (retailSession || lostRaceTest || continueTest || continueFallbackEmpty ||
-                            leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
-                            pedestrianHitTest || explosionVictimsTest || savedOptionsTest || arriveSeatedTest))
-            throw std::runtime_error("--park-car-smoke-test runs the City path's Continue or --opening-retry-smoke-test.");
-        // With --continue-smoke-test it writes its own script 18 checkpoint.
-        if (takeCarTest && (retailSession || openingRetryTest || lostRaceTest || continueFallbackEmpty ||
-                            leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
-                            pedestrianHitTest || explosionVictimsTest || savedOptionsTest || arriveSeatedTest || parkCarTest))
-            throw std::runtime_error("--take-car-smoke-test runs the City path's Continue alone.");
-        if (drivingControlsTest && (retailSession || openingRetryTest || lostRaceTest || continueTest ||
-                                    continueFallbackEmpty || leaveCarTest))
-            throw std::runtime_error("--driving-controls-smoke-test runs the City path's Continue alone.");
-        if (arrestTest && (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
-                           leaveCarTest || drivingControlsTest || pedestrianHitTest || explosionVictimsTest))
-            throw std::runtime_error("--arrest-smoke-test runs the City path's Continue alone.");
-        if (deathTest && std::count_if(argv + 1, argv + argc, [](const wchar_t* arg) {
-                return std::wcscmp(arg, L"--arrest-smoke-test") == 0 || std::wcscmp(arg, L"--arrest-refused-smoke-test") == 0;
-            }) != 0)
-            throw std::runtime_error("--death-smoke-test replaces --arrest-smoke-test's arrests; pass one of them.");
-        if ((playerGunTest || playerSniperTest) &&
-            (retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty || leaveCarTest ||
-             drivingControlsTest || arrestTest || pedestrianHitTest || explosionVictimsTest))
-            throw std::runtime_error("--player-gun-smoke-test and --player-sniper-smoke-test run the City path's Continue "
-                                     "alone.");
-        if (continueTest && (openingRetryTest || lostRaceTest))
-            throw std::runtime_error("--continue-smoke-test runs Continue from its own save alone.");
-        if (continueFallbackEmpty && (openingRetryTest || lostRaceTest || continueTest))
+        if (continueFallbackEmpty && continueTest)
             throw std::runtime_error("--continue-fallback-smoke-test runs Continue from its own save alone.");
-        // OG-476: the in-game menu's quit exists on the retail session alone (the CityRender start has no GSInGameMenu
-        // / Menus::Map, MENUS.md).
-        if (quitToMenuTest && (!retailSession || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--quit-to-menu-smoke-test runs the retail session's Continue, quit and Continue "
-                                     "alone (with --retail-session).");
-        if (pauseResumeTest && (!retailSession || quitToMenuTest || openingRetryTest || lostRaceTest || continueTest ||
-                                continueFallbackEmpty))
-            throw std::runtime_error("--pause-resume-smoke-test runs the retail session's Continue, pause and resume "
-                                     "alone (with --retail-session).");
-        if (missionStartTest && (!retailSession || quitToMenuTest || pauseResumeTest || openingRetryTest ||
-                                 lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--mission-start-smoke-test runs the retail session's Continue, pause and mission "
-                                     "start alone (with --retail-session).");
-        if (driveRadioTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest ||
-                               openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--drive-radio-smoke-test runs the retail session's Continue, drive and quit alone "
-                                     "(with --retail-session).");
-        if (skipAimTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
-                            savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty))
-            throw std::runtime_error("--skip-aim-smoke-test runs the retail session's Continue, skip and aim alone "
-                                     "(with --retail-session).");
-        if (prisonTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
-                           skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
-                           continueFallbackEmpty || sessionKeysTest))
-            throw std::runtime_error("--prison-smoke-test runs the retail session's prison alone (with --retail-session).");
-        if (sessionKeysTest && (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest ||
-                                skipAimTest || savedOptionsTest || openingRetryTest || lostRaceTest || continueTest ||
-                                continueFallbackEmpty))
-            throw std::runtime_error("--session-keys-smoke-test runs the retail session's Continue alone (with --retail-session).");
+        if (quitToMenuTest && (continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--quit-to-menu-smoke-test runs Continue, quit and Continue alone.");
+        if (pauseResumeTest && (quitToMenuTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--pause-resume-smoke-test runs Continue, pause and resume alone.");
+        if (missionStartTest && (quitToMenuTest || pauseResumeTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--mission-start-smoke-test runs Continue, pause and mission start alone.");
+        if (driveRadioTest && (quitToMenuTest || pauseResumeTest || missionStartTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--drive-radio-smoke-test runs Continue, drive and quit alone.");
+        if (skipAimTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || savedOptionsTest ||
+                            continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--skip-aim-smoke-test runs Continue, skip and aim alone.");
+        if (prisonTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+                           savedOptionsTest || continueTest || continueFallbackEmpty || sessionKeysTest))
+            throw std::runtime_error("--prison-smoke-test runs the prison alone.");
+        if (sessionKeysTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+                                savedOptionsTest || continueTest || continueFallbackEmpty))
+            throw std::runtime_error("--session-keys-smoke-test runs Continue alone.");
         if (scriptCheck.script >= 0 &&
-            (!retailSession || quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
-             savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty || prisonTest ||
-             sessionKeysTest || menuKeysTest))
-            throw std::runtime_error("--session-script-smoke-test runs one script of the retail session alone (with "
-                                     "--retail-session).");
+            (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest || savedOptionsTest ||
+             continueTest || continueFallbackEmpty || prisonTest || sessionKeysTest || menuKeysTest))
+            throw std::runtime_error("--session-script-smoke-test runs one script alone.");
         if (menuKeysTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
-                             savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
-                             prisonTest || sessionKeysTest || leaveCarTest || drivingControlsTest || arrestTest ||
-                             playerGunTest || playerSniperTest || pedestrianHitTest || explosionVictimsTest ||
-                             arriveSeatedTest || parkCarTest || takeCarTest))
-            throw std::runtime_error("--menu-keys-smoke-test runs the Continue of either city mode alone.");
+                             savedOptionsTest || continueTest || continueFallbackEmpty || prisonTest || sessionKeysTest))
+            throw std::runtime_error("--menu-keys-smoke-test runs Continue alone.");
         if (menuKeysTest && !saves.empty()) requireFreshSaveDirectory(saves, "--menu-keys-smoke-test");
         if (focusPauseTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
-                               savedOptionsTest || openingRetryTest || lostRaceTest || continueTest || continueFallbackEmpty ||
-                               sessionKeysTest || menuKeysTest || leaveCarTest || drivingControlsTest || arrestTest ||
-                               playerGunTest || playerSniperTest || pedestrianHitTest || explosionVictimsTest ||
-                               arriveSeatedTest || parkCarTest || takeCarTest))
-            throw std::runtime_error("--focus-pause-smoke-test runs the Continue of either city mode alone, or with "
-                                     "--prison-smoke-test in the prison.");
+                               savedOptionsTest || continueTest || continueFallbackEmpty || sessionKeysTest || menuKeysTest))
+            throw std::runtime_error("--focus-pause-smoke-test runs Continue alone, or with --prison-smoke-test in the "
+                                     "prison.");
         if (focusPauseTest) requireFreshSaveDirectory(saves, "--focus-pause-smoke-test"); // it writes and deletes saves
-        if (savedOptionsTest &&
-            (quitToMenuTest || pauseResumeTest || missionStartTest || openingRetryTest || lostRaceTest ||
-             continueTest || continueFallbackEmpty || leaveCarTest || drivingControlsTest || arrestTest || playerGunTest ||
-             playerSniperTest || pedestrianHitTest || explosionVictimsTest))
+        if (savedOptionsTest && (quitToMenuTest || pauseResumeTest || missionStartTest || continueTest || continueFallbackEmpty))
             throw std::runtime_error("--saved-options-smoke-test runs Continue over its own options file alone, or gives the options "
                                      "to --drive-radio-smoke-test.");
-        // OG-474: --continue-smoke-test --retail-session: Continue on the session over a real Gangstar2.sav
+        // OG-474: --continue-smoke-test: Continue on the session over a real Gangstar2.sav
         // (presentStartup's sessionContinueTest, writeSessionContinueSave). OG-476: with
         // --continue-fallback-smoke-test, over a Gangstar2.sav LoadAndApply refuses (writeSessionContinueFallbackSave).
-        const bool sessionContinueTest = (continueTest || continueFallbackEmpty) && retailSession;
+        const bool sessionContinueTest = continueTest || continueFallbackEmpty;
         // OG-476: the run whose save directory a later session smoke may continue leaves the smoke marker there.
         // OG-478: the in-game menu smokes start with Continue over the copied Gangstar2.sav instead.
-        const bool sessionNewGameSmoke = openingSmokeTest && retailSession && !continueTest && !continueFallbackEmpty &&
+        const bool sessionNewGameSmoke = openingSmokeTest && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
                                          !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest &&
                                          !menuKeysTest && !focusPauseTest && scriptCheck.script < 0;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
-            throw std::runtime_error("--opening-smoke-test --retail-session starts a New Game that writes Gangstar2.sav: "
+            throw std::runtime_error("--opening-smoke-test starts a New Game that writes Gangstar2.sav: "
                                      "give a fresh, empty --save-dir.");
         const bool markSaves = sessionNewGameSmoke && isFreshSaveDirectory(saves);
         if (quitToMenuTest) requireFreshSaveDirectory(saves, "--quit-to-menu-smoke-test");
@@ -812,9 +550,8 @@ int wmain(int argc, wchar_t** argv)
             throw std::runtime_error("This folder does not hold the extracted game data: it has no Version_pycst.bin.");
         if (markSaves) markSmokeSaveDirectory(saves);
         ResourceFileSystem assets(argv[1], saves);
-        if (continueTest && retailSession) writeSessionContinueSave(assets, saves);
+        if (continueTest) writeSessionContinueSave(assets, saves);
         if (savedOptionsTest) {
-            if (!retailSession) writeContinueSmokeCheckpoint(assets, saves);
             // The blocks Preferences::SampleAndSave writes, with the values of Menus::OptionControls' two slides, Show
             // Tutorials off and volumes 30 / 40.
             SaveBytes options;
@@ -823,7 +560,7 @@ int wmain(int argc, wchar_t** argv)
             assets.replaceSaveFile(retailPreferencesFilename, options);
         }
         if (quitToMenuTest || pauseResumeTest || driveRadioTest || skipAimTest || sessionKeysTest ||
-            ((savedOptionsTest || menuKeysTest || (focusPauseTest && !prisonTest)) && retailSession)) {
+            savedOptionsTest || menuKeysTest || (focusPauseTest && !prisonTest)) {
             // OG-478: the in-game menu smokes Continue from the game data's Gangstar2.sav, copied into the fresh
             // --save-dir (the HUD pause button is up there; New Game's opening hides the HUD without player input).
             const auto bytes = readShippedRetailSave(assets);
@@ -834,11 +571,7 @@ int wmain(int argc, wchar_t** argv)
         if (missionStartTest) writeMissionStartSave(assets, saves);
         if (prisonTest) writePrisonSave(assets, saves);
         if (scriptCheck.script >= 0) writeSessionScriptSave(assets, scriptCheck.script);
-        if ((continueTest || menuKeysTest || focusPauseTest) && !retailSession) writeContinueSmokeCheckpoint(assets, saves);
-        if (continueFallbackEmpty && retailSession)
-            writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
-        if (continueFallbackEmpty && !retailSession)
-            writeContinueFallbackCheckpoint(assets, saves, *continueFallbackEmpty);
+        if (continueFallbackEmpty) writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
         if (!language) {
             try {
                 const std::unique_ptr<IFileStream> file(assets.openSavedFile(retailPreferencesFilename));
@@ -873,17 +606,13 @@ int wmain(int argc, wchar_t** argv)
             throw std::runtime_error("OPENGANGSTAR_OG508_LEGACY_480: the splash stage is not 480 x 320.");
         Win32TouchInput touch = game ? Win32TouchInput(screen)
                                      : Win32TouchInput(static_cast<short>(image.width), static_cast<short>(image.height));
-        const bool background = backgroundWindowRequested() || smokeTest || openingSmokeTest || openingRetryTest ||
-                                lostRaceTest || continueTest || continueFallbackEmpty.has_value() || quitToMenuTest ||
-                                pauseResumeTest || missionStartTest || pedestrianHitTest || explosionVictimsTest ||
-                                leaveCarTest || drivingControlsTest || arrestTest || playerGunTest || playerSniperTest ||
-                                driveRadioTest || savedOptionsTest || arriveSeatedTest || skipAimTest || parkCarTest ||
-                                takeCarTest || prisonTest || sessionKeysTest || menuKeysTest || focusPauseTest;
+        const bool background = backgroundWindowRequested() || smokeTest; // every --*-smoke-test sets smokeTest
         std::optional<PrivateDesktop> desktop; // OG-749: outlives the window
         if (background) {
             if (backgroundWindowRequested() && !smokeTest)
                 std::cerr << "This run counts as automated (its output goes to a file, or the environment says so): its window is "
-                             "on a desktop of its own and cannot be seen. OPENGANGSTAR_BACKGROUND_WINDOW=0 shows it.\n";
+                             "on a desktop of its own and cannot be seen, and it plays no sound. "
+                             "OPENGANGSTAR_BACKGROUND_WINDOW=0 shows it, with its sound.\n";
             desktop.emplace(PrivateDesktop::processName());
         }
         WindowPause pause;
@@ -901,14 +630,23 @@ int wmain(int argc, wchar_t** argv)
             const auto logo = readStartupLogo(assets, uint32_t(screen.windowWidth));
             const auto resourceRoot = std::filesystem::u8path(assets.getResourcesPath());
             IntroMovie movie(resourceRoot / "intro.mp4");
+            SessionSmokeOptions smokes;
+            smokes.openingSmokeTest = openingSmokeTest;
+            smokes.continueFallbackTest = continueFallbackEmpty.has_value();
+            smokes.sessionContinueTest = sessionContinueTest;
+            smokes.quitToMenuTest = quitToMenuTest;
+            smokes.pauseResumeTest = pauseResumeTest;
+            smokes.missionStartTest = missionStartTest;
+            smokes.driveRadioTest = driveRadioTest;
+            smokes.savedOptionsTest = savedOptionsTest;
+            smokes.skipAimTest = skipAimTest;
+            smokes.prisonTest = prisonTest;
+            smokes.sessionKeysTest = sessionKeysTest;
+            smokes.menuKeysTest = menuKeysTest;
+            smokes.focusPauseTest = focusPauseTest;
+            if (scriptCheck.script >= 0) smokes.scriptCheck = &scriptCheck;
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
-                           language.value_or(RetailLanguage::english), openingSmokeTest, retailSession, openingRetryTest,
-                           lostRaceTest, continueFallbackEmpty.has_value(), sessionContinueTest, quitToMenuTest,
-                           pauseResumeTest, missionStartTest, pedestrianHitTest, explosionVictimsTest, leaveCarTest,
-                           drivingControlsTest, arrestTest, deathTest, arrestRefusedTest, playerGunTest, playerSniperTest,
-                           driveRadioTest, savedOptionsTest, arriveSeatedTest, skipAimTest, parkCarTest, takeCarTest,
-                           prisonTest, sessionKeysTest, menuKeysTest, &pause, focusPauseTest,
-                           scriptCheck.script >= 0 ? &scriptCheck : nullptr);
+                           language.value_or(RetailLanguage::english), smokes, &pause);
         } else {
             presentImage(window.get(), image, smokeTest);
         }

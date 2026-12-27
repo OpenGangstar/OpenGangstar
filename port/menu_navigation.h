@@ -9,7 +9,7 @@
 // conditions and its effect are the original's; nothing here notifies a widget or changes a menu.
 //
 // One body for the retail session (ApplicationPlayInput), for CityRender's Menus::CopBribe and for the main menu of both
-// (vulkan.cpp). The owner hands over the keys and puts the fingers on its touch screen.
+// (startup_loop.cpp). The owner hands over the keys and puts the fingers on its touch screen.
 #include "retail_menu.h"
 
 #include <array>

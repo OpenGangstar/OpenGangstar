@@ -60,7 +60,7 @@ struct RetailLoadingBackground {
 std::unique_ptr<RetailLoadingBackground> retailLoadLoadingBackground(FileSystemBase &);
 
 // The application part of GSLoading: m_background and GSLoading::draw's video driver calls (OG-151:
-// vulkan.cpp paints the frames). Each method names its original call; no defaults.
+// startup_loop.cpp paints the frames). Each method names its original call; no defaults.
 class RetailLoadingScreen {
   public:
     virtual ~RetailLoadingScreen() = default;

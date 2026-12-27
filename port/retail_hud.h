@@ -721,7 +721,7 @@ public:
     // OG-328: the four control components (RetailHudControls). CHudManager::CHudManager builds them before any
     // IHud show, so binding while an IHud is visible throws std::logic_error; nullptr unbinds.
     void bindControls(RetailHudControls* value);
-    // OG-398: the control components' owner (vulkan.cpp ApplicationWorld) ends before this application-lifetime
+    // OG-398: the control components' owner (application_world.cpp ApplicationWorld) ends before this application-lifetime
     // CHudManager: the binding is dropped whatever IHud is visible; the slots then read no control element
     // (controlElement nullptr), as before bindControls.
     void releaseControls() { controls = nullptr; }

@@ -47,7 +47,7 @@ std::array<RetailDriver2DVertex, 4> retailDriverColorRectangleQuad(const RetailD
 
 // The IVideoDriver 2D state between Application::_Draw's beginScene2D (vt+0x28) and endScene2D (vt+0x2c): the screen
 // it draws into, the world matrix (setTransform(ETS_WORLD) vt+0x3c) and the ortho orientation (+0x4bc). Every 2D draw
-// of the native overlays goes through one instance (vulkan.cpp ApplicationWorld): the HUD drawables, the GS* states'
+// of the native overlays goes through one instance (application_world.cpp ApplicationWorld): the HUD drawables, the GS* states'
 // draw2d (RetailApplicationGSMenus) and ScriptManager::draw (RetailWorldScriptManagerDraw). A draw outside
 // beginScene2D / endScene2D throws std::logic_error naming its caller.
 class RetailVideoDriver2D {

@@ -25,10 +25,6 @@ struct CityTexture {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     TextureBaseFormat baseFormat = TextureBaseFormat::rgba;
     bool enabled = true;
-    // OG-648: what a new device uploads again (CityRender::rebuildDevice). None for a CityMaterialPipelines::textures
-    // entry: that one is read from the game data again.
-    std::shared_ptr<const Image> source;
-    bool minimapSampler = false;
 };
 
 struct CityFragmentConstants {
@@ -38,17 +34,6 @@ struct CityFragmentConstants {
     float diffuseAlpha = 1;
     uint32_t stageState = 0;
 };
-
-// OG-460: the 8-bit SColor (alpha << 24 | red << 16 | green << 8 | blue) a -2 tint-mode draw carries: city.frag's
-// tint.rgb and diffuseAlpha, each rounded back to its byte.
-inline uint32_t cityFragmentColour(const CityFragmentConstants& fragment)
-{
-    const auto byte = [](float value) {
-        return static_cast<uint32_t>(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
-    };
-    return byte(fragment.diffuseAlpha) << 24 | byte(fragment.tintAndCutoff[0]) << 16 |
-           byte(fragment.tintAndCutoff[1]) << 8 | byte(fragment.tintAndCutoff[2]);
-}
 
 // OG-237: city.frag stageState bit for GL_FOG (setBasicRenderStates from flags40 & 0x10).
 constexpr uint32_t cityFogStageBit = 64u;
@@ -65,8 +50,8 @@ using CityUvConstants = std::array<std::array<float, 4>, 4>;
 
 CityUvConstants cityUvConstants(const CityTextureTransform& first, const CityTextureTransform& second);
 
-// OG-286b: the city material renderer's Vulkan objects, one owner for both frames that draw the original's
-// materials: the switch-off CityRender (its base) and the switch-on session frame (SessionFrameRenderer). It holds
+// OG-286b: the city material renderer's Vulkan objects: the base of the frame that draws the original's
+// materials (SessionFrameRenderer). It holds
 // the render pass and targets (prepareCityTargets), the city.vert / city.frag pipelines per original material type
 // (prepareCityPipeline), the material textures with their descriptors (prepareCityMaterialTextures /
 // ensureCityTexture) and the texture-matrix uniform buffer.
@@ -80,7 +65,6 @@ struct CityMaterialPipelines {
     VkRenderPass renderPass = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VkPipeline captionPipeline = VK_NULL_HANDLE;
     VkPipeline vehicleExteriorPipeline = VK_NULL_HANDLE;
     // By RetailMaterialState::pipelineVariant: both sides, back faces culled, and both without the depth test (session).
     std::array<std::array<VkPipeline, 4>, 26> materialPipelines{};
@@ -110,9 +94,7 @@ struct CityMaterialPipelines {
     VkDeviceMemory uvMemory = VK_NULL_HANDLE;
     std::vector<VkImageView> colorViews;
     std::vector<VkFramebuffer> frames;
-    // OG-648: prepareCityMaterialTextures' arguments and prepareCityTargets', for the next device or swapchain.
-    FileSystemBase* textureAssets = nullptr;
-    uint32_t extraTextureSets = 0;
+    // OG-648: prepareCityTargets' arguments, for the next picture.
     VkFormat targetFormat = VK_FORMAT_UNDEFINED;
     VkExtent2D targetSize{};
 };
@@ -142,11 +124,11 @@ void prepareCityTargets(CityMaterialPipelines& city, VkFormat color, VkExtent2D 
 
 // OG-286b: which of the city pipelines one frame needs (prepareCityPipeline). The fog is GS3DStuff::load step 12's
 // driver fog (city.vert / city.frag specialization constants). dynamicViewport: the viewport is set per draw (the
-// switch-on frame's glDepthRangef calls, CCommonGLDriver::setDepthRange 0x2c50d9), and the scissor each frame (OG-752: the
+// frame's glDepthRangef calls, CCommonGLDriver::setDepthRange 0x2c50d9), and the scissor each frame (OG-752: the
 // pipelines stay when the picture gets another size).
 struct CityPipelineOptions {
     const RetailVideoDriverFog* fog = nullptr;
-    bool vehicleExterior = false, sky = false, overlay = false, dynamicViewport = false;
+    bool vehicleExterior = false, sky = false, dynamicViewport = false;
     bool withoutDepthTest = false; // the blended types' pipelines without the depth test, too
 };
 

@@ -69,18 +69,18 @@ struct SessionPicture final : VulkanOwner {
     const bool dumps = std::getenv("OPENGANGSTAR_FRAME_DUMP") != nullptr;
 };
 
-// ---------------------------------------------------------------- OG-286b: the switch-on 3D frame
-// Application::_Draw 0x2d4fe1's scene on the switch-on path (`--retail-session`): what one CCustomSceneManager::drawAll
+// ---------------------------------------------------------------- OG-286b: the session's 3D frame
+// Application::_Draw 0x2d4fe1's scene: what one CCustomSceneManager::drawAll
 // 0x2d87a9 recorded on the session's video driver (world_host_boundary.h RetailVideoDriverState), taken within the
 // frame that drew it and submitted in the driver's call order (RetailVideoDriverCall: the camera's
 // setTransform(ETS_PROJECTION / ETS_VIEW), glDepthRangef, and each draw by its record list) through the city material
-// renderer the switch-off CityRender uses (CityMaterialPipelines: its pipelines per original material type, the
+// renderer (CityMaterialPipelines: its pipelines per original material type, the
 // material selection cityFragment / cityMaterialDescriptor and the BRES texture path). It renders offscreen at the
 // surface's size, cleared as Application::_Draw clears (setClearColor(SColor(255, 0, 0, 0)), clearBuffers(3)), and the
 // result is the frame the later _Draw layers (StateMachine::draw, the HUD, ScriptManager::draw, MenuManager::draw)
 // paint on. The compiled batch vertices and the billboard mesh ranges come from CityStaticBatches' session-fed
 // constructor over the session's step-4 objects (one CityDrawData built once per session).
-// OG-286c: it consumes every record kind: the actor mesh / skin draws through the switch-off actor list's conversion
+// OG-286c: it consumes every record kind: the actor mesh / skin draws through the actor list's conversion
 // (retailActorDrawListMesh / retailActorDrawListSkin) and the bullet traces as batched S3DVertex draws. A record it
 // cannot place faithfully throws a std::logic_error naming the original function. Its brightness is 1: the original's
 // fade and mission cover are 2D rectangles ScriptManager::draw 0x33fe71 paints over the scene later in _Draw (drawFade

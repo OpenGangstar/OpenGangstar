@@ -20,7 +20,7 @@
 // RetailHudCommand paintFrame commands (the form the renderer's HUD layers consume) and PaintModule's
 // draw2DImage calls (the module-level paint, retailSpritePaintFrameImages in retail_sprite.h; rasterised by
 // rasterize()). OG-284b: RetailApplication owns the screen (RetailApplication::loadingScreen) next to the
-// ASprite statics it paints under (RetailSpriteGlobals, retail_sprite_globals.h), and vulkan.cpp presents a
+// ASprite statics it paints under (RetailSpriteGlobals, retail_sprite_globals.h), and startup_loop.cpp presents a
 // completed list on the frame whose StateMachine::draw ran GSLoading::draw.
 
 #include "retail_hud.h"

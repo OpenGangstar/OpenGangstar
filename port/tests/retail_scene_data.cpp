@@ -17,7 +17,6 @@
 #include "retail_scene.h"
 #include "retail_vehicle.h"
 #include "script_program.h"
-#include "session_smokes.h"
 #include "world_static_batches.h"
 
 #include <algorithm>

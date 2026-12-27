@@ -6,7 +6,7 @@
 // 0x1e088c (SCENE_MANAGER.md "update"). Its real-time source is the device's ITimer::getRealTime
 // (os::Timer::getRealTime 0x1e0910, gettimeofday milliseconds as a u32). OG-367: the statics are process-global and
 // CIrrDeviceStub's ctor initialises them once, at device creation (appInit 0x2d2758 -> createDevice 0x2d27ce, before
-// Application::InitWin32 / Init). The native owner is the application's device (vulkan.cpp presentImages, over
+// Application::InitWin32 / Init). The native owner is the application's device (startup_loop.cpp presentImages, over
 // OG-345's device clock: RetailWallClockTimer, or the smokes' RetailSimulatedClock); ApplicationWorld and every
 // RetailWorldSession borrow it (RetailWorldSessionOwners::virtualTimer), so a later session continues its time.
 

@@ -7,8 +7,7 @@ from the West Coast Hustle submodule. The executable checks the game data
 header and presents the Gameloft logo, intro video, and retail splash in a
 native Win32 window using a Vulkan swapchain. Click the splash to play the
 retail fade into the menu artwork. The primary button clips respond to the
-mouse. New Game and Continue then play the game in one of two modes ("The two game
-modes" below). See the [port checklist](STATUS.md) for coverage across the original
+mouse. New Game and Continue then play the game. See the [port checklist](STATUS.md) for coverage across the original
 code and assets.
 
 Install Git, CMake 3.24 or newer, Visual Studio with the Desktop development
@@ -19,7 +18,7 @@ at runtime, so it can use headers from an SDK that ships only x64 libraries.
 
 Initialize the game checkout once. In the launcher,
 choose **Windows x86-64 (Vulkan)**, select your retail game data ZIP or extracted
-folder, choose the game mode, and click **Play on Windows**. Play builds the executable if there is none.
+folder, and click **Play on Windows**. Play builds the executable if there is none.
 When a source file is newer than the executable, for example after an update, the Launcher says so and names
 **Build for Windows**. It builds only when you click that, and Play starts the executable as it is. A folder
 without the sources shows no such notice. The commands below
@@ -32,22 +31,6 @@ cmake --build port/build/x64 --config Release
 & .\port\build\x64\Release\gangstar-wch.exe 'C:\path\to\gameloft\games\gangstar'
 ```
 
-## The two game modes
-
-| | Complete game | City game |
-|---|---|---|
-| Option | `--retail-session` (or `OPENGANGSTAR_RETAIL_SESSION=1`) | none, the program's default |
-| Story | every script of the game data | the first part, which ends after script 36 |
-| Pause menu, map, shops | as the original | no pause menu and no map; only the weapon and repair shops of the story |
-| Save file | `Gangstar2.sav` | `OpenGangstar.sav` |
-
-The Launcher asks for the mode under **Game mode** and remembers the choice in `.launcher-settings.json`
-(`windows_mode`: `complete` or `city`). Without a choice it uses `DEFAULT_WINDOWS_MODE` in
-`launcher/__main__.py`, which is the complete game (OG-745). The Launcher ignores `OPENGANGSTAR_RETAIL_SESSION`, so the choice on
-the screen always holds. **Continue** in one mode does not know the progress of the other. The options
-(`Gangstar2.preferences`) are shared. `python -I launcher/test_launcher.py` tests the Launcher's part without showing
-a window.
-
 ## Running the program
 
 Pass the extracted data directory containing `Version_pycst.bin`, `system_pycst.bin`,
@@ -55,12 +38,11 @@ Pass the extracted data directory containing `Version_pycst.bin`, `system_pycst.
 the four bitmaps exported by that SWF.
 Append `--smoke-test` to present the logo, first video frame, and splash
 without waiting through the intro.
-Use `--opening-smoke-test` to also load New Game, render the startup
-cinematic with muted audio, and check the first dialogue portrait. It then
-submits fixed vehicle objective and explosion scenes to Vulkan and exits without enabling
-player control.
-With a save of the mode in the save directory, the opening smoke test
-instead selects **Continue** and checks the resumed state and next objective.
+Use `--opening-smoke-test` to also start New Game without sound, play the first 686 updates of the
+opening cinematic, compare its pictures' draws, the HUD and the materials with their recorded values, and exit.
+The other `--...-smoke-test` options play one part of the game each; an unknown option names them all. A smoke test that
+saves needs a new, empty `--save-dir`. `--retail-session` chose the complete game when the program had a second one. It does
+nothing now; the Launcher passes it, so that a program older than the Launcher starts the complete game too.
 Click Skip or press Esc during the New Game startup cinematic to move to
 the first mission's opening.
 Use `--language english`, `french`, `german`, `italian`, `japanese`, or
@@ -68,7 +50,9 @@ Use `--language english`, `french`, `german`, `italian`, `japanese`, or
 default. Keep `fontall.ttf` in the resource directory for Japanese menu glyphs.
 Windows uses `%LOCALAPPDATA%\OpenGangstar\Saves` for writable save files.
 Use `--save-dir <folder>` to override it with a directory outside the retail
-game data. "The two game modes" above names the save file of each mode.
+game data. The game is saved in `Gangstar2.sav` and the options in `Gangstar2.preferences`. An `OpenGangstar.sav` in the same
+folder is of the shorter game that older versions also had. The program neither reads nor changes it.
+`python -I launcher/test_launcher.py` tests the Launcher without showing a window.
 The port builds without the Android APK or ARM toolchain.
 CMake applies the Win32 compatibility patches to copies of the state-machine
 and touch sources in the build directory.
@@ -102,7 +86,8 @@ The reason goes to three places:
 No dialog appears with any smoke test option, with any other option unless `--error-dialog` is there too, with
 `OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP` or `OPENGANGSTAR_VULKAN_FAULTS`, or with
 `OPENGANGSTAR_ERROR_DIALOG=0`. All of these but the last also count as automated: the window opens on a Windows desktop of
-its own, where nobody sees it and it cannot take the foreground ([VULKAN_RECOVERY.md](VULKAN_RECOVERY.md)). The same goes
+its own, where nobody sees it and it cannot take the foreground, and the game plays no sound
+([VULKAN_RECOVERY.md](VULKAN_RECOVERY.md)). The same goes
 for a run whose output is redirected to a file: to play and keep a log, set `OPENGANGSTAR_BACKGROUND_WINDOW=0`. `OPENGANGSTAR_ERROR_DIALOG=print` writes the dialog's
 text to stderr instead (`tests/error_report.cmake`). The C runtime's own message boxes are off, and every test program
 links `tests/quiet_crt.cpp`, so a failed assertion there ends the program with exit code 3 and its text on stderr.
@@ -146,7 +131,7 @@ their alpha channels.
 The GameSWF adapter gives menu shapes, bitmap fills, and masks to Vulkan, which draws them at the window's size.
 The SWF's HTML text fields can resolve the GROBOLDpro face from the retail
 `font02.ttf` resource when it is present. With `menu.english` present, the main
-buttons use the original English labels. Continue is disabled while the mode has no save. Windows rasterizes the glyphs, and Vulkan draws them.
+buttons use the original English labels. Continue is disabled while there is no save. Windows rasterizes the glyphs, and Vulkan draws them.
 
 New Game follows the asset references in `cityparts.array` and each
 `WorldDescriptor`. The current Windows loader keeps the object maps and
@@ -196,12 +181,12 @@ D-pad or left stick and A. The original has no key focus for its menus (on
 Android its hardware keys only post touches), so this is a Windows addition
 (CONTROLS.md "The menus by keyboard and gamepad"). B or Esc is the Android back key: on an
 Options or confirmation screen it presses the screen's back button, and on
-the main menu itself it does nothing. With `--retail-session`, Esc and B are
+the main menu itself it does nothing. Esc and B are
 the Android Back key and the Applications key and Start the Android Menu key
 in game too: Menu or Back pauses, Back leaves a pause submenu, and Back on
 the pause map asks to quit (MENUS.md "Android Back and Menu keys"). There
 Enter, Space or A also closes a caption or continues a dialog.
-In both modes F or Y attacks and fires, Q or X locks a target, Tab or RB
+F or Y attacks and fires, Q or X locks a target, Tab or RB
 changes the weapon, and R or D-pad up turns the car radio on and off. With the
 sniper rifle or the camera, F or Y opens the sight, WASD turns it, Q and E
 zoom, and X or LB leaves it. CONTROLS.md "Keyboard and gamepad" has the whole

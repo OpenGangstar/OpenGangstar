@@ -9,7 +9,7 @@
 //   InitWin32 0x2d582a  +0x28 FileSystemWin32           the application's ResourceFileSystem (lent)
 //             0x2d583a  +0x2c TouchScreenWin32          the application's TouchScreenBase (lent)
 //             0x2d5848  +0x30 AccelerometerWin32        not built: no native AccelerometerWin32
-//   Init      0x2d5598  +0x24 device, driver / receiver the Vulkan renderer (vulkan.cpp), not this class
+//   Init      0x2d5598  +0x24 device, driver / receiver the Vulkan renderer (vulkan_device.cpp), not this class
 //             0x2d55f6  ASprite::s_global_transform     spriteGlobals(): Init's (-0.375, -0.375, 0) translation
 //                                                       (OG-284b, retail_sprite_globals.h)
 //             0x2d55fc  +0x38 EventManager              not built here: the world session's RetailEventManager
@@ -19,7 +19,7 @@
 //             0x2d5680  +0x44 StringManager             strings(): StringManager() 0x34b745, loadPack(+0x54)
 //                                                       0x34bb9d, switchPack(+0x54) 0x34b315,
 //                                                       loadStyles("./TextStyles.gmap") 0x34bd51
-//             0x2d56a8  +0x4c CHudManager               OG-398: vulkan.cpp's application RetailHud over
+//             0x2d56a8  +0x4c CHudManager               OG-398: startup_loop.cpp's application RetailHud over
 //                                                       ./huds.bsprite (built after this class, before the
 //                                                       menu), bound with bindHud; Preferences reads it
 //                                                       through hudModes() (RetailApplicationHud)
@@ -28,14 +28,14 @@
 //                                                       (bindScriptManager below); OG-398: its +0x4e byte
 //                                                       (ctor 0x33cfc6) is scriptManagerTutorials()
 //             0x2d56c0  RegisterForUpdate / RegisterForDrawingInScene: the owners above
-//             0x2d56ea  srand48, +0x58 = 60, AchievementManager load / init: vulkan.cpp's own owners
+//             0x2d56ea  srand48, +0x58 = 60, AchievementManager load / init: startup_loop.cpp's own owners
 //             0x2d5708  MenuManager::getInstance()->setup(+0x54 == 5) 0x2e574d: menu_runtime's
-//                                                       MenuRuntime (constructed by vulkan.cpp after the splash
+//                                                       MenuRuntime (constructed by startup_loop.cpp after the splash
 //                                                       fade; bound here with bindMenu)
 //             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp (block 2's language); OG-640:
 //                       enableAsianFont / preloadGlyphs of block 2, or of Init's own 0x2d57a8..0x2d57c2 when it returns
 //                       false: MenuRuntime's constructor (menu_runtime.cpp); OG-647: every other block, loadPreferences()
-//             0x2d573a  switchState<GSMoviePlayer> 0x2d456d: vulkan.cpp's startup frames on stateMachine()
+//             0x2d573a  switchState<GSMoviePlayer> 0x2d456d: startup_loop.cpp's startup frames on stateMachine()
 //             0x2d5750  s_materialRenderer = new CCustomMaterialRenderer_VERTEX_COLOR_ALPHA: not built here
 //   InitWin32 0x2d588c  orientation().initWin32(): SetOrientation(GetOrientation())
 //
@@ -94,7 +94,7 @@ class RetailApplication;
 
 // OG-288: the GS* menu callees whose original owners Application::Init builds but RetailApplication does not hold
 // while the OG-284 retail-session switch exists: PlayerTest::GetPlayer 0x300dc9 and its Vehicle, and
-// AchievementManager::s_achievementManager. vulkan.cpp's ApplicationWorld (the switch-on path) holds them with the
+// AchievementManager::s_achievementManager. application_world.cpp's ApplicationWorld (the switch-on path) holds them with the
 // world session and binds this view (RetailApplicationGSMenus::bindWorldRows); OG-290 moves the owners into
 // RetailApplication and removes the binding. Each method is the RetailGSMenusHost row of the same name. OG-353: the
 // CHudManager / SoundManager / CameraManager rows are not here: RetailApplicationGSMenus calls those owners itself
@@ -125,7 +125,7 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     // OG-288: the PlayerTest / Vehicle / AchievementManager rows go through rows while bound (nullptr unbinds);
     // unbound, they throw std::logic_error naming the callee.
     void bindWorldRows(RetailApplicationWorldRows *rows) { worldRows = rows; }
-    // OG-353: the application owners of the CHudManager / SoundManager / CameraManager rows, which vulkan.cpp's
+    // OG-353: the application owners of the CHudManager / SoundManager / CameraManager rows, which application_world.cpp's
     // ApplicationWorld builds while the OG-284 switch exists (OG-290 moves them into RetailApplication):
     //   hud     CHudManager (Application +0x4c, Application::Init 0x2d56a8): the K11 RetailWorldHud over the
     //           application's RetailHud with bIsInCutscene, CDrivingHud::show's Player read and the control
@@ -137,7 +137,7 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     // callee; a partial binding throws std::invalid_argument.
     void bindWorldOwners(RetailWorldHud *hud, RetailAudio *audio, RetailCameraManager *camera);
     // OG-361: Application +0x24's video driver as the GS* states' draw2d reaches it (device vt+0x18 getVideoDriver,
-    // then draw2DRectangle vt+0xc8): the 2D state of Application::_Draw's overlays, which vulkan.cpp's ApplicationWorld
+    // then draw2DRectangle vt+0xc8): the 2D state of Application::_Draw's overlays, which application_world.cpp's ApplicationWorld
     // owns while the OG-284 switch exists; nullptr unbinds. Unbound, bindVideoDriver / drawRectangle throw
     // std::logic_error; drawRectangle outside the driver's beginScene2D / endScene2D throws too.
     void bindVideoDriver2D(RetailVideoDriver2D *driver) { videoDriver2D = driver; }
@@ -248,7 +248,7 @@ class RetailApplicationKeys {
 // 0x2d4732); the decompiled StateMachine declares no accessor or friend for it.
 StateBase *retailStateMachineTop(StateMachine &machine);
 
-// The application's owners of the key callees outside RetailApplication, resolved per call (vulkan.cpp binds them):
+// The application's owners of the key callees outside RetailApplication, resolved per call (startup_loop.cpp binds them):
 //   mainMenu    whether the menu runtime shows the main menu (GSMainMenu, kind 18: the port runs it in MenuRuntime with
 //               no GSMainMenu state on the StateMachine)
 //   inCutscene  bIsInCutscene 0x4b67b0, the world session's word (false without a world)
@@ -284,7 +284,7 @@ class RetailApplicationKeyBinding final : public RetailApplicationKeyHost {
 
 // ---------------------------------------------------------------- OG-724: the pause without the focus
 // What Application::Pause 0x2d4269 and Application::Resume 0x2d4e89 reach outside RetailApplication, resolved per call
-// (vulkan.cpp binds them, STATE_MACHINE.md "Pause and resume"). pause() and resume() throw std::logic_error before
+// (startup_loop.cpp binds them, STATE_MACHINE.md "Pause and resume"). pause() and resume() throw std::logic_error before
 // bindPauseOwners. All are needed.
 struct RetailApplicationPauseOwners {
     // GLMediaPlayer.stopAllSounds, which Gangstar.pause and GameGLSurfaceView.onWindowFocusChanged(false) call first.
@@ -349,12 +349,12 @@ class RetailApplication {
     // function-local static first built by Application::Init 0x2d56b4). A world session's K29 host forwards to it
     // (RetailWorldSessionOwners::scriptManagerTutorials).
     RetailScriptManagerTutorials &scriptManagerTutorials();
-    // OG-398: Application +0x4c CHudManager (Application::Init 0x2d56a8): vulkan.cpp's application RetailHud; nullptr
+    // OG-398: Application +0x4c CHudManager (Application::Init 0x2d56a8): startup_loop.cpp's application RetailHud; nullptr
     // unbinds. Unbound, hudModes() throws.
     void bindHud(RetailHud *hud) { hudObject = hud; }
     RetailHud &hud(const char *callee);
     // OG-398: SoundManager::getInstance without a world: the menu runtime's SoundManager (MenuRuntime::soundManager,
-    // bound by vulkan.cpp with the menu); nullptr unbinds.
+    // bound by startup_loop.cpp with the menu); nullptr unbinds.
     void bindSoundManager(RetailAudio *soundManager) { menuSoundManager = soundManager; }
     // OG-395: the application's one Preferences source / target (Preferences::SampleAndSave 0x3438e5 / LoadAndApply
     // 0x343a39, world_host_save.h) over its own owners, each resolved per call: strings() (+0x44); the SoundManager
@@ -384,7 +384,7 @@ class RetailApplication {
     void resume();
     bool paused() const { return pausedFlag; }
     // OG-739: the save of Application::Quit 0x2d4cda, 0x2d4dfc..0x2d4e22, for a player who closes the window: a loaded
-    // game, unless the Mission's state is 4 (pause() has no such condition). The rest of Quit is vulkan.cpp's
+    // game, unless the Mission's state is 4 (pause() has no such condition). The rest of Quit is startup_loop.cpp's
     // quitApplication, which runs after it.
     void saveOnQuit();
 

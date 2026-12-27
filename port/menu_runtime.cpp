@@ -171,13 +171,12 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // OG-398: Application +0x44 StringManager, borrowed (RetailApplication::strings): MenuManager's getString and
     // Widgets::Language's loadPack / switchPack run on the application's one StringManager.
     RetailStringManager& strings;
-    // The Windows checkpoint (OpenGangstar.sav) answers the main menu's FileStream::Exist(SaveGame::
-    // GetDefaultFilename()) (saveGameExists below) by its existence (OG-474): the port's Continue resumes it.
-    // On the world session (--retail-session) Gangstar2.sav answers it, as in the original (OG-183 review).
+    // The main menu's FileStream::Exist(SaveGame::GetDefaultFilename()) (saveGameExists below): Gangstar2.sav's
+    // existence, as in the original (OG-183 review).
     bool canContinue = false;
     // OG-398: StateMachine::switchState<GSLoading> 0x2e7479 (Menus::MainMenu::Notify / Update) and
     // Application::Quit 0x2d4cd0 + nativeExit 0x2d18c5 (Menus::MainMenu::Update): the application's state machine
-    // and Win32 message loop are vulkan.cpp's, which take the requests (takeContinueRequest / takeNewGameRequest /
+    // and Win32 message loop are startup_loop.cpp's, which take the requests (takeContinueRequest / takeNewGameRequest /
     // takeExitRequest). Continue or New Game is Menus::MainMenu +0x68 (GameContinue 0x2e738d) at the switch.
     bool loadRequested = false, exitRequested = false;
     bool inGame = false;   // enterGame: GSMainMenu::dtor 0x2e2fc9 ran
@@ -194,13 +193,9 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     RetailPreferencesTarget* preferenceTarget = nullptr;  // OG-479 bindPreferenceTarget: its stores
     std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
 
-    // The world session (--retail-session) loads Continue from Gangstar2.sav, the CityRender start from the Windows
-    // checkpoint (MenuRuntime's constructor).
-    const bool retailSession;
-
-    Runtime(ResourceFileSystem& assets, RetailStringManager& strings, bool session, RetailAudio* applicationSound)
+    Runtime(ResourceFileSystem& assets, RetailStringManager& strings, RetailAudio* applicationSound)
         : strings(strings), assets(assets), ownSound(applicationSound ? nullptr : std::make_unique<RetailAudio>(assets)),
-          menuSound(applicationSound ? *applicationSound : *ownSound), retailSession(session) {}
+          menuSound(applicationSound ? *applicationSound : *ownSound) {}
 
     // OG-679: GSMainMenu::ctor's Application::startSoundThread 0x2d446c (0x2e302c): the main menu's music. Without an
     // output device the menu stays silent and says so.
@@ -220,27 +215,22 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     // 0x2e881c, run by the push that follows) answers canContinue.
     void loadSavedGame()
     {
-        // OG-183 review: the world session's Continue is RetailSessionHost::loadScript -> loadGame(false) 0x33ef25,
-        // whose SaveGame::LoadAndApply reads Gangstar2.sav (RetailWorldScriptGame::loadAndApplySave): the original's
-        // GetDefaultFilename. OG-474: the CityRender start's Continue loads the Windows checkpoint (OpenGangstar.sav,
-        // loadWindowsCheckpointGame), so FileStream::Exist answers from it: one LoadAndApply refuses (empty, or a
+        // OG-183 review: Continue is RetailSessionHost::loadScript -> loadGame(false) 0x33ef25, whose
+        // SaveGame::LoadAndApply reads Gangstar2.sav (RetailWorldScriptGame::loadAndApplySave): the original's
+        // GetDefaultFilename. OG-474: FileStream::Exist answers from it: one LoadAndApply refuses (empty, or a
         // block cut short) still offers Continue, which then starts the New Game of loadGame's resetGame(false, -1).
-        const char* saveName = retailSession ? retailSaveFilename : windowsCheckpointFilename;
         {
-            const std::unique_ptr<IFileStream> save(assets.openSavedFile(saveName));
+            const std::unique_ptr<IFileStream> save(assets.openSavedFile(retailSaveFilename));
             canContinue = save != nullptr;
         }
         // OG-476: the achievements are GSMainMenu::ctor's LoadAndApply over that same file (loadMenuAchievementSave):
-        // a checkpoint the save codec refuses (a block cut short) still applies its blocks 8 / 16 up to the short
-        // read. Without an OpenGangstar.sav the CityRender menu keeps reading an imported Gangstar2.sav (port-only,
-        // SAVES.md "Save and menu follow-ups (OG-476)").
+        // a save the codec refuses (a block cut short) still applies its blocks 8 / 16 up to the short read.
         // OG-478: after a quit to the menu the AchievementManager is the live one the game left (adoptAchievements):
         // LoadAndApply runs over it with no reset, as GSMainMenu::ctor does (a quit with Mission::getState() == 4
         // saves nothing, so the game's unsaved progress stays until a later save is read over it).
         try {
-            const char* file = canContinue ? saveName : retailSaveFilename;
-            if (achievements) (void)applyMenuAchievementSave(assets, file, *achievements);
-            else achievements = loadMenuAchievementSave(assets, file);
+            if (achievements) (void)applyMenuAchievementSave(assets, retailSaveFilename, *achievements);
+            else achievements = loadMenuAchievementSave(assets, retailSaveFilename);
             if (achievements)
                 std::cout << "Restored " << achievements->completedCount() << " retail achievements.\n";
         } catch (const std::runtime_error& error) {
@@ -271,7 +261,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     //   block 2 (loadPack / switchPack)   main.cpp read the pack (readRetailLanguagePreference) and the application's
     //                                     StringManager already switched to it; --language, which the original does not
     //                                     have, replaces it. enableAsianFont therefore tests that pack, not the block.
-    //   blocks 0 / 1 / 3 / 4 / 5 / 6      OG-647: RetailApplication::loadPreferences, which vulkan.cpp calls right after
+    //   blocks 0 / 1 / 3 / 4 / 5 / 6      OG-647: RetailApplication::loadPreferences, which startup_loop.cpp calls right after
     //                                     this constructor.
     struct InitPreferences final : RetailPreferencesTarget {
         explicit InitPreferences(Runtime& runtime) : runtime(runtime) {}
@@ -571,9 +561,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     }
 
     // ---- OG-398: the application callees of Menus::MainMenu, Menus::Map::Notify and Widgets::Language.
-    // FileStream::Exist(SaveGame::GetDefaultFilename 0x343f65) 0x34edd9: the port's Continue resumes the Windows
-    // checkpoint (OpenGangstar.sav), not Gangstar2.sav, so its presence is the answer (SAVES.md). The world
-    // session's Continue reads Gangstar2.sav, so there that file's presence is the answer (the constructor).
+    // FileStream::Exist(SaveGame::GetDefaultFilename 0x343f65) 0x34edd9 (loadSavedGame).
     bool saveGameExists() override { return canContinue; }
     // OG-478: the Menus::Map callees outside the menu, on the world bound with MenuRuntime::bindInGame.
     RetailMenuInGameHost& inGameOwner(const char* read)
@@ -707,10 +695,10 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void setThrottleMode(int32_t mode) override { preferencesTarget("setThrottleMode").setThrottleMode(mode); }
     bool showTutorials() override { return preferenceSource("showTutorials").scriptFlag4e() != 0; } // ScriptManager +0x4e
     void setShowTutorials(bool value) override { preferencesTarget("setShowTutorials").setScriptFlag4e(value); }
-    // StateMachine::switchState<GSLoading> 0x2e7479: the request vulkan.cpp's application loop takes (the
+    // StateMachine::switchState<GSLoading> 0x2e7479: the request startup_loop.cpp's application loop takes (the
     // switch happens there, outside MenuManager::update, as the original's deferred switchState does).
     void switchToLoading() override { loadRequested = true; }
-    // Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5: the request vulkan.cpp's loop takes (PostQuitMessage,
+    // Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5: the request startup_loop.cpp's loop takes (PostQuitMessage,
     // then the quit sequence).
     void quitApplication() override { exitRequested = true; }
     // Application +0x44 StringManager +0x4 / loadPack 0x34bb9d / switchPack 0x34b315 (the results are not read).
@@ -743,8 +731,8 @@ bool menuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm
 }
 
 MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
-                         RetailStringManager& strings, bool retailSession, RetailAudio* applicationSound)
-    : runtime(std::make_unique<Runtime>(assets, strings, retailSession, applicationSound))
+                         RetailStringManager& strings, RetailAudio* applicationSound)
+    : runtime(std::make_unique<Runtime>(assets, strings, applicationSound))
 {
     runtime->loadSavedGame();
     const std::unique_ptr<IFileStream> file(assets.openResource(menuFile));

@@ -40,7 +40,22 @@ endfunction()
 run(missing print TRUE "${WORK}/missing-data" --error-dialog)
 run(wrong print TRUE "${WORK}/wrong-data" --error-dialog)
 run(option print TRUE "${WORK}/wrong-data" --error-dialog --no-such-option)
+set(unknown "${reason}")
+# OG-746: an option of the removed city game is as unknown as that one.
+foreach(removed opening-retry lost-race pedestrian-hit explosion-victims leave-car driving-controls arrest arrest-refused death
+        player-gun player-sniper arrive-seated park-car take-car)
+    run(removed print FALSE "${WORK}/wrong-data" --error-dialog --${removed}-smoke-test)
+    if(NOT reason STREQUAL unknown)
+        message(FATAL_ERROR "--${removed}-smoke-test is not refused as an unknown option: ${reason}")
+    endif()
+endforeach()
 run(off 0 FALSE "${WORK}/wrong-data" --error-dialog)
+set(plain "${reason}")
+# The Launcher passes --retail-session: the program goes on to the game data, as without the option.
+run(launcher 0 FALSE "${WORK}/wrong-data" --error-dialog --retail-session)
+if(NOT reason STREQUAL plain OR reason STREQUAL unknown)
+    message(FATAL_ERROR "--retail-session is not accepted: ${reason}")
+endif()
 run(quiet print FALSE "${WORK}/wrong-data")
 run(smoke print FALSE "${WORK}/wrong-data" --error-dialog --smoke-test)
 # The log of the first run does not make the save directory used for the second.

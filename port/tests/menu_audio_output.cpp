@@ -230,7 +230,7 @@ void menuOutput(const std::filesystem::path& root, const std::filesystem::path& 
     RetailStringManager strings(files);
     strings.loadPack(0);
     strings.switchPack(0);
-    MenuRuntime menu(files, exports, strings, false, &audio);
+    MenuRuntime menu(files, exports, strings, &audio);
     const auto menuFrame = [&] { menu.advance(16); };
     require(count() == 2, "the main menu opened one player");
     const auto& theme1 = last();

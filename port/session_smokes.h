@@ -1,17 +1,76 @@
 #pragma once
 
-// The automated runs of the program over the world session (--continue-smoke-test and the others).
+// The automated runs of the program over the world session: --opening-smoke-test, --continue-smoke-test and the others.
+#include "application_world.h"
+#include "session_frame_renderer.h"
+#include "session_script_checks.h"
 
-#include "game_assets.h"
-
-#include <array>
-#include <cstddef>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
-#include <vector>
 
-// OG-468: PlayerTest::Respawn's choice among the metatype-125 objects of GameObjectManager list 2 (0x304ac4..0x304b7a,
-// loadCityRespawnTargets): first to last, the squared distance (dx * dx + dy * dy) + dz * dz from the player's
-// GetPosition in floats; the first object is taken, a later one only when strictly nearer (__aeabi_fcmplt, so a NaN
-// never replaces). Returns its index, or nothing for an empty list (no teleportTo call).
-std::optional<size_t> cityNearestRespawnTarget(const std::vector<CityCinematicPlacement>& targets,
-                                               const std::array<float, 3>& position);
+class IntroMovie;
+class RetailSimulatedClock;
+class WindowPause;
+struct SplashFrames;
+
+// Which smokes a run plays (main.cpp reads the options and refuses what does not go together).
+struct SessionSmokeOptions {
+    bool openingSmokeTest = false;
+    bool continueFallbackTest = false;
+    bool sessionContinueTest = false;
+    bool quitToMenuTest = false;
+    bool pauseResumeTest = false;
+    bool missionStartTest = false;
+    bool driveRadioTest = false;
+    bool savedOptionsTest = false;
+    bool skipAimTest = false;
+    bool prisonTest = false;
+    bool sessionKeysTest = false;
+    bool menuKeysTest = false;
+    bool focusPauseTest = false;
+    const SessionScriptCheckRequest* scriptCheck = nullptr;
+};
+
+// What the smokes need of presentImages (startup_loop.cpp): its objects, and the steps of its message loop.
+struct SessionSmokeLoop {
+    HWND window;
+    Vulkan& vk;
+    SessionPicture& picture;
+    RetailSimulatedClock& smokeClock;
+    StateMachine& machine;
+    ResourceFileSystem* assets;
+    const SplashFrames* splash;
+    Win32TouchInput* touch;
+    IntroMovie* movie;
+    WindowPause* windowPause;
+    std::optional<RetailApplication>& application;
+    std::optional<ApplicationHud>& applicationHud;
+    std::optional<RetailAudio>& applicationSound;
+    std::unique_ptr<MenuRuntime>& menu;
+    std::unique_ptr<ApplicationWorld>& applicationWorld;
+    std::unique_ptr<ApplicationWorld>& retiredWorld;
+    std::unique_ptr<SessionFrameRenderer>& sessionFrame;
+    SessionFrameRenderer::Result& sessionFrameResult;
+    double logoDuration;
+    double& applicationClock;
+    bool& introFinished;
+    bool& skipSmokeDraws;
+    std::chrono::steady_clock::time_point& lastTick;
+    std::chrono::steady_clock::duration& dispatched;
+    std::function<void()> drawState;
+    std::function<void(const char* dump)> drawMainMenu;
+    std::function<void()> quitApplication;
+    std::function<void()> closeApplication;
+    std::function<void()> applicationKeyEvents;
+    std::function<void(double milliseconds)> stepMainMenu;
+    std::function<bool(double milliseconds)> updateWorld;
+    std::function<bool(double milliseconds)> update;
+    std::function<bool()> moviePlays;
+    std::function<bool()> pausedTick;
+};
+
+// Plays them from the logo on. Throws at the first thing that is not as it should be.
+void runSessionSmokes(const SessionSmokeOptions& options, const SessionSmokeLoop& loop);

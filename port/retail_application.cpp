@@ -34,22 +34,22 @@ RetailSpriteGlobals applicationInitSpriteGlobals() {
                            "application: " + owner + " (port/build/reviews/OG-319/notes.md).");
 }
 
-// OG-288: these owners exist on the retail-session path (vulkan.cpp ApplicationWorld binds them with bindWorldRows);
+// OG-288: these owners exist on the retail-session path (application_world.cpp ApplicationWorld binds them with bindWorldRows);
 // the default path's CityRender holds its own copies until OG-290.
 constexpr const char *noSession = "PlayerTest::GetPlayer 0x300dc9 is the world session's GS3DStuff Player, and no "
                                   "RetailWorldSession is bound (RetailApplicationGSMenus::bindWorldRows)";
 constexpr const char *noVehicle = "the Vehicle is the world session's, and no RetailWorldSession is bound "
                                   "(RetailApplicationGSMenus::bindWorldRows)";
 // OG-353: the CHudManager / SoundManager / CameraManager rows call these owners directly (bindWorldOwners).
-constexpr const char *noHud = "CHudManager (Application +0x4c, Application::Init 0x2d56ae) is vulkan.cpp "
+constexpr const char *noHud = "CHudManager (Application +0x4c, Application::Init 0x2d56ae) is application_world.cpp "
                               "ApplicationWorld's, and none is bound (RetailApplicationGSMenus::bindWorldOwners)";
-constexpr const char *noSound = "SoundManager::getInstance is vulkan.cpp ApplicationWorld's RetailAudio, and none is "
+constexpr const char *noSound = "SoundManager::getInstance is application_world.cpp ApplicationWorld's RetailAudio, and none is "
                                 "bound (RetailApplicationGSMenus::bindWorldOwners)";
-constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is vulkan.cpp ApplicationWorld's "
+constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is application_world.cpp ApplicationWorld's "
                                  "RetailCameraManager, and none is bound (RetailApplicationGSMenus::bindWorldOwners)";
 constexpr const char *noAchievements = "AchievementManager::s_achievementManager is the world session's, and none is "
                                        "bound (RetailApplicationGSMenus::bindWorldRows)";
-constexpr const char *noDriver2D = "the IVideoDriver 2D state is vulkan.cpp ApplicationWorld's, and none is bound "
+constexpr const char *noDriver2D = "the IVideoDriver 2D state is application_world.cpp ApplicationWorld's, and none is bound "
                                    "(RetailApplicationGSMenus::bindVideoDriver2D)";
 
 } // namespace
@@ -145,7 +145,7 @@ bool RetailApplication::loadPreferences(const ResourceFileSystem &saves) {
 RetailHud &RetailApplication::hud(const char *callee) {
     if (!hudObject)
         throw std::logic_error(std::string("RetailApplication: ") + callee +
-                               ": Application +0x4c CHudManager is not bound (RetailApplication::bindHud; vulkan.cpp "
+                               ": Application +0x4c CHudManager is not bound (RetailApplication::bindHud; startup_loop.cpp "
                                "builds the application RetailHud over ./huds.bsprite).");
     return *hudObject;
 }
@@ -163,7 +163,7 @@ RetailMenuManager &RetailApplication::menuManager(const char *callee) {
     if (!menuManagerObject)
         throw std::logic_error(std::string("RetailApplication: ") + callee +
                                ": MenuManager::getInstance 0x2e4895 is not bound (RetailApplication::bindMenu; "
-                               "vulkan.cpp builds MenuRuntime after the splash fade).");
+                               "startup_loop.cpp builds MenuRuntime after the splash fade).");
     return *menuManagerObject;
 }
 

@@ -19,7 +19,7 @@ class Win32TouchInput;
 struct PlayKeyEvent;
 
 // OG-705: one frame of MenuRuntime::keys over a menu of the game: a button's finger goes to the touch screen before
-// MenuManager::update reads it. Both city modes; true when a finger came down.
+// MenuManager::update reads it. True when a finger came down.
 bool stepMenuKeys(MenuRuntime& menu, Win32TouchInput& touch, double elapsedMs, bool active, bool scrollOnly = false);
 // The keys and the gamepad for it, as the window has them.
 void feedMenuKeys(MenuRuntime& menu, const Win32TouchInput& touch, const std::vector<PlayKeyEvent>& keys);

@@ -26,5 +26,9 @@ private:
 
 constexpr wchar_t privateDesktopPrefix[] = L"OpenGangstar-";
 
+// main.cpp opens an automated run's window with WS_EX_NOACTIVATE. Such a run has no picture that anybody sees, so it plays
+// no sound either (startup_loop.cpp).
+inline bool automatedWindow(HWND window) { return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0; }
+
 // The calling thread is on a desktop that PrivateDesktop made, in this process or in the one that started it.
 bool onPrivateDesktop();

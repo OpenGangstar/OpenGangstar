@@ -856,7 +856,7 @@ public:
         w.fail("no way to " + name + " from " + page() + '.');
     }
 
-    // The frame that the window shows, beside OPENGANGSTAR_FRAME_DUMP's own files (vulkan.cpp dumpMenuImage).
+    // The frame that the window shows, beside OPENGANGSTAR_FRAME_DUMP's own files (session_frame_renderer.cpp dumpMenuImage).
     void picture(const std::string& name) const
     {
         char* value = nullptr;

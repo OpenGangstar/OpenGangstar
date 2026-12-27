@@ -322,8 +322,8 @@ PLATFORM_SOURCES = {
 }
 
 PLATFORM_FAMILY_PATTERNS = [
-    (r"^irr::video::(CCommonGL|COpenGLES|COGLES|CCommonGLES)", "OpenGL ES driver (Vulkan renderer in vulkan.cpp)"),
-    (r"^(CCommonGL|COpenGLES|COGLES)", "OpenGL ES material renderers (Vulkan renderer in vulkan.cpp)"),
+    (r"^irr::video::(CCommonGL|COpenGLES|COGLES|CCommonGLES)", "OpenGL ES driver (Vulkan renderer in vulkan_device.cpp)"),
+    (r"^(CCommonGL|COpenGLES|COGLES)", "OpenGL ES material renderers (Vulkan renderer in vulkan_device.cpp)"),
     (r"^irr::(CIrrDevice|CTimer|COSOperator)", "Irrlicht platform device (Win32 main.cpp)"),
     (r"^gameswf::(render_handler_irrlicht|bitmap_info_ogl)|^(render_handler_irrlicht|bitmap_info_ogl|MaterialRenderer_GameSWF)",
      "GameSWF GL ES render handler (menu_swf.cpp/menu_raster.cpp Vulkan raster)"),
@@ -457,7 +457,7 @@ THIRD_PARTY_REPLACEMENT = {
     "Engine: Irrlicht containers/strings": ("third-party replaced", "C++17 standard library containers/strings "
                                             "used by native code", None),
     "Platform: GL ES / file / device": ("platform replaced", "Vulkan renderer and Win32 resource file system "
-                                        "(vulkan.cpp, menu_raster.cpp, filesystem.cpp)", "vulkan.cpp"),
+                                        "(vulkan_device.cpp, menu_raster.cpp, filesystem.cpp)", "vulkan_device.cpp"),
 }
 
 # Native adaptations written before address citation became policy. These claim
@@ -561,7 +561,7 @@ SUGGESTIONS = [
     (r"^(PhysicAttributes|ContactListener|ContactFilter|MeshCollision)$",
      "port/retail_height.cpp, port/retail_contacts.cpp, port/retail_physics.cpp", "Box2D world (retail_world)"),
     (r"^(GS3DStuff|CustomSkyBoxSceneNode|CustomBillboardSceneNode|LODSceneNode|RetroEffect|CCustomSceneManager|"
-     r"CLowResCitySceneManager|BufferedRenderer)$", "port/retail_scene.cpp, port/vulkan.cpp, port/city_view.cpp",
+     r"CLowResCitySceneManager|BufferedRenderer)$", "port/retail_scene.cpp, port/session_frame_renderer.cpp, port/city_view.cpp",
      "scene graph (retail_actor_graph), material state"),
     (r"^(SoundManager|CSound\w*|StaticSound\w*|StreamingSound\w*|SoundBuffersPool|Radio)$",
      "port/retail_audio.cpp/.h, port/retail_radio.cpp", "windows_audio.h backend"),

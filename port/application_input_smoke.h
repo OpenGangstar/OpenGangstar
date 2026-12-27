@@ -45,7 +45,7 @@ enum class AfterPause {
     map,       // the pause menu was open: every page over its Map is gone
     same       // nothing changed
 };
-// Takes the focus away and gives it back (vulkan.cpp), and throws unless the pause and the resume did what they should.
+// Takes the focus away and gives it back (session_smokes.cpp), and throws unless the pause and the resume did what they should.
 using LoseFocus = std::function<void(const std::string& state, AfterPause after)>;
 // Loses the focus in every state of the running game: a cinematic, on foot, with a key held, in the opening pause menu, its
 // pages and questions, the shops, the repair, the bribe, the captions, the failure screen and a car.

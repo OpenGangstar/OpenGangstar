@@ -27,7 +27,7 @@
 // script and delete[] of the +0 table (+0 = NULL). Nothing but frees: no callee outside the destructors. Natively each
 // is owned by value: the skip button, AnimObjects and sprites by the K29 RetailWorldScriptManagerHost
 // (world_host_script_manager.h, ScriptManager::setup's objects), the Race / Mission / Script table by the session's
-// RetailSessionHost (raceObject / missionObject / scriptExecution). vulkan.cpp ApplicationWorld's teardown
+// RetailSessionHost (raceObject / missionObject / scriptExecution). application_world.cpp ApplicationWorld's teardown
 // (~ApplicationWorld after Application::Quit's popState loop) destroys them with their owners; there is no separate
 // tearDown entry. The Mission D0 0x335f91 (its conditions' D0s) is the RetailSessionHost missionObject destructor.
 // OG-486: on the quit to the main menu (GS3DStuff::unload) RetailSessionHost::unloadScriptManager deletes the Race,
@@ -116,7 +116,7 @@ template <class Scripts> std::int32_t retailAvailableMissionScriptLoop(Scripts &
 std::int32_t retailGetAvailableMissionScripts(const RetailScriptVm &vm, const RetailMission *mission,
                                               std::vector<std::uint32_t> &output);
 
-// The production RetailScriptManagerDrawHost over the world session (vulkan.cpp ApplicationWorld::drawOverlays):
+// The production RetailScriptManagerDrawHost over the world session (application_world.cpp ApplicationWorld::drawOverlays):
 //   paused               RetailSessionHost::scriptManagerInstance (RetailScriptManager::isPaused, +0x4c)
 //   screenDimensions     the application screen (Application::GetScreenDimensions)
 //   inCinematic          RetailSessionHost::inCinematic (+0x10)
