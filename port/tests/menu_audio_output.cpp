@@ -1,136 +1,34 @@
 // OG-679 review: what the application's SoundManager really gives to the output device from the splash through the main menu,
-// a game, its pause and the quit to the main menu. retail_audio.cpp is compiled here over a waveOut that plays into a
-// buffer: every sample is compared with the decoded retail file, so a gap, a repeated or a cut buffer fails.
-#include "windows_audio.h"
-
-#include <algorithm>
-#include <cstdint>
-#include <cstdlib>
-#include <deque>
-#include <memory>
-#include <vector>
-
-namespace output {
-struct Device {
-    std::deque<WAVEHDR*> queue;
-    size_t read = 0;               // samples taken from queue.front()
-    size_t start = 0;              // the output sample at which it opened
-    std::vector<int16_t> samples;  // what it played, silence included
-    std::vector<bool> written;     // false: the device had no buffer for that sample
-    bool open = true;
-    bool paused = false;
-};
-std::vector<std::unique_ptr<Device>> devices;
-std::vector<int32_t> mix; // every open device's sum, one entry per sample
-bool present = true;      // an output device exists
-Device* gone = nullptr;   // its calls fail: the output device was unplugged
-
-MMRESULT open(HWAVEOUT* handle, UINT, const WAVEFORMATEX* format, DWORD_PTR, DWORD_PTR, DWORD)
-{
-    if (!present) return MMSYSERR_BADDEVICEID;
-    if (format->nChannels != 1 || format->nSamplesPerSec != 22050 || format->wBitsPerSample != 16) return WAVERR_BADFORMAT;
-    devices.push_back(std::make_unique<Device>());
-    devices.back()->start = mix.size();
-    *handle = reinterpret_cast<HWAVEOUT>(devices.back().get());
-    return MMSYSERR_NOERROR;
-}
-Device& of(HWAVEOUT handle) { return *reinterpret_cast<Device*>(handle); }
-MMRESULT reset(HWAVEOUT handle)
-{
-    for (auto* header : of(handle).queue) header->dwFlags |= WHDR_DONE;
-    of(handle).queue.clear();
-    of(handle).read = 0;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT pause(HWAVEOUT handle)
-{
-    if (&of(handle) == gone) return MMSYSERR_NODRIVER;
-    of(handle).paused = true;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT restart(HWAVEOUT handle)
-{
-    if (&of(handle) == gone) return MMSYSERR_NODRIVER;
-    of(handle).paused = false;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT close(HWAVEOUT handle)
-{
-    if (!of(handle).open || !of(handle).queue.empty()) return WAVERR_STILLPLAYING;
-    of(handle).open = false;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT prepare(HWAVEOUT, WAVEHDR* header, UINT)
-{
-    header->dwFlags = WHDR_PREPARED;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT unprepare(HWAVEOUT handle, WAVEHDR* header, UINT)
-{
-    const auto& queue = of(handle).queue;
-    if (std::find(queue.begin(), queue.end(), header) != queue.end()) return WAVERR_STILLPLAYING;
-    header->dwFlags &= ~WHDR_PREPARED;
-    return MMSYSERR_NOERROR;
-}
-MMRESULT write(HWAVEOUT handle, WAVEHDR* header, UINT)
-{
-    if (!of(handle).open || !(header->dwFlags & WHDR_PREPARED)) return WAVERR_UNPREPARED;
-    header->dwFlags = (header->dwFlags & ~WHDR_DONE) | WHDR_INQUEUE;
-    of(handle).queue.push_back(header);
-    return MMSYSERR_NOERROR;
-}
-
-void play(size_t count)
-{
-    const size_t first = mix.size();
-    mix.resize(first + count);
-    for (const auto& device : devices) {
-        if (!device->open || device->paused) continue; // a paused player keeps its place
-        for (size_t i = 0; i < count; ++i) {
-            int16_t sample = 0;
-            const bool has = !device->queue.empty();
-            if (has) {
-                auto* header = device->queue.front();
-                sample = reinterpret_cast<const int16_t*>(header->lpData)[device->read++];
-                if (device->read == header->dwBufferLength / sizeof(int16_t)) {
-                    header->dwFlags = (header->dwFlags & ~WHDR_INQUEUE) | WHDR_DONE;
-                    device->queue.pop_front();
-                    device->read = 0;
-                }
-            }
-            device->samples.push_back(sample);
-            device->written.push_back(has);
-            mix[first + i] += sample;
-        }
-    }
-}
-}
-
-#define waveOutOpen output::open
-#define waveOutReset output::reset
-#define waveOutClose output::close
-#define waveOutPrepareHeader output::prepare
-#define waveOutUnprepareHeader output::unprepare
-#define waveOutWrite output::write
-#define waveOutPause output::pause
-#define waveOutRestart output::restart
-#include "../retail_audio.cpp"
+// a game, its pause and the quit to the main menu. The waveOut calls go to devices that play into buffers
+// (wave_output_fake.h): every sample is compared with the decoded retail file, so a gap, a repeated or a cut buffer fails.
+#include "wave_output_fake.h"
 
 #include "filesystem.h"
 #include "menu_runtime.h"
 #include "menu_swf.h"
+#include "retail_audio.h"
 #include "retail_menu.h"
 #include "retail_random48.h"
 #include "retail_randomizer.h"
+#include "retail_scene_pool.h"
 #include "retail_text.h"
+#include "vorbis_audio.h"
 
+#include "IFileStream.h"
+
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <process.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 constexpr unsigned music = RetailAudio::mainMenuMusic, button = 214, ambient = 101;
-constexpr size_t rate = 22050, queued = 8 * (rate / 30); // Voice::pump keeps eight buffers of 1/30 s
+constexpr size_t rate = output::rate, queued = 8 * (rate / 30); // Voice::pump keeps eight buffers of 1/30 s
 
 void require(bool condition, const std::string& message)
 {
@@ -190,6 +88,7 @@ void menuOutput(const std::filesystem::path& root, const std::filesystem::path& 
         stream();
         clock.advance(16);
         time += 16;
+        output::time = time;
         const auto next = size_t(time * rate / 1000);
         output::play(next - whole);
         whole = next;
@@ -339,30 +238,29 @@ void menuOutput(const std::filesystem::path& root, const std::filesystem::path& 
         for (const auto* player : {&street2, &radio2})
             for (size_t i = 0; i < player->samples.size(); ++i)
                 require(player->written[i], "a gap after the pause at sample " + std::to_string(i));
-        // The output device of one player is unplugged meanwhile: it is dropped with an error, the other one goes on.
+        // OG-762: one player's output device fails meanwhile: that player goes on without a sound and gets a device again.
         audio.suspendOutput();
         output::gone = &street2;
-        bool failed = false;
-        try {
-            audio.continueOutput();
-        } catch (const std::runtime_error&) {
-            failed = true;
-        }
+        audio.continueOutput();
         output::gone = nullptr;
-        require(failed && !audio.playing(ambient) && audio.playing(unsigned(station)) && !radio2.paused,
-                "a lost output device of one player");
+        require(audio.playing(ambient) && audio.playing(unsigned(station)) && !radio2.paused, "a lost output device of one player");
+        const size_t before = count();
+        frames(2, game);
+        require(!street2.open && last().open && !last().samples.empty(),
+                "no new device after the loss: " + std::to_string(count() - before) + " opened");
         audio.stopRadio();
         audio.stopAll();
     }
 
-    // The output device went away: the main menu opens silent, and has its music again once there is one.
-    output::present = false;
+    // OG-762: without an output device the main menu opens silent, and its music is there once there is a device.
+    output::unplug(MMSYSERR_BADDEVICEID);
     menu.enterMainMenu();
-    require(!audio.soundThreadStarted() && !audio.playing(music), "music without an output device");
-    menu.enterGame();
-    output::present = true;
-    menu.enterMainMenu();
-    require(audio.soundThreadStarted() && audio.playing(music), "no music with the output device back");
+    require(audio.soundThreadStarted() && audio.playing(music), "the silent music does not count as started");
+    frames(1, menuFrame);
+    output::plug();
+    mark = count();
+    frames(2, menuFrame);
+    require(count() == mark + 1 && last().open && !last().samples.empty(), "no music with the output device back");
 }
 }
 
@@ -375,10 +273,10 @@ int wmain(int argc, wchar_t** argv)
             std::filesystem::temp_directory_path() / ("opengangstar_menu_output_saves_" + std::to_string(_getpid()));
         std::filesystem::remove_all(saves);
         std::filesystem::create_directories(saves);
+        output::install();
         menuOutput(argv[2], saves);
         std::filesystem::remove_all(saves);
-        require(std::none_of(output::devices.begin(), output::devices.end(), [](const auto& device) { return device->open; }),
-                "a player outlived the SoundManager");
+        require(output::held() == 0, "a player outlived the SoundManager");
         std::cout << "Menu output checks passed.\n";
         return 0;
     } catch (const std::exception& error) {

@@ -526,9 +526,8 @@ update. A run without a car entry draws nothing here, so its random stream does 
 that follow a pick differ from a run without the radio.
 
 **Missing files or device.** A missing or malformed `RadioStation.gmap` or `RadioAds.array` stops the load of the world
-with an error, as the session's other required files do. A missing audio device also stays as it is for every other sound
-of the session: opening the first voice throws "Open game audio output failed with MMRESULT N" and ends the session. The
-City path reports both and goes on without a radio.
+with an error, as the session's other required files do. A missing audio device does not: see
+[A missing or lost sound device](#a-missing-or-lost-sound-device-og-762).
 
 **Closing the game in a car.** `ApplicationWorld::quit` first applies the EventManager's pending attaches
 (`EventManager::refresh` 0x3548d9). AI controllers created since the last raised event wait there.
@@ -581,14 +580,61 @@ not reach the main menu.
 is started again: `resumeAllSounds` 0x352dc9 is not reached while a texture reload is pending, which on Android is always.
 The radio picks its next track, the pause menu's end starts the ambient sound, and a speech or a loop that a cinematic
 had started stays silent, as in the original. The intro movie's sound stands still and goes on
-(`IntroMovie::pauseAudio`, `resumeAudio`). CityRender has no pause menu, so its players stand still and go on:
-`RetailAudio::suspendOutput` and `continueOutput`, which only the WaveOut backend has. The time between is none of
-`isMediaPlaying`'s.
+(`IntroMovie::pauseAudio`, `resumeAudio`). `RetailAudio::suspendOutput` and `continueOutput` let the players stand still
+and go on, and the time between is none of `isMediaPlaying`'s. Only the tests call them since CityRender went.
 
 `retail_audio_test` (`retail_audio_calls`) and `menu_sound_test` (`menu_sound_assets`) hold the calls and their order over a recording media
 backend. `menu_audio_output_test` (`menu_audio_output`) runs the same way (movie, splash, main menu, game, pause, main menu,
 game) over a recorded output device and compares every sample with the decoded file: no gap, no repeat, no cut, and
 silence where the original stops its players.
+
+### A missing or lost sound device (OG-762)
+
+The original's players belong to Android and cannot lose their output. On Windows a headset is unplugged, a device is
+disabled, a remote desktop session changes or the audio service stops. The game goes on in silence and has its sound again
+once there is a device. `wave_output.h` holds the devices of the game's sounds and of the intro movie.
+
+- **A player without a device** (`Voice` in retail_audio.cpp) goes on counting its place with the media clock, at its
+  pitch and over its loop point. It ends when it would end, a stopped one stops, a new one starts silent. `isMediaPlaying`
+  uses the clock alone and never knew a device. So the radio, the car sounds and `playing` take the same course.
+- **The return.** The player seeks in its file to the place where it is by then and plays from there: no start from the
+  beginning and no catching up. One player a frame gets its device, each at its own place.
+- **The helper thread** of each owner makes every call that can take long: open, reset and close. The frame waits for the
+  device of a new sound, as it always did (about 7 ms, the first one 50 ms), but not longer than half a second for one
+  call: after that the sound goes on in silence and takes the device when it is there. It does not wait for the end of a
+  device. While one is missing, the thread tries to open one about once a second. When the owner ends while a call hangs,
+  the thread is left alone after half a second and ends after the call, or with the program.
+- **What counts as a loss.** Every failure of a waveOut call, whatever its result: a driver may answer a lost device with
+  `MMSYSERR_INVALPARAM` or `WAVERR_UNPREPARED`, and Windows itself answers a wrong format with `WAVERR_BADFORMAT`, as it
+  does for a device that cannot play a right one. Also a device that takes no buffer to its end for a second although no call fails (0.3 seconds when another
+  sound's device is lost). One that has just started has 5 seconds for its first buffer, as a Bluetooth device may need
+  long. A long frame, a debugger's stop or the computer's sleep is no standstill: the time between two looks counts as 0.1
+  seconds at most. A device that does not close is tried again every second. Buffers that Windows never gives back stay
+  allocated, since it may still read them.
+- **What stays an error.** A missing or damaged sound file, and a wrong call of the port, which is found before Windows gets
+  it: a format that is no whole PCM format, or an empty buffer. A file is read only while it sounds, so damage in the
+  middle of one shows after the return.
+- **The intro movie** takes its time from its sound track. Without a device that clock runs on by itself, stands still in a
+  pause, and the track is heard again from its place. A damaged track is reported, and the movie goes on without it.
+- One line on stderr for a loss ("The sound device is lost") and one for the return ("The sound device is back.").
+
+**Another default device while the old one still exists.** Every device is opened as `WAVE_MAPPER`, the default. Microsoft
+documents that the wave functions move such streams to the new default device by themselves, also when the old one is
+removed and another takes its place
+([Stream Routing](https://learn.microsoft.com/en-us/windows/win32/coreaudio/stream-routing)). So the port does nothing
+then. This was not tried: it needs a change of the computer's sound settings.
+
+**Tests.** `sound_device_loss` replaces the waveOut calls (`waveOutCalls`, `tests/wave_output_fake.h`): each failure at each
+call, no device at the start, five losses, ten minutes without a device, a device that stands still, one that is slow to
+start, the computer's sleep, the helper thread with devices that are slow or hang, losses and ends at any time, wrong calls,
+and the intro movie. The sounds start and end in the same frames (within 64 ms), the music is at
+its place, and no device or buffer stays open. `sound_device_loss_session` compares what the game reports with and without
+losses. It uses `OPENGANGSTAR_AUDIO_FAULTS` (off without it; a run with it is an automated one, README.md), a list of
+`<call>:<frame>:<result>[*<frames>]`, for example `all:60:noDriver*100`:
+
+- calls: `open`, `close`, `reset`, `pause`, `restart`, `prepare`, `unprepare`, `write`, `position`, `all`;
+- results: `error`, `badDeviceId`, `allocated`, `invalHandle`, `noDriver`, `noMem`, `badFormat`, `stillPlaying`;
+- frames count the updates of the game's sounds. 0 is before the first one.
 
 ## World host sound part (OG-199, K12)
 

@@ -16,6 +16,7 @@ public:
     unsigned channels() const { return channelCount; }
     uint64_t frameCount() const { return frames; }
     size_t readFrames(int16_t* destination, size_t capacity);
+    void seek(uint64_t frame); // the next frame that readFrames gives; below frameCount
 
 private:
     struct Decoder;

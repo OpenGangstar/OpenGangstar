@@ -142,6 +142,7 @@ add_library(opengangstar_assets STATIC
     session_ui_reference.cpp
     texture.cpp
     vorbis_audio.cpp
+    wave_output.cpp
     "${WCH_SOURCE}/persistence/FileSystemBase.cpp"
     "${WCH_SOURCE}/persistence/StreamReader.cpp")
 target_compile_features(opengangstar_assets PUBLIC cxx_std_17)
@@ -1236,7 +1237,7 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     target_link_libraries(menu_sound_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
         opengangstar_session opengangstar_assets opengangstar_physics)
     add_test(NAME menu_sound_assets COMMAND menu_sound_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    # The same way through the menus as the samples an output device gets (tests/menu_audio_output.cpp includes retail_audio.cpp).
+    # The same way through the menus as the samples an output device gets (tests/wave_output_fake.h).
     add_executable(menu_audio_output_test tests/menu_audio_output.cpp menu_runtime.cpp menu_runtime_renderfx.cpp menu_font.cpp
         menu_raster.cpp menu_swf.cpp "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
     target_include_directories(menu_audio_output_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/ai"
@@ -1244,6 +1245,14 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     target_link_libraries(menu_audio_output_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
         opengangstar_session opengangstar_assets opengangstar_physics)
     add_test(NAME menu_audio_output COMMAND menu_audio_output_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    # OG-762: a missing, failing or lost output device, for the game's sounds and the intro movie.
+    add_executable(sound_device_loss_test tests/sound_device_loss.cpp intro_movie.cpp)
+    target_link_libraries(sound_device_loss_test PRIVATE mfplat mfreadwrite mfuuid ole32 winmm opengangstar_assets)
+    add_test(NAME sound_device_loss COMMAND sound_device_loss_test "${OPENGANGSTAR_RETAIL_ASSETS}")
+    add_test(NAME sound_device_loss_session COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/sound_device_loss/$<CONFIG>"
+        "-DMODE=--drive-radio-smoke-test --retail-session" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/sound_device_loss.cmake")
+    set_tests_properties(sound_device_loss_session PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 # OG-131 Gameloft GameSWF extensions (gameswf_ext.cpp is built into gameswf_core by cmake/GameSWF.cmake).

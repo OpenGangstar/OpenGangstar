@@ -198,7 +198,7 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
           menuSound(applicationSound ? *applicationSound : *ownSound) {}
 
     // OG-679: GSMainMenu::ctor's Application::startSoundThread 0x2d446c (0x2e302c): the main menu's music. Without an
-    // output device the menu stays silent and says so.
+    // output device it plays in silence until there is one (OG-762). Only a missing or damaged file is reported here.
     void startMusic()
     {
         if (ownSound) return;

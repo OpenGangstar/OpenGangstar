@@ -329,8 +329,7 @@ public:
     // Port-only: from now on every player's output is silence. Volumes, positions and the clock are not affected.
     virtual void muteOutput() { throw std::logic_error("This media backend has no output to mute."); }
     // Port-only (OG-724, CityRender without the focus): every player stands still where it is, and goes on from there. The
-    // time between is no time of isMediaPlaying. Both throw std::runtime_error for a player whose device is gone, after
-    // the others were handled; that player is dropped.
+    // time between is no time of isMediaPlaying.
     virtual void suspendOutput() { throw std::logic_error("This media backend has no output to suspend."); }
     virtual void continueOutput() { throw std::logic_error("This media backend has no output to continue."); }
 };

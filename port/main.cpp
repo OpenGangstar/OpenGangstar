@@ -263,17 +263,17 @@ LRESULT CALLBACK windowMessage(HWND window, UINT message, WPARAM wParam, LPARAM 
 
 // Automated runs open the window on a desktop of their own (OG-749, private_desktop.h), so a run never takes the
 // foreground or the keyboard from the user's applications. A run is automated when it passes any --*-smoke-test, sets
-// OPENGANGSTAR_BACKGROUND_WINDOW=1, OPENGANGSTAR_FRAME_DUMP or OPENGANGSTAR_VULKAN_FAULTS, or writes its standard output or
-// error to a disk file (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground window, but not for a
-// --*-smoke-test. Port-only: the original is an Android activity. presentImages shows the window with SW_SHOWNOACTIVATE
-// when WS_EX_NOACTIVATE is set, and mutes the game's and the movie's sound then.
+// OPENGANGSTAR_BACKGROUND_WINDOW=1, OPENGANGSTAR_FRAME_DUMP, OPENGANGSTAR_VULKAN_FAULTS or OPENGANGSTAR_AUDIO_FAULTS, or
+// writes its standard output or error to a disk file (a log). OPENGANGSTAR_BACKGROUND_WINDOW=0 forces a normal foreground
+// window, but not for a --*-smoke-test. Port-only: the original is an Android activity. presentImages shows
+// the window with SW_SHOWNOACTIVATE when WS_EX_NOACTIVATE is set, and mutes the game's and the movie's sound then.
 bool backgroundWindowRequested()
 {
     wchar_t value[8]{};
     const DWORD length = GetEnvironmentVariableW(L"OPENGANGSTAR_BACKGROUND_WINDOW", value, 8);
     if (length == 1 && value[0] == L'0') return false;
     if (length == 1 && value[0] == L'1') return true;
-    for (const wchar_t* name : {L"OPENGANGSTAR_FRAME_DUMP", L"OPENGANGSTAR_VULKAN_FAULTS"})
+    for (const wchar_t* name : {L"OPENGANGSTAR_FRAME_DUMP", L"OPENGANGSTAR_VULKAN_FAULTS", L"OPENGANGSTAR_AUDIO_FAULTS"})
         if (GetEnvironmentVariableW(name, nullptr, 0) != 0) return true;
     for (const DWORD handle : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
         const HANDLE stream = GetStdHandle(handle);

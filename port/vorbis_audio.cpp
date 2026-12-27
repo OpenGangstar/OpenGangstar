@@ -88,3 +88,10 @@ size_t VorbisStream::readFrames(int16_t* destination, size_t capacity)
         throw std::runtime_error("Invalid Vorbis audio packet (" + std::to_string(decoded) + ").");
     return static_cast<size_t>(decoded) / frameBytes;
 }
+
+void VorbisStream::seek(uint64_t frame)
+{
+    if (!decoder || frame >= frames) throw std::out_of_range("Vorbis seek outside the stream.");
+    const auto result = ov_pcm_seek(&decoder->state, static_cast<ogg_int64_t>(frame));
+    if (result != 0) throw std::runtime_error("Could not seek in the Ogg Vorbis stream (" + std::to_string(result) + ").");
+}

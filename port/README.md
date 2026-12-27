@@ -84,7 +84,8 @@ The reason goes to three places:
   Launcher takes the output, so its log box shows the reason instead. A crash shows none.
 
 No dialog appears with any smoke test option, with any other option unless `--error-dialog` is there too, with
-`OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP` or `OPENGANGSTAR_VULKAN_FAULTS`, or with
+`OPENGANGSTAR_BACKGROUND_WINDOW=1`, `OPENGANGSTAR_FRAME_DUMP`, `OPENGANGSTAR_VULKAN_FAULTS` or
+`OPENGANGSTAR_AUDIO_FAULTS`, or with
 `OPENGANGSTAR_ERROR_DIALOG=0`. All of these but the last also count as automated: the window opens on a Windows desktop of
 its own, where nobody sees it and it cannot take the foreground, and the game plays no sound
 ([VULKAN_RECOVERY.md](VULKAN_RECOVERY.md)). The same goes

@@ -1,4 +1,4 @@
-#include "windows_audio.h"
+#include "wave_output.h"
 #include "intro_movie.h"
 
 #include <mfapi.h>
@@ -8,10 +8,11 @@
 
 #include <algorithm>
 #include <cstring>
-#include <deque>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -57,6 +58,8 @@ private:
 };
 
 
+// The movie's sound track. Its position is the movie's clock. OG-762: without an output device the clock runs on by itself,
+// and the sound comes back at that place when there is a device.
 class MovieAudio {
 public:
     MovieAudio(const std::filesystem::path& path, bool silent) : silent(silent)
@@ -72,66 +75,102 @@ public:
         check(reader->GetCurrentMediaType(audio, &type), "Get intro audio format");
         WAVEFORMATEX* wave = nullptr;
         check(MFCreateWaveFormatExFromMFMediaType(type.Get(), &wave, nullptr), "Read intro wave format");
-        const std::unique_ptr<WAVEFORMATEX, decltype(&CoTaskMemFree)> format(wave, CoTaskMemFree);
-        sampleRate = wave->nSamplesPerSec;
-        blockAlign = wave->nBlockAlign;
-        if (!sampleRate || !blockAlign) throw std::runtime_error("The intro audio format is invalid.");
-        checkWaveOutput(waveOutOpen(&device, WAVE_MAPPER, wave, 0, 0, CALLBACK_NULL), "Open intro audio output");
+        const std::unique_ptr<WAVEFORMATEX, decltype(&CoTaskMemFree)> owned(wave, CoTaskMemFree);
+        format = *wave;
+        format.cbSize = 0;
+        if (!wholePcm(format)) throw std::runtime_error("The intro audio format is invalid.");
     }
-
-    ~MovieAudio()
-    {
-        waveOutReset(device);
-        for (auto& buffer : pending)
-            waveOutUnprepareHeader(device, &buffer.header, sizeof buffer.header);
-        waveOutClose(device);
-    }
+    ~MovieAudio() { outputs.discard(std::move(output)); }
 
     void start()
     {
-        checkWaveOutput(waveOutPause(device), "Prepare intro audio output");
-        refill();
-        if (!firstTimestamp) throw std::runtime_error("The intro audio has no PCM samples.");
-        checkWaveOutput(waveOutRestart(device), "Start intro audio output");
+        since = waveOutCalls().milliseconds();
+        output = outputs.open(format);
+        if (output) stream();
     }
-    void pause() { checkWaveOutput(waveOutPause(device), "Pause intro audio output"); }
-    void resume() { checkWaveOutput(waveOutRestart(device), "Continue intro audio output"); }
+    void pause()
+    {
+        count();
+        paused = true;
+        if (output) withDevice([&] { output->pause(); });
+    }
+    void resume()
+    {
+        since = waveOutCalls().milliseconds();
+        paused = false;
+        if (output) withDevice([&] { output->restart(); });
+    }
 
+    // Nothing once the track is over: the pictures follow the caller's clock then.
     std::optional<double> positionMs()
     {
-        refill();
-        MMTIME time{};
-        time.wType = TIME_SAMPLES;
-        checkWaveOutput(waveOutGetPosition(device, &time, sizeof time), "Read intro audio position");
-        if (time.wType == TIME_SAMPLES)
-            playedMs = double(time.u.sample) * 1000 / sampleRate;
-        else if (time.wType == TIME_BYTES)
-            playedMs = double(time.u.cb) * 1000 / (double(sampleRate) * blockAlign);
-        else if (time.wType == TIME_MS)
-            playedMs = time.u.ms;
-        else
-            throw std::runtime_error("The audio output returned an unsupported clock.");
-        if (atEnd && pending.empty()) return std::nullopt;
-        return firstTimestamp.value_or(0) + playedMs;
+        if (paused) return place;
+        if (!output) {
+            count();
+            output = outputs.poll(&format);
+            if (output) {
+                PROPVARIANT to{};
+                to.vt = VT_I8;
+                to.hVal.QuadPart = static_cast<LONGLONG>(place * 10000);
+                check(reader->SetCurrentPosition(GUID_NULL, to), "Find the place in the intro audio");
+                atEnd = false;
+                stream();
+                if (output) outputs.returned();
+            }
+        }
+        if (output)
+            withDevice([&] {
+                refill();
+                const auto time = output->position();
+                double played = 0;
+                if (time.wType == TIME_SAMPLES) played = double(time.u.sample) * 1000 / format.nSamplesPerSec;
+                else if (time.wType == TIME_BYTES) played = double(time.u.cb) * 1000 / format.nAvgBytesPerSec;
+                else if (time.wType == TIME_MS) played = time.u.ms;
+                else throw std::runtime_error("The audio output returned an unsupported clock.");
+                place = first + played;
+                since = waveOutCalls().milliseconds();
+            });
+        if (output && atEnd && output->buffers().empty()) return std::nullopt;
+        return place;
     }
 
-    double playbackMs() const { return playedMs; }
+    double playbackMs() const { return place; }
 
 private:
-    struct Chunk {
-        std::vector<BYTE> bytes;
-        WAVEHDR header{};
-    };
+    // A device that fails in `call` is lost, and the clock goes on from the last place that is known.
+    template <class Call> void withDevice(const Call& call)
+    {
+        try {
+            call();
+        } catch (const WaveDeviceError& error) {
+            count();
+            outputs.lose(std::move(output), error);
+        }
+    }
+
+    void count()
+    {
+        const auto now = waveOutCalls().milliseconds();
+        if (!output && !paused) place += double(now - since);
+        if (!output) since = now;
+    }
+
+    // Plays the track on the new device from the reader's place.
+    void stream()
+    {
+        withDevice([&] {
+            output->pause();
+            newDevice = true;
+            refill();
+            output->restart();
+        });
+    }
 
     void refill()
     {
-        while (!pending.empty() && (pending.front().header.dwFlags & WHDR_DONE)) {
-            auto& header = pending.front().header;
-            checkWaveOutput(waveOutUnprepareHeader(device, &header, sizeof header), "Release played intro audio");
-            pending.pop_front();
-        }
+        output->collect();
         // Keep roughly a quarter-second of the retail AAC track queued.
-        while (!atEnd && pending.size() < 12) {
+        while (!atEnd && output->buffers().size() < 12) {
             DWORD flags = 0;
             LONGLONG timestamp = 0;
             ComPtr<IMFSample> sample;
@@ -144,27 +183,26 @@ private:
             check(sample->ConvertToContiguousBuffer(&media), "Get intro PCM sample");
             const BufferLock locked(media.Get());
             if (!locked.length) continue;
-            if (locked.length % blockAlign != 0) throw std::runtime_error("The intro PCM sample is incomplete.");
-            if (!firstTimestamp) firstTimestamp = double(timestamp) / 10000;
-            auto& chunk = pending.emplace_back();
-            chunk.bytes.assign(locked.bytes, locked.bytes + locked.length);
-            if (silent) std::fill(chunk.bytes.begin(), chunk.bytes.end(), BYTE(0));
-            chunk.header.lpData = reinterpret_cast<LPSTR>(chunk.bytes.data());
-            chunk.header.dwBufferLength = locked.length;
-            checkWaveOutput(waveOutPrepareHeader(device, &chunk.header, sizeof chunk.header), "Prepare intro PCM sample");
-            checkWaveOutput(waveOutWrite(device, &chunk.header, sizeof chunk.header), "Queue intro PCM sample");
+            if (locked.length % format.nBlockAlign != 0) throw std::runtime_error("The intro PCM sample is incomplete.");
+            const auto at = double(timestamp) / 10000;
+            if (std::exchange(newDevice, false)) first = at;
+            std::vector<BYTE> bytes(locked.bytes, locked.bytes + locked.length);
+            if (silent) std::fill(bytes.begin(), bytes.end(), BYTE(0));
+            output->queue(std::move(bytes), at);
         }
     }
 
     ComPtr<IMFSourceReader> reader;
     bool silent;
-    HWAVEOUT device = nullptr;
-    std::deque<Chunk> pending;
-    std::optional<double> firstTimestamp;
-    DWORD sampleRate = 0;
-    WORD blockAlign = 0;
+    WAVEFORMATEX format{};
+    WaveOutputs outputs;
+    std::unique_ptr<WaveOutput> output; // none: no device
+    bool newDevice = false; // it has no sample yet
+    double first = 0;       // the time of its first sample
+    double place = 0;       // of the track in milliseconds, at `since`
+    long long since = 0;
+    bool paused = false;
     bool atEnd = false;
-    double playedMs = 0;
 };
 }
 

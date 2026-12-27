@@ -1,4 +1,4 @@
-#include "windows_audio.h"
+#include "wave_output.h"
 #include "retail_audio.h"
 #include "script_program.h"
 #include "vorbis_audio.h"
@@ -13,8 +13,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <deque>
-#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -771,67 +769,106 @@ float supportedGain(float gain)
 }
 
 namespace {
+// One player. With an output device it streams into that; without one (OG-762) it only counts where it would be, so its end,
+// its loops and its place are the same.
 struct Voice {
-    struct Buffer {
-        std::vector<int16_t> samples;
-        WAVEHDR header{};
-    };
+    static constexpr size_t queueLength = 8;
 
-    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain, const bool& muted)
-        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop), gain(supportedGain(gain)), muted(muted)
+    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain, const bool& muted, long long now)
+        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop), gain(supportedGain(gain)), muted(muted), heardAt(now)
     {
         if (!file) throw std::runtime_error("Missing audio resource " + retailSoundPath(id));
         decoder = std::make_unique<VorbisStream>(*file);
         if (!decoder->frameCount()) return;
         // MediaPlayer.getDuration in milliseconds.
         durationMs = static_cast<long long>(decoder->frameCount() * 1000 / decoder->sampleRate());
-        WAVEFORMATEX format{};
+        capacity = std::max(1u, decoder->sampleRate() / 30);
         format.wFormatTag = WAVE_FORMAT_PCM;
         format.nChannels = static_cast<WORD>(decoder->channels());
         format.nSamplesPerSec = decoder->sampleRate();
         format.wBitsPerSample = 16;
         format.nBlockAlign = format.nChannels * sizeof(int16_t);
         format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
-        checkWaveOutput(waveOutOpen(&device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL), "Open game audio output");
     }
 
-    ~Voice()
+    // Throws WaveDeviceError when the device fails: the owner calls lose then. `suspect`: another voice's device is lost,
+    // so this one may stand still already.
+    void pump(long long now, bool suspect)
     {
-        if (!device) return;
-        waveOutReset(device);
-        for (auto& buffer : pending)
-            if (buffer.header.dwFlags & WHDR_PREPARED)
-                waveOutUnprepareHeader(device, &buffer.header, sizeof buffer.header);
-        waveOutClose(device);
-    }
-
-    bool pump()
-    {
-        if (!device) return false;
-        while (!pending.empty() && (pending.front().header.dwFlags & WHDR_DONE)) {
-            auto& header = pending.front().header;
-            checkWaveOutput(waveOutUnprepareHeader(device, &header, sizeof header), "Release game audio buffer");
-            pending.pop_front();
+        if (!output) {
+            count(now);
+            return;
         }
+        const bool started = output->buffers().empty();
+        const bool played = output->collect(suspect);
         const auto channels = decoder->channels();
-        const auto capacity = std::max(1u, decoder->sampleRate() / 30);
-        while (!ended && pending.size() < 8) {
-            auto& buffer = pending.emplace_back();
-            buffer.samples.resize(size_t(capacity) * channels);
-            const auto frames = render(buffer.samples.data(), capacity);
+        while (!ended && output->buffers().size() < queueLength) {
+            std::vector<BYTE> bytes(size_t(capacity) * channels * sizeof(int16_t));
+            const double start = static_cast<double>(cursor) + fraction;
+            const auto frames = render(reinterpret_cast<int16_t*>(bytes.data()), capacity);
             if (!frames) {
-                pending.pop_back();
                 ended = true;
                 break;
             }
-            buffer.samples.resize(frames * channels);
-            auto& header = buffer.header;
-            header.lpData = reinterpret_cast<LPSTR>(buffer.samples.data());
-            header.dwBufferLength = static_cast<DWORD>(buffer.samples.size() * sizeof(int16_t));
-            checkWaveOutput(waveOutPrepareHeader(device, &header, sizeof header), "Prepare game audio buffer");
-            checkWaveOutput(waveOutWrite(device, &header, sizeof header), "Queue game audio buffer");
+            bytes.resize(frames * channels * sizeof(int16_t));
+            output->queue(std::move(bytes), start);
         }
-        return !ended || !pending.empty();
+        // The place is taken only from a device that works: a dying one may give all its buffers back at once. The clock
+        // says how far the buffer that plays now has come.
+        if ((started || played) && !output->buffers().empty()) {
+            const auto& front = output->buffers().front();
+            double into = heard + elapsed(now) - front.start;
+            if (loop) into = std::remainder(into, static_cast<double>(decoder->frameCount()));
+            heard = front.start + std::clamp(into, 0., front.bytes.size() / format.nBlockAlign * double(pitch));
+            heardAt = now;
+        }
+        over = ended && (output->buffers().empty() ||
+                         (suspect && heard + elapsed(now) >= static_cast<double>(decoder->frameCount())));
+    }
+
+    // From now on without a device.
+    std::unique_ptr<WaveOutput> lose(long long now)
+    {
+        auto lost = std::move(output);
+        count(now);
+        return lost;
+    }
+
+    // A device again: the sound goes on where it would be by now. It leaves the device when it is over.
+    void resume(std::unique_ptr<WaveOutput>& device, long long now)
+    {
+        count(now);
+        if (over) return;
+        cursor = std::min(static_cast<uint64_t>(heard), decoder->frameCount() - 1);
+        fraction = pitch == 1 ? 0 : std::clamp(heard - static_cast<double>(cursor), 0., 0.999);
+        decoder->seek(cursor);
+        cacheRead = cacheFrames = 0;
+        started = ended = false;
+        output = std::move(device);
+    }
+
+    // Without a device: the place at `now`. A device's player has handed its last frame over (ended) before the sound is
+    // over, when fewer than all its buffers are left.
+    void count(long long now)
+    {
+        const auto frames = static_cast<double>(decoder->frameCount());
+        heard += elapsed(now);
+        heardAt = now;
+        if (loop) heard = std::fmod(heard, frames);
+        over = heard >= frames;
+        ended = !loop && (frames - heard) / pitch <= double(queueLength - 1) * capacity;
+    }
+
+    // The file's frames that sound from heardAt to `now`.
+    double elapsed(long long now) const
+    {
+        return static_cast<double>(now - heardAt) * decoder->sampleRate() / 1000 * pitch;
+    }
+
+    void setPitch(float value, long long now)
+    {
+        if (!output) count(now);
+        pitch = value;
     }
 
     bool nextFrame(std::vector<int16_t>& frame)
@@ -873,6 +910,7 @@ struct Voice {
             while (fraction >= 1 && currentValid) {
                 fraction -= 1;
                 current.swap(following);
+                if (++cursor == decoder->frameCount()) cursor = 0;
                 currentValid = followingValid;
                 followingValid = currentValid && nextFrame(following);
             }
@@ -887,9 +925,14 @@ struct Voice {
     float gain;
     const bool& muted; // the backend's (muteOutput)
     float pitch = 1;
-    HWAVEOUT device = nullptr;
-    std::deque<Buffer> pending;
-    bool ended = false;
+    WAVEFORMATEX format{};
+    unsigned capacity = 0;              // frames in a buffer
+    std::unique_ptr<WaveOutput> output; // none: no device
+    uint64_t cursor = 0;                // the file's frame of `current`
+    double heard = 0;                   // the file's frame that sounded at heardAt
+    long long heardAt;
+    bool ended = false;                 // the device has every frame
+    bool over = false;                  // and has played it
     std::vector<int16_t> cache, current, following;
     size_t cacheRead = 0, cacheFrames = 0;
     double fraction = 0;
@@ -901,6 +944,7 @@ class WaveOutMediaBackend final : public RetailMediaBackend {
 public:
     WaveOutMediaBackend(FileSystemBase& assets, RetailScenePoolTimer* clockSource)
         : assets(assets), clockSource(clockSource) {}
+    ~WaveOutMediaBackend() override { stopAll(); }
     void playBig(unsigned id, float volume, bool loop) override
     {
         // playSoundBig: a started or paused player takes the new volume and
@@ -909,18 +953,20 @@ public:
         // player is loaded again from raw_NNN.ogg. Empty retail slots are in
         // loadSoundBig's skip list and never play.
         const auto voice = voices.find(id);
+        if (voice != voices.end() && !voice->second->output && !suspendedAt) voice->second->count(now());
         if (voice != voices.end() && !voice->second->ended) {
             voice->second->gain = supportedGain(volume);
             voice->second->loop = loop;
             stamp(id, *voice->second);
             return;
         }
-        if (voice != voices.end()) voices.erase(voice);
-        auto created = std::make_unique<Voice>(assets, id, loop, volume, muted);
-        if (created->pump()) {
-            stamp(id, *created);
-            voices.emplace(id, std::move(created));
-        }
+        if (voice != voices.end()) erase(voice);
+        auto created = std::make_unique<Voice>(assets, id, loop, volume, muted, now());
+        if (!created->decoder->frameCount()) return;
+        created->output = outputs.open(created->format);
+        if (!pumpVoice(*created)) return;
+        stamp(id, *created);
+        voices.emplace(id, std::move(created));
     }
     void setVolumeBig(unsigned id, float volume) override
     {
@@ -930,12 +976,15 @@ public:
     void stopBig(unsigned id) override
     {
         // A live player resets durationPlay; a completed one was already released.
-        if (voices.erase(id)) clock[id].duration = -1;
+        const auto voice = voices.find(id);
+        if (voice == voices.end()) return;
+        erase(voice);
+        clock[id].duration = -1;
     }
     void stopAll() override
     {
         for (const auto& voice : voices) clock[voice.first].duration = -1;
-        voices.clear();
+        while (!voices.empty()) erase(voices.begin());
     }
     bool mediaPlaying(int id) const override
     {
@@ -946,7 +995,7 @@ public:
     void setPitch(unsigned id, float pitch) override
     {
         const auto voice = voices.find(id);
-        if (voice != voices.end()) voice->second->pitch = supportedPitch(pitch);
+        if (voice != voices.end()) voice->second->setPitch(supportedPitch(pitch), suspendedAt.value_or(now()));
     }
     bool playing(unsigned id) const override { return voices.count(id) != 0; }
     float volume(unsigned id) const override
@@ -956,45 +1005,74 @@ public:
     }
     void pump() override
     {
+        nextWaveOutFrame();
+        if (suspendedAt) return;
         for (auto voice = voices.begin(); voice != voices.end();) {
             try {
-                if (voice->second->pump()) ++voice;
-                else voice = voices.erase(voice);
+                if (pumpVoice(*voice->second)) ++voice;
+                else voice = erase(voice);
             } catch (...) {
-                voices.erase(voice);
+                erase(voice);
                 throw;
             }
         }
+        if (outputs.lost()) findDevice();
     }
     void muteOutput() override { muted = true; }
     void suspendOutput() override
     {
         if (suspendedAt) return;
         suspendedAt = now();
-        eachVoice([](Voice& voice) { checkWaveOutput(waveOutPause(voice.device), "Pause game audio output"); });
+        for (const auto& voice : voices) {
+            if (voice.second->output) withDevice(*voice.second, [&] { voice.second->output->pause(); });
+            else voice.second->count(*suspendedAt);
+        }
     }
     void continueOutput() override
     {
         if (!suspendedAt) return;
         const auto away = now() - *std::exchange(suspendedAt, std::nullopt);
         for (auto& entry : clock) entry.second.begin += away;
-        eachVoice([](Voice& voice) { checkWaveOutput(waveOutRestart(voice.device), "Continue game audio output"); });
+        for (const auto& voice : voices) {
+            voice.second->heardAt += away;
+            if (voice.second->output) withDevice(*voice.second, [&] { voice.second->output->restart(); });
+        }
     }
 
 private:
-    template <class Call> void eachVoice(const Call& call)
+    using Voices = std::map<unsigned, std::unique_ptr<Voice>>;
+    Voices::iterator erase(Voices::iterator voice)
     {
-        std::exception_ptr failure;
-        for (auto voice = voices.begin(); voice != voices.end();) {
-            try {
-                call(*voice->second);
-                ++voice;
-            } catch (const std::runtime_error&) {
-                if (!failure) failure = std::current_exception();
-                voice = voices.erase(voice);
-            }
+        outputs.discard(std::move(voice->second->output));
+        return voices.erase(voice);
+    }
+    // OG-762: a device that fails in `call` is lost, and its voice goes on without it.
+    template <class Call> void withDevice(Voice& voice, const Call& call)
+    {
+        try {
+            call();
+        } catch (const WaveDeviceError& error) {
+            outputs.lose(voice.lose(suspendedAt.value_or(now())), error);
         }
-        if (failure) std::rethrow_exception(failure);
+    }
+    bool pumpVoice(Voice& voice)
+    {
+        withDevice(voice, [&] { voice.pump(now(), outputs.lost()); });
+        return !voice.over;
+    }
+    // A voice a frame gets its device back; each goes on at its own place, so they stay together.
+    void findDevice()
+    {
+        const auto waits = [](const auto& voice) { return !voice.second->output; };
+        const auto waiting = std::find_if(voices.begin(), voices.end(), waits);
+        auto output = outputs.poll(waiting == voices.end() ? nullptr : &waiting->second->format);
+        if (!output) return;
+        if (waiting != voices.end()) {
+            waiting->second->resume(output, now());
+            pumpVoice(*waiting->second);
+        }
+        outputs.discard(std::move(output));
+        if (std::none_of(voices.begin(), voices.end(), waits)) outputs.returned(); // not when the new one failed at once
     }
     struct Clock {
         long long begin = -1;     // beginPlay
@@ -1019,7 +1097,8 @@ private:
     RetailScenePoolTimer* clockSource;
     bool muted = false; // the voices read it: declared before them
     std::optional<long long> suspendedAt; // now() at suspendOutput
-    std::map<unsigned, std::unique_ptr<Voice>> voices;
+    WaveOutputs outputs;
+    Voices voices;
     std::map<unsigned, Clock> clock;
 };
 }
@@ -1286,7 +1365,7 @@ void RetailAudio::stopLowFpsMusic()
 void RetailAudio::startSoundThread()
 {
     // 0x2d446c. The first call also makes the SoundManager and registers it for the updates (0x2d4484..0x2d44ac), which
-    // this object's owner does. The word is set last: without an output device playBig throws and the music has not started.
+    // this object's owner does. The word is set last: with a missing or damaged file the music has not started.
     if (soundThread) return;
     playLowFpsMusic(mainMenuMusic, true);
     soundThread = true;
