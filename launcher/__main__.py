@@ -499,6 +499,8 @@ class Launcher:
                         self.events.put(("done", result))
                         return
                 self.events.put(("output", f"Starting {WINDOWS_EXE.name} with data from {source}\n"))
+                self.events.put(("output", "To skip the intro: after 7 seconds, press Enter twice, or click the picture and "
+                                           "then the button at the bottom.\n"))
                 self.events.put(("status", "Windows game running"))
                 # The option changes nothing in this version's program. One built before the shorter game was removed
                 # starts that game without it.

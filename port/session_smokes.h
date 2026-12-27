@@ -13,6 +13,7 @@
 
 class IntroMovie;
 class RetailSimulatedClock;
+class StartupMovieSkip;
 class WindowPause;
 struct SplashFrames;
 
@@ -70,6 +71,7 @@ struct SessionSmokeLoop {
     std::function<bool(double milliseconds)> update;
     std::function<bool()> moviePlays;
     std::function<bool()> pausedTick;
+    StartupMovieSkip& movieSkip;
 };
 
 // Plays them from the logo on. Throws at the first thing that is not as it should be.

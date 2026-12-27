@@ -338,6 +338,39 @@ startup_loop.cpp constructs it. The world session was not constructed then: the 
 `port/build/reviews/OG-319/notes.md`; when one exists, bind `session.applicationStates()` to
 `application.gsMenus()` (the session builds a second RetailApplicationStates over the same machine).
 
+## The input before the menu (OG-763)
+
+`Application::LogoUpdate` 0x2d5898 only counts 100 frames. Then `GSMoviePlayer::update` 0x2e328c calls
+`GLMediaPlayer.loadMovie("intro.mp4")` and switches to GSSplash, which waits for `GLMediaPlayer.isVideoDone`. The movie
+itself is an Android activity over the game, `MyVideoView`, whose rules are in the APK's `classes.dex`:
+
+| Stage | Input | Original | Port |
+| --- | --- | --- | --- |
+| Logo | anything | nothing | the same |
+| Movie, the first 7 seconds | a tap | nothing (`onTouchEvent`: `getCurrentPosition() > 7000`) | the same |
+| Movie, later | a tap | shows the skip button at the bottom, the next one hides it | the same |
+| | the skip button (`MyVideoView$9`) | ends the movie, as `onCompletion` does | the same |
+| Movie | Back | `VideoPause`: the task goes to the background; on return the movie goes on from there, without the button | Esc and the gamepad's B hide the button; the movie plays on |
+| | Menu | nothing | the same |
+| | focus lost | `VideoPause`, the same as Back | the same (OG-724) |
+| Splash | a tap | the main menu, when it is in the 480 x 320 units from the upper left corner (`isRegionPressed` 0x2e388e). The device screen has 569 x 320: its right strip does nothing | the same |
+| | Back | on release the application goes to the background (`nativeNotifyPause`) | nothing |
+| | Menu | nothing | the same |
+| Main menu | Back | on a page the touch on `btnBack`; at the root the application goes to the background (`SetPause`) | the same; at the root nothing (MENUS.md "Android Back and Menu keys") |
+| | Menu | nothing | the same; in a question it says No (OG-705) |
+
+No flag is saved: every start has the whole movie and the same 7 seconds. `StartupMovieSkip` and `StartupSplashTap`
+(startup_movie_skip.h) hold the rules.
+
+Three things are the port's own. Enter, Space and the gamepad's A show the skip button and then press it, and they end the
+splash. The button's picture is drawn by the port, because the original's `skip.png` is a resource of the APK and not in the
+game data. The size of the button's frame (45 x 40 units around a picture of 25) is an assumption: the frame is Android's
+own, and its size differs between phones.
+
+`startup_input` (tests/startup_input.cpp) checks the rules, and `startup_input_game` plays them in the program by window
+messages, with a second start over the same save folder, windows of other shapes and the window closed in every stage. `--focus-pause-smoke-test`
+takes the focus away with the button shown, and `--menu-keys-smoke-test` presses Back and Menu on the main menu.
+
 ## Pause and resume (OG-724)
 
 The original's activity is paused when its window loses the focus or is hidden. The Java side stops every sound and calls
@@ -358,7 +391,7 @@ What the player finds after the return:
 
 | State | Saved | Afterwards |
 | --- | --- | --- |
-| Intro movie | no | `MyVideoView.VideoPause` / `VideoResume`: the movie goes on from its position; the native side is not called |
+| Intro movie | no | `MyVideoView.VideoPause` / `VideoResume`: the movie goes on from its position, without the skip button; the native side is not called |
 | Logo, splash, main menu | no | as before; the music starts again |
 | Loading | from step 11 of `GS3DStuff::load` on (`setGameLoaded`) | goes on |
 | Playing, on foot or in a car | yes | the pause menu |

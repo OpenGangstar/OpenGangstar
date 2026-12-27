@@ -5,7 +5,9 @@ The [migration report](MIGRATION.md) records the x86-64 audit and validation.
 The Win32 target builds a native executable from port code and portable C++
 from the West Coast Hustle submodule. The executable checks the game data
 header and presents the Gameloft logo, intro video, and retail splash in a
-native Win32 window using a Vulkan swapchain. Click the splash to play the
+native Win32 window using a Vulkan swapchain. After the intro's first 7 seconds, a click shows
+its skip button at the bottom and a click on the button ends the intro. Enter, Space or the gamepad's A do both.
+Click the splash to play the
 retail fade into the menu artwork. The primary button clips respond to the
 mouse. New Game and Continue then play the game. See the [port checklist](STATUS.md) for coverage across the original
 code and assets.
@@ -204,6 +206,6 @@ The resource filesystem is read-only.
 
 Win32 mouse presses, drags, releases, and capture loss feed the recovered
 `TouchScreenBase` interface in landscape coordinates. The splash consumes
-a new press after the intro finishes. After the fade, GameSWF receives pointer
+a new press after the intro finishes, but not on the right strip of the window (STATE_MACHINE.md "The input before the menu"). After the fade, GameSWF receives pointer
 events in stage coordinates and uses the retail button frame labels for focus,
 selection, and release.

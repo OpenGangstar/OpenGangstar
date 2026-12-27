@@ -12,6 +12,7 @@
 #include "retail_save.h"
 #include "retail_script_vm.h"
 #include "startup_logo.h"
+#include "startup_movie_skip.h"
 #include "StateMachine.h"
 #include "window_pause.h"
 #include "world_material_pipelines.h"
@@ -744,21 +745,46 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
         }
         windowPause->listen(true);
         if (!moviePlays()) throw std::runtime_error("Focus pause smoke: the startup is not at the movie.");
+        // OG-763: the movie's skip button is gone after every loss of the focus, and the finger shows it again.
+        for (int kind = 0; kind < 4; ++kind) {
+            movieSkip.tap(StartupMovieSkip::enableSkipMs + 1);
+            if (!movieSkip.shown()) throw std::runtime_error("Focus pause smoke: the finger did not show the skip button.");
+            sendAway(kind, true);
+            if (!pausedTick() || movieSkip.shown())
+                throw std::runtime_error("Focus pause smoke: the skip button stayed over the paused movie.");
+            sendAway(kind, false);
+            // The click and the key that bring the player back are no tap.
+            touch->message(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(427, 450));
+            touch->message(window, WM_KEYDOWN, VK_RETURN, 0);
+            if (!pausedTick() || windowPause->paused() || movieSkip.shown())
+                throw std::runtime_error("Focus pause smoke: the skip button came back with the focus.");
+            touch->message(window, WM_LBUTTONUP, 0, MAKELPARAM(427, 450));
+            touch->message(window, WM_KEYUP, VK_RETURN, 0);
+            if (touch->takePress() || touch->takeConfirmPress() || touch->takeSkipButtonRelease())
+                throw std::runtime_error("Focus pause smoke: the click on the paused movie was a tap.");
+        }
         movie->startAudio(true);
         for (int waited = 0; waited < 300 && movie->audioPositionMs().value_or(1e9) <= 0; ++waited) Sleep(10);
         if (const auto playing = movie->audioPositionMs()) {
             sendAway(0, true);
             if (!pausedTick()) throw std::runtime_error("Focus pause smoke: the movie was not paused.");
-            const auto stopped = movie->audioPositionMs();
-            Sleep(300);
-            const auto later = movie->audioPositionMs();
-            if (!stopped || !later || *stopped < *playing || *later - *stopped > 60)
-                throw std::runtime_error("Focus pause smoke: the movie's sound went on.");
+            // The audio device answers in its own time: the sound stands still once its position holds for 300 ms.
+            auto later = movie->audioPositionMs();
+            if (!later || *later < *playing) throw std::runtime_error("Focus pause smoke: the paused movie lost its place.");
+            for (int still = 0, waited = 0; still < 30; ++waited) {
+                if (waited > 500) throw std::runtime_error("Focus pause smoke: the movie's sound went on.");
+                Sleep(10);
+                const auto now = movie->audioPositionMs();
+                if (!now) throw std::runtime_error("Focus pause smoke: the paused movie lost its sound.");
+                still = *now == *later ? still + 1 : 0;
+                later = now;
+            }
             sendAway(0, false);
             if (!pausedTick() || windowPause->paused()) throw std::runtime_error("Focus pause smoke: the movie did not go on.");
-            Sleep(300);
-            const auto on = movie->audioPositionMs();
-            if (!on || *on <= *later) throw std::runtime_error("Focus pause smoke: the movie's sound did not go on.");
+            for (int waited = 0; movie->audioPositionMs().value_or(0) <= *later; ++waited) {
+                if (waited > 1000) throw std::runtime_error("Focus pause smoke: the movie's sound did not go on.");
+                Sleep(10);
+            }
             std::cout << "Focus pause smoke: the movie's sound stood still and went on.\n" << std::flush;
         } else {
             std::cout << "Focus pause smoke: no audio output, the movie's sound was not checked.\n" << std::flush;
@@ -1147,9 +1173,20 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
                     throw std::runtime_error("Menu keys smoke: the main menu's " + button + " is not reached, focus " +
                                              menu->keys().focus() + '.');
                 };
+                // OG-763: ProcessKeyEvent 0x2d40fd has no answer to Menu on a page of the main menu, and at its root Back
+                // only puts the application into the background, which Windows does not have.
+                const auto stays = [&](const char* what, WPARAM key, WORD button, const char* state) {
+                    use(key, button);
+                    wait(40);
+                    if (menu->menuHost().currentStateName() != state || menu->hasPendingRequest() || menu->takeExitRequest())
+                        throw std::runtime_error(std::string("Menu keys smoke: ") + what + " did something on " + state + '.');
+                };
+                stays("Back", VK_ESCAPE, XINPUT_GAMEPAD_B, "MainMenu");
+                stays("Menu", VK_APPS, XINPUT_GAMEPAD_START, "MainMenu");
                 goTo("btnMain2");
                 use(VK_RETURN, XINPUT_GAMEPAD_A);
                 leadsTo("options", "OptionVolumes");
+                stays("Menu", VK_APPS, XINPUT_GAMEPAD_START, "OptionVolumes");
                 use(VK_ESCAPE, XINPUT_GAMEPAD_B);
                 leadsTo("Back", "MainMenu");
                 goTo("btnMain3");

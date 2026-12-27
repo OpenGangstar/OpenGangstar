@@ -219,6 +219,19 @@ if(BUILD_TESTING)
             "${OPENGANGSTAR_RETAIL_ASSETS}" "${CMAKE_CURRENT_BINARY_DIR}/background_start/$<CONFIG>")
         set_tests_properties(background_start PROPERTIES SKIP_REGULAR_EXPRESSION "OG-746 skip: " RUN_SERIAL TRUE TIMEOUT 300)
     endif()
+    # OG-763: the input before the main menu (tests/startup_input.cpp): its rules, then the program played by messages.
+    add_executable(startup_input_test tests/startup_input.cpp private_desktop.cpp win32_touch.cpp
+        "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
+    target_compile_features(startup_input_test PRIVATE cxx_std_17)
+    target_compile_definitions(startup_input_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(startup_input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
+    target_link_libraries(startup_input_test PRIVATE user32 xinput9_1_0)
+    add_test(NAME startup_input COMMAND startup_input_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME startup_input_game COMMAND startup_input_test "$<TARGET_FILE:gangstar-wch>"
+            "${OPENGANGSTAR_RETAIL_ASSETS}" "${CMAKE_CURRENT_BINARY_DIR}/startup_input/$<CONFIG>")
+        set_tests_properties(startup_input_game PROPERTIES RUN_SERIAL TRUE TIMEOUT 400)
+    endif()
     # OG-724: the window messages that pause and resume the application.
     add_executable(window_pause_test tests/window_pause.cpp window_pause.cpp)
     target_compile_features(window_pause_test PRIVATE cxx_std_17)

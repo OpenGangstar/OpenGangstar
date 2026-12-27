@@ -18,6 +18,7 @@
 #include "session_frame_renderer.h"
 #include "session_smokes.h"
 #include "startup_logo.h"
+#include "startup_movie_skip.h"
 #include "StateMachine.h"
 #include "vulkan_device.h"
 #include "win32_touch.h"
@@ -307,6 +308,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     double movieTime = 0;
     unsigned displayedFrames = 0;
     bool introFinished = false;
+    // OG-763 (STATE_MACHINE.md "The input before the menu").
+    StartupMovieSkip movieSkip;
+    bool movieSkipDrawn = false;
+    StartupSplashTap splashTap;
+    // MyVideoView plays intro.mp4 beside the native application.
+    const auto moviePlays = [&] {
+        return logo && !logoFrame && !introFinished && !menu && !applicationWorld;
+    };
     // OG-385: Application::Quit 0x2d4cd0, the application's quit sequence at the end of the Win32 message loop (WM_QUIT;
     // the opening smoke runs it too, after its recorded frames, so the sequence is exercised),
     // in the original's order (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so):
@@ -385,7 +394,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         machine._switchState(new StartupFrame(drawImage));
         drawState();
     };
-    const auto showMovieFrame = [&] {
+    const auto drawMovieFrame = [&] {
         prepareFrame(vk); // OG-648: the movie is fitted into the new window
         auto& frame = picture.begin(0xff000000u);
         const auto& pixels = currentFrame->image;
@@ -395,7 +404,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         const auto left = (frame.width() - width) / 2, top = (frame.height() - height) / 2;
         frame.layer("intro movie");
         frame.image(pixels, float(left), float(top), float(left + width), float(top + height), 1, false);
-        picture.show(nullptr, nullptr);
+        if (movieSkip.shown()) {
+            const auto [screenWidth, screenHeight] = application->screenDimensions();
+            frame.layer("intro movie's skip button");
+            movieSkip.draw(frame, float(screenWidth), float(screenHeight));
+        }
+        movieSkipDrawn = movieSkip.shown();
+        picture.show(nullptr, movieSkipDrawn ? "intro_skip" : nullptr);
+    };
+    const auto showMovieFrame = [&] {
+        drawMovieFrame();
         if (++displayedFrames == 1)
             std::cout << "Presented first intro.mp4 frame through Vulkan.\n" << std::flush;
     };
@@ -481,6 +499,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
         }
     };
+    // OG-763: while the movie plays, MyVideoView has the input and the native application gets none. True when the skip button
+    // was pressed. The Android Back key puts the task into the background, and the player who comes back finds the movie where
+    // it was, without the button; Windows has no such background, so Esc and the gamepad's B do what is left of it. Enter,
+    // Space and the gamepad's A, which the original did not have, show the button and then press it.
+    const auto movieInput = [&] {
+        if (!smokeTest) touch->pollGamepad(window);
+        const bool shown = movieSkip.shown();
+        const bool confirm = touch->takeConfirmPress(), tap = touch->takePress();
+        const bool click = touch->takeSkipButtonRelease() > 0;
+        bool back = false;
+        for (const auto& event : touch->takeAndroidKeys())
+            back |= event.key == RetailApplicationKeys::keyBack && !event.down; // onKeyUp
+        if (shown && (click || confirm)) return true;
+        if (tap || confirm) movieSkip.tap(movieTime);
+        if (back) movieSkip.hide();
+        const auto [screenWidth, screenHeight] = application->screenDimensions();
+        touch->setSkipButtonRegion(movieSkip.region(float(screenWidth), float(screenHeight)));
+        if (movieSkip.shown() != shown)
+            std::cout << "The intro movie's skip button is " << (shown ? "hidden" : "shown") << " at " << int(movieTime)
+                      << " ms.\n" << std::flush;
+        return false;
+    };
     const auto stepMainMenu = [&](double milliseconds) {
         for (const auto& event : touch->menuPointerEvents())
             menu->pointer(event.x, event.y, event.down, touch->keyTouchDown());
@@ -513,7 +553,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // through this function.
     const auto update = [&](double milliseconds) {
         if (applicationWorld) return updateWorld(milliseconds);
-        applicationKeyEvents(); // OG-479: before the main menu's touches (MenuManager::update reads them)
+        // OG-479: before the main menu's touches (MenuManager::update reads them)
+        if (!moviePlays()) applicationKeyEvents();
         machine.update(milliseconds);
         if (menu) {
             stepMainMenu(milliseconds);
@@ -555,7 +596,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (introFinished) {
             if (!fadeTime) {
                 playOnApplication([&](RetailAudio& sound) { sound.update(milliseconds); });
-                if (!touch->takePress()) return false;
+                // OG-763: a finger on the original's 480 x 320, or a key that presses buttons.
+                if (!smokeTest) touch->pollGamepad(window);
+                bool tapped = touch->takeMenuNavigation().accept;
+                for (const auto& event : touch->menuPointerEvents())
+                    tapped |= splashTap.pointer(event.x, event.y, event.down, event.motion);
+                touch->clearMenuPointerEvents();
+                touch->takeMenuKeys();
+                if (!tapped) return false;
+                touch->stopMenuPointer(); // until the menu is there
                 applicationSound->stopLowFpsMusic(); // OG-679: GSSplash::update 0x2e389a
                 fadeTime = 0;
                 machine._switchState(new StartupFrame([&] {
@@ -601,36 +650,49 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             return false;
         }
 
+        bool skipped = false;
         if (logoFrame) {
             if (!logoFrame->finished()) return false;
             logoFrame = nullptr;
             nextFrame = movie->next();
             if (!nextFrame) throw std::runtime_error("The intro movie has no video frames.");
             movieTime = nextFrame->timestampMs;
+            // Application::LogoUpdate 0x2d5898 reads no input: what came during the logo is nobody's.
+            touch->takePress();
+            touch->takeConfirmPress();
+            touch->takeSkipButtonRelease();
             if (!smokeTest) movie->startAudio(automated);
             machine._switchState(new StartupFrame(showMovieFrame));
         } else {
             const auto audio = movie->audioPositionMs();
             movieTime = audio ? std::max(movieTime, *audio) : movieTime + milliseconds;
+            skipped = movieInput();
         }
 
         bool redraw = false;
-        while (nextFrame && nextFrame->timestampMs <= movieTime) {
+        while (!skipped && nextFrame && nextFrame->timestampMs <= movieTime) {
             currentFrame = std::move(nextFrame);
             nextFrame = movie->next();
             redraw = true;
         }
         if (redraw) drawState();
-        if (nextFrame && !smokeTest) return false;
-        if (!smokeTest && movieTime < movie->durationMs()) return false;
+        else if (!skipped && movieSkip.shown() != movieSkipDrawn) drawMovieFrame();
+        if (skipped) {
+            std::cout << "The intro movie was skipped at " << int(movieTime) << " ms.\n";
+        } else {
+            if (nextFrame && !smokeTest) return false;
+            if (!smokeTest && movieTime < movie->durationMs()) return false;
+        }
         movie->stopAudio();
+        movieSkip.hide();
+        touch->setSkipButtonRegion(std::nullopt);
         std::cout << "Presented " << displayedFrames << " intro video frames.\n";
         showSplash();
         if (smokeTest) return true;
         introFinished = true;
         // OG-679: GSSplash::update once the video has ended: the menu's music, until the tap.
         playOnApplication([](RetailAudio& sound) { sound.playLowFpsMusic(RetailAudio::mainMenuMusic, true); });
-        touch->takePress();
+        touch->startMenuPointer();
         return false;
     };
     // OG-724 (STATE_MACHINE.md "Pause and resume"): the window without the focus, minimised, locked or asleep.
@@ -665,13 +727,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             [&] {
                 playOnApplication([](RetailAudio& sound) { sound.playLowFpsMusic(RetailAudio::mainMenuMusic, true); });
             }});
-    // MyVideoView plays intro.mp4 beside the native application: only the movie stops, and goes on where it was.
-    const auto moviePlays = [&] {
-        return logo && !logoFrame && !introFinished && !menu && !applicationWorld;
-    };
+    // While MyVideoView plays intro.mp4 only the movie stops, and goes on where it was, without its skip button (OG-763).
     const auto pauseApplication = [&] {
-        if (moviePlays()) movie->pauseAudio();
-        else if (application) application->pause();
+        if (moviePlays()) {
+            movie->pauseAudio();
+            movieSkip.hide();
+            touch->setSkipButtonRegion(std::nullopt);
+        } else if (application) application->pause();
     };
     const auto resumeApplication = [&] {
         if (touch) {
@@ -745,7 +807,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                       sessionFrame, sessionFrameResult, logoDuration, applicationClock, introFinished,
                                       skipSmokeDraws, lastTick, dispatched, drawState, drawMainMenu, quitApplication,
                                       closeApplication, applicationKeyEvents, stepMainMenu, updateWorld, update, moviePlays,
-                                      pausedTick});
+                                      pausedTick, movieSkip});
         return;
     }
 
