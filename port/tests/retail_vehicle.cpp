@@ -216,16 +216,43 @@ struct Host : RetailVehicleHost {
     void addCurrentDriftDistance(float d) override { put({8u, bits(d)}); }
     void addCurrentJumpDistance(float d) override { put({9u, bits(d)}); }
     void recordOnJump(std::int32_t f) override { put({10u, std::uint32_t(f)}); }
-    bool hasLightMounts(RetailVehicle &) override { return false; }
-    float rearDamage(RetailVehicle &) override { throw std::logic_error("no light mounts"); }
-    std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &) override {
-        throw std::logic_error("no light mounts");
+    // The recorded scenarios' cars have no light mounts; lightTail below gives them some, and one Frame starts with each
+    // question for them.
+    struct Lights {
+        struct Frame {
+            bool brake;
+            std::int32_t direction;
+            RetailVehiclePoint euler;
+            std::array<float, 2> springs;                // the rear's (3) and the front's (2)
+            std::vector<std::int32_t> calls;             // -1 setLightMounts, 3 / 1 selectLights, 0 lightsOff
+            std::array<RetailVehiclePoint, 2> mounts;    // rear, front
+        };
+        float rearDamage = 0;
+        std::array<RetailVehiclePoint, 2> offsets{};
+        std::vector<Frame> frames;
+    } *lights = nullptr;
+    Lights &lit() const {
+        if (!lights)
+            throw std::logic_error("no light mounts");
+        return *lights;
     }
-    void setLightMounts(RetailVehicle &, const RetailVehiclePoint &, const RetailVehiclePoint &) override {
-        throw std::logic_error("no light mounts");
+    bool hasLightMounts(RetailVehicle &v) override {
+        if (!lights)
+            return false;
+        lights->frames.push_back({(v.driveFlags() & 2u) != 0, v.state().direction, v.eulerDegrees(),
+                                  {v.springs()[3].offset, v.springs()[2].offset}, {}, {}});
+        return true;
     }
-    void selectLights(RetailVehicle &, std::int32_t) override { throw std::logic_error("no light mounts"); }
-    void lightsOff(RetailVehicle &) override { throw std::logic_error("no light mounts"); }
+    float rearDamage(RetailVehicle &) override { return lit().rearDamage; }
+    std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &) override { return lit().offsets; }
+    void setLightMounts(RetailVehicle &, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override {
+        lit().frames.back().mounts = {rear, front};
+        lit().frames.back().calls.push_back(-1);
+    }
+    void selectLights(RetailVehicle &, std::int32_t direction) override {
+        lit().frames.back().calls.push_back(direction);
+    }
+    void lightsOff(RetailVehicle &) override { lit().frames.back().calls.push_back(0); }
     // og109_vehicle.py's siren lights node (id 7, timeline 30..600) under the
     // original UpdatePhysic tail: switched on while invisible, off every frame.
     void siren(RetailVehicle &, bool on) override {
@@ -1191,7 +1218,10 @@ struct Outcome109 {
 
 // OG-175: `observe` sees the Vehicle after each scripted event (before the frame's physics).
 using EventObserver = std::function<void(const OriginalEvent &, RetailVehicle &)>;
-Outcome109 run109(const OriginalScenario109 &t, bool trace, const EventObserver &observe = {}) {
+// `before` is called in every frame between the scripted events and Update.
+using FrameHook = std::function<void(int, RetailVehicle &, Host &)>;
+Outcome109 run109(const OriginalScenario109 &t, bool trace, const EventObserver &observe = {},
+                  const FrameHook &before = {}) {
     const int baseCount = int(std::size(originalScenarios));
     const OriginalScenario &s = t.base < baseCount ? originalScenarios[t.base] : originalBases142[t.base - baseCount];
     Outcome109 out;
@@ -1372,6 +1402,8 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace, const EventObserver 
             if (observe)
                 observe(e, v);
         }
+        if (before)
+            before(frame, v, host);
         state.accumulatorSeconds = 0;
         vehicles.clear(); // 0x2e085c, then the s_type == 3 push_back of the GameObjectManager pass
         vehicles.append(v);
@@ -3079,6 +3111,164 @@ Counts run() {
 }
 } // namespace og175
 
+// A car at a place, for the code that reads only GetPosition (vt+0x30) of the Player's car or of a target.
+class PlacedCar final : public RetailVehicle {
+  public:
+    using RetailVehicle::RetailVehicle;
+    RetailVehiclePoint at{};
+    RetailVehiclePoint getPosition() override { return at; }
+};
+
+// The top speed of a race opponent (+344 0x10000000, Race::addOpponent), 0x30f72c..0x30f82c: while the Player has a car,
+// +776 * (1 - 0.7 * the steering amount) (doubles, 0xbfe6666666666666), then plus itself * 0.67 (0x3f2b851f) * the
+// distance to the Player's car along the opponent's front / 4500 (0x458ca000), held in -1..1. So he waits for a Player
+// behind him and hurries after one ahead. The force of the engine is applied only below that speed. Each row runs the
+// frame with the flag, and again without it and with the expected top speed in +776: the wheels' bodies must agree, for a
+// top speed a little above the car's speed as for one a little below.
+void raceSpeed() {
+    constexpr int frames = 122, tested = 120;
+    std::vector<OriginalEvent> events{{0, 5, 0, 0, 0, 0}};
+    for (int frame = 0; frame <= tested; ++frame)
+        events.push_back({frame, 1, bits(1.0f), 0, 0, 0});
+    auto t = originalScenarios109[0];
+    t.frames = frames;
+    t.events = events.data();
+    t.eventCount = static_cast<int>(events.size());
+    Rig other;
+    PlacedCar player(other.level, other.physics.world, other.host);
+    const auto velocity = [&](float steer, float ahead, float aside, float factor, float share, bool race) {
+        std::array<float, 4> result{};
+        run109(t, false, {}, [&](int frame, RetailVehicle &v, Host &host) {
+            if (frame == tested) {
+                const auto front = v.getFront(), at = v.getPosition();
+                player.at = {at[0] + front[0] * ahead - front[1] * aside, at[1] + front[1] * ahead + front[0] * aside,
+                             at[2] + front[2] * ahead};
+                host.playerCar = &player;
+                // 100 m away, `steer` right angles from the front: _processAIFlags steers by the angle / (pi / 2).
+                const float angle = steer * 1.5707963705062866f, c = std::cos(angle) * 10000, n = std::sin(angle) * 10000;
+                v.driveToLocation({at[0] + front[0] * c - front[1] * n, at[1] + front[1] * c + front[0] * n, at[2]}, false);
+                if (race)
+                    v.aiFlags() |= 0x10000000u;
+                v.setAiSpeed(v.state().speed * share / (race ? factor : 1.0f));
+            } else if (frame == tested + 1) {
+                const auto front = v.frontWheelBody()->GetLinearVelocity(), rear = v.rearWheelBody()->GetLinearVelocity();
+                result = {front.x, front.y, rear.x, rear.y};
+            }
+        });
+        return result;
+    };
+    for (const float steer : {0.0f, 0.5f, 1.0f})
+        for (const auto &[ahead, share] : {std::pair{0.0f, 0.0f}, {2250.0f, 0.5f}, {4500.0f, 1.0f}, {20000.0f, 1.0f},
+                                           {-2250.0f, -0.5f}, {-20000.0f, -1.0f}}) {
+            const float factor = (1.0f - 0.7f * steer) * (1.0f + 0.67f * share);
+            const std::string at = "race speed: steering " + std::to_string(steer) + ", the Player's car " +
+                                   std::to_string(ahead) + " cm ahead";
+            std::array<std::array<float, 4>, 2> driven{};
+            for (const int above : {0, 1}) {
+                driven[above] = velocity(steer, ahead, 700.0f, factor, above ? 1.03f : 0.97f, false);
+                require(velocity(steer, ahead, 700.0f, factor, above ? 1.03f : 0.97f, true) == driven[above],
+                        at + (above ? ", below" : ", above") + " the top speed");
+            }
+            require(driven[0] != driven[1], at + ": the engine's force");
+        }
+}
+
+// _processAIFlags' pursuit (+344 0x800 | 0x2000 with a target +140): it sees the target nearer than 30 m (distance^2 <
+// 9000000, 0x31246e with the literal at 0x312798) and stores 0x4000; and nearer than 15 m (2250000, 0x4a095440) at a
+// target slower than 10 it stores 0x40000. Both comparisons are strict.
+void pursuitRanges() {
+    Rig other;
+    PlacedCar target(other.level, other.physics.world, other.host);
+    struct Row {
+        float distance, speed;
+        bool visible;
+        std::uint32_t stored;
+    };
+    for (const Row row : {Row{1000, 0, true, 0x44000u}, {1000, 0, false, 0}, {1499, 9.99f, true, 0x44000u},
+                          {1499, 10, true, 0x4000u}, {1501, 0, true, 0x4000u}, {2999, 0, true, 0x4000u},
+                          {3001, 0, true, 0}}) {
+        OriginalEvent start{0, 5, 0, 0, 0, 0};
+        auto t = originalScenarios109[0];
+        t.frames = 2;
+        t.events = &start;
+        t.eventCount = 1;
+        std::uint32_t flags = 0;
+        run109(t, false, {}, [&](int frame, RetailVehicle &v, Host &host) {
+            if (frame == 0) {
+                const auto at = v.getPosition();
+                target.at = {at[0], at[1] + row.distance, at[2]};
+                v.setAiTarget(&target);
+                v.aiFlags() |= 0x2800u;
+                host.visible = row.visible;
+                host.targetSpeed = row.speed;
+            } else {
+                flags = v.aiFlags() & 0x44000u;
+            }
+        });
+        require(flags == row.stored, "pursuit: a target " + std::to_string(row.distance) + " cm away, speed " +
+                                         std::to_string(row.speed) + (row.visible ? "" : ", hidden") + ": +344 " +
+                                         std::to_string(flags));
+    }
+}
+
+// UpdatePhysic's tail 0x30e924..0x30ea3a on a car with both light mounts (+848 / +852). While +344 has bit 2 (the brake)
+// and the body's rear damage is below 0.35 (__aeabi_dcmplt with 0x3fd6666666666666, 0x30e95a), the mounts follow the
+// springs (+0x28 of the array +748 for the rear, 0x30e990; +0x1c for the front, 0x30e9d0) and +132 chooses the lights:
+// 3 the second pair (0x30ea0a), 1 the first (0x30ea12), any other none. With the bit and a damaged rear nothing is
+// called (0x30e962). Without the bit the lights go off (0x30e92c, 0x30ea20), whatever the damage.
+int lightTail() {
+    const auto fromDoubleBits = [](std::uint64_t word) {
+        double value;
+        std::memcpy(&value, &word, sizeof value);
+        return value;
+    };
+    int checked = 0;
+    for (const float damage : {0.0f, 0.35f, 0.35000002f, 0.9f}) { // the float 0.35f lies below the double
+        // 2 s on the throttle, 4 s on the brake (which stops the car and then drives it backwards), then nothing.
+        constexpr int frames = 420;
+        std::vector<OriginalEvent> events;
+        events.push_back({0, 5, 0, 0, 0, 0});
+        for (int frame = 0; frame < 360; ++frame)
+            events.push_back({frame, frame < 120 ? 1 : 2, bits(1.0f), 0, 0, 0});
+        auto t = originalScenarios109[0];
+        t.frames = frames;
+        t.events = events.data();
+        t.eventCount = static_cast<int>(events.size());
+        Host::Lights lights;
+        lights.rearDamage = damage;
+        lights.offsets = {{{10, 200, 50}, {-10, -210, 60}}};
+        run109(t, false, {}, [&](int, RetailVehicle &, Host &host) { host.lights = &lights; });
+        require(lights.frames.size() == std::size_t(frames), "light tail: once in every UpdatePhysic");
+        int forward = 0, backward = 0, other = 0, off = 0;
+        for (const auto &f : lights.frames) {
+            std::vector<std::int32_t> calls;
+            if (!f.brake) {
+                calls = {0};
+                ++off;
+            } else if (double(damage) < fromDoubleBits(0x3fd6666666666666ull)) {
+                calls = {-1};
+                if (f.direction == 3 || f.direction == 1)
+                    calls.push_back(f.direction);
+                const auto rotation = retailSceneEulerQuaternion(-f.euler[0], -f.euler[1], 0);
+                for (std::size_t i = 0; i < 2; ++i) {
+                    auto at = lights.offsets[i];
+                    at[2] += f.springs[i];
+                    require(f.mounts[i] == retailVehicleRotate(rotation, at), "light tail: a mount's position");
+                }
+            }
+            if (f.brake)
+                ++(f.direction == 1 ? forward : f.direction == 3 ? backward : other);
+            require(f.calls == calls, "light tail: rear damage " + std::to_string(damage) + ", brake " +
+                                          std::to_string(f.brake) + ", +132 " + std::to_string(f.direction));
+            ++checked;
+        }
+        require(forward && backward && off, "light tail: braking forward " + std::to_string(forward) + ", backward " +
+                                                std::to_string(backward) + ", other " + std::to_string(other) +
+                                                ", no brake " + std::to_string(off) + " frames");
+    }
+    return checked;
+}
+
 // ---- OG-756: what a contact costs a car. ContactListener::Add 0x320351 and Vehicle::collision 0x313385 run in one piece
 // (port/build/reviews/OG-756/arm/og756_chain.py, unicorn, the retail ARM code of both; GetFront / GetRight are the words
 // below, read from this rig, and SoundManager::playEx, recordDamage and lrand48 are recorded end points) against
@@ -3731,6 +3921,39 @@ int main(int argc, char **argv) {
                 words142 += out.words;
             }
         }
+        int deathWaterScenarios = 0;
+        // The death water under any wheel or the body: the original compares the five PhysicInfo words alike
+        // (0x313bfc, 0x313c06, 0x313c12, 0x313c1e, 0x313c2a), so its "death-water" rows, recorded with the material
+        // under slot 0 and matched above, hold for the other four.
+        for (std::size_t i = 0; i < std::size(originalScenarios109); ++i) {
+            auto t = originalScenarios109[i];
+            if (std::string(t.label) != "death-water")
+                continue;
+            for (std::uint32_t slot = 1; slot < 5; ++slot) {
+                // The two runs differ only in which of the two slots has the death water; the other has the road.
+                const auto under = [&](std::uint32_t wet, std::uint32_t dry) {
+                    std::vector<OriginalEvent> events(t.events, t.events + t.eventCount);
+                    require(events.back().kind == 13 && events.back().a == 0 && events.back().b == 7,
+                            "death-water: its last event is the material");
+                    events.back().a = wet;
+                    auto road = events.back();
+                    road.a = dry;
+                    road.b = 0;
+                    events.push_back(road);
+                    auto other = t;
+                    other.events = events.data();
+                    other.eventCount = static_cast<int>(events.size());
+                    return run109(other, false).frameHashes;
+                };
+                require(under(slot, 0) == under(0, slot),
+                        "Vehicle::Update: death water under PhysicInfo " + std::to_string(slot));
+            }
+            ++deathWaterScenarios;
+        }
+        require(deathWaterScenarios == 1, "the death-water scenario");
+        std::cout << "Vehicle::UpdatePhysic light tail: " << lightTail() << " frames.\n";
+        raceSpeed();
+        pursuitRanges();
         // OG-356 review: a replayed explode raises EvVehicleDestroyed before its +421 store (0x31328e < 0x3132b2).
         require(Host::freshExplodeRecords > 0, "a replayed Vehicle::explode raised EvVehicleDestroyed with +421 still 0");
         std::cout << "Vehicle physics matched original execution: " << std::size(originalScenarios) << " scenarios, "

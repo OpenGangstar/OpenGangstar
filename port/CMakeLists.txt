@@ -621,7 +621,7 @@ if(BUILD_TESTING)
     add_test(NAME texture_png COMMAND texture_png_test)
 
     add_executable(retail_asset_audit tests/retail_asset_audit.cpp)
-    target_link_libraries(retail_asset_audit PRIVATE opengangstar_assets)
+    target_link_libraries(retail_asset_audit PRIVATE opengangstar_session)
 
     add_executable(retail_audio_test tests/retail_audio.cpp)
     target_link_libraries(retail_audio_test PRIVATE opengangstar_assets)
@@ -963,12 +963,25 @@ endif()
 # OG-140 PlayerTest car-interaction state machine (+372); the Script VM adapter reads it.
 target_sources(opengangstar_assets PRIVATE retail_player.cpp)
 if(BUILD_TESTING)
-    add_executable(retail_player_test tests/retail_player.cpp city_view.cpp world_static_batches.cpp)
+    add_executable(retail_player_test tests/retail_player.cpp)
     target_link_libraries(retail_player_test PRIVATE opengangstar_assets opengangstar_physics)
     if(MSVC)
         target_compile_options(retail_player_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_player COMMAND retail_player_test)
+endif()
+
+# OG-746: the retail data readers and small shared rules the session's world is built from.
+if(BUILD_TESTING)
+    add_executable(retail_scene_data_test tests/retail_scene_data.cpp session_smokes.cpp world_static_batches.cpp)
+    target_link_libraries(retail_scene_data_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_scene_data_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_scene_data COMMAND retail_scene_data_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_scene_data_assets COMMAND retail_scene_data_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-137 original static city batch grid (compileBatch / CBatchGridSceneNode).
@@ -1751,8 +1764,9 @@ endif()
 if(BUILD_TESTING)
     # OG-286: world_static_batches.cpp for the session-fed CityStaticBatches (the renderer's static city).
     # OG-385: the application MenuManager is the production MenuRuntime over newmenu.swf (as world_host_menu_test).
+    # OG-746: application_input.cpp for the camera's taps.
     add_executable(retail_world_session_test tests/world_session.cpp
-        world_static_batches.cpp menu_runtime.cpp menu_font.cpp
+        application_input.cpp world_static_batches.cpp menu_runtime.cpp menu_font.cpp
         menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
     target_include_directories(retail_world_session_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
     target_link_libraries(retail_world_session_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
@@ -1765,7 +1779,7 @@ if(BUILD_TESTING)
         add_test(NAME retail_world_session_assets COMMAND retail_world_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
         # OG-676: the same rig (tests/world_session.cpp is compiled in): a session that ends after a receiver's error.
         add_executable(retail_session_event_error_test tests/world_session_event_error.cpp
-            world_static_batches.cpp menu_runtime.cpp
+            application_input.cpp world_static_batches.cpp menu_runtime.cpp
             menu_font.cpp menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
         target_include_directories(retail_session_event_error_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
         target_link_libraries(retail_session_event_error_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC
@@ -2635,7 +2649,7 @@ if(BUILD_TESTING)
     add_test(NAME world_host_npc_combat_binding COMMAND world_host_npc_combat_binding_test)
     # OG-423: city_view.cpp's NPC::acquireTarget calls the ported getAttackableTarget (this file), so every test
     # that builds city_view.cpp links the session library.
-    foreach(city_view_test city_collision_test city_vehicle_steering_test retail_player_test retail_actor_scene_draw_test
+    foreach(city_view_test city_collision_test city_vehicle_steering_test retail_actor_scene_draw_test
             retail_actor_scene_particles_test city_actor_canonical_test city_fog_producers_test)
         target_link_libraries(${city_view_test} PRIVATE opengangstar_session)
     endforeach()

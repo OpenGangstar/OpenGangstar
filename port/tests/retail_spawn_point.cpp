@@ -13,6 +13,7 @@
 
 #include "filesystem.h"
 #include "retail_actor_graph.h"
+#include "retail_vehicle.h"
 #include "retail_visibility.h"
 
 #include <algorithm>
@@ -375,6 +376,75 @@ RetailSpawnPointRecord record(const std::string &name, std::array<float, 3> posi
     return r;
 }
 
+// SpawnPoint::canSpawn 0x307450 at its limits (the comparisons and literals are read from the ARM code).
+void canSpawnLimits(const CityMetatypeCatalog &catalogue) {
+    CityNavigation navigation;
+    navigation.buffers.resize(1);
+    navigation.buffers[0].roadFlags = {0x00, 0x40, 0x80, 0xc0}; // bits 6 and 7: s_neighborsWrongWay
+    World world(catalogue, navigation);
+    auto &s = world.system;
+    auto &lists = world.manager.lists();
+    world.host.camera = {0, 0, 0};
+    world.host.target = {100, 0, 0};
+    s.updateSpawnCenters();
+    const auto &centers = s.centers();
+    require(centers.innerCivilian == Vec{1000, 0, 0} && centers.outerCivilian == Vec{1700, 0, 0} &&
+                centers.innerCar == Vec{3039, 0, 0} && centers.outerCar == Vec{3900, 0, 0},
+            "canSpawn: the centres of the test");
+    const auto person = [&](Vec at) { return s.create(record("npc7", at, 0, {7}, 5, 0)).canSpawn(); };
+    // At least 2000 cm from the inner centre (0x307558, >=) and at most 3000 cm from the outer one (0x3075a2, <=).
+    require(person({1000, 2000, 0}) && !person({1000, 1999, 0}), "canSpawn: the inner radius");
+    require(person({1700, 3000, 0}) && !person({1700, 3001, 0}), "canSpawn: the outer radius");
+    // Less than 300 cm above or below the centre (0x3074c2, literal 0x43960000).
+    require(person({1000, 2500, 299}) && person({1000, 2500, -299}) && !person({1000, 2500, 300}) &&
+                !person({1000, 2500, -300}),
+            "canSpawn: the height");
+    // Fewer than the class's own limit (0x307488, 3 people) and at most five of the types 3, 11, 5 and 16 together
+    // (0x30748e..0x30749e).
+    const auto population = [&](std::initializer_list<std::pair<int, int>> types) {
+        for (const auto &[type, count] : types)
+            for (int i = 0; i < count; ++i)
+                lists.addGameObjectOfType(type);
+        const bool can = person({1000, 2500, 0});
+        for (const auto &[type, count] : types)
+            for (int i = 0; i < count; ++i)
+                lists.removeGameObjectOfType(type);
+        return can;
+    };
+    require(population({{5, 2}}) && !population({{5, 3}}), "canSpawn: three people at most");
+    for (const int type : {3, 11, 16})
+        require(population({{type, 5}}) && !population({{type, 6}}), "canSpawn: five of type " + std::to_string(type));
+    require(population({{3, 1}, {11, 1}, {5, 2}, {16, 1}}) && !population({{3, 2}, {11, 1}, {5, 2}, {16, 1}}),
+            "canSpawn: five of the four types together");
+    require(population({{0, 9}, {4, 9}, {6, 9}, {10, 9}, {12, 9}}), "canSpawn: the other types do not count");
+    // A car also needs the moving Player (or his car) to come nearer: (facing * 20 per lane - front * speed) . (point -
+    // actor) <= 0 (0x307732); no lane bits count as 20 (0x30760e).
+    for (const bool driving : {false, true})
+        for (const auto &[triangle, lanes] : {std::pair{0, 1.0f}, {3, 1.0f}, {6, 2.0f}, {9, 3.0f}}) {
+            auto &point = s.create(record("npc9", {3039, 2500, 0}, 0, {9}, 3, triangle));
+            const auto facing = retailVehicleRotate(point.rotation(), {0, -1, 0});
+            auto &actor = driving ? world.host.vehicleActor : world.host.playerActor;
+            auto &still = driving ? world.host.playerActor : world.host.vehicleActor;
+            world.host.inVehicle = driving;
+            still = Actor{}, actor = Actor{};
+            for (int k = 0; k < 3; ++k) {
+                actor.position[k] = still.position[k] = point.position()[k] - 1000 * facing[k];
+                actor.front[k] = still.front[k] = facing[k];
+            }
+            const auto at = [&](float speed) {
+                actor.speed = speed;
+                return point.canSpawn();
+            };
+            const std::string where = "canSpawn: a car at triangle " + std::to_string(triangle);
+            require(at(20 * lanes + 0.5f) && !at(20 * lanes - 0.5f) && !at(0), where + ", the actor behind it");
+            for (int k = 0; k < 3; ++k)
+                actor.position[k] = point.position()[k] + 1000 * facing[k];
+            require(!at(20 * lanes + 0.5f) && at(20 * lanes - 0.5f) && at(0), where + ", the actor before it");
+        }
+    world.host.inVehicle = false;
+    s.clearAllSpawnInstances();
+}
+
 void synthetic() {
     // irr::os::Randomizer::rand 0x1e07ed from seed 0x0f0f0f0f (original execution, og117_spawn.py).
     {
@@ -472,6 +542,7 @@ void synthetic() {
     s.clearAllSpawnInstances();
     require(!s.tablesAllocated() && s.spawnPool()[0] == nullptr && world.manager.ownedCount() == 0,
             "ClearAllSpawnInstances destroys the pool and frees the tables");
+    canSpawnLimits(catalogue);
     std::cout << "Synthetic SpawnPoint checks passed\n";
 }
 

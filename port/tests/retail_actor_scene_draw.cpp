@@ -914,6 +914,30 @@ void colladaMeshRenderOracle() {
                      list.surfaces[i].materialMode == ordinary->materialOwner(0)->current().mode;
         }
     require(listed, "OG-397: the switch-off draw list draws the ordinary node through render 0x2a2f5d");
+    // The input of the software reflection texgen: the source normal under WORLD's 3x3, neither normalized nor through the
+    // inverse transpose, and whether the source stream is float32 (the original generates coordinates only from that).
+    for (const bool floats : {true, false}) {
+        auto source = fixture(CityMaterialMode::solid);
+        for (auto& mesh : source->model.meshes) {
+            mesh.floatNormals = floats || mesh.name != "shadow"; // the skin's morph takes only float normals
+            for (auto& normal : mesh.normals) normal = {0.25f, -0.5f, 2};
+        }
+        auto scaled = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(std::move(source)));
+        scaled->root().setPosition({100, 200, 300});
+        scaled->root().setScale({2, 3, 4});
+        scaled->root().updateAbsolutePosition(true);
+        const auto scaledPipeline = RetailActorDeformationPipeline::create(scaled);
+        const auto drawn = retailActorSceneDrawList(*scaled, scaledPipeline.get(), registry);
+        std::size_t vertices = 0;
+        for (const auto& r : drawn.registrations) {
+            if (r.node->type() != retailSceneMeshType || !r.node->mesh()) continue;
+            for (std::size_t i = r.sourceFirst; i < r.sourceEnd; ++i, ++vertices)
+                require(drawn.vertices.at(r.vertexBase + i - r.sourceFirst).reflectionNormal ==
+                            std::array<float, 4>{0.5f, -1.5f, 8, floats ? 1.f : 0.f},
+                        "an ordinary node's raw normal for the reflection coordinates");
+        }
+        require(vertices == 16, "the ordinary node's vertices: " + std::to_string(vertices));
+    }
     std::cout << "OG-397 CColladaMeshSceneNode::render matches the original rows\n";
 }
 

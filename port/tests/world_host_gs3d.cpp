@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -384,6 +385,21 @@ std::vector<std::string> runInitializeDriver(const Config &c) {
     return d.trace;
 }
 
+// The range within which a pursuer is kept: sqrt(dx^2 + dy^2 + dz^2) < 15000 (0x2dd25a / 0x2dd310 __aeabi_fcmplt with
+// the literal 0x466a6000 at 0x2dd338), for an NPC of +428 3 with +356 0x200 and for a car of +240 3 with +344 0x1000.
+// The object stands far outside the despawn limits, so nothing else keeps it.
+void chaseRange() {
+    for (const std::string pursuer : {"cat=5;npc428=3;npc356=200", "cat=3;kind240=3;flags344=1000"})
+        for (const auto &[at, kept] : {std::pair<std::string, bool>{"466a5fff,0,0", true},
+                                       {"466a6000,0,0", false},
+                                       {"0,0,466a5fff", true},
+                                       {"0,c66a6000,0", false}}) {
+            const auto trace = runDespawn(Config("config " + pursuer + ";flags=10;player=0,0,0;pos=" + at));
+            require(trace.back() == (kept ? "return obj" : "return next"),
+                    "chase range: " + pursuer + " at " + at + ": " + trace.back());
+        }
+}
+
 // ------------------------------------------------------------------ NPC::OnDespawn / NPC::disable
 class Npc final : public RetailNpcDespawnCallees {
   public:
@@ -519,6 +535,7 @@ int main() {
             i = j;
         }
         require(rows == count, "row count");
+        chaseRange();
         for (const auto &[kind, n] : kinds)
             std::cout << kind << ": " << n << " sections\n";
         std::cout << "world_host_gs3d: " << sections << " sections, " << rows << " original rows matched\n";

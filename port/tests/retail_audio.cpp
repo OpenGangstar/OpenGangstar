@@ -1,6 +1,5 @@
 #include "filesystem.h"
 #include "script_program.h"
-#include "city_view.h"
 #include "retail_audio.h"
 #include "retail_radio.h"
 #include "retail_randomizer.h"
@@ -17,6 +16,10 @@
 #include <thread>
 
 namespace {
+// The sounds the session's vehicle doors play: Vehicle::openDoor plays 122 and Vehicle::closeDoor 0x313940 plays 113
+// (retail_vehicle.cpp; the calls themselves are proved by tests/retail_vehicle.cpp).
+constexpr int doorOpenSound = 122, doorCloseSound = 113;
+
 void check(bool ok, const char* what)
 {
     if (!ok) throw std::runtime_error(what);
@@ -177,7 +180,7 @@ try {
     check(!audio.playing(176) && !audio.playing(180) && !audio.playing(170), "V6 loops survived engine shutdown.");
 
     audio.setBusVolumes(0.8f, 0.8f);
-    for (const auto id : {CityDoorSounds::openId, CityDoorSounds::closeId}) {
+    for (const auto id : {doorOpenSound, doorCloseSound}) {
         audio.play(id, false, 0);
         check(audio.playing(id), "Retail door cue did not start muted playback.");
         audio.stop(id);
@@ -212,18 +215,18 @@ try {
     audio.setBusVolumes(0.8f, 0.8f);
     RetailAudio slowAudio(assets);
     slowAudio.muteOutput();
-    audio.play(CityDoorSounds::closeId, false, 0, 2);
-    slowAudio.play(CityDoorSounds::closeId, false, 0, 0.5f);
-    for (int i = 0; i < 200 && audio.playing(CityDoorSounds::closeId); ++i) {
+    audio.play(doorCloseSound, false, 0, 2);
+    slowAudio.play(doorCloseSound, false, 0, 0.5f);
+    for (int i = 0; i < 200 && audio.playing(doorCloseSound); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         audio.update(10.0);
         slowAudio.update(10.0);
     }
-    check(!audio.playing(CityDoorSounds::closeId) && slowAudio.playing(CityDoorSounds::closeId),
+    check(!audio.playing(doorCloseSound) && slowAudio.playing(doorCloseSound),
           "Port pitch did not change one-shot duration.");
-    slowAudio.stop(CityDoorSounds::closeId);
-    audio.play(CityDoorSounds::closeId, false, 0);
-    check(audio.playing(CityDoorSounds::closeId), "A completed one-shot did not reload.");
+    slowAudio.stop(doorCloseSound);
+    audio.play(doorCloseSound, false, 0);
+    check(audio.playing(doorCloseSound), "A completed one-shot did not reload.");
     audio.stopAll();
     std::cout << "Muted playback, player reuse, bus pushes and priority cutscene passed.\n";
 

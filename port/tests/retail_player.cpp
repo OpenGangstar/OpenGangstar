@@ -11,7 +11,6 @@
 // OG-594: the moveTo cases execute the original PlayerTest::moveTo 0x302361 and PlayerTest::Update's move-to block
 // 0x3052c8..0x305354, with the original initDriving 0x301911, onTargetReached 0x3017b1, onTargetCancelled 0x301569
 // and irr::core::CMatrix4 copy they reach (port/build/reviews/OG-594/arm/tools/og594_oracle.py and og594_cases.py).
-#include "city_view.h"
 #include "retail_player.h"
 #include "retail_height.h"
 #include "retail_mission.h"
@@ -1086,7 +1085,7 @@ public:
         return get("usable", "1") == "1";
     }
     // OG-639: PlayerTest::hideMesh 0x300d85 / showMesh 0x301595's +0xf0 store (0x300d8e / 0x30159e) on the tracked
-    // player, as RetailPlayerObject::hideMesh and CityPlayerCarHost (CityPlayback::playerTestHideMesh) make it.
+    // player, as RetailPlayerObject::hideMesh makes it.
     void hideMesh() override
     {
         add("PlayerTest::hideMesh()");
@@ -1472,331 +1471,317 @@ const auto ignore = [](const CityScriptCommand&, int32_t) -> bool {
     throw std::runtime_error("RetailScriptExecution called the retired dispatch fallback.");
 };
 
-using Phase = RetailPlayerDoorPhase;
-
-struct DoorWorld {
-    RetailScriptObjectIndex objects;
-    RetailMissionTextState missionText;
+// PlayerTest::Update's car half in the order RetailPlayerObject::update runs it: the move-to block (0x3052cc), the +372
+// dispatch (0x305354), neither with the mesh hidden (+0xf0 0x800, 0x304f92), then updateAnim (0x30539a), whose clip end is
+// switchAnim. The expected states of the sequences below are the composition of the single transitions that
+// testOriginalCases compares with the original's execution.
+struct CarWorld {
     RetailPlayerScriptState script;
     RetailPlayer player;
-    RecordingHost host{{{"enterAnim", "low"}, {"exitAnim", "low"}, {"closeAnim", "low"}}};
-    RetailPlayerDoorFeed feed;
-    RetailTravelHooks travel;
-    RetailMissionHooks mission;
-    std::array<float, 3> position{1000, 200, 0};
-    std::vector<std::string> log;
-    std::function<void(const CityAudioCue&)> audio = [this](const CityAudioCue& cue) {
-        log.push_back("sound " + std::to_string(cue.soundId));
-    };
-    std::unique_ptr<RetailScriptExecution> scripts;
+    RecordingHost host;
 
-    DoorWorld()
+    explicit CarWorld(std::map<std::string, std::string> config = {})
+        : host([&config] { // at the left door (100, 0, 0) of the car, turned to it
+              for (const auto& [key, value] : std::map<std::string, std::string>{
+                       {"enterAnim", "low"}, {"exitAnim", "low"}, {"closeAnim", "low"}, {"selfPos", "85,10,0"}, {"orient", "1"}})
+                  config.emplace(key, value);
+              return config;
+          }())
     {
-        objects.category.fill(-1);
-        objects.category[0] = 6;
-        RetailScriptObjectRecord gate;
-        gate.tag = 6;
-        gate.metatype = 0;
-        gate.position = {100, 200, 0};
-        gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, false};
-        objects.objects.emplace("Gate", gate);
         player.script = &script;
         host.tracked = &player;
-        travel.objects = &objects;
-        travel.missionText = &missionText;
-        travel.player = &script;
-        travel.playerCar = &player;
-        travel.playerCarHost = &host;
-        // The native occupancy (the production car is occupied for the whole door animation).
-        travel.occupiedVehicle = [this] { return seatedNatively ? std::string_view("car") : std::string_view{}; };
-        travel.objectPosition = [this](std::string_view name) -> std::optional<std::array<float, 3>> {
-            if (name == "Player" || name == "car") return position;
-            return std::nullopt;
-        };
-        travel.setActive = [this](std::string_view name, bool active) { log.push_back(std::string(name) + (active ? "+" : "-")); };
-        travel.stopObject = [this](std::string_view name) { log.push_back("stop " + std::string(name)); };
-        mission.wantedLevel = [] { return 0; };
-        scripts = std::make_unique<RetailScriptExecution>(CityScriptProgram{{{64, text("Gate")}}});
-        scripts->unlock(0, -1, 0);
+        script.nearVehicle = testWord("car"); // GS3DStuff::checkVehicleProximity's store
     }
-    bool seatedNatively = false;
-    void tick() { scripts->execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); }
-    void frame(Phase phase, RetailPlayerDoor door = RetailPlayerDoor::left)
+    CarWorld(const CarWorld&) = delete;
+    CarWorld& operator=(const CarWorld&) = delete;
+
+    int32_t update(bool clipEnds = false)
     {
-        seatedNatively = phase != Phase::onFoot;
-        feed.frame(player, host, {phase, testWord("car"), door, true});
+        if (!(player.flags240 & RetailPlayer::meshHiddenFlag)) {
+            player.updateMoveTo(host);
+            player.update(host);
+            if (clipEnds) player.switchAnim(host);
+        }
+        return player.carState;
     }
+    // The enter button (initDriving(true)), the door, the enter and the close clip, then case 5's seat.
+    void enter()
+    {
+        player.initDriving(host, true);
+        std::vector<int32_t> states;
+        for (const bool clipEnds : {false, true, false, true, true, false}) states.push_back(update(clipEnds));
+        require(states == std::vector<int32_t>{2, 3, 4, 4, 5, 0} && (player.flags240 & RetailPlayer::inVehicleFlag) &&
+                    player.vehicle == testWord("car"),
+                "the entry did not seat the player");
+    }
+    size_t count(const std::string& prefix) const
+    {
+        return static_cast<size_t>(std::count_if(host.log.begin(), host.log.end(),
+                                                 [&](const std::string& line) { return line.rfind(prefix, 0) == 0; }));
+    }
+    bool has(const std::string& call) const { return std::find(host.log.begin(), host.log.end(), call) != host.log.end(); }
 };
 
-void completeCheckpointDuring(Phase phase, const std::string& name)
+// A full entry and exit, with the clips of the left door.
+void testCarSequence()
 {
-    DoorWorld w;
-    w.frame(Phase::onFoot);
-    w.tick();
-    std::string activation;
-    for (const auto& line : w.log) activation += line + ";";
-    require(w.log == std::vector<std::string>{"Gate+"}, name + ": checkpoint did not activate: " + activation);
-    // Drive the door animation up to `phase`, one feed frame each.
-    const std::vector<Phase> entry{Phase::opening, Phase::entering, Phase::closing};
-    if (phase == Phase::exiting) {
-        for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) w.frame(p);
-        require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle,
-                name + ": the entry did not seat the player");
-        w.frame(Phase::exiting);
-        w.frame(Phase::exiting);
-        require(w.player.carState == RetailPlayerCarState::exiting, name + ": exit animation state");
-    } else {
-        for (auto p : entry) {
-            w.frame(p);
-            if (p == phase) break;
-        }
-        w.frame(phase); // mid-animation
-    }
-    const auto before = w.player.carState;
-    // The checkpoint completes (WaitCheckpoint's tail runs with the door animation playing).
-    w.position = {150, 250, 0};
-    w.tick();
-    require(w.scripts->state(0) == RetailScriptState::locked, name + ": checkpoint did not complete");
-    require(!w.script.moveToTarget, name + ": the tail did not clear +368");
-    if (phase == Phase::exiting) {
-        require(!w.script.nearVehicle, name + ": the tail did not clear +312");
-        // +372 8 > 5: stopDriving(MovingOut, true), then finishedStopDriving on the next update.
-        require(before == RetailPlayerCarState::exiting && w.player.carState == RetailPlayerCarState::movingOut,
-                name + ": the tail did not call stopDriving(7)");
-        w.frame(Phase::exiting);
-        require(w.player.carState == 0 && !w.player.vehicle, name + ": finishedStopDriving did not run");
-        w.frame(Phase::onFoot); // the exit animation ends: switchAnim 13..16 -> 7
-        require(w.player.carState == RetailPlayerCarState::movingOut, name + ": exit animation end");
-        w.frame(Phase::onFoot);
-        require(w.player.carState == 0 && !w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag),
-                name + ": the player is not on foot after the exit");
-        return;
-    }
-    // +372 2/4 < 5: the original stores 0 and clears +312; GS3DStuff::checkVehicleProximity then runs again (+372 == 0)
-    // and stores the car into +312 before the animation ends, so the entry completes. The port keeps both (OG-708), with
-    // the same end.
-    require((before == RetailPlayerCarState::openingDoor || before == RetailPlayerCarState::entering) &&
-                w.player.carState == before && w.script.nearVehicle == testWord("car"),
-            name + ": OG-708: the entry does not go on");
-    w.frame(phase);
-    bool seen = false;
-    for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
-        if (p == phase) seen = true;
-        if (seen && p != phase) w.frame(p);
-    }
-    w.frame(Phase::seated);
-    // switchAnim tests only +312 (restored) and the animation, not +372: open-door 22/23 resumes at
-    // +372 = 3, car_enter_car 9..12 starts the close-door animation, and close-door 1..4 stores 5.
-    require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
-                w.player.vehicle == testWord("car"),
-            name + ": the entry did not complete after the checkpoint");
-}
-
-void testCheckpointDuringDoorAnimation()
-{
-    completeCheckpointDuring(Phase::opening, "car_open_door");
-    completeCheckpointDuring(Phase::entering, "car_enter_car");
-    completeCheckpointDuring(Phase::closing, "car_close_door_from_inside");
-    completeCheckpointDuring(Phase::exiting, "car_exit");
-
-    // Seated: +372 is 0, so the tail stores 0 and nothing else.
-    DoorWorld seated;
-    for (auto p : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-        seated.frame(p);
-    seated.tick();
-    seated.position = {150, 250, 0};
-    seated.host.log.clear();
-    seated.tick();
-    // OG-635: WaitCheckpoint's vt+0xbc calls (0x33bec8 on) are PlayerTest::getVehicle 0x301231, whose only callee outside
-    // a cinematic is the isInCinematic query.
-    const bool onlyGetVehicle = std::all_of(seated.host.log.begin(), seated.host.log.end(), [](const std::string& line) {
-        return line == "ScriptManager::isInCinematic()";
-    });
-    require(seated.scripts->state(0) == RetailScriptState::locked && seated.player.carState == 0 &&
-                (seated.player.flags240 & RetailPlayer::inVehicleFlag) && onlyGetVehicle,
-            "a seated checkpoint completion must only store +372 = 0");
-
-    // OG-708: the original's one-frame window: the tail clears +312 in the frame before the open-door animation ends, so
-    // switchAnim reads +312 before checkVehicleProximity restores it. The retail process faults there (oracle: NULLDEREF
-    // in switchAnim case 22/23). The port keeps +312: the entry goes on to the seat.
-    DoorWorld window;
-    window.frame(Phase::onFoot);
-    window.tick();
-    window.frame(Phase::opening);
-    window.position = {150, 250, 0};
-    window.tick();
-    require(window.scripts->state(0) == RetailScriptState::locked, "OG-708: the checkpoint did not complete");
-    for (auto p : {Phase::entering, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) window.frame(p);
-    require(window.player.carState == 0 && (window.player.flags240 & RetailPlayer::inVehicleFlag) &&
-                window.player.vehicle == testWord("car"),
-            "OG-708: the entry did not survive a checkpoint in the frame before the door clip ends");
-    std::cout << "Checkpoint completion during the door animations: no unbound host, original transitions\n";
-}
-
-void testDoorFeedTransitions()
-{
-    // A full entry and exit through the feed, against the original +372 sequence.
-    DoorWorld w;
+    CarWorld w;
     std::vector<int32_t> states;
-    const auto at = [&](Phase p, RetailPlayerDoor door = RetailPlayerDoor::left) {
-        w.frame(p, door);
-        states.push_back(w.player.carState);
+    const auto at = [&](bool clipEnds, int32_t clip) {
+        states.push_back(w.update(clipEnds));
+        require(w.player.currentAnimation == clip, "car sequence, frame " + std::to_string(states.size()) + ": clip " +
+                                                       std::to_string(w.player.currentAnimation) + ", not " + std::to_string(clip));
     };
-    at(Phase::onFoot);
-    at(Phase::opening);   // initDriving(true), onTargetReached (1), case 1: open door -> 2
-    at(Phase::opening);
-    at(Phase::entering);  // switchAnim 22 -> 3
-    at(Phase::entering);  // case 3 -> 4 (car_enter_car_low_left = 11)
-    require(w.player.currentAnimation == 11, "car_enter_car_low left is animation 11");
-    at(Phase::closing);   // switchAnim 11 -> close door anim 3
-    require(w.player.currentAnimation == 3, "car_close_door_from_inside_low left is animation 3");
-    at(Phase::seated);    // switchAnim 3 -> 5 (seated anim 25)
-    at(Phase::seated);    // case 5: enterCar -> startDriving, +372 = 0, flags 0x400
-    require((w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle == testWord("car"),
-            "entry did not seat the player");
-    at(Phase::exiting);   // stopDriving(6, left)
-    at(Phase::exiting);   // case 6 -> 8 (car_exit_low left = 15)
-    require(w.player.currentAnimation == 15, "car_exit_low left is animation 15");
-    at(Phase::onFoot);    // switchAnim 15 -> 7
-    at(Phase::onFoot);    // case 7: finishedStopDriving -> 0
-    require(states == std::vector<int32_t>{0, 2, 2, 3, 4, 4, 5, 0, 6, 8, 7, 0}, "door feed +372 sequence");
-    require(!w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag), "exit did not leave the car");
-
-    // Several phases in one frame: each change is one further frame with its own update.
-    DoorWorld jump;
-    jump.frame(Phase::onFoot);
-    jump.frame(Phase::seated);
-    require(jump.player.carState == RetailPlayerCarState::entered, "a one-frame entry reaches +372 = 5");
-    jump.frame(Phase::seated);
-    require(jump.player.carState == 0 && (jump.player.flags240 & RetailPlayer::inVehicleFlag), "one-frame entry seats");
+    require(w.update() == 0 && w.host.log.empty(), "a car in +312 alone starts nothing");
+    w.player.initDriving(w.host, true);
+    at(false, 22); // onTargetReached (1), case 1: car_open_door_left
+    at(false, 22); // the clip plays
+    at(true, 22);  // its end: 3
+    at(false, 11); // case 3: car_enter_car_low_left
+    at(true, 3);   // its end: car_close_door_from_inside_low_left
+    at(true, 25);  // its end: 5 with the seated clip
+    // OG-639: the mesh is shown until case 5. Its enterCar hides it (0x303b26), so its setAnimation(-1) (0x3042a4) and every
+    // setNextAnimation (0x2f1f40) are refused (+0xec 0x800, 0x2f1dba) until stopDriving's showMesh (0x3047cc).
+    require(!(w.player.flags240 & RetailPlayer::meshHiddenFlag), "OG-639: the mesh is hidden before case 5");
+    w.host.log.clear();
+    at(false, 25); // case 5: the seat
+    const auto& log = w.host.log;
+    require(std::find(std::find(log.begin(), log.end(), "PlayerTest::hideMesh()"), log.end(),
+                      "Character::setAnimation(-1,1,0,0,0)") != log.end(),
+            "OG-639: case 5's setAnimation(-1) does not follow enterCar's hideMesh");
+    require((w.player.flags240 & RetailPlayer::inVehicleFlag) && (w.player.flags240 & RetailPlayer::meshHiddenFlag) &&
+                w.player.vehicle == testWord("car"),
+            "the entry did not seat the player");
+    w.player.setNextAnimation(165);
+    require(w.player.nextAnimation == -1, "OG-639: setNextAnimation stored with the mesh hidden");
+    w.host.log.clear();
+    w.player.vehicleVisibleInCinematic = false; // finishedStopDriving's other caller (0x30549e), not reached in a car
+    w.update();
+    require(w.host.log.empty() && w.player.vehicle, "OG-636: the +372 dispatch ran on the hidden-mesh path (0x304f92)");
+    w.player.vehicleVisibleInCinematic = true;
+    w.player.stopDriving(w.host, RetailPlayerCarState::exitDoor, true); // the car button
+    states.push_back(w.player.carState);
+    require(!(w.player.flags240 & (RetailPlayer::meshHiddenFlag | RetailPlayer::inVehicleFlag)),
+            "OG-639: stopDriving did not clear 0x400 and 0x800");
+    at(false, 15); // case 6: car_exit_low_left
+    w.player.setNextAnimation(165);
+    require(w.player.nextAnimation == 165, "OG-639: setNextAnimation refused with the mesh shown");
+    w.player.nextAnimation = -1;
+    states.push_back(w.update(true));
+    states.push_back(w.update()); // case 7: finishedStopDriving
+    require(states == std::vector<int32_t>{2, 2, 3, 4, 4, 5, 0, 6, 8, 7, 0}, "the +372 sequence of an entry and an exit");
+    require(!w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag), "the exit did not leave the car");
+    std::cout << "PlayerTest car sequence: an entry and an exit by the left door\n";
 }
 
-// OG-460: the native car removed during the exit (a mission failure's playback rebuild after a lost race left by the
-// exit press). The feed's car-removed reset runs before the frame's +372 dispatch, so updateCarInteraction case 6
-// (Vehicle::immobilize, openDoorFromInside) never runs on the removed car; the player is on foot afterwards.
-void testDoorFeedCarRemovedDuringExit()
+// OG-602: the walk to the door (moveTo 0x302361 against the original's execution: testMoveToCases).
+void testWalkToDoor()
 {
-    auto w = std::make_unique<DoorWorld>();
-    for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-        w->frame(phase);
-    w->frame(Phase::exiting);
-    require(w->player.carState == RetailPlayerCarState::exitDoor && w->player.vehicle,
-            "car-removed fixture did not start the exit (+372 6)");
-    w->host.log.clear();
-    w->feed.frame(w->player, w->host, {Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false});
-    for (const auto& call : w->host.log)
-        require(call.find("(car") == std::string::npos, "the frame after the car's removal acted on it: " + call);
-    require(w->feed.phase() == Phase::onFoot && w->player.carState == 0 && !w->player.vehicle &&
-                w->player.door == RetailPlayerDoor::none && !(w->player.flags240 & RetailPlayer::inVehicleFlag) &&
-                w->player.vehicleVisibleInCinematic,
-            "the car's removal during the exit did not leave the player on foot");
+    CarWorld w({{"selfPos", "260,40,0"}});
+    const auto frame = [&](bool clipEnds = false) {
+        w.host.log.clear();
+        return w.update(clipEnds);
+    };
+    w.player.initDriving(w.host, true);
+    require(w.script.moveToTarget == testWord("car") && w.player.carState == RetailPlayerCarState::none &&
+                w.count("CameraManager::goBehind(car)") == 1 && w.count("CameraManager::setTouchScreenInputs(0)") == 1 &&
+                w.count("PlayerTest::setAnim(") == 0,
+            "walk to the door: the press is initDriving(true) alone (+368 = +312, goBehind, touch inputs off)");
+    for (int i = 0; i < 3; ++i) {
+        require(frame() == RetailPlayerCarState::none && w.script.moveToTarget == testWord("car") &&
+                    w.player.door == RetailPlayerDoor::left && w.host.destination == w.host.leftDoorPosition &&
+                    w.player.currentAnimation == 188 && w.count("Vehicle::openDoor(") == 0 &&
+                    w.count("EventManager::raise(event(type=19,id=10,") == (i == 0 ? 1u : 0u),
+                "walk to the door: the far frames run to the nearer clear door (EvNPCVehicle once)");
+    }
+    w.host.selfPosition = {85.f, 10.f, 0.f}; // within 30 cm of the left door at (100, 0, 0)
+    require(frame() == RetailPlayerCarState::openingDoor && !w.script.moveToTarget && w.count("Vehicle::openDoor(car,1)") == 1 &&
+                w.count("PlayerTest::setAnim(22,") == 1,
+            "walk to the door: the arrival's onTargetReached (+372 1) is dispatched in its frame (case 1: openDoor)");
+    require(frame() == RetailPlayerCarState::openingDoor && w.count("Vehicle::openDoor(") == 0 &&
+                w.count("CameraManager::goBehind(") == 0 && w.count("PlayerTest::justStoleCar(") == 0,
+            "walk to the door: the door clip's next frame starts nothing again");
+
+    // A second press during the walk: initDriving's +368 branch (0x301936): touch inputs on, setAnim(165), +368 and
+    // flags240 0x1000 cleared.
+    CarWorld second({{"selfPos", "260,40,0"}});
+    second.player.initDriving(second.host, true);
+    second.update();
+    require(second.script.moveToTarget && (second.player.flags240 & RetailPlayer::moveToTargetFlag),
+            "walk to the door: the walk is under way");
+    second.player.initDriving(second.host, true);
+    require(!second.script.moveToTarget && !(second.player.flags240 & RetailPlayer::moveToTargetFlag) &&
+                second.player.currentAnimation == 165,
+            "walk to the door: a second press cancels the walk");
+    std::cout << "PlayerTest walk to the door: press, walk, arrival, cancel\n";
 }
 
-// OG-466: Vehicle::disable 0x310fa9's PlayerTest statements (RetailPlayer::vehicleDisabled), run by a retry's
-// Script::rewind for the script's car, and the frames after it (the car is gone).
-void testVehicleDisabled()
+// OG-179: teleportTo out of a seat in a cinematic. The next Update releases the vehicle (finishedStopDriving) without the
+// exit's transitions, and a later entry runs its own.
+void testTeleportFromSeat()
 {
-    const auto index = [](const std::vector<std::string>& log, const std::string& prefix) {
-        for (size_t i = 0; i < log.size(); ++i)
-            if (log[i].rfind(prefix, 0) == 0) return static_cast<std::ptrdiff_t>(i);
-        return std::ptrdiff_t{-1};
+    CarWorld w;
+    w.enter();
+    w.host.c["cinematic"] = "1";
+    w.host.log.clear();
+    w.player.teleportTo(w.host, RetailPlayerTeleportTarget{{0, 0, 0, 1}, {10, 20, 30}, 1, 6});
+    require(w.player.carState == 0 && !w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag) &&
+                !w.player.vehicleVisibleInCinematic && w.player.nextAnimation == 165 && w.player.currentAnimation == 165,
+            "teleportTo did not leave the seat");
+    require(w.has("Vehicle::stopDriving(car)") && w.has("CControlManager::exitCar(0)") && !w.has("Vehicle::Stop(car)") &&
+                w.has("PhysicAttributes::Init(physics,1,6,(85,10,0))"),
+            "teleportTo from a seat in a cinematic");
+    w.host.log.clear();
+    require(w.update() == 0 && !w.has("Vehicle::openDoorFromInside(car,1)") && !w.has("Character::positionInVehicle(1)") &&
+                w.has("PlayerTest::setVehicle(null)") && w.player.vehicleVisibleInCinematic,
+            "the frame after a teleport must not run the exit's transitions");
+    w.host.c["cinematic"] = "0";
+    w.script.nearVehicle = testWord("car");
+    w.enter();
+    std::cout << "PlayerTest teleport out of a seat, and the entry after it\n";
+}
+
+// OG-178: stopDriving reads Vehicle::GetSpeed in km/h (0x3047f6) and jumps out above 18 only for state 6 (the exit door); a
+// teleport's state 7 (MovingOut) does not.
+void testStopDrivingSpeed()
+{
+    for (const char* speed : {"0", "14.4", "17.9640007", "18", "18.0359993", "18.7199993", "21.6000004", "54"})
+        for (const int32_t state : {RetailPlayerCarState::exitDoor, RetailPlayerCarState::movingOut}) {
+            RetailPlayerScriptState script;
+            RetailPlayer player;
+            player.script = &script;
+            player.vehicle = testWord("car");
+            player.flags240 = RetailPlayer::inVehicleFlag;
+            RecordingHost host(parse(std::string("flags240=1024;skipped=0;vehicle=car;speed=") + speed));
+            player.stopDriving(host, state, true);
+            const bool expected = state == RetailPlayerCarState::exitDoor && std::stof(speed) > 18.0f;
+            const bool jumped = std::count(host.log.begin(), host.log.end(), "Vehicle::openDoorFromInside(car,1)") != 0;
+            require(jumped == expected && player.carState == (expected ? RetailPlayerCarState::jumpOut : state),
+                    std::string("stopDriving at ") + speed + " km/h, state " + std::to_string(state));
+        }
+}
+
+// OG-608: the car button above 18 km/h.
+void testJumpOut()
+{
+    CarWorld w;
+    w.enter();
+    w.host.c["speed"] = "30";
+    w.player.stopDriving(w.host, RetailPlayerCarState::exitDoor, true);
+    std::vector<int32_t> states{w.player.carState};
+    w.host.log.clear();
+    states.push_back(w.update()); // case 9
+    require(w.has("Vehicle::openDoorFromInside(car,1)") && w.has("b2Body::SetXForm(body,0)") &&
+                w.has("LevelObject::GetRight(car)") && w.has("Character::setAnimation(7,1.5,0,1,0)") &&
+                w.player.currentAnimation == 7,
+            "case 9 did not run its callees");
+    w.host.log.clear();
+    states.push_back(w.update()); // case 10 while clip 7 plays
+    require(!w.has("Vehicle::GetSpeed(car)") && !w.has("CControlManager::lock()") && w.player.currentAnimation == 7,
+            "stopDriving ran again during the jump-out");
+    w.player.flags240 |= RetailPlayer::flag200;
+    states.push_back(w.update(true));
+    require(w.player.currentAnimation == -1 && !(w.player.flags240 & RetailPlayer::flag200),
+            "switchAnim 7 must store setAnimation(-1) and clear 0x200");
+    states.push_back(w.update()); // case 11: finishedStopDriving
+    require(states == std::vector<int32_t>{9, 10, 10, 11, 0}, "jump-out +372 sequence");
+    require(!w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.door == RetailPlayerDoor::none,
+            "finishedStopDriving did not leave the player on foot");
+    std::cout << "PlayerTest jump-out above 18 km/h (+372 9, 10, 11, 0)\n";
+}
+
+// OG-713: an entry by either door, closed or open, with and without a driver, and with one who leaves before the open clip
+// ends. The states are the original's (the log of port/build/reviews/OG-720's oracle).
+void testEntryByDoorAndDriver()
+{
+    for (const bool left : {true, false})
+        for (const bool closed : {true, false})
+            for (const std::string driver : {"none", "npc", "leaves"}) {
+                CarWorld w({{"driver", driver}, {left ? "leftClosed" : "rightClosed", closed ? "1" : "0"}, {"rand", "0"}});
+                w.player.door = left ? RetailPlayerDoor::left : RetailPlayerDoor::right;
+                w.player.carState = RetailPlayerCarState::atDoor; // onTargetReached
+                std::vector<int32_t> states{w.update()};
+                if (closed) {
+                    states.push_back(w.update());
+                    if (driver == "leaves") w.host.c["driver"] = "none";
+                    states.push_back(w.update(true)); // the end of the open clip
+                }
+                states.push_back(w.update());
+                const auto expected = !closed ? std::vector<int32_t>{3, 4}
+                                      : driver != "npc" ? std::vector<int32_t>{2, 2, 3, 4}
+                                      : left ? std::vector<int32_t>{2, 2, 12, 13}
+                                             : std::vector<int32_t>{2, 2, 12, 3};
+                std::string got;
+                for (const auto state : states) got += " " + std::to_string(state);
+                const std::string name = std::string(left ? "left" : "right") + " door " + (closed ? "closed" : "open") +
+                                         ", driver " + driver + ": +372" + got;
+                require(states == expected, "OG-713: " + name);
+                require(w.count("Vehicle::openDoor(") == (closed ? 1u : 0u) && w.count("Vehicle::closeDoor(") == 0 &&
+                            w.count("GS3DStuff::s_vehicle=") == (closed ? 1u : 0u),
+                        "OG-713: Vehicle::openDoor and s_vehicle, no closeDoor before the enter clip's end; " + name);
+                if (states.back() != RetailPlayerCarState::entering) continue;
+                w.host.log.clear();
+                w.update(true); // the enter clip's end: switchAnim 9..12 closes the door
+                require(w.count("Vehicle::closeDoor(") == (closed ? 0u : 1u) && w.player.currentAnimation >= 1 &&
+                            w.player.currentAnimation <= 4,
+                        "OG-713: the end of the enter clip closes the door that stands open; " + name);
+                w.update(true);
+                w.update();
+                require(w.player.vehicle == testWord("car") && w.player.carState == RetailPlayerCarState::none,
+                        "OG-713: the Player takes the seat; " + name);
+            }
+}
+
+// OG-466 / OG-468: the +372 dispatch after Vehicle::disable 0x310fa9 took the car (setVehicle(NULL), 0x3110cc) from a player
+// on the way out. finishedStopDriving 0x301df9 is safe without a vehicle (0x301e58), and case 8 only reads the clip; case
+// 14 reads the vehicle, which is a null dereference in the original. (The statements of Vehicle::disable itself are
+// RetailVehicle::disableVehicle's: tests/world_host_script_objects.cpp and tests/retail_vehicle.cpp.)
+void testDispatchWithoutVehicle()
+{
+    const auto noCarCall = [](const CarWorld& w, const std::string& what) {
+        for (const auto& call : w.host.log)
+            require(call.find("(car") == std::string::npos, what + " acted on the disabled car: " + call);
     };
-    const auto noCarCall = [](const std::vector<std::string>& log, const char* what) {
-        for (const auto& call : log)
-            require(call.find("(car") == std::string::npos, std::string(what) + " acted on the disabled car: " + call);
-    };
-    const auto removed = RetailPlayerDoorObservation{Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false};
-    {
-        // Mid-exit (+372 = 7, the seat bit cleared by stopDriving at the exit press): enterMode(0, player, 0.3f, 0)
-        // (0x3110c0, the caller's) and setVehicle(NULL) (0x3110cc); +372 stays, so the next PlayerTest::Update runs
-        // case 7's finishedStopDriving 0x301df9 with the NULL word, as the original does.
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
-                                 Phase::seated, Phase::exiting, Phase::exiting, Phase::onFoot})
-            w->frame(phase);
-        require(w->player.carState == RetailPlayerCarState::movingOut && w->player.vehicle == testWord("car") &&
-                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
-                "vehicleDisabled fixture did not reach +372 = 7 holding the car");
-        w->host.log.clear();
-        require(w->player.vehicleDisabled(w->host, testWord("car")),
-                "Vehicle::disable of a held car without the seat bit owes no enterMode(0, player, 0.3f, 0)");
-        // PlayerTest::getVehicle 0x301231 (vt+0x1c) asks ScriptManager::isInCinematic first.
-        require(w->host.log == std::vector<std::string>{"ScriptManager::isInCinematic()", "PlayerTest::setVehicle(null)"} &&
-                    !w->player.vehicle &&
-                    w->player.carState == RetailPlayerCarState::movingOut,
-                "Vehicle::disable mid-exit: only setVehicle(NULL), +372 kept");
-        w->host.log.clear();
-        w->feed.frame(w->player, w->host, removed);
-        noCarCall(w->host.log, "the frame after Vehicle::disable (mid-exit)");
-        require(index(w->host.log, "CControlManager::exitCar(1)") >= 0 && index(w->host.log, "CControlManager::unlock()") >= 0 &&
-                    w->player.carState == 0 && w->feed.phase() == Phase::onFoot && w->player.vehicleVisibleInCinematic,
-                "the frame after Vehicle::disable did not run case 7's finishedStopDriving with the NULL word");
+    CarWorld w;
+    w.enter();
+    w.player.stopDriving(w.host, RetailPlayerCarState::exitDoor, true);
+    require(w.update() == RetailPlayerCarState::exiting, "the exit clip plays");
+    w.player.vehicle.reset();
+    w.host.log.clear();
+    require(w.update() == RetailPlayerCarState::exiting && !w.host.log.empty() &&
+                w.host.log.front() == "Character::isCurrentAnimation(15)",
+            "case 8 without the vehicle word");
+    require(w.update(true) == RetailPlayerCarState::movingOut, "the exit clip's end without the vehicle word");
+    w.host.log.clear();
+    require(w.update() == RetailPlayerCarState::none && w.has("CControlManager::exitCar(1)") && w.has("CControlManager::unlock()") &&
+                w.player.vehicleVisibleInCinematic,
+            "case 7's finishedStopDriving without the vehicle word");
+    noCarCall(w, "case 7");
+
+    CarWorld thrown;
+    thrown.player.carState = RetailPlayerCarState::thrownOut;
+    bool threw = false;
+    try {
+        thrown.update();
+    } catch (const RetailPlayerNullDereference& error) {
+        threw = std::string(error.what()).find("case 14") != std::string::npos;
     }
-    {
-        // Seated in a dead car (Script::rewind's isDead test sent it to Vehicle::disable): stopDriving(7, true),
-        // setAnimation(165), CHudManager::walking, CControlManager::exitCar(true), then setVehicle(NULL).
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-            w->frame(phase);
-        require(w->player.carState == 0 && (w->player.flags240 & RetailPlayer::inVehicleFlag) && w->player.vehicle,
-                "vehicleDisabled fixture did not seat the player");
-        w->host.log.clear();
-        require(!w->player.vehicleDisabled(w->host, testWord("car")),
-                "Vehicle::disable under a seated player owes no enterMode(0, player, 0.3f, 0)");
-        const auto& log = w->host.log;
-        const auto stop = index(log, "Vehicle::stopDriving(car)"), anim = index(log, "Character::setAnimation(165,"),
-                   walk = index(log, "CHudManager::walking()"), exit = index(log, "CControlManager::exitCar(1)"),
-                   word = index(log, "PlayerTest::setVehicle(null)");
-        require(stop >= 0 && stop < anim && anim < walk && walk < exit && exit < word,
-                "Vehicle::disable's seated branch order (stopDriving, setAnimation, walking, exitCar, setVehicle)");
-        require(w->player.carState == RetailPlayerCarState::movingOut && !w->player.vehicle &&
-                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
-                "Vehicle::disable's stopDriving(7) did not leave +372 = 7 without the seat");
-        w->host.log.clear();
-        w->feed.frame(w->player, w->host, removed);
-        noCarCall(w->host.log, "the frame after Vehicle::disable (seated)");
-        // The feed had the player seated (fed seated, +372 = 7 with the NULL word): the dispatch runs case 7's
-        // finishedStopDriving 0x301df9 (the touch inputs, exitCar, unlock, setVehicle(NULL)) before the feed's reset.
-        require(index(w->host.log, "CameraManager::setTouchScreenInputs(1)") >= 0 &&
-                    index(w->host.log, "CControlManager::unlock()") >= 0 &&
-                    index(w->host.log, "PlayerTest::setVehicle(null)") >= 0 && w->player.carState == 0 &&
-                    w->feed.phase() == Phase::onFoot && w->player.vehicleVisibleInCinematic,
-                "the frame after the seated disable did not run case 7's finishedStopDriving with the NULL word");
-    }
-    {
-        // +372 = 6 waiting at the rewind (OG-468: the rewind frame's own exit step, after its dispatch): case 6
-        // would immobilize the NULL word, so the feed's reset precedes the dispatch.
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
-                                 Phase::seated, Phase::exiting})
-            w->frame(phase);
-        require(w->player.carState == RetailPlayerCarState::exitDoor, "vehicleDisabled fixture did not reach +372 = 6");
-        require(w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle, "disable at +372 = 6");
-        w->host.log.clear();
-        w->feed.frame(w->player, w->host, removed);
-        noCarCall(w->host.log, "the frame after Vehicle::disable (+372 = 6)");
-        require(w->player.carState == 0 && w->feed.phase() == Phase::onFoot && w->player.door == RetailPlayerDoor::none,
-                "the disable at +372 = 6 did not leave the player on foot");
-    }
-    {
-        // The player does not hold it: no player statements; +312 / +368 naming it are cleared (0x311082 / 0x31108e),
-        // another car's are not.
-        auto w = std::make_unique<DoorWorld>();
-        w->frame(Phase::onFoot);
-        w->player.nearVehicle() = testWord("car");
-        w->player.moveToTarget() = testWord("car");
-        w->host.log.clear();
-        require(!w->player.vehicleDisabled(w->host, testWord("car")) &&
-                    w->host.log == std::vector<std::string>{"ScriptManager::isInCinematic()"} &&
-                    !w->player.nearVehicle() && !w->player.moveToTarget(),
-                "Vehicle::disable of a car the player does not hold");
-        w->player.nearVehicle() = testWord("other");
-        w->player.moveToTarget() = testWord("other");
-        require(!w->player.vehicleDisabled(w->host, testWord("car")) && w->player.nearVehicle() == testWord("other") &&
-                    w->player.moveToTarget() == testWord("other"),
-                "Vehicle::disable cleared another car's +312 / +368");
-    }
-    std::cout << "Vehicle::disable's PlayerTest branch and the frames after it: original statements\n";
+    require(threw, "+372 = 14 without a vehicle did not reach case 14's null dereference");
+    std::cout << "PlayerTest +372 dispatch after the car was disabled: 8 and 7 without it, 14 refused\n";
+}
+
+// OG-602: PlayerTest::orientTowards 0x302241's arithmetic (the original's execution: tests/world_host_player_frame.cpp).
+void testOrientTurn()
+{
+    const auto turn = retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.6f, 0.8f, 0.f}, 0.032f);
+    require(turn.dot == 0.6f && !turn.aligned, "orientTowards: dot of GetRight and the direction");
+    const float rate = 700.0f * 0.032f;
+    const float degrees = 0.6f * rate;
+    require(turn.angle == degrees * -0.0174532924f, "orientTowards: dot * (700 * +336) * -DEGTORAD");
+    require(retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.0099f, 1.f, 0.f}, 1.f).aligned &&
+                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.01f, 1.f, 0.f}, 1.f).aligned &&
+                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {-0.01f, 1.f, 0.f}, 1.f).aligned,
+            "orientTowards: aligned is -0.01 < dot < 0.01");
 }
 
 // OG-545: the PlayerTest +368 (moveToTarget) writers a Vehicle reaches: PlayerTest::initMoveTo 0x300dc1, PlayerTest::
@@ -1806,7 +1791,7 @@ void testMoveTargetWriters()
 {
     {
         // initMoveTo: `str r1, [r0, #0x170]` and `bx lr`: +368 only, no callee.
-        auto w = std::make_unique<DoorWorld>();
+        auto w = std::make_unique<CarWorld>();
         w->player.nearVehicle() = testWord("other");
         w->player.flags240 = 0x1004u;
         w->host.log.clear();
@@ -1829,7 +1814,7 @@ void testMoveTargetWriters()
     for (const auto& c : {StopCase{0x00001004u, false, 198, "1", 0x00001001u}, StopCase{0x00000206u, true, 198, "2", 0x00000201u},
                           StopCase{0x00000402u, true, 212, "2", 0x00000401u}, StopCase{0x800012f2u, false, 212, "1", 0x80001201u},
                           StopCase{0x00001000u, true, -1, "", 0x00001001u}, StopCase{0x000000f9u, false, -1, "", 0x00000001u}}) {
-        auto w = std::make_unique<DoorWorld>();
+        auto w = std::make_unique<CarWorld>();
         w->player.flags240 = c.flags;
         w->player.moveToTarget() = testWord("car");
         w->host.log.clear();
@@ -1843,7 +1828,7 @@ void testMoveTargetWriters()
     }
     {
         // ~Vehicle's +368 branch: initMoveTo(0), stopMoving(false), flags240 &= 0xffffefff; +312 and +372 untouched.
-        auto w = std::make_unique<DoorWorld>();
+        auto w = std::make_unique<CarWorld>();
         w->player.nearVehicle() = testWord("other");
         w->player.moveToTarget() = testWord("car");
         w->player.carState = RetailPlayerCarState::atDoor;
@@ -1857,128 +1842,6 @@ void testMoveTargetWriters()
                 "~Vehicle's PlayerTest +368 statements (initMoveTo(0), stopMoving(false), & ~0x1000)");
     }
     std::cout << "PlayerTest +368 writers (initMoveTo, stopMoving, ~Vehicle's stopMovingTo): original statements\n";
-}
-
-// OG-468: the rewind (Script::rewind's Vehicle::disable) runs after the frame's object pass, as GS3DStuff::update 0x2e078d
-// orders PlayerTest::Update (0x2e08a4) before ScriptManager::update (0x2e0a46). A +372 left by an earlier frame is then
-// dispatched on the live car first; what the rewind frame's own steps leave after its dispatch still meets the feed's
-// reset. Case 14 is no longer reset: a removed car there throws at case 14's require.
-void testRewindAfterObjectPass()
-{
-    const auto removed = RetailPlayerDoorObservation{Phase::onFoot, RetailPlayerObjectWord{}, RetailPlayerDoor::left, false};
-    const auto noCarCall = [](const std::vector<std::string>& log, const char* what) {
-        for (const auto& call : log)
-            require(call.find("(car") == std::string::npos, std::string(what) + " acted on the disabled car: " + call);
-    };
-    {
-        // The failure frame's exit press left +372 = 6. The rewind frame's object pass dispatches it on the live car
-        // (case 6: immobilize, the door, car_exit -> 8), then the rewind disables the car (mid-exit: setVehicle(NULL)).
-        // The next frame's dispatch is case 8's animation test, which reads no car: the reset is not reached before it.
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated,
-                                 Phase::seated, Phase::exiting})
-            w->frame(phase);
-        require(w->player.carState == RetailPlayerCarState::exitDoor, "rewind-order fixture did not leave +372 = 6");
-        w->host.log.clear();
-        w->frame(Phase::exiting); // the rewind frame's object pass, the car still there
-        require(w->player.carState == RetailPlayerCarState::exiting &&
-                    std::find(w->host.log.begin(), w->host.log.end(), "Vehicle::immobilize(car)") != w->host.log.end(),
-                "the rewind frame's object pass did not dispatch +372 = 6 on the live car");
-        require(w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle,
-                "the rewind after the object pass did not clear the vehicle word (mid-exit)");
-        w->host.log.clear();
-        w->feed.frame(w->player, w->host, removed);
-        noCarCall(w->host.log, "the frame after the rewind (+372 = 8)");
-        require(!w->host.log.empty() && w->host.log.front() == "Character::isCurrentAnimation(15)" &&
-                    w->player.carState == 0 && w->feed.phase() == Phase::onFoot,
-                "the frame after the rewind did not dispatch case 8 before leaving the player on foot");
-    }
-    {
-        // The rewind frame's own entry step: switchAnim (updateAnim, after the dispatch) leaves +372 = 5 with +312 the
-        // car and no vehicle word. The rewind's Vehicle::disable clears +312 (0x311084); the original's next case 5
-        // would reach Vehicle::startDriving / setDriver on NULL. The feed's reset still precedes that dispatch.
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated})
-            w->frame(phase);
-        require(w->player.carState == RetailPlayerCarState::entered && !w->player.vehicle &&
-                    w->player.nearVehicle() == testWord("car"),
-                "rewind-order fixture did not leave +372 = 5 after the dispatch");
-        require(!w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.nearVehicle(),
-                "the rewind did not clear +312 of the entered car");
-        w->host.log.clear();
-        w->feed.frame(w->player, w->host, removed);
-        noCarCall(w->host.log, "the frame after the rewind (+372 = 5)");
-        require(w->player.carState == 0 && w->feed.phase() == Phase::onFoot && !w->player.vehicle &&
-                    !(w->player.flags240 & RetailPlayer::inVehicleFlag),
-                "the reset did not leave the player on foot after a rewind at +372 = 5");
-    }
-    {
-        // +372 = 14 has no production setter (Character's stopDriving(14)); a removed car there is not reset.
-        auto w = std::make_unique<DoorWorld>();
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-            w->frame(phase);
-        require(!w->player.vehicleDisabled(w->host, testWord("car")) && !w->player.vehicle,
-                "case-14 fixture did not clear the vehicle word");
-        w->player.carState = RetailPlayerCarState::thrownOut; // as Character's stopDriving(14) would leave it
-        bool threw = false;
-        try {
-            w->feed.frame(w->player, w->host, removed);
-        } catch (const RetailPlayerNullDereference& error) {
-            threw = std::string(error.what()).find("case 14") != std::string::npos;
-        }
-        require(threw, "a removed car at +372 = 14 did not reach case 14's require");
-    }
-    std::cout << "The rewind after the object pass: +372 = 6 dispatched on the live car, 5 still reset, 14 refused (original null dereference)\n";
-}
-
-void testDoorFeedTeleport()
-{
-    // OG-179: a MoveTo(Player) teleport while seated leaves the car through teleportTo, not through
-    // the exit-press transitions (stopDriving(6), the exit animation, switchAnim).
-    DoorWorld w;
-    for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-        w.frame(phase);
-    require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle,
-            "teleport fixture did not seat the player");
-    w.host.c["cinematic"] = "1";
-    w.host.log.clear();
-    w.feed.teleport(w.player, w.host, RetailPlayerTeleportTarget{{0, 0, 0, 1}, {10, 20, 30}, 1, 6});
-    require(w.feed.phase() == Phase::onFoot && w.player.carState == 0 && !w.player.vehicle &&
-                !(w.player.flags240 & RetailPlayer::inVehicleFlag) && !w.player.vehicleVisibleInCinematic &&
-                w.player.nextAnimation == 165 && w.player.currentAnimation == 165,
-            "teleportTo did not leave the seat");
-    const auto has = [&](const std::string& call) {
-        return std::find(w.host.log.begin(), w.host.log.end(), call) != w.host.log.end();
-    };
-    require(has("Vehicle::stopDriving(car)") && has("CControlManager::exitCar(0)") && !has("Vehicle::Stop(car)") &&
-                has("PhysicAttributes::Init(physics,1,6,(-5,6,7))"),
-            "teleportTo from a seat in a cinematic");
-    // The native car is now empty and the door animation ended: the next frame is on foot. Its
-    // PlayerTest::Update releases the hidden vehicle (finishedStopDriving), with no exit press.
-    w.host.log.clear();
-    w.frame(Phase::onFoot);
-    require(!has("Vehicle::openDoorFromInside(car,1)") && !has("Character::positionInVehicle(1)") &&
-                has("PlayerTest::setVehicle(null)") && w.player.vehicleVisibleInCinematic && w.player.carState == 0,
-            "the frame after a teleport must not run the exit-press transitions");
-    // The pending next animation (165) was replaced when a new animation started: a later entry
-    // runs its own transitions.
-    w.host.c["cinematic"] = "0";
-    std::vector<int32_t> states;
-    for (const auto phase : {Phase::opening, Phase::entering, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
-        w.frame(phase);
-        states.push_back(w.player.carState);
-    }
-    require(states == std::vector<int32_t>{2, 3, 4, 4, 5, 0} && (w.player.flags240 & RetailPlayer::inVehicleFlag),
-            "an entry after a teleport");
-
-    // On foot: no car transitions at all.
-    DoorWorld foot;
-    foot.frame(Phase::onFoot);
-    foot.host.log.clear();
-    foot.feed.teleport(foot.player, foot.host, RetailPlayerTeleportTarget{{0, 0, 0, 1}, {1, 2, 3}, 0, 0});
-    require(foot.host.log.front() == "GS3DStuff::s_vehicle=null" && foot.player.carState == 0 &&
-                foot.player.vehicleVisibleInCinematic && foot.feed.phase() == Phase::onFoot,
-            "teleportTo on foot");
 }
 
 void testVehicleExplosionFinished()
@@ -2025,46 +1888,8 @@ void testVehicleExplosionFinished()
 }
 }
 
-// OG-178: the production Vehicle::GetSpeed binding (cityVehicleGetSpeed, the city host's
-// vehicleSpeed and the camera host's speed): CityVehiclePose::speed in cm/s to +976 / 1000 * 3600.
-// stopDriving reads it on every exit and teleport (0x3047f6) and jumps out above 18 km/h only for
-// state 6 (the exit door); a teleport (state 7, MovingOut) of a moving car does not jump out.
-void testProductionGetSpeed()
-{
-    CityVehiclePose car{{0, 0, 0}, 0};
-    car.speed = 1000;
-    require(std::abs(cityVehicleGetSpeed(car) - 36.f) < 1e-4f, "GetSpeed 1000 cm/s");
-    car.speed = -1000;
-    require(std::abs(cityVehicleGetSpeed(car) - 36.f) < 1e-4f, "GetSpeed reverse");
-    car.speed = 0;
-    require(cityVehicleGetSpeed(car) == 0, "GetSpeed stopped");
-    for (const float cmPerSecond : {0.f, 400.f, 499.f, 500.f, 501.f, 520.f, -600.f, 1500.f}) {
-        car.speed = cmPerSecond;
-        const auto kmh = cityVehicleGetSpeed(car);
-        std::ostringstream speed;
-        speed.precision(9);
-        speed << kmh;
-        for (const int32_t state : {RetailPlayerCarState::exitDoor, RetailPlayerCarState::movingOut}) {
-            RetailPlayerScriptState script;
-            RetailPlayer player;
-            player.script = &script;
-            player.vehicle = testWord("car");
-            player.flags240 = RetailPlayer::inVehicleFlag;
-            RecordingHost host(parse("flags240=1024;skipped=0;vehicle=car;speed=" + speed.str()));
-            player.stopDriving(host, state, true);
-            const bool jumped = std::find(host.log.begin(), host.log.end(), "Vehicle::openDoorFromInside(car,1)") != host.log.end();
-            const bool expected = state == RetailPlayerCarState::exitDoor && kmh > 18.0f;
-            require(jumped == expected, "stopDriving jump-out at " + speed.str() + " km/h, state " + std::to_string(state));
-            require(player.carState == (expected ? RetailPlayerCarState::jumpOut : state),
-                    "stopDriving state at " + speed.str() + " km/h");
-        }
-    }
-    std::cout << "Checked the production Vehicle::GetSpeed binding against stopDriving's 18 km/h test.\n";
-}
-
 // OG-269: Vehicle::isLowVehicle 0x308ef1 is an exact strcmp with "car_enter_car_low" (GOT 0x4b0048 +
-// 0xfff6deb0 = 0x41def8); getSeatedAnimation 0x308f1d: 25 / 24. The one comparison behind the field copies
-// and the city_assets clip choice.
+// 0xfff6deb0 = 0x41def8); getSeatedAnimation 0x308f1d: 25 / 24. The one comparison behind the field copies.
 void testEnterAnimIsLow()
 {
     require(retailVehicleEnterAnimIsLow("car_enter_car_low"), "car_enter_car_low is low");
@@ -2076,804 +1901,6 @@ void testEnterAnimIsLow()
     require(retailVehicleIsLow(fields) && retailVehicleSeatedAnimation(fields) == 25, "low: seated 25");
     fields.enterAnim = "car_enter_car_hi";
     require(!retailVehicleIsLow(fields) && retailVehicleSeatedAnimation(fields) == 24, "hi: seated 24");
-}
-
-// OG-269: cityPlaybackCar, the one production owner check of CityPlayerCarHost's Vehicle callees: only the
-// CityPlayback car named as the opening vehicle actor answers; otherwise "unbound host: <callee> (...)".
-void testPlaybackCar()
-{
-    const auto refusal = [](CityPlayback& playback, const CityOpening& opening, const std::string& name) {
-        try {
-            cityPlaybackCar(playback, opening, name, "Vehicle::openDoor 0x00313a7d");
-        } catch (const RetailScriptError& error) {
-            return std::string(error.what());
-        }
-        return std::string();
-    };
-    CityPlayback playback;
-    CityOpening opening;
-    opening.actors.resize(2);
-    opening.actors[0].name = "Player";
-    opening.actors[1].name = "car_01";
-    require(refusal(playback, opening, "car_01") ==
-                "unbound host: Vehicle::openDoor 0x00313a7d (car_01 is not the production car)",
-            "no playback car and no vehicle actor: refused");
-    playback.vehicle = CityVehiclePose{{0, 0, 0}, 0};
-    require(!refusal(playback, opening, "car_01").empty(), "no opening vehicle actor: refused");
-    opening.vehicleActor = 1;
-    require(refusal(playback, opening, "car_01").empty(), "the opening vehicle actor's car answers");
-    require(&cityPlaybackCar(playback, opening, "car_01", "x") == &*playback.vehicle, "it is the playback car");
-    require(refusal(playback, opening, "car_02") ==
-                "unbound host: Vehicle::openDoor 0x00313a7d (car_02 is not the production car)",
-            "another car name: refused");
-    require(!refusal(playback, opening, "Player").empty(), "another actor's name: refused");
-    require(!refusal(playback, opening, "car_01 ").empty() && !refusal(playback, opening, "car_0").empty(),
-            "the name compare is exact");
-    playback.vehicle.reset();
-    require(!refusal(playback, opening, "car_01").empty(), "no playback car: refused");
-}
-
-// OG-602: the walk to the door on PlayerTest (RetailPlayerDoorObservation::walkToDoor, CityRender's door feed): the press
-// is initDriving(true) alone, the move-to block (updateMoveTo, run before each feed frame) walks to the door, its
-// onTargetReached is dispatched in the same frame (case 1: Vehicle::openDoor), and the onFoot -> opening change the next
-// frame observes issues no press of its own. A second press during the walk cancels it (initDriving's +368 branch).
-void testDoorFeedWalkToDoor()
-{
-    RetailPlayerScriptState script;
-    RetailPlayer player;
-    player.script = &script;
-    RecordingHost host({{"enterAnim", "low"}, {"exitAnim", "low"}, {"closeAnim", "low"}, {"selfPos", "260,40,0"},
-                        {"orient", "1"}});
-    host.tracked = &player;
-    RetailPlayerDoorFeed feed;
-    const auto frame = [&](Phase phase, bool pressed) {
-        host.log.clear();
-        player.updateMoveTo(host);
-        RetailPlayerDoorObservation seen{phase, testWord("car"), RetailPlayerDoor::left, true};
-        seen.walkToDoor = true;
-        seen.enterPressed = pressed;
-        feed.frame(player, host, seen);
-    };
-    const auto logged = [&](const std::string& prefix) {
-        return std::count_if(host.log.begin(), host.log.end(),
-                             [&](const std::string& line) { return line.rfind(prefix, 0) == 0; });
-    };
-    frame(Phase::onFoot, false);
-    require(script.nearVehicle == testWord("car") && !script.moveToTarget && host.log.empty(),
-            "walk to the door: checkVehicleProximity stores +312, no move-to block without +368");
-    frame(Phase::onFoot, true);
-    require(script.moveToTarget == testWord("car") && player.carState == RetailPlayerCarState::none &&
-                logged("CameraManager::goBehind(car)") == 1 && logged("CameraManager::setTouchScreenInputs(0)") == 1 &&
-                logged("PlayerTest::setAnim(") == 0,
-            "walk to the door: the press is initDriving(true) alone (+368 = +312, goBehind, touch inputs off)");
-    for (int i = 0; i < 3; ++i) {
-        frame(Phase::onFoot, false);
-        require(script.moveToTarget == testWord("car") && player.carState == RetailPlayerCarState::none &&
-                    player.door == RetailPlayerDoor::left && host.destination == host.leftDoorPosition &&
-                    player.currentAnimation == 188 && logged("Vehicle::openDoor(") == 0 &&
-                    logged("EventManager::raise(event(type=19,id=10,") == (i == 0 ? 1 : 0),
-                "walk to the door: the far frames run to the nearer clear door (EvNPCVehicle once)");
-    }
-    host.selfPosition = {85.f, 10.f, 0.f}; // within 30 cm of the left door at (100, 0, 0)
-    frame(Phase::onFoot, false);
-    require(!script.moveToTarget && player.carState == RetailPlayerCarState::openingDoor &&
-                logged("Vehicle::openDoor(car,1)") == 1 && logged("PlayerTest::setAnim(22,") == 1,
-            "walk to the door: the arrival's onTargetReached (+372 1) is dispatched in its frame (case 1: openDoor)");
-    frame(Phase::opening, false);
-    require(player.carState == RetailPlayerCarState::openingDoor && !script.moveToTarget &&
-                logged("PlayerTest::_SetTarget(") == 0 && logged("CameraManager::goBehind(") == 0 &&
-                logged("PlayerTest::justStoleCar(") == 0 && logged("Vehicle::openDoor(") == 0 &&
-                feed.phase() == Phase::opening,
-            "walk to the door: the door animation's start issues no second enter press (+372 already set)");
-    std::vector<int32_t> states;
-    for (const auto phase : {Phase::entering, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
-        frame(phase, false);
-        states.push_back(player.carState);
-    }
-    require(states == std::vector<int32_t>{3, 4, 4, 5, 0} && (player.flags240 & RetailPlayer::inVehicleFlag) &&
-                player.vehicle == testWord("car"),
-            "walk to the door: the door sequence seats the player");
-
-    // A second press during the walk: initDriving(true) with +368 set (0x301936..: touch inputs on, setAnim(165), +368
-    // and +312 cleared, flags240 0x1000 cleared).
-    RetailPlayerScriptState script2;
-    RetailPlayer walker;
-    walker.script = &script2;
-    RecordingHost host2({{"selfPos", "260,40,0"}});
-    host2.tracked = &walker;
-    RetailPlayerDoorFeed feed2;
-    const auto frame2 = [&](bool pressed) {
-        host2.log.clear();
-        walker.updateMoveTo(host2);
-        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true};
-        seen.walkToDoor = true;
-        seen.enterPressed = pressed;
-        feed2.frame(walker, host2, seen);
-    };
-    frame2(false);
-    frame2(true);
-    frame2(false);
-    require(script2.moveToTarget == testWord("car") && (walker.flags240 & RetailPlayer::moveToTargetFlag),
-            "walk to the door: the walk is under way");
-    frame2(true);
-    require(!script2.moveToTarget && !(walker.flags240 & RetailPlayer::moveToTargetFlag) && walker.currentAnimation == 165 &&
-                script2.nearVehicle == testWord("car"),
-            "walk to the door: a second press cancels the walk (initDriving's +368 branch; proximity restores +312)");
-    // Without walkToDoor the press is not the feed's (the legacy door feed: drive() enters, the onFoot step stands for it).
-    RetailPlayerScriptState script3;
-    RetailPlayer legacy;
-    legacy.script = &script3;
-    RecordingHost host3(std::map<std::string, std::string>{});
-    RetailPlayerDoorFeed feed3;
-    feed3.frame(legacy, host3, {Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true});
-    RetailPlayerDoorObservation pressed{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, true};
-    pressed.enterPressed = true;
-    feed3.frame(legacy, host3, pressed);
-    require(!script3.moveToTarget, "legacy door feed: enterPressed without walkToDoor is not initDriving");
-    std::cout << "door feed with the walk on PlayerTest: press, walk, arrival, one door sequence\n";
-}
-
-// OG-602: PlayerTest::orientTowards 0x302241 on CityRender's pose (CityPlayback::orientPlayerTowards over
-// retailPlayerOrientTurn): moveTo's far branch, orientTowards(GetPosition - adjustedDestination) with the run along
-// GetFront, reaches the door from any heading; the near branch, orientTowards(-door front), aligns.
-void testCityMoveToSteering()
-{
-    const auto turn = retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.6f, 0.8f, 0.f}, 0.032f);
-    require(turn.dot == 0.6f && !turn.aligned, "orientTowards: dot of GetRight and the direction");
-    const float rate = 700.0f * 0.032f;
-    const float degrees = 0.6f * rate;
-    require(turn.angle == degrees * -0.0174532924f, "orientTowards: dot * (700 * +336) * -DEGTORAD");
-    require(retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.0099f, 1.f, 0.f}, 1.f).aligned &&
-                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {0.01f, 1.f, 0.f}, 1.f).aligned &&
-                !retailPlayerOrientTurn({1.f, 0.f, 0.f}, {-0.01f, 1.f, 0.f}, 1.f).aligned,
-            "orientTowards: aligned is -0.01 < dot < 0.01");
-    const std::array<float, 3> door{300.f, 400.f, 0.f};
-    for (const float yaw : {0.f, 90.f, 180.f, -135.f, 45.f}) {
-        CityPlayback playback;
-        playback.player = CityPlayerPose{{0.f, 0.f, 0.f}, yaw};
-        auto& pose = *playback.player;
-        int frames = 0;
-        for (; frames < 600; ++frames) {
-            const float dx = pose.position[0] - door[0], dy = pose.position[1] - door[1];
-            if (std::hypot(dx, dy) <= 30.f) break;
-            playback.orientPlayerTowards({dx, dy, 0.f}, 0.032f);
-            // updateAnim's root motion: the run along GetFront (facing), 450 cm/s.
-            pose.position[0] += playback.playerFacing[0] * 450.f * 0.032f;
-            pose.position[1] += playback.playerFacing[1] * 450.f * 0.032f;
-        }
-        require(frames < 600, "moveTo's far branch steers the run to the door (start yaw " + num(yaw) + ")");
-        // The near branch: orientTowards(-front) of a door whose front row is (0, -1, 0).
-        int turns = 0;
-        while (turns < 200 && !playback.orientPlayerTowards({-0.f, 1.f, -0.f}, 0.032f)) ++turns;
-        require(turns < 200, "moveTo's near branch aligns with the door (start yaw " + num(yaw) + ")");
-    }
-    std::cout << "PlayerTest::orientTowards on the CityPlayback pose: the run reaches the door and aligns\n";
-}
-
-// OG-615: PlayerTest::Update's CheckDestination 0x304f5a on CityRender's player (CityPlayback::checkPlayerDestination over
-// CityCharacterBody::checkDestination, Character::CheckDestination 0x2f2135 / LevelObject::canGoToPoint 0x317fb5): it
-// needs the player's body and its PhysicAttributes group (PlayerTest(b2World*) 0x303960..0x303966: index + 1); a clear
-// run copies the destination itself (+0x5c, 0x2f215e..0x2f2168) and sets +0x74; a run through a fight NPC's circle
-// stores canGoToPoint's adjusted point and clears +0x74.
-// A +-2000 cm flat heightmap at Z 0 (buffer 2, ground 0 and 1), as city_collision's armedTestTerrain.
-std::unique_ptr<CityTerrain> flatPlayerTestTerrain()
-{
-    auto terrain = std::make_unique<CityTerrain>();
-    const float e = 2000;
-    terrain->ground = {{{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}}}, {{{-e, -e, 0}, {e, e, 0}, {-e, e, 0}}}};
-    terrain->groundNavigation = {{2, 0}, {2, 3}};
-    CityMesh heightmap;
-    for (const auto& corner : std::vector<std::array<float, 3>>{{-e, -e, 0}, {e, -e, 0}, {e, e, 0}, {-e, e, 0}})
-        heightmap.positions.push_back(corner);
-    heightmap.buffers = {{"", {}}, {"", {}}, {"", {0, 1, 2, 0, 2, 3}}};
-    CityNavigation arrays;
-    arrays.buffers.resize(3);
-    for (auto& buffer : arrays.buffers) {
-        const auto count = &buffer == &arrays.buffers[2] ? 2u : 0u;
-        buffer.roadFlags.assign(count, 0);
-        for (size_t lane = 0; lane < buffer.neighbors.size(); ++lane)
-            buffer.neighbors[lane].assign(count, lane < 6 ? UINT16_MAX : 0);
-        buffer.overlaps.resize(count);
-    }
-    arrays.cliffVertexKeys.assign(heightmap.positions.size() * 2, 0);
-    terrain->bindHeightmap(heightmap, arrays, {0, 0, 0});
-    return terrain;
-}
-
-void testCityCheckPlayerDestination()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    // The fight NPC a payphone attack enables (Character::initPhysic's body, owner category 5).
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    auto& attacker = opening->actors.emplace_back();
-    attacker.name = "Loco_00";
-    attacker.payphoneOnly = true;
-    auto& self = opening->actors.emplace_back();
-    self.name = "Player";
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    const auto throws = [&](const char* text) {
-        try {
-            playback->checkPlayerDestination();
-        } catch (const std::logic_error& error) {
-            return std::string(error.what()).find(text) != std::string::npos;
-        }
-        return false;
-    };
-    require(throws("without the player's body"), "CheckDestination without PlayerTest's body must refuse");
-    // PlayerTest(b2World*): PhysicAttributes(1, NULL) at +0x1c before the body, the circle's group its index + 1; the
-    // query runs before any PhysicAttributes::Init (the original's Update runs it every frame from the first).
-    playback->prepareCharacterBodies(*opening, *terrain);
-    require(playback->playerPhysicAttributesController() && !playback->player->physicInfoInit &&
-                playback->playerPhysicAttributesController()->groupIndex() >= 1,
-            "PlayerTest's body was made without its PhysicAttributes");
-    playback->playerDestination = {0, 600, 0};
-    playback->checkPlayerDestination();
-    require(playback->playerDestinationReachable && playback->playerAdjustedDestination == playback->playerDestination,
-            "CheckDestination before PhysicAttributes::Init must run on the constructor's PhysicAttributes");
-    playback->initTeleportedPlayerPhysics(*terrain, 2, 3, {0, 0, 0});
-    // Clear: from Z 100 to Z 0.1 (interpolate(start, destination, 1) is not the destination) the destination itself.
-    playback->player->position = {0, 0, 100};
-    playback->playerDestination = {0, 600, 0.1f};
-    playback->playerAdjustedDestination = {1, 2, 3};
-    playback->playerDestinationReachable = false;
-    playback->checkPlayerDestination();
-    require(playback->playerDestinationReachable &&
-                playback->playerAdjustedDestination == std::array<float, 3>{0, 600, 0.1f},
-            "A clear CheckDestination must set +0x74 and copy the destination to adjustedDestination");
-    // Blocked: the fight NPC's circle (radius 50 cm) at 300 cm on the run.
-    playback->player->position = {0, 0, 0};
-    playback->payphoneAttack = CityActorAttack{"Loco_00", "Player"};
-    playback->payphonePursuer = CityPlayerPose{{0, 300, 0}, 0};
-    playback->payphoneOpponentHealth = 100;
-    playback->prepareCharacterBodies(*opening, *terrain);
-    require(playback->characterBodyCount() == 2, "The payphone attacker's initPhysic made no body");
-    playback->playerDestination = {0, 600, 0};
-    playback->playerDestinationReachable = true;
-    playback->checkPlayerDestination();
-    const auto& adjusted = playback->playerAdjustedDestination;
-    require(!playback->playerDestinationReachable && adjusted != playback->playerDestination &&
-                std::isfinite(adjusted[0]) && std::isfinite(adjusted[1]) && adjusted[1] < 600,
-            "CheckDestination through the NPC must clear +0x74 and store canGoToPoint's adjusted point (got " +
-                num(adjusted[0]) + ", " + num(adjusted[1]) + ", " + num(adjusted[2]) + ")");
-    std::cout << "CityPlayback::checkPlayerDestination: Character::CheckDestination on PlayerTest's body (clear, "
-                 "blocked by an NPC at "
-              << num(adjusted[0]) << ", " << num(adjusted[1]) << ", " << num(adjusted[2]) << ", refusals)\n";
-}
-
-// OG-608: the car button above 18 km/h through CityRender's door feed. cityCarButtonStopDriving runs PlayerTest::stopDriving
-// 0x304701 at the press with the seat still occupied; GetSpeed > 18.0f (0x3047fa) with state 6 takes the jump branch
-// (openDoorFromInside(true) 0x30485a, +372 = 9 0x304864). Case 9 then leaves CityRender's seat at its door placement, so the
-// feed observes onFoot with +372 10: its seated step must neither call stopDriving again nor feed an exiting phase (no exit
-// clip plays); the jump clip's end is switchAnim on CityRender's Character clock (+372 11, setAnimation(-1)), and the next
-// update's finishedStopDriving leaves the player on foot without the car.
-void testDoorFeedJumpOut()
-{
-    DoorWorld w;
-    for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated})
-        w.frame(phase);
-    require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle,
-            "jump-out fixture did not seat the player");
-    w.host.c["speed"] = "30";
-    w.host.c["cinematic"] = "0";
-    w.player.stopDriving(w.host, RetailPlayerCarState::exitDoor, true); // the car button's press
-    require(w.player.carState == RetailPlayerCarState::jumpOut, "stopDriving above 18 km/h must store +372 9");
-    std::vector<int32_t> states{w.player.carState};
-    w.host.log.clear();
-    w.frame(Phase::seated); // the press frame's PlayerTest::Update: case 9 (CityRender leaves the seat in it)
-    states.push_back(w.player.carState);
-    const auto has = [&](const std::string& call) {
-        return std::find(w.host.log.begin(), w.host.log.end(), call) != w.host.log.end();
-    };
-    require(has("Vehicle::openDoorFromInside(car,1)") && has("b2Body::SetXForm(body,0)") && has("LevelObject::GetRight(car)") &&
-                has("Character::setAnimation(7,1.5,0,1,0)") && w.player.currentAnimation == 7,
-            "case 9 did not run its callees");
-    w.host.log.clear();
-    w.frame(Phase::onFoot); // the seat left: case 10 with clip 7 playing, then the feed's seated step
-    states.push_back(w.player.carState);
-    w.frame(Phase::onFoot);
-    states.push_back(w.player.carState);
-    require(!has("Vehicle::GetSpeed(car)") && !has("CControlManager::lock()") && w.feed.phase() == Phase::onFoot,
-            "the feed's seated step ran stopDriving again during the jump-out");
-    require(w.player.currentAnimation == 7, "the feed's step played the exit's switchAnim during the jump-out");
-    w.player.switchAnim(w.host); // clip 7's end on the Character clock
-    require(w.player.carState == RetailPlayerCarState::jumpedOut && w.player.currentAnimation == -1 &&
-                !(w.player.flags240 & RetailPlayer::flag200),
-            "switchAnim 7 must store +372 11 and setAnimation(-1)");
-    states.push_back(w.player.carState);
-    w.frame(Phase::onFoot); // case 11: finishedStopDriving
-    states.push_back(w.player.carState);
-    require(states == std::vector<int32_t>{9, 10, 10, 10, 11, 0}, "jump-out +372 sequence");
-    require(!w.player.vehicle && !(w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.door == RetailPlayerDoor::none,
-            "finishedStopDriving did not leave the player on foot");
-    std::cout << "Door feed: the car button's jump-out above 18 km/h (+372 9, 10, 11, 0)\n";
-}
-
-// OG-608: the CityPlayback parts of the jump-out CityRender's CityPlayerCarHost answers: case 9's placement at the door
-// (Character::SetPosition at the ground's height, the scene yaw, CityRender's seat left with the car's speed kept), the
-// body's b2Body::SetXForm(pos / 100, 0.0f), the facing = -GetRight, and the door clip on the car's door timeline.
-void testCityJumpOutPlayback()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    auto& self = opening->actors.emplace_back();
-    self.name = "Player";
-    auto& carActor = opening->actors.emplace_back();
-    carActor.name = "car";
-    CityAnimationClip exitClip;
-    exitClip.name = "car_exit_car";
-    exitClip.durationMs = 500;
-    carActor.doorClips[0].push_back(exitClip);
-    opening->vehicleActor = 1;
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->vehicle = CityVehiclePose{{0, 0, 0}, 30};
-    playback->vehicle->occupied = true;
-    playback->vehicle->speed = 1200;
-    playback->vehicle->gear = 3;
-    playback->vehicle->buttonExitSide = 1;
-    playback->prepareCharacterBodies(*opening, *terrain);
-    playback->placeJumpOutPlayer(*terrain, {150.f, -40.f, 75.f}, 120.f);
-    const auto& pose = *playback->player;
-    const auto& car = *playback->vehicle;
-    require(pose.position == std::array<float, 3>{150.f, -40.f, 0.f} && pose.yaw == 120.f && !pose.walking,
-            "the jump-out's SetPosition must stand the player at the door on the ground, with the scene yaw");
-    require(!car.occupied && car.gear == 1 && car.speed == 1200 && !car.buttonExitSide && !playback->scriptedVehicleExit &&
-                playback->jumpOutPlacements == 1,
-            "the jump-out must leave CityRender's seat and keep the car's speed");
-    require(playback->syncPlayerBodyToPosition(), "the jump-out's SetXForm needs the player's body");
-    playback->facePlayerAwayFromVehicleRight({0.6f, -0.8f, 0.f});
-    require(playback->playerFacing == std::array<float, 3>{-0.6f, 0.8f, -0.f}, "the facing must be -GetRight");
-    require(playback->beginJumpOutDoor(*opening, 0, 1.5f) && playback->vehicle->jumpOutDoor &&
-                playback->vehicle->jumpOutDoor->side == 0 && playback->vehicle->jumpOutDoor->elapsedMs == 0 &&
-                playback->vehicle->jumpOutDoor->rate == 1.5f,
-            "openDoorFromInside must start the left door's car_exit_car clip at doorAnimationScale");
-    std::cout << "CityPlayback: the jump-out's door placement, SetXForm, facing and door clip\n";
-}
-
-// OG-614: CityRender's player as the host of Character::updateAnimation 0x2f3489's one body (CityPlayerAnimationHost,
-// updatePlayerAnimation before the world step). The Player's model has a Bip01-node; clip 7 (car_eject_low_left's place)
-// carries a Bip01-node translation track, linear from (0, 0, 5) at its library start 70000 to (1000, 0, 5) at 71000, and
-// clip 8 one from (0, 0, 0) at 80000 to (0, 0, 50) at 81000, the library track's last key. Hand-checked:
-// * 100 ms of clip 7 at rate 1: root (100, 0, 5) minus the constructor's zero cache, * 0.001f = (0.1, 0, 0.005); den =
-//   100 * 0.0001f = 0.01: a 10 m/s velocity along the placement's local X (the node's yaw), +156 = 5, the root at 0, 0, 0;
-//   yaw 90 turns it by 90 degrees (dot 0, same length);
-// * the world step that follows integrates it (6 fixed 1/60 s steps of 100 ms: 100 cm) with the collisions removed for 7
-//   (PlayerTest::stopDriving's +260), and PlayerTest::UpdateSceneNode reads it into the pose (jumpOutRootTravelCm);
-// * animationPose NULL: clip 8 looped past its end (950 + 100 ms) samples its root at start + cursor % length = 80050
-//   (+156 = 2.5): every bound clip lies inside its library track, so the animator period (0x2af422) never applies.
-// * the root cache Character::setAnimation 0x2f1d91 leaves alone: the idle (the actor's last loop, root (-50, 0, 5))
-//   plays off CityRender's clock (-1), so updatePlayerAnimation keeps the cache at its root. Clip 7 started from it
-//   measures its first 100 ms from (-50, 0, 5): (150, 0, 0) * 0.001f / 0.01f = 15 m/s (10 m/s from a stale zero cache).
-void testCityPlayerAnimationHost()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    const auto makeOpening = [] {
-        auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-        opening->payphone.emplace(); // the opening's player Character (updatePlayerAnimation's clock owner)
-        auto& self = opening->actors.emplace_back();
-        self.name = "Player";
-        self.rotationDegrees = {0, 0, 0};
-        self.scale = {1, 1, 1}; // the scene node's placement: yaw only
-        CityNode root{};
-        root.name = "Bip01-node";
-        root.parent = -1;
-        root.translation = {0, 0, 0};
-        root.rotation = {0, 0, 0, 1};
-        root.scale = {1, 1, 1};
-        self.model.nodes.push_back(root);
-        const auto clip = [](const char* name, int32_t start, std::array<float, 3> from, std::array<float, 3> to) {
-            CityAnimationChannel channel{};
-            channel.node = 0;
-            channel.transform = CityAnimationTransform::translation;
-            channel.target = "Bip01-node";
-            channel.clipStartMs = start;
-            channel.keys = CityAnimationKeys{{start, {from[0], from[1], from[2], 0}}, {start + 1000, {to[0], to[1], to[2], 0}}};
-            return CityAnimationClip{name, 1000, {channel}, CityAnimationSource{0, start, start + 1000}};
-        };
-        self.combatClips.emplace(7, clip("car_eject_low_left", 70000, {0, 0, 5}, {1000, 0, 5}));
-        self.combatClips.emplace(8, clip("car_eject_low_right", 80000, {0, 0, 0}, {0, 0, 50}));
-        const auto idle = clip("idle", 90000, {-50, 0, 5}, {-50, 0, 5});
-        self.animations.push_back(CityActorAnimation{0, idle, idle}); // PlayerTest's idle off the clock
-        return opening;
-    };
-    const auto start = [&](CityOpening& opening, float yaw, int32_t id, bool loop, bool idleFirst = false,
-                           bool directional = false) {
-        auto playback = std::make_unique<CityPlayback>();
-        playback->player = CityPlayerPose{{0, 0, 0}, yaw};
-        playback->playerAnimationBeforeWorldStep = true;
-        if (idleFirst) playback->updatePlayerAnimation(opening, *terrain, 16); // the clock's -1: the idle's root cache
-        require(playback->playerJumpOutAnimation(opening, *terrain, id, 1.f, loop, true, directional),
-                "the jump-out clip did not go on the player's clock");
-        playback->prepareCharacterBodies(opening, *terrain); // 7 / 8 on the clock: the collisions removed
-        return playback;
-    };
-    auto opening = makeOpening();
-    std::array<std::array<float, 2>, 2> velocity{};
-    for (size_t i = 0; i < 2; ++i) {
-        auto playback = start(*opening, i ? 90.f : 0.f, 7, false);
-        auto* body = playback->characterBody("Player");
-        require(body && body->collisionsRemoved(), "clip 7 did not remove the player's collisions");
-        playback->updatePlayerAnimation(*opening, *terrain, 100);
-        const auto& combat = playback->playerCombat;
-        require(combat.clock.cursor == 100.f && combat.clock.animation == 7, "updateAnimation's clock step (100 ms)");
-        require(combat.rootHeight156 == 5.f && combat.rootPosition == std::array<float, 3>{0, 0, 0},
-                "+156 = the root's Z (5) and the root's setPosition(0, 0, 0)");
-        velocity[i] = body->linearVelocity();
-        const float speed = std::hypot(velocity[i][0], velocity[i][1]);
-        require(std::abs(speed - 10.f) < 1e-4f, "root velocity (0.1 / 0.01 = 10 m/s), got " + num(speed));
-        const auto before = playback->player->position;
-        const auto frames = playback->characterWorldFrames(*terrain);
-        require(playback->stepCharacterWorld(*opening, *terrain, 100, frames), "no Character world frame");
-        const auto& after = playback->player->position;
-        const float moved = std::hypot(after[0] - before[0], after[1] - before[1]);
-        require(std::abs(moved - 100.f) < 0.5f && std::abs(playback->jumpOutRootTravelCm - moved) < 1e-3f,
-                "the world step did not carry the jump-out's root velocity into the pose (moved " + num(moved) + " cm)");
-        require(std::abs((after[0] - before[0]) / moved - velocity[i][0] / speed) < 1e-3f &&
-                    std::abs((after[1] - before[1]) / moved - velocity[i][1] / speed) < 1e-3f,
-                "the pose did not move along the body's velocity");
-    }
-    const float dot = velocity[0][0] * velocity[1][0] + velocity[0][1] * velocity[1][1];
-    require(std::abs(dot) < 1e-3f, "yaw 90 did not turn the root velocity by 90 degrees (dot " + num(dot) + ")");
-    {
-        auto playback = start(*opening, 0.f, 8, true);
-        int ends = 0;
-        playback->playerCarSwitchAnim = [&] { ++ends; };
-        playback->updatePlayerAnimation(*opening, *terrain, 950);
-        require(ends == 0 && std::abs(playback->playerCombat.rootHeight156 - 47.5f) < 1e-3f, "clip 8 at 950 ms");
-        playback->updatePlayerAnimation(*opening, *terrain, 100);
-        require(ends == 1 && playback->playerCombat.clock.cursor == 1050.f &&
-                    std::abs(playback->playerCombat.rootHeight156 - 2.5f) < 1e-3f,
-                "a looped clip's root at start + cursor % length (80050: +156 2.5), got " +
-                    num(playback->playerCombat.rootHeight156));
-    }
-    {
-        auto playback = start(*opening, 0.f, 7, false, true);
-        require(playback->playerCombat.clock.cachedRoot == std::array<float, 3>{-50, 0, 5},
-                "the clock's -1 did not keep the root cache at the idle's root");
-        playback->updatePlayerAnimation(*opening, *terrain, 100);
-        const auto v = playback->characterBody("Player")->linearVelocity();
-        require(std::abs(v[0] - 15.f) < 1e-3f && std::abs(v[1]) < 1e-3f,
-                "clip 7 from the idle did not measure its root from the idle's (15 m/s), got " + num(v[0]));
-    }
-    {
-        // OG-618: +150 set (0x2f359a -> 0x2f374c): the stored direction Character +0x38 / +0x3c (playerFacing), not the
-        // scene node. 100 ms of clip 7 from the zero cache: (0.1, 0, 0.005), length sqrt(0.01 + 0.000025) = 0.1001249
-        // (0x2f374c..0x2f3782 counts dZ); vx = 0.1001249 * 0.6 / 0.01 = 6.00749, vy = 0.1001249 * -0.8 / 0.01 = -8.00999,
-        // whatever the yaw (90 here).
-        auto playback = start(*opening, 90.f, 7, false, false, true);
-        playback->playerFacing = {0.6f, -0.8f, 0.f};
-        playback->updatePlayerAnimation(*opening, *terrain, 100);
-        const auto v = playback->characterBody("Player")->linearVelocity();
-        require(std::abs(v[0] - 6.00749f) < 1e-3f && std::abs(v[1] + 8.00999f) < 1e-3f,
-                "the +150 branch did not take the player's facing (6.00749, -8.00999 m/s), got " + num(v[0]) + ", " +
-                    num(v[1]));
-    }
-    std::cout << "OG-614: CityPlayerAnimationHost: Character::updateAnimation's root velocity into the player's body "
-                 "(10 m/s, yaw-turned), the world step's 100 cm with the jump-out's collisions removed, +156, the root's "
-                 "setPosition, a looped clip's absolute sample, the idle's root cache, the +150 branch's facing\n";
-}
-
-// OG-623: CityPlayback's door part of drive() before CityRender's door feed (doorStepBeforeDrive: the feed runs in
-// PlayerTest::Update's place, before updatePlayerAnimation and the world step). stepPlayerDoorBeforeFeed takes the car
-// button (carButtonAccepted, drive()'s gates) as the feed's enter press and advances the player's door clip once; drive()
-// then neither advances the clip again nor reads `interact`, and still returns while a door clip plays. Without
-// doorStepBeforeDrive drive() advances the clip itself (the legacy order), and stepPlayerDoorBeforeFeed refuses to run.
-// Fixture: open 500 / enter 400 / close 300 ms player clips (vehicleCharacterClips), the car's car_close_door clip.
-void testCityDoorStepBeforeFeed()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->checkpoint.emplace();
-    auto& carActor = opening->actors.emplace_back();
-    carActor.name = "car";
-    for (auto& side : carActor.doorClips)
-        side = {{"car_open_door", 500, {}}, {"car_close_door", 750, {}}, {"car_exit_car", 1000, {}}};
-    auto& self = opening->actors.emplace_back();
-    self.name = "Player";
-    opening->vehicleActor = 0;
-    std::array<CityVehicleCharacterClips, 2> clips{};
-    for (auto& side : clips) {
-        side.open.durationMs = 500;
-        side.enter.durationMs = 400;
-        side.close.durationMs = 300;
-        side.exit.durationMs = 600;
-    }
-    opening->vehicleCharacterClips = clips;
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{100, 0, 0}, 0};
-    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
-    playback->timeAfterCheckpointMs = 0;
-    playback->doorWalkOnPlayerTest = true;
-    bool refused = false;
-    try {
-        playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 16, true);
-    } catch (const std::logic_error&) {
-        refused = true;
-    }
-    require(refused && !playback->carEnterPressed, "stepPlayerDoorBeforeFeed ran without doorStepBeforeDrive");
-    playback->doorStepBeforeDrive = true;
-    auto sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 16, true);
-    require(playback->carEnterPressed && !playback->vehicle->occupied && !playback->vehicle->doorAction && !sounds.opening &&
-                !sounds.closed,
-            "the parked car's press must be the feed's enter press alone");
-    // updateCarInteraction case 1's Vehicle::openDoor (the feed): the door clip starts under the CControlManager lock.
-    playback->carEnterPressed = false;
-    require(playback->beginPlayerCarEntry(*opening, 0) && playback->controlsLocked(), "case 1's door clip did not start");
-    sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 100, true);
-    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 100 && !playback->carEnterPressed &&
-                !sounds.closed,
-            "the door part did not advance the playing door clip by 100 ms (no press under it)");
-    sounds = playback->drive(*opening, *terrain, {0, 0}, 100, true);
-    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 100 && !sounds.opening &&
-                !sounds.closed,
-            "drive() advanced the door clip a second time after the door part (elapsed " +
-                num(static_cast<float>(playback->vehicle->doorAction ? playback->vehicle->doorAction->elapsedMs : -1)) + ")");
-    playback->doorStepBeforeDrive = false;
-    playback->drive(*opening, *terrain, {0, 0}, 100, false);
-    require(playback->vehicle->doorAction && playback->vehicle->doorAction->elapsedMs == 200,
-            "the legacy order's drive() did not advance the door clip itself");
-    playback->doorStepBeforeDrive = true;
-    sounds = playback->stepPlayerDoorBeforeFeed(*opening, *terrain, 1000, false);
-    require(!playback->vehicle->doorAction && playback->vehicle->occupied && sounds.closed && !playback->controlsLocked(),
-            "the door clip's end (endDoorAction, the close sound) did not come from the door part");
-    std::cout << "OG-623: the door part of drive() before the door feed: the press, one door clip advance, its end\n";
-}
-
-// OG-713: the entry through CityRender's door feed for every door, driver and side, against the original's table
-// (port/build/reviews/OG-720/logs/og713_oracle.log): updateCarInteraction case 1 goes to 3 at a door that is not closed,
-// without Vehicle::openDoor, whoever sits inside; only the end of the open clip (switchAnim 22 / 23) asks for the driver.
-void testEntryByDoorAndDriver()
-{
-    for (const bool left : {true, false})
-        for (const bool closed : {true, false})
-            for (const std::string driver : {"none", "npc", "leaves"}) { // "leaves": he is out before the open clip ends
-                RetailPlayerScriptState script;
-                RetailPlayer player;
-                player.script = &script;
-                script.nearVehicle = testWord("car");
-                player.door = left ? RetailPlayerDoor::left : RetailPlayerDoor::right;
-                player.carState = RetailPlayerCarState::atDoor; // onTargetReached
-                RecordingHost host({{"driver", driver}, {left ? "leftClosed" : "rightClosed", closed ? "1" : "0"}, {"rand", "0"}});
-                host.tracked = &player;
-                RetailPlayerDoorFeed feed;
-                std::vector<int32_t> states;
-                const auto frame = [&](Phase phase) {
-                    RetailPlayerDoorObservation seen{phase, testWord("car"), player.door, false};
-                    seen.walkToDoor = true;
-                    seen.callerChecksVehicleProximity = true;
-                    feed.frame(player, host, seen);
-                    states.push_back(player.carState);
-                };
-                frame(Phase::onFoot);
-                if (closed) {
-                    frame(Phase::opening);
-                    if (driver == "leaves") host.c["driver"] = "none";
-                }
-                frame(Phase::entering);
-                frame(Phase::entering);
-                const auto count = [&](const std::string& name) {
-                    return std::count_if(host.log.begin(), host.log.end(),
-                                         [&](const std::string& line) { return line.rfind(name, 0) == 0; });
-                };
-                const auto expected = !closed ? std::vector<int32_t>{3, 4, 4}
-                                      : driver != "npc" ? std::vector<int32_t>{2, 2, 3, 4}
-                                      : left ? std::vector<int32_t>{2, 2, 12, 13}
-                                             : std::vector<int32_t>{2, 2, 12, 3};
-                std::string got;
-                for (const auto state : states) got += " " + std::to_string(state);
-                const std::string name = std::string(left ? "left" : "right") + " door " + (closed ? "closed" : "open") +
-                                         ", driver " + driver + ": +372" + got;
-                require(states == expected, "OG-713: " + name);
-                require(count("Vehicle::openDoor(") == (closed ? 1 : 0) && count("Vehicle::closeDoor(") == 0 &&
-                            count("GS3DStuff::s_vehicle=") == (closed ? 1 : 0),
-                        "OG-713: Vehicle::openDoor and s_vehicle, no closeDoor before the enter clip's end; " + name);
-                if (states.back() != RetailPlayerCarState::entering) continue;
-                host.log.clear();
-                frame(Phase::closing); // the enter clip's end: switchAnim 9..12 closes the door
-                require(count("Vehicle::closeDoor(") == (closed ? 0 : 1) && player.currentAnimation >= 1 &&
-                            player.currentAnimation <= 4,
-                        "OG-713: the end of the enter clip closes the door that stands open; " + name);
-                frame(Phase::seated);
-                frame(Phase::seated);
-                require(player.vehicle == testWord("car") && player.carState == RetailPlayerCarState::none,
-                        "OG-713: the Player takes the seat; " + name);
-            }
-}
-
-// OG-627: RetailPlayerDoorObservation::callerChecksVehicleProximity. GS3DStuff::checkVehicleProximity 0x2dc715 (called
-// by GS3DStuff::update at 0x2e0c00, after the physics loop) is the only +312 store of the frame (0x2dc8a4 NULL,
-// 0x2dc928 the car); PlayerTest::Update 0x304ec9 only reads +312. With the flag the feed's frame makes no +312 store (the
-// caller runs checkVehicleProximity after its world step); without it the frame ends with that store as before. The
-// flag with a proximity observation is refused before the frame touches the player.
-void testDoorFeedCallerChecksVehicleProximity()
-{
-    const auto run = [](RetailPlayerObjectWord before, bool inProximity, bool callerChecks, bool walk) {
-        RetailPlayerScriptState script;
-        RetailPlayer player;
-        player.script = &script;
-        script.nearVehicle = before;
-        RecordingHost host({{"selfPos", "260,40,0"}});
-        host.tracked = &player;
-        RetailPlayerDoorFeed feed;
-        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, inProximity};
-        seen.walkToDoor = walk;
-        seen.callerChecksVehicleProximity = callerChecks;
-        if (walk) player.updateMoveTo(host);
-        feed.frame(player, host, seen);
-        return script.nearVehicle;
-    };
-    for (const bool walk : {false, true}) {
-        const std::string order = walk ? " (walkToDoor)" : " (legacy door feed)";
-        // The default observation: the frame's last store is checkVehicleProximity's.
-        require(run({}, true, false, walk) == testWord("car"), "default: proximity stores the car into +312" + order);
-        require(!run(testWord("old"), false, false, walk), "default: no car in range stores NULL into +312" + order);
-        require(run(testWord("old"), true, false, walk) == testWord("car"),
-                "default: proximity replaces a stale +312 with the car" + order);
-        // callerChecksVehicleProximity: +312 is what the caller's last checkVehicleProximity left.
-        require(run(testWord("old"), false, true, walk) == testWord("old"),
-                "callerChecksVehicleProximity: the frame stored over a stale +312" + order);
-        require(run(testWord("car"), false, true, walk) == testWord("car"),
-                "callerChecksVehicleProximity: the frame cleared the caller's +312" + order);
-        require(!run({}, false, true, walk), "callerChecksVehicleProximity: the frame stored into a NULL +312" + order);
-    }
-
-    // The walk's press reads the +312 the caller's checkVehicleProximity stored (CHudManager::nearCar): initDriving(true)
-    // copies it into +368 (+372 stays 0 until the walk's onTargetReached), and the frame leaves +312 alone.
-    {
-        RetailPlayerScriptState script;
-        RetailPlayer player;
-        player.script = &script;
-        script.nearVehicle = testWord("car");
-        RecordingHost host({{"selfPos", "260,40,0"}});
-        host.tracked = &player;
-        RetailPlayerDoorFeed feed;
-        RetailPlayerDoorObservation seen{Phase::onFoot, testWord("car"), RetailPlayerDoor::left, false};
-        seen.walkToDoor = true;
-        seen.enterPressed = true;
-        seen.callerChecksVehicleProximity = true;
-        player.updateMoveTo(host);
-        feed.frame(player, host, seen);
-        require(script.moveToTarget == testWord("car") && script.nearVehicle == testWord("car") &&
-                    player.carState == RetailPlayerCarState::none,
-                "callerChecksVehicleProximity: the press did not set +368 to the car the caller's +312 names");
-    }
-
-    // The flag and a proximity observation conflict: refused before the +372 dispatch or any store.
-    {
-        RetailPlayerScriptState script;
-        RetailPlayer player;
-        player.script = &script;
-        script.nearVehicle = testWord("old");
-        RecordingHost host({{"selfPos", "260,40,0"}});
-        host.tracked = &player;
-        RetailPlayerDoorFeed feed;
-        RetailPlayerDoorObservation seen{Phase::opening, testWord("car"), RetailPlayerDoor::left, true};
-        seen.callerChecksVehicleProximity = true;
-        bool refused = false;
-        try {
-            feed.frame(player, host, seen);
-        } catch (const std::logic_error&) {
-            refused = true;
-        }
-        require(refused && script.nearVehicle == testWord("old") && player.carState == RetailPlayerCarState::none &&
-                    feed.phase() == Phase::onFoot && host.log.empty(),
-                "callerChecksVehicleProximity with vehicleInProximity was not refused before the frame ran");
-    }
-    std::cout << "OG-627: callerChecksVehicleProximity: no +312 store in the feed, the default still stores, conflict "
-                 "refused\n";
-}
-
-// OG-626: CControlManager::update 0x304fc2 (PlayerTest::Update's last call, after updateAnim 0x30539a) precedes
-// GS3DStuff::update's b2World::Step 0x2e095a. With controlUpdateBeforeWorldStep CityRender's control part checks
-// (requireControlUpdateBeforeWorldStep) that this frame's updatePlayerAnimation ran and that the world (the terrain's
-// vehicle world, which stepCharacterWorld and drive()'s car frame step) took no frame since; one check per updateAnim.
-// Without the flag (the legacy control order, or a playback no CityRender drives) nothing is checked.
-// Fixture: the opening's player Character with an idle clip off the clock, on the flat test terrain.
-void testCityControlUpdateBeforeWorldStep()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto& self = opening->actors.emplace_back();
-    self.name = "Player";
-    self.rotationDegrees = {0, 0, 0};
-    self.scale = {1, 1, 1};
-    CityNode root{};
-    root.name = "Bip01-node";
-    root.parent = -1;
-    root.translation = {0, 0, 0};
-    root.rotation = {0, 0, 0, 1};
-    root.scale = {1, 1, 1};
-    self.model.nodes.push_back(root);
-    CityAnimationChannel channel{};
-    channel.node = 0;
-    channel.transform = CityAnimationTransform::translation;
-    channel.target = "Bip01-node";
-    channel.clipStartMs = 90000;
-    channel.keys = CityAnimationKeys{{90000, {0, 0, 5, 0}}, {91000, {0, 0, 5, 0}}};
-    const CityAnimationClip idle{"idle", 1000, {channel}, CityAnimationSource{0, 90000, 91000}};
-    self.animations.push_back(CityActorAnimation{0, idle, idle});
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->playerAnimationBeforeWorldStep = true;
-    const auto refused = [&](const char* what) {
-        try {
-            playback->requireControlUpdateBeforeWorldStep(*terrain);
-        } catch (const std::logic_error&) {
-            return;
-        }
-        throw std::runtime_error(std::string("OG-626: the control part was not refused ") + what);
-    };
-    // The legacy order checks nothing.
-    playback->requireControlUpdateBeforeWorldStep(*terrain);
-    playback->controlUpdateBeforeWorldStep = true;
-    refused("with no updatePlayerAnimation in the frame");
-    playback->updatePlayerAnimation(*opening, *terrain, 16);
-    playback->prepareCharacterBodies(*opening, *terrain);
-    require(playback->characterBodyCount() == 1, "the player's Character body was not made");
-    playback->requireControlUpdateBeforeWorldStep(*terrain); // after updateAnim, before the world step
-    refused("a second time after one updatePlayerAnimation");
-    playback->updatePlayerAnimation(*opening, *terrain, 16);
-    const auto frames = playback->characterWorldFrames(*terrain);
-    require(frames && playback->stepCharacterWorld(*opening, *terrain, 16, frames), "no Character world frame");
-    refused("after the frame's world step");
-    playback->updatePlayerAnimation(*opening, *terrain, 16);
-    playback->playerAnimationBeforeWorldStep = false;
-    refused("without updateAnim before the world step");
-    playback->controlUpdateBeforeWorldStep = false;
-    playback->requireControlUpdateBeforeWorldStep(*terrain);
-    std::cout << "OG-626: CControlManager::update's part after updateAnim and before the world step (one check per "
-                 "updateAnim; refused after the world step)\n";
-}
-
-// OG-628: GS3DStuff::update's guard of checkVehicleProximity 0x2e0c00 (cityCheckVehicleProximityRuns, which CityRender's
-// checkCityVehicleProximity uses). +372 must be 0 (0x2e0a2a..0x2e0a34); with flags240 0x400 set (0x2e0a1a) the Character
-// getVehicle (vt+0xbc at 0x2e0b98, the thunk 0x30121c to PlayerTest::getVehicle 0x301231) must be NULL: a cinematic
-// with +376 clear and no skipped blocking commands, or no vehicle word. getVehicle is called only with 0x400 set.
-void testCityCheckVehicleProximityGuard()
-{
-    struct Case {
-        bool flag, word;
-        int32_t state;
-        const char* config;
-        bool hidden, runs, getVehicleCalled;
-        const char* what;
-    };
-    const Case cases[] = {
-        {false, false, RetailPlayerCarState::none, "cinematic=0", false, true, false, "on foot"},
-        {false, true, RetailPlayerCarState::none, "cinematic=0", false, true, false, "0x400 clear with a vehicle word"},
-        {true, true, RetailPlayerCarState::none, "cinematic=0", false, false, true, "seated (0x400, getVehicle the car)"},
-        {true, false, RetailPlayerCarState::none, "cinematic=0", false, true, true, "0x400 with a NULL vehicle word"},
-        {true, true, RetailPlayerCarState::none, "cinematic=1", true, true, true,
-         "0x400 with getVehicle NULL in a cinematic (+376 clear)"},
-        {true, true, RetailPlayerCarState::none, "cinematic=1;skipped=1", true, false, true,
-         "0x400 in a cinematic with blocking commands skipped (getVehicle the car)"},
-        {true, true, RetailPlayerCarState::none, "cinematic=1", false, false, true,
-         "0x400 in a cinematic with +376 set (getVehicle the car)"},
-        {false, false, RetailPlayerCarState::openingDoor, "cinematic=0", false, false, false, "+372 != 0 on foot"},
-        {true, false, RetailPlayerCarState::exitDoor, "cinematic=1", true, false, true, "+372 != 0, getVehicle NULL"},
-    };
-    for (const auto& c : cases) {
-        std::map<std::string, std::string> config;
-        std::stringstream in(c.config);
-        std::string item;
-        while (std::getline(in, item, ';')) config[item.substr(0, item.find('='))] = item.substr(item.find('=') + 1);
-        RecordingHost host(config);
-        RetailPlayer player;
-        if (c.flag) player.flags240 |= RetailPlayer::inVehicleFlag;
-        if (c.word) player.vehicle = testWord("car");
-        player.carState = c.state;
-        player.vehicleVisibleInCinematic = !c.hidden;
-        const bool runs = cityCheckVehicleProximityRuns(player, host);
-        const bool called = std::find(host.log.begin(), host.log.end(), "ScriptManager::isInCinematic()") != host.log.end();
-        require(runs == c.runs, std::string("OG-628: checkVehicleProximity guard: ") + c.what +
-                                    (c.runs ? " does not run the call" : " runs the call"));
-        require(called == c.getVehicleCalled,
-                std::string("OG-628: checkVehicleProximity guard: getVehicle ") + (called ? "called" : "not called") +
-                    " for " + c.what);
-    }
-    std::cout << "OG-628: checkVehicleProximity's guard: +372 == 0 and not (0x400 and PlayerTest::getVehicle)\n";
 }
 
 // OG-635: ScriptManager::moveObject 0x33f0f9's vehicle branch: +0xf0 0x400 (0x33f1a4), then vt+0xbc getVehicle (0x33f1ca).
@@ -2909,680 +1936,6 @@ void testMoveIntoVehicleGetVehicle()
                     player.carState == RetailPlayerCarState::entered,
                 std::string("OG-635: moveObject's vehicle stores, ") + c.what);
     }
-}
-
-// OG-632: GSFailure::update's camera test (vt+0xbc at 0x2e21dc, also PlayerTest::Update's death test 0x30570c) and
-// Script::rewind's keep test (vt+0xbc at 0x339c26) call the thunk 0x30121c to PlayerTest::getVehicle 0x301231, after
-// flags240 & 0x400 (0x2e21ce / 0x339c1a). getVehicle is NULL in a cinematic while +376 is clear and no blocking commands
-// are skipped: then the camera takes mode 0 and the rewind disables the car, where the plain vehicle word says seated.
-// getVehicle is not called with 0x400 clear. The OG-466 clips cases of tests/city_collision_script.cpp
-// verifyRetrySeatTest (which has no RetailPlayerHost) are here too: the camera test reads neither Vehicle::isDead nor
-// the pose.
-void testCityFailureAndRewindGetVehicle()
-{
-    struct Case {
-        bool flag, word;
-        const char* config;
-        bool hidden, seated, getVehicleCalled;
-        const char* what;
-    };
-    const Case cases[] = {
-        {true, true, "cinematic=0", false, true, true, "seated outside a cinematic"},
-        {true, true, "cinematic=0", true, true, true, "seated outside a cinematic, +376 clear"},
-        {true, true, "cinematic=1", true, false, true, "seated in a cinematic with +376 clear (getVehicle NULL)"},
-        {true, true, "cinematic=1;skipped=1", true, true, true, "in a cinematic with blocking commands skipped"},
-        {true, true, "cinematic=1", false, true, true, "in a cinematic with +376 set"},
-        {true, false, "cinematic=0", false, false, true, "0x400 with a NULL vehicle word"},
-        {false, true, "cinematic=1", true, false, false, "0x400 clear (getVehicle not called)"},
-    };
-    for (const auto& c : cases) {
-        std::map<std::string, std::string> config;
-        std::stringstream in(c.config);
-        std::string item;
-        while (std::getline(in, item, ';')) config[item.substr(0, item.find('='))] = item.substr(item.find('=') + 1);
-        auto car = std::make_unique<std::optional<CityVehiclePose>>(CityVehiclePose{});
-        (*car)->health = 80;
-        (*car)->occupied = true; // with the native PlayerTest the pose's occupancy is not read
-        RetailPlayer player;
-        if (c.flag) player.flags240 |= RetailPlayer::inVehicleFlag;
-        if (c.word) player.vehicle = testWord("car");
-        player.vehicleVisibleInCinematic = !c.hidden;
-        const auto calledIn = [](const RecordingHost& host) {
-            return std::find(host.log.begin(), host.log.end(), "ScriptManager::isInCinematic()") != host.log.end();
-        };
-        {
-            RecordingHost host(config);
-            const bool seated = cityFailureCameraSeated(*car, &player, &host);
-            require(seated == c.seated, std::string("OG-632: GSFailure's camera test (0x2e21dc): ") + c.what +
-                                            (c.seated ? " gave mode 0" : " gave mode 2"));
-            require(calledIn(host) == c.getVehicleCalled,
-                    std::string("OG-632: GSFailure's camera test: getVehicle call for ") + c.what);
-            (*car)->health = 0;
-            (*car)->occupied = false;
-            RecordingHost dead(config);
-            require(cityFailureCameraSeated(*car, &player, &dead) == c.seated,
-                    std::string("OG-466: GSFailure's camera test read Vehicle::isDead or the pose (clips) for ") +
-                        c.what);
-            (*car)->health = 80;
-            (*car)->occupied = true;
-        }
-        {
-            RecordingHost host(config);
-            const bool kept = cityRewindKeepsPlayerCar(*car, &player, &host, true);
-            require(kept == c.seated, std::string("OG-632: Script::rewind's keep test (0x339c26): ") + c.what +
-                                          (c.seated ? " disabled the car" : " kept the car"));
-            require(calledIn(host) == c.getVehicleCalled,
-                    std::string("OG-632: Script::rewind's keep test: getVehicle call for ") + c.what);
-        }
-    }
-    {
-        // The keep test's other terms come first (Vehicle::isDead 0x339be2, vt+0x1c 0x339c04): no getVehicle call.
-        auto car = std::make_unique<std::optional<CityVehiclePose>>(CityVehiclePose{});
-        RetailPlayer player;
-        player.flags240 = RetailPlayer::inVehicleFlag;
-        player.vehicle = testWord("car");
-        (*car)->health = 0;
-        RecordingHost dead({{"cinematic", "0"}});
-        require(!cityRewindKeepsPlayerCar(*car, &player, &dead, true) && dead.log.empty(),
-                "OG-632: Script::rewind kept a dead car, or called getVehicle before Vehicle::isDead");
-        (*car)->health = 80;
-        RecordingHost other({{"cinematic", "0"}});
-        require(!cityRewindKeepsPlayerCar(*car, &player, &other, false) && other.log.empty(),
-                "OG-632: Script::rewind kept a car that is not vt+0x1c's, or called vt+0xbc first");
-        (*car)->health = -25;
-        RecordingHost below({{"cinematic", "0"}});
-        require(!cityRewindKeepsPlayerCar(*car, &player, &below, true) && below.log.empty(),
-                "OG-466: Script::rewind kept a car below 0 health (clips)");
-        bool threw = false;
-        try {
-            cityFailureCameraSeated(*car, &player, nullptr);
-        } catch (const std::logic_error&) {
-            threw = true;
-        }
-        require(threw, "OG-632: GSFailure's camera test with the native PlayerTest but no host did not throw");
-    }
-    std::cout << "OG-632: GSFailure's camera / death test and Script::rewind's keep test read PlayerTest::getVehicle\n";
-}
-
-// OG-632: the legacy door order's end-of-frame +312 store (RetailPlayerDoorFeed::frame without
-// callerChecksVehicleProximity) runs under GS3DStuff::update's guard: flags240 & 0x400 and PlayerTest::getVehicle
-// 0x301231 (vt+0xbc at 0x2e0b98), not the plain vehicle word. The words differ only with 0x400 and the vehicle word set
-// while +376 (+0x178) is clear: +376 has three writers in the .so (the ctor, stopDriving 0x30471a = 0, finishedStopDriving
-// 0x301e74 = 1) and PlayerTest::Update calls finishedStopDriving whenever +372 is 0 with +376 clear, so the state lasts
-// from updateCarInteraction case 5 (the seat bit, +372 = 0) seating a player whose stopDriving was not finished yet to
-// the next Update. In a cinematic that frame's store runs (getVehicle NULL).
-void testDoorFeedProximityGuardGetVehicle()
-{
-    const auto run = [](const char* cinematic, const char* skipped, bool hidden) {
-        DoorWorld w;
-        for (const auto phase : {Phase::onFoot, Phase::opening, Phase::entering, Phase::closing, Phase::seated})
-            w.frame(phase);
-        require(w.player.carState == RetailPlayerCarState::entered && !(w.player.flags240 & RetailPlayer::inVehicleFlag),
-                "OG-632: the door feed fixture is not at updateCarInteraction case 5");
-        // Case 5 seats through CControlManager::enterCar with +312 (the car); the store below is checkVehicleProximity's
-        // NULL (no car in range), so +312 tells whether it ran.
-        require(w.script.nearVehicle == testWord("car"), "OG-632: the door feed fixture's +312 is not the car");
-        w.player.vehicleVisibleInCinematic = !hidden;
-        w.host.c["cinematic"] = cinematic;
-        w.host.c["skipped"] = skipped;
-        RetailPlayerDoorObservation seen{Phase::seated, testWord("car"), RetailPlayerDoor::left, false};
-        w.feed.frame(w.player, w.host, seen);
-        require(w.player.carState == RetailPlayerCarState::none && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
-                    w.player.vehicle && w.player.vehicleVisibleInCinematic == !hidden,
-                std::string("OG-632: case 5 did not seat the player (cinematic=") + cinematic + ", skipped=" + skipped +
-                    ", +376 " + (hidden ? "clear" : "set") + ")");
-        return w.script.nearVehicle;
-    };
-    const auto car = testWord("car");
-    require(run("0", "0", false) == car, "OG-632: the seating frame outside a cinematic stored +312");
-    require(run("0", "0", true) == car, "OG-632: the seating frame outside a cinematic (+376 clear) stored +312");
-    require(!run("1", "0", true),
-            "OG-632: the seating frame in a cinematic with +376 clear (getVehicle NULL) made no checkVehicleProximity "
-            "store");
-    require(run("1", "1", true) == car, "OG-632: the seating frame with blocking commands skipped stored +312");
-    require(run("1", "0", false) == car, "OG-632: the seating frame in a cinematic with +376 set stored +312");
-    std::cout << "OG-632: the legacy door order's +312 store under 0x400 and PlayerTest::getVehicle\n";
-}
-
-// OG-630: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a before the lock block
-// 0x3051f0. With CityPlayback::weaponReloadBeforeLock (CityRender's sniping frames) updatePlayerLock refuses a lock block
-// with no reload since the last one, and a second reload before the block is refused; without the flag (the legacy
-// order) nothing is checked. Fixture: the player's mesh hidden (FPSCamera::enter's hideMesh), so neither body acts.
-void testCitySniperReloadBeforeLock()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->playerCombat.movementFlags |= 0x800u;
-    bool locked = false;
-    const auto refused = [&](const std::function<void()>& call, const char* what) {
-        try {
-            call();
-        } catch (const std::logic_error&) {
-            return;
-        }
-        throw std::runtime_error(std::string("OG-630: not refused: ") + what);
-    };
-    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
-    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
-    // The legacy order: the lock block, then the reload; nothing checked.
-    lock();
-    reload();
-    lock();
-    playback->weaponReloadBeforeLock = true;
-    refused(lock, "the lock block with no reload before it");
-    reload();
-    lock(); // 0x30510a, then 0x3051f0
-    refused(lock, "a second lock block after one reload");
-    reload();
-    refused(reload, "a second reload before the lock block");
-    lock();
-    playback->weaponReloadBeforeLock = false;
-    lock();
-    reload();
-    std::cout << "OG-630: the sniping weapon reload (0x30510a) before PlayerTest::Update's lock block (0x3051f0)\n";
-}
-
-// OG-631: PlayerTest::Update reaches 0x304f92 on every pass and, with Character +0xec & 0x800 clear, runs
-// Character::checkForWeaponReload 0x30510a unconditionally (its first call is the current weapon, vt+0xd8 at 0x2f2088),
-// then the lock block 0x3051f0. The stub armory counts those reads (CityPlayerArmory::weaponManager, which the reload's
-// MeleeNpc::playerGun reads once) and has no manager, so no gun and nothing else acts.
-// - playerTestOnFootPath: false without the payphone route or a player, in an occupied car, or with the mesh hidden;
-//   true for a dead player (the death branches go on to 0x304f84).
-// - checkPlayerWeaponReload reads the weapon exactly when that path holds.
-// - With weaponReloadBeforeLock (CityRender's every on-foot pass) punchLocoOpponent / punchPayphoneOpponent run no
-//   reload of their own; without it (OPENGANGSTAR_OG631_LEGACY_ONFOOT_RELOAD=1, a playback no CityRender drives) each
-//   runs one after the attack, and none when it returns early (health 0).
-// - The marker: one reload, then one lock block, per pass (as OG-630's sniping test, here with the mesh shown).
-void testCityOnFootReloadBeforeLock()
-{
-    struct CountingArmory final : CityPlayerArmory {
-        int reads = 0;
-        RetailWeaponManager* weaponManager() override { ++reads; return nullptr; }
-        uint32_t weaponMetatype(const RetailWeaponState&) override { throw std::logic_error("weaponMetatype"); }
-        void bindWeaponScene(RetailWeaponHost*) override {}
-        void hudSwitchWeapon() override { throw std::logic_error("hudSwitchWeapon"); }
-        void hudSwitchWeapon(std::int32_t) override { throw std::logic_error("hudSwitchWeapon"); }
-    } armory;
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    CityActor playerActor{};
-    playerActor.name = "Player";
-    playerActor.scale = {1, 1, 1};
-    opening->actors.push_back(playerActor);
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->playerHealth = 100;
-    playback->playerArmory = &armory;
-    const auto reads = [&](const std::function<void()>& call) {
-        const int before = armory.reads;
-        call();
-        return armory.reads - before;
-    };
-    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
-    // The 0x304f92 gate.
-    require(playback->playerTestOnFootPath(*opening) && reads(reload) == 1,
-            "OG-631: the on-foot player's reload did not read the current weapon once.");
-    playback->playerHealth = 0;
-    require(playback->playerTestOnFootPath(*opening) && reads(reload) == 1,
-            "OG-631: a dead player on foot skipped the reload (0x30505e goes on to 0x304f84).");
-    playback->playerHealth = 100;
-    playback->playerCombat.movementFlags |= 0x800u;
-    require(!playback->playerTestOnFootPath(*opening) && reads(reload) == 0,
-            "OG-631: the reload ran with the mesh hidden (0x304f92's branch).");
-    playback->playerCombat.movementFlags &= ~0x800u;
-    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
-    playback->vehicle->occupied = true;
-    require(!playback->playerTestOnFootPath(*opening) && reads(reload) == 0, "OG-631: the reload ran while driving.");
-    bool locked = false;
-    require(reads([&] { playback->updatePlayerLock(*opening, locked); }) == 0,
-            "OG-631: the lock block read the weapon.");
-    playback->vehicle->occupied = false;
-    require(playback->playerTestOnFootPath(*opening), "OG-631: an unoccupied car took the driving path.");
-    playback->vehicle.reset();
-    {
-        auto noRoute = std::unique_ptr<CityOpening>(new CityOpening());
-        noRoute->actors.push_back(playerActor);
-        require(!playback->playerTestOnFootPath(*noRoute), "OG-631: the on-foot path without the payphone route.");
-    }
-    // The attack paths' reload.
-    const auto loco = [&] { playback->punchLocoOpponent(*opening, *terrain, 16, false, false); };
-    const auto payphone = [&] { playback->punchPayphoneOpponent(*opening, *terrain, 16, false, false); };
-    for (const auto& [name, punch] : {std::pair<const char*, std::function<void()>>{"punchLocoOpponent", loco},
-                                      std::pair<const char*, std::function<void()>>{"punchPayphoneOpponent", payphone}}) {
-        playback->weaponReloadBeforeLock = false;
-        const int legacy = reads(punch);
-        playback->weaponReloadBeforeLock = true;
-        const int moved = reads(punch);
-        require(legacy == moved + 1,
-                std::string("OG-631: ") + name + " with weaponReloadBeforeLock did not drop exactly its one reload (" +
-                    std::to_string(legacy) + " -> " + std::to_string(moved) + " weapon reads).");
-        playback->weaponReloadBeforeLock = false;
-        playback->playerHealth = 0;
-        require(reads(punch) == 0, std::string("OG-631: legacy ") + name + " reloaded a dead player.");
-        playback->playerHealth = 100;
-    }
-    // The marker, on foot.
-    const auto refused = [&](const std::function<void()>& call, const char* what) {
-        try {
-            call();
-        } catch (const std::logic_error&) {
-            return;
-        }
-        throw std::runtime_error(std::string("OG-631: not refused: ") + what);
-    };
-    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
-    playback->weaponReloadBeforeLock = true;
-    refused(lock, "an on-foot lock block with no reload before it");
-    reload();
-    lock();
-    reload();
-    refused(reload, "a second on-foot reload before the lock block");
-    lock();
-    playback->weaponReloadBeforeLock = false;
-    std::cout << "OG-631: the on-foot weapon reload (0x30510a) runs on every on-foot pass before the lock block "
-                 "(0x3051f0), not after the attack\n";
-}
-
-// OG-633: PlayerTest::Update's on-foot path (0x305104) runs Character::checkForWeaponReload 0x30510a and the lock block
-// 0x3051f0..0x30523a before the move-to block 0x3052c8 and the +372 dispatch 0x305354. With CityPlayback::doorFeedAfterLock
-// (CityRender's passes with the door feed split) updatePlayerLock marks the block, a second block before the door feed's
-// move-to part is refused, and that part (requirePlayerLockBeforeDoorFeed) is refused unless a block ran since the last
-// one; without the flag (OPENGANGSTAR_OG633_LEGACY_DOOR_BEFORE_LOCK=1, a blocked pass) nothing is checked. With the
-// reload marker too, a pass is reload, lock block, door feed. Fixture: the player's mesh hidden, so the bodies do not act.
-void testCityLockBeforeDoorFeed()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->playerCombat.movementFlags |= 0x800u;
-    bool locked = false;
-    const auto refused = [&](const std::function<void()>& call, const char* what) {
-        try {
-            call();
-        } catch (const std::logic_error&) {
-            return;
-        }
-        throw std::runtime_error(std::string("OG-633: not refused: ") + what);
-    };
-    const auto lock = [&] { playback->updatePlayerLock(*opening, locked); };
-    const auto reload = [&] { playback->checkPlayerWeaponReload(*opening, *terrain); };
-    const auto feed = [&] { playback->requirePlayerLockBeforeDoorFeed(); };
-    // The legacy order (the whole door feed before the lock block): nothing checked.
-    feed();
-    lock();
-    lock();
-    feed();
-    feed();
-    require(!playback->playerLockMarked, "OG-633: the legacy order marked a lock block");
-    playback->doorFeedAfterLock = true;
-    refused(feed, "the move-to block with no lock block before it");
-    lock(); // 0x3051f0, then 0x3052c8
-    require(playback->playerLockMarked, "OG-633: the lock block was not marked");
-    refused(lock, "a second lock block before the move-to block");
-    feed();
-    require(!playback->playerLockMarked, "OG-633: the move-to block kept the lock block's mark");
-    refused(feed, "a second move-to block after one lock block");
-    // With the reload marker (CityRender's on-foot and sniping passes): 0x30510a, 0x3051f0, then 0x3052c8.
-    playback->weaponReloadBeforeLock = true;
-    reload();
-    lock();
-    feed();
-    reload();
-    refused(feed, "the move-to block after the reload with no lock block between");
-    lock();
-    feed();
-    playback->weaponReloadBeforeLock = false;
-    playback->doorFeedAfterLock = false;
-    lock();
-    feed();
-    std::cout << "OG-633: the lock block (0x3051f0) before PlayerTest::Update's move-to block (0x3052c8)\n";
-}
-
-// OG-636: PlayerTest::Update 0x304f92 tests PlayerTest +0xf0 bit 0x800 (hideMesh's) and, set, goes from 0x304f98 to
-// CControlManager::update 0x304fc2 without the +372 dispatch 0x305354. The bit is set by startDriving's hideMesh
-// (0x303b26), inside updateCarInteraction case 5's enterCar (0x304282), and cleared by stopDriving's showMesh (0x3047cc);
-// so every entry dispatch (cases 1..5) and every exit dispatch (6 / 8 / 7, 9 / 10 / 11, 14 / 15 / 16) runs with it
-// clear, and only the seated frames between case 5 and the exit press skip it. RetailPlayerDoorFeed::frame asks the
-// caller's test (meshHidden) at each dispatch, its in-frame catch-up dispatches included. Here the test is the one
-// CityPlayback::playerTestMeshHidden makes with the native PlayerTest bound: sniping, or +0xf0 0x400.
-// - The entry: the gated feed's callees equal the ungated feed's (case 5 runs, then hideMesh's frame has passed).
-// - Seated, a dispatch that would act (+376 clear: finishedStopDriving) is skipped by the gated feed only.
-// - The exit press (stopDriving -> showMesh) clears the bit inside the frame: the next frame's case 6 runs, and an exit
-//   observed in one frame (seated -> onFoot) runs its catch-up dispatches as the ungated feed does.
-// - Sniping on foot skips the dispatch too.
-void testDoorFeedHiddenMeshDispatch()
-{
-    bool sniping = false;
-    const auto frame = [&sniping](DoorWorld& w, Phase phase, bool gated) {
-        w.seatedNatively = phase != Phase::onFoot;
-        RetailPlayerDoorObservation seen{phase, testWord("car"), RetailPlayerDoor::left, true};
-        if (gated)
-            seen.meshHidden = [&w, &sniping] {
-                return sniping || (w.player.flags240 & RetailPlayer::inVehicleFlag) != 0;
-            };
-        w.feed.frame(w.player, w.host, seen);
-    };
-    const auto count = [](const DoorWorld& w, const std::string& call) {
-        return std::count(w.host.log.begin(), w.host.log.end(), call);
-    };
-    const auto enter = [&](DoorWorld& w, bool gated) {
-        frame(w, Phase::onFoot, gated);
-        for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) frame(w, p, gated);
-    };
-    DoorWorld gated, ungated;
-    enter(gated, true);
-    enter(ungated, false);
-    require(gated.host.log == ungated.host.log, "OG-636: the entry's dispatches differ with the hidden-mesh gate.");
-    require(gated.player.carState == 0 && (gated.player.flags240 & RetailPlayer::inVehicleFlag) && gated.player.vehicle &&
-                count(gated, "PlayerTest::hideMesh()") == 1,
-            "OG-636: case 5 did not seat the player (startDriving's hideMesh).");
-    // Seated: the 0x304f92 branch skips the dispatch, here finishedStopDriving 0x30549e (+372 0, +376 clear).
-    gated.player.vehicleVisibleInCinematic = false;
-    ungated.player.vehicleVisibleInCinematic = false;
-    frame(gated, Phase::seated, true);
-    frame(ungated, Phase::seated, false);
-    require(!ungated.player.vehicle && count(ungated, "CControlManager::exitCar(0)") == 1,
-            "OG-636: the ungated feed did not dispatch finishedStopDriving.");
-    require(gated.player.vehicle && count(gated, "CControlManager::exitCar(0)") == 0,
-            "OG-636: the +372 dispatch ran on the hidden-mesh path (0x304f92).");
-    gated.player.vehicleVisibleInCinematic = true;
-    // The exit press: stopDriving's showMesh in the frame, case 6 at the next frame's dispatch.
-    frame(gated, Phase::exiting, true);
-    require(gated.player.carState == RetailPlayerCarState::exitDoor && count(gated, "PlayerTest::showMesh()") == 1 &&
-                !(gated.player.flags240 & RetailPlayer::inVehicleFlag),
-            "OG-636: the exit press did not run stopDriving (showMesh).");
-    frame(gated, Phase::exiting, true);
-    require(gated.player.carState == RetailPlayerCarState::exiting, "OG-636: case 6 did not run after the exit press.");
-    // An exit observed in one frame: stopDriving clears the bit before the frame's catch-up dispatches.
-    DoorWorld oneGated, oneUngated;
-    enter(oneGated, true);
-    enter(oneUngated, false);
-    frame(oneGated, Phase::onFoot, true);
-    frame(oneUngated, Phase::onFoot, false);
-    require(oneGated.host.log == oneUngated.host.log && oneGated.player.carState == oneUngated.player.carState &&
-                oneGated.player.carState == RetailPlayerCarState::movingOut,
-            "OG-636: the catch-up dispatches after the exit press were skipped.");
-    // Sniping on foot (FPSCamera::enter's hideMesh): no dispatch until FPSCamera::exit's showMesh.
-    DoorWorld sniper;
-    frame(sniper, Phase::onFoot, true);
-    sniper.player.vehicleVisibleInCinematic = false;
-    sniping = true;
-    frame(sniper, Phase::onFoot, true);
-    require(count(sniper, "CControlManager::exitCar(1)") == 0, "OG-636: the dispatch ran while sniping.");
-    sniping = false;
-    frame(sniper, Phase::onFoot, true);
-    require(count(sniper, "CControlManager::exitCar(1)") == 1, "OG-636: the dispatch did not run after the sniping.");
-    std::cout << "OG-636: no +372 dispatch (0x305354) on PlayerTest::Update's hidden-mesh path (0x304f92)\n";
-}
-
-// OG-636: CityPlayback::playerTestMeshHidden, the 0x304f92 test the weapon reload, the lock block and the door feed
-// share: sniping (playerCombat.movementFlags 0x800), or the driving half. With the native PlayerTest bound
-// (playerTestSeatFlag: +0xf0 0x400, set right after startDriving's hideMesh and cleared right after stopDriving's
-// showMesh) the car's occupancy no longer decides it: a player in the entry's door clips (occupied, 0x400 clear) or the
-// exit's (after stopDriving) is on the on-foot path. Without the binding: the occupancy, as before.
-void testCityPlayerTestMeshHidden()
-{
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
-    playback->vehicle->occupied = true;
-    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
-            "OG-636: without the native PlayerTest the occupied car is not the hidden-mesh path.");
-    bool seat = false;
-    playback->playerTestSeatFlag = [&seat] { return seat; };
-    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
-            "OG-636: the door clips (occupied, +0xf0 0x400 clear) took the hidden-mesh path.");
-    seat = true;
-    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
-            "OG-636: the seated player (+0xf0 0x400) took the on-foot path.");
-    playback->vehicle->occupied = false;
-    require(playback->playerTestMeshHidden(), "OG-636: +0xf0 0x400 without the occupancy took the on-foot path.");
-    seat = false;
-    playback->playerCombat.movementFlags |= 0x800u;
-    require(playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
-            "OG-636: the sniping player took the on-foot path.");
-    playback->playerCombat.movementFlags &= ~0x800u;
-    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
-            "OG-636: the player on foot took the hidden-mesh path.");
-    std::cout << "OG-636: PlayerTest::Update's 0x304f92 test from +0xf0 0x400 (startDriving / stopDriving) and the sniping\n";
-}
-
-// OG-639: PlayerTest +0xf0 bit 0x800 is stored by hideMesh 0x300d85 (orr at 0x300d8e) / showMesh 0x301595 (and
-// 0xfffff7ff at 0x30159e) only. startDriving 0x303b26 calls hideMesh inside updateCarInteraction case 5's enterCar
-// (0x304282), before that case's own setAnimation(-1) (vt+0xa0 = Character::setAnimation 0x2f1d91, `blx r5` at 0x3042a4),
-// which Character::setAnimation refuses (0x2f1dba: `lsls r2, r3, #0x14` of +0xec, `bmi 0x2f1e4a`): the seated clip
-// (switchAnim's case 1..4 setAnimation(getSeatedAnimation()), 25 for a low car) stays current while seated, and
-// setNextAnimation 0x2f1f40 stores nothing. stopDriving's showMesh (0x3047cc) clears the bit before case 6's exit clip
-// (0x3041e0's setAnimation), which is accepted.
-void testDoorEntryMeshBit()
-{
-    DoorWorld w;
-    const auto frame = [&w](Phase phase) {
-        w.seatedNatively = phase != Phase::onFoot;
-        w.feed.frame(w.player, w.host, RetailPlayerDoorObservation{phase, testWord("car"), RetailPlayerDoor::left, true});
-    };
-    frame(Phase::onFoot);
-    for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated}) frame(p);
-    require(w.player.currentAnimation == 25 && w.player.carState == RetailPlayerCarState::entered &&
-                !(w.player.flags240 & RetailPlayer::meshHiddenFlag),
-            "OG-639: the close-door clip's end did not select the seated clip 25 with +372 = 5 and the mesh shown (" +
-                std::to_string(w.player.currentAnimation) + ", " + std::to_string(w.player.carState) + ").");
-    const auto logged = w.host.log.size();
-    frame(Phase::seated); // case 5
-    const auto& log = w.host.log;
-    const auto hide = std::find(log.begin() + logged, log.end(), "PlayerTest::hideMesh()");
-    const auto clear = std::find(log.begin() + logged, log.end(), "Character::setAnimation(-1,1,0,0,0)");
-    require(hide != log.end() && clear != log.end() && hide < clear,
-            "OG-639: case 5's setAnimation(-1) (0x3042a4) did not follow enterCar's hideMesh (0x303b26).");
-    require((w.player.flags240 & RetailPlayer::meshHiddenFlag) && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
-                w.player.currentAnimation == 25,
-            "OG-639: the seated player's setAnimation(-1) was not refused (+0xec 0x800, 0x2f1dba): current animation " +
-                std::to_string(w.player.currentAnimation));
-    w.player.setNextAnimation(165);
-    require(w.player.nextAnimation == -1, "OG-639: setNextAnimation 0x2f1f40 stored while +0xec has 0x800.");
-    frame(Phase::seated);
-    frame(Phase::exiting); // the exit press: stopDriving's showMesh, then the next dispatch's case 6
-    require(!(w.player.flags240 & RetailPlayer::meshHiddenFlag) && !(w.player.flags240 & RetailPlayer::inVehicleFlag),
-            "OG-639: stopDriving's showMesh (0x3047cc) did not clear +0xf0 0x800.");
-    frame(Phase::exiting);
-    require(w.player.carState == RetailPlayerCarState::exiting && w.player.currentAnimation >= 13 &&
-                w.player.currentAnimation <= 16,
-            "OG-639: case 6's exit clip was not accepted after showMesh: current animation " +
-                std::to_string(w.player.currentAnimation));
-    w.player.setNextAnimation(165);
-    require(w.player.nextAnimation == 165, "OG-639: setNextAnimation refused with the mesh shown.");
-    std::cout << "OG-639: case 5's setAnimation(-1) refused after enterCar's hideMesh; showMesh before the exit clip\n";
-}
-
-// OG-639: CityPlayback::playerTestHideMesh, PlayerTest::hideMesh / showMesh's +0xf0 store on CityRender's two copies of
-// the player's Character word: CityPlayback's clock (playerCombat.movementFlags) and the native PlayerTest's
-// (playerTestMeshStore, here a RetailPlayer as CityRender binds it with the player car clips). With the bit:
-// - playerTestMeshHidden (0x304f92) reads it (playerTestSeatFlag bound to RetailPlayer::flags240 & 0x800), not 0x400;
-// - Character::setAnimation (0x2f1dba) refuses on CityPlayback's clock: the jump-out clip 7 does not start;
-// - updateAnim (0x30539a, on the on-foot path only) does not run: the off-clock root cache stays (the idle's root is
-//   (-50, 0, 5) once it runs).
-void testCityPlayerTestHideMesh()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto& self = opening->actors.emplace_back();
-    self.name = "Player";
-    self.rotationDegrees = {0, 0, 0};
-    self.scale = {1, 1, 1};
-    CityNode root{};
-    root.name = "Bip01-node";
-    root.parent = -1;
-    root.translation = {0, 0, 0};
-    root.rotation = {0, 0, 0, 1};
-    root.scale = {1, 1, 1};
-    self.model.nodes.push_back(root);
-    const auto clip = [](const char* name, int32_t start, std::array<float, 3> at) {
-        CityAnimationChannel channel{};
-        channel.node = 0;
-        channel.transform = CityAnimationTransform::translation;
-        channel.target = "Bip01-node";
-        channel.clipStartMs = start;
-        channel.keys = CityAnimationKeys{{start, {at[0], at[1], at[2], 0}}, {start + 1000, {at[0], at[1], at[2], 0}}};
-        return CityAnimationClip{name, 1000, {channel}, CityAnimationSource{0, start, start + 1000}};
-    };
-    self.combatClips.emplace(7, clip("car_eject_low_left", 70000, {0, 0, 5}));
-    const auto idle = clip("idle", 90000, {-50, 0, 5});
-    self.animations.push_back(CityActorAnimation{0, idle, idle});
-    RetailPlayer native;
-    auto playback = std::make_unique<CityPlayback>();
-    playback->player = CityPlayerPose{{0, 0, 0}, 0};
-    playback->playerAnimationBeforeWorldStep = true;
-    playback->vehicle = CityVehiclePose{{0, 0, 0}, 0};
-    playback->vehicle->occupied = true; // the door clips and the seat
-    playback->playerTestSeatFlag = [&native] { return (native.flags240 & RetailPlayer::meshHiddenFlag) != 0; };
-    playback->playerTestMeshStore = [&native](bool hidden) {
-        native.flags240 = hidden ? native.flags240 | RetailPlayer::meshHiddenFlag : native.flags240 & ~RetailPlayer::meshHiddenFlag;
-    };
-    native.flags240 = RetailPlayer::inVehicleFlag; // +0x400 alone is no longer the test
-    require(!playback->playerTestMeshHidden() && playback->playerTestOnFootPath(*opening),
-            "OG-639: +0xf0 0x400 without 0x800 took the hidden-mesh path.");
-    playback->playerTestHideMesh(true); // startDriving's hideMesh
-    require((playback->playerCombat.movementFlags & 0x800u) && (native.flags240 & RetailPlayer::meshHiddenFlag) &&
-                (native.flags240 & RetailPlayer::inVehicleFlag) && playback->playerMeshHidden() &&
-                playback->playerTestMeshHidden() && !playback->playerTestOnFootPath(*opening),
-            "OG-639: hideMesh did not store +0xf0 0x800 on both copies of the word.");
-    playback->updatePlayerAnimation(*opening, *terrain, 16);
-    require(playback->playerCombat.clock.cachedRoot != std::array<float, 3>{-50.f, 0.f, 5.f},
-            "OG-639: updateAnim ran on the hidden-mesh path (the idle's root cache).");
-    require(playback->playerJumpOutAnimation(*opening, *terrain, 7, 1.f, false, true, false) &&
-                playback->playerCombat.clock.animation == -1,
-            "OG-639: Character::setAnimation (0x2f1dba) did not refuse clip 7 on CityPlayback's clock.");
-    playback->playerTestHideMesh(false); // stopDriving's showMesh
-    require(!(playback->playerCombat.movementFlags & 0x800u) && !(native.flags240 & RetailPlayer::meshHiddenFlag) &&
-                (native.flags240 & RetailPlayer::inVehicleFlag) && !playback->playerTestMeshHidden(),
-            "OG-639: showMesh did not clear +0xf0 0x800 on both copies (and only that bit).");
-    playback->updatePlayerAnimation(*opening, *terrain, 16);
-    require(playback->playerCombat.clock.cachedRoot == std::array<float, 3>{-50.f, 0.f, 5.f},
-            "OG-639: updateAnim did not run on the on-foot path.");
-    require(playback->playerJumpOutAnimation(*opening, *terrain, 7, 1.f, false, true, false) &&
-                playback->playerCombat.clock.animation == 7,
-            "OG-639: clip 7 was refused with the mesh shown.");
-    // Without the native PlayerTest (no player car clips) only CityPlayback's copy holds it.
-    auto bare = std::make_unique<CityPlayback>();
-    bare->playerTestHideMesh(true);
-    require(bare->playerMeshHidden() && bare->playerTestMeshHidden(), "OG-639: hideMesh without a native PlayerTest.");
-    bare->playerTestHideMesh(false);
-    require(!bare->playerMeshHidden(), "OG-639: showMesh without a native PlayerTest.");
-    std::cout << "OG-639: PlayerTest::hideMesh / showMesh's +0xf0 0x800 on both copies: 0x304f92, setAnimation, updateAnim\n";
-}
-
-// OG-637: PlayerTest::Update's lock block 0x3051f0..0x30523a calls PlayerTest::orientTowards 0x3056d0 for a held target
-// that is neither dead (vt+0x54) nor hidden (scene node visible, vt+0x48), only when +0xf0 & 0xfe is clear
-// (0x30568a..0x305692), with GetPosition - the target's GetPosition (0x305696..0x3056ce), and reads the +336 the pass
-// stored at 0x3051c2 (orientTowards' 700 * +336). Then the near-vertical test 0x30523e. CityPlayback::updatePlayerLock
-// with a CityPlayerLockTurn runs it through orientPlayerTowards (the one turn body); without one (the legacy orders) no
-// turn runs.
-void testCityLockTurn()
-{
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    const auto make = [] {
-        auto playback = std::make_unique<CityPlayback>();
-        playback->player = CityPlayerPose{{0, 0, 0}, 0};
-        auto& target = playback->locoOpponents["Loco_00"];
-        target.pose = CityPlayerPose{{100, -30, 0}, 0};
-        target.health = 100;
-        playback->locoLockTarget = "Loco_00";
-        return playback;
-    };
-    const auto bits = [](float value) {
-        uint32_t word;
-        std::memcpy(&word, &value, 4);
-        return word;
-    };
-    bool locked = false;
-    // No turn: the yaw stays, nothing counted (the legacy orders).
-    auto playback = make();
-    playback->updatePlayerLock(*opening, locked);
-    require(playback->player->yaw == 0 && playback->playerLockTurns == 0, "OG-637: the legacy lock block turned");
-    require(playback->locoLockTarget.has_value(), "OG-637: the legacy lock block let a held target go");
-    // The turn: orientTowards(GetPosition - target, +336) on the pose, as orientPlayerTowards computes it.
-    const CityPlayerLockTurn turn{0x1u | 0x800u | 0x1000u, 0.05f}; // bits outside 0xfe do not stop it
-    playback->updatePlayerLock(*opening, locked, nullptr, turn);
-    auto twin = make();
-    const bool aligned = twin->orientPlayerTowards({0.f - 100.f, 0.f - -30.f, 0.f - 0.f}, 0.05f);
-    require(playback->playerLockTurns == 1 && playback->playerLockTurnsAligned == (aligned ? 1u : 0u),
-            "OG-637: the lock block's orientTowards was not counted once");
-    require(bits(playback->player->yaw) == bits(twin->player->yaw) && playback->player->yaw != 0,
-            "OG-637: the lock block's turn is not orientTowards(GetPosition - target GetPosition, +336)");
-    require(playback->playerFacing == twin->playerFacing, "OG-637: the lock block's turn did not store facing");
-    auto reversed = make();
-    reversed->orientPlayerTowards({100.f, -30.f, 0.f}, 0.05f);
-    require(bits(reversed->player->yaw) != bits(playback->player->yaw),
-            "OG-637: the turn's direction cannot tell GetPosition - target from target - GetPosition");
-    // +336 is the turn rate: a different +336 turns by a different angle; 0 does not turn.
-    auto slow = make();
-    slow->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 0.025f});
-    require(slow->player->yaw != 0 && bits(slow->player->yaw) != bits(playback->player->yaw),
-            "OG-637: the lock block's turn did not read +336");
-    auto still = make();
-    still->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 0.f});
-    require(still->player->yaw == 0 && still->playerLockTurns == 1, "OG-637: +336 0 still turned, or no call");
-    // +0xf0 & 0xfe set (PlayerTest::move's mode 2 / 4, 0x3028c2 / 0x302ce8): `b 0x30523e`, no call; the lock stays.
-    for (const uint32_t mode : {0x2u, 0x4u, 0x202u, 0x204u, 0x80u}) {
-        auto moving = make();
-        moving->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{mode, 0.05f});
-        require(moving->player->yaw == 0 && moving->playerLockTurns == 0 && moving->locoLockTarget,
-                "OG-637: the lock block turned with +0xf0 & 0xfe set");
-    }
-    // A hidden target (0x305224: _SetTarget(0, ...)) gets no call and is let go.
-    auto hidden = make();
-    hidden->locoOpponents.at("Loco_00").disabled = true;
-    hidden->updatePlayerLock(*opening, locked, nullptr, turn);
-    require(hidden->player->yaw == 0 && hidden->playerLockTurns == 0 && !hidden->locoLockTarget,
-            "OG-637: a hidden target got the turn or kept the lock");
-    // A near-vertical target: the turn first (0x3056d0), then the release (0x30523e..0x3056e0).
-    auto vertical = make();
-    vertical->locoOpponents.at("Loco_00").pose.position = {30, -50, 400};
-    vertical->updatePlayerLock(*opening, locked, nullptr, turn);
-    require(vertical->playerLockTurns == 1 && vertical->player->yaw != 0 && !vertical->locoLockTarget,
-            "OG-637: a near-vertical target was not turned to before it was let go");
-    // Repeated passes converge on the target (|dot| < 0.01: aligned), facing it as the attack's facing does
-    // (atan2(dx, -dy) of target - player).
-    auto converge = make();
-    for (int pass = 0; pass < 200 && !converge->playerLockTurnsAligned; ++pass)
-        converge->updatePlayerLock(*opening, locked, nullptr, CityPlayerLockTurn{0, 1.f / 30.f});
-    require(converge->playerLockTurnsAligned >= 1, "OG-637: the lock block's turns never reached aligned");
-    const float facing = std::atan2(100.f, 30.f) * 57.2957795f;
-    const float error = std::remainder(converge->player->yaw - facing, 360.f);
-    require(std::fabs(error) < 1.f, "OG-637: the lock block's turns did not converge on the target (yaw " +
-                                        std::to_string(converge->player->yaw) + ", target " + std::to_string(facing) +
-                                        ")");
-    // The payphone attacker's lock: WaitForLock's placement (shown: turned; hidden: no call, let go).
-    auto payphone = std::make_unique<CityPlayback>();
-    payphone->player = CityPlayerPose{{0, 0, 0}, 0};
-    CityCinematicPlacement placement{};
-    placement.position = {100, -30, 0};
-    placement.visible = true;
-    bool payphoneLocked = true;
-    payphone->updatePlayerLock(*opening, payphoneLocked, &placement, turn);
-    require(payphoneLocked && payphone->playerLockTurns == 1 && bits(payphone->player->yaw) == bits(twin->player->yaw),
-            "OG-637: the payphone placement lock was not turned to as a fight target is");
-    placement.visible = false;
-    const auto yaw = payphone->player->yaw;
-    payphone->updatePlayerLock(*opening, payphoneLocked, &placement, turn);
-    require(!payphoneLocked && payphone->playerLockTurns == 1 && payphone->player->yaw == yaw,
-            "OG-637: a hidden payphone placement got the turn or kept the lock");
-    // The hidden-mesh path (0x304f92) runs no lock block, so no turn.
-    auto sniping = make();
-    sniping->playerCombat.movementFlags |= 0x800u;
-    sniping->updatePlayerLock(*opening, locked, nullptr, turn);
-    require(sniping->playerLockTurns == 0 && sniping->player->yaw == 0, "OG-637: the hidden-mesh path turned");
-    std::cout << "OG-637: the lock block's orientTowards (0x3056d0) at the pass's +336 (0x3051c2)\n";
 }
 
 // OG-622: PlayerTest::move 0x3026b9's one body (retailPlayerMove) over a recording host: the clip, its flags, the rate, the
@@ -3759,165 +2112,6 @@ void testPlayerMoveBody()
     std::cout << "OG-622: PlayerTest::move's clips, rates, mode byte, turn, +308 and facing\n";
 }
 
-// OG-622: the stick move, its stop and the idle on CityRender's player clock (CityPlayback::playerMoveOnClock).
-void testCityPlayerStickMove()
-{
-    const auto terrain = flatPlayerTestTerrain();
-    auto opening = std::unique_ptr<CityOpening>(new CityOpening());
-    opening->payphone.emplace();
-    auto& actor = opening->actors.emplace_back();
-    actor.name = "Player";
-    actor.scale = {1, 1, 1};
-    CityNode root{};
-    root.name = "Bip01-node";
-    root.parent = -1;
-    root.rotation = {0, 0, 0, 1};
-    root.scale = {1, 1, 1};
-    actor.model.nodes.push_back(root);
-    // Each clip's root runs `speed` cm/s along the model's front (-Y) from 0.
-    const auto clip = [&](int32_t id, int32_t length, float speed) {
-        CityAnimationChannel channel{};
-        channel.node = 0;
-        channel.transform = CityAnimationTransform::translation;
-        channel.target = "Bip01-node";
-        channel.clipStartMs = id * 10000;
-        channel.keys = CityAnimationKeys{{channel.clipStartMs, {0, 0, 0, 0}},
-                                         {channel.clipStartMs + length, {0, -speed * float(length) / 1000.f, 0, 0}}};
-        actor.combatClips.emplace(id, CityAnimationClip{"clip", uint32_t(length), {channel},
-                                                        CityAnimationSource{uint32_t(id), channel.clipStartMs,
-                                                                            channel.clipStartMs + length}});
-    };
-    clip(165, 2000, 0);
-    clip(179, 320, 200);
-    clip(188, 800, 400);
-    clip(198, 400, 100);
-    clip(180, 320, 100);
-    clip(202, 800, 150);
-    clip(212, 400, 50);
-    clip(143, 300, 0);
-    auto playback = std::make_unique<CityPlayback>();
-    auto& p = *playback;
-    p.player = CityPlayerPose{{0, 0, 0}, 0};
-    p.playerAnimationBeforeWorldStep = true;
-    p.playerMoveOnClock = true;
-    p.prepareCharacterBodies(*opening, *terrain);
-    const auto& clock = p.playerCombat.clock;
-    const auto& flags = p.playerCombat.movementFlags;
-    const auto frame = [&](std::array<float, 2> stick) {
-        CityPlayerMove move;
-        move.unknown336 = 0.016f;
-        p.walk(*opening, *terrain, stick, 16, {0, -1, 0}, move);
-        p.updatePlayerAnimation(*opening, *terrain, 16);
-        const auto speed = p.characterBody("Player")->linearVelocity();
-        const auto frames = p.characterWorldFrames(*terrain);
-        p.stepCharacterWorld(*opening, *terrain, 16, frames);
-        return speed;
-    };
-    frame({0, 0});
-    require(clock.animation == 165 && clock.loop && !clock.rootMotion && clock.cursor == 16.f,
-            "PlayerTest's idle is not on the clock");
-    auto v = frame({0, 1});
-    require(clock.animation == 179 && (flags & 0x2ffu) == 0x204u && p.player->walking && !clock.loop && clock.rootMotion,
-            "the first move did not start the run with 179 and mode 0x204");
-    require(std::abs(v[1] + 2.f) < 1e-3f && std::abs(v[0]) < 1e-3f, "179's root velocity (2 m/s at rate 1), got " + num(v[1]));
-    v = frame({0, 1});
-    require(std::abs(v[1] + 2.5f) < 1e-3f, "the stick's rate 1.25 on 179 (2.5 m/s), got " + num(v[1]));
-    int guard = 0;
-    while (clock.animation == 179 && ++guard < 40) v = frame({0, 1});
-    require(clock.animation == 188 && clock.loop && (flags & 0x2ffu) == 4u,
-            "179's end did not clear 0x200 and hand over to the loop 188");
-    // 0x301902..0x301908: setAnim takes the root node's X / Y (0, 0) as the cache, so 188's first 16 ms go 6.4 cm ahead
-    // (4 m/s at rate 1); from 179's last sample (64 cm) the body would jump back 36 m/s.
-    require(std::abs(v[1] + 4.f) < 1e-3f, "188's first frame does not start from its own root, got " + num(v[1]));
-    v = frame({0, 1});
-    require(std::abs(v[1] + 5.f) < 1e-3f, "188 at rate 1.25 (5 m/s), got " + num(v[1]));
-    // The lock block's turn is blocked while the mode byte has 0xfe (0x305690).
-    p.payphoneOpponentDisabled = false;
-    CityCinematicPlacement placement{0, "Loco_00", {500, 0, 0}, {0, 0, 0}, true};
-    bool locked = true;
-    p.updatePlayerLock(*opening, locked, &placement, CityPlayerLockTurn{flags, 0.016f});
-    require(p.playerLockTurns == 0, "the lock block turned a running player");
-    // No stick event: the run goes on (PlayerTest keeps its clip and mode until stopMoving or Stop).
-    v = frame({0, 0});
-    require(clock.animation == 188 && std::abs(v[1] + 5.f) < 1e-3f, "a frame without a stick event ended the run");
-    p.playerStopMoving(*opening, false);
-    require(clock.animation == 198 && clock.rate == 1.f && !clock.loop && (flags & 0xffu) == 1u && !p.player->walking,
-            "stopMoving did not select 198 with mode 1");
-    p.updatePlayerLock(*opening, locked, &placement, CityPlayerLockTurn{flags, 0.016f});
-    require(p.playerLockTurns == 1, "the lock block did not turn the stopped player");
-    p.player->yaw = 0;
-    guard = 0;
-    while (clock.animation == 198 && ++guard < 40) frame({0, 0});
-    require(clock.animation == 165, "198's end did not go back to the idle, got " + std::to_string(clock.animation));
-    v = frame({0, 0});
-    require(v[0] == 0 && v[1] == 0, "the idle moves the body");
-    // The stick to the left of the camera's -Y way: the front turns to +X (yaw 90) and the run goes there.
-    for (int i = 0; i < 60; ++i) v = frame({-1, 0});
-    require(std::abs(p.player->yaw - 90.f) < 1.f && v[0] > 4.9f, "the stick's left is not the camera's left (yaw " +
-                                                                    num(p.player->yaw) + ")");
-    require(std::abs(p.playerFacing[0] - 1) < 1e-2f && p.playerCameraOffset[0] < -.5f, "the facing and the camera offset");
-    p.playerStopMoving(*opening, false);
-    while (clock.animation == 198) frame({0, 0});
-    p.player->yaw = 0;
-    // A walk (magnitude 0.4), its fast stop and, in combat, Character::ready's 143 after the stop clip.
-    frame({0, .4f});
-    require(clock.animation == 180 && (flags & 0x2ffu) == 0x202u, "the walk's start 180 and mode 0x202");
-    p.playerStopMoving(*opening, true);
-    require(clock.animation == 212 && clock.rate == 2.f, "the walk's fast stop 212 at speed 2");
-    p.attackControl.combatMode = true;
-    guard = 0;
-    while (clock.animation == 212 && ++guard < 40) frame({0, 0});
-    require(clock.animation == 143, "switchAnim's Character::ready in combat, got " + std::to_string(clock.animation));
-    // Character::Stop: mode 1 and 212 without root motion.
-    frame({0, 1});
-    p.playerCharacterStop(*opening);
-    require(clock.animation == 212 && !clock.rootMotion && (flags & 0xffu) == 1u, "Character::Stop's 212 and mode 1");
-    // A dead player's -1 stays.
-    p.playerCombat.clock.animation = -1;
-    p.playerHealth = 0;
-    p.updatePlayerAnimation(*opening, *terrain, 16);
-    require(clock.animation == -1, "a dead player went back to the idle");
-    // PlayerTest::Respawn's -1 and 165 (0x304bbc / 0x304bd0) replace the get-up 164 an arrest came in, which refuses
-    // GSFailure's Character::Stop.
-    p.playerHealth = 300;
-    p.playerCombat.clock.animation = 164;
-    p.playerCombat.clock.nextAnimation = 143;
-    p.playerCharacterStop(*opening);
-    require(clock.animation == 164, "the get-up 164 did not refuse Character::Stop's 212");
-    p.playerRespawnAnimation(*opening);
-    require(clock.animation == 165 && clock.nextAnimation == -1 && !clock.loop && !clock.rootMotion && clock.cursor == 0,
-            "Respawn's idle is not on the clock, got " + std::to_string(clock.animation));
-    p.playerCharacterStop(*opening);
-    require(clock.animation == 212, "Character::Stop after Respawn did not select 212");
-    // walk's words and playerMoveOnClock go together.
-    bool threw = false;
-    try {
-        p.walk(*opening, *terrain, {0, 1}, 16, {0, -1, 0});
-    } catch (const std::logic_error&) {
-        threw = true;
-    }
-    require(threw, "walk without PlayerTest::move's words ran on the clock");
-    std::cout << "OG-622: the stick's run, walk and stops, the idle and the mode byte on the player's Character clock\n";
-}
-
-// OG-700: a player who died in the last frames before he sat (0x2000, the death clip) is dead in the seat.
-void testCityDyingWhenSeated()
-{
-    const CityOpening opening{};
-    const CityTerrain terrain{};
-    const auto flagsAfter = [&](uint32_t flags, int32_t health, bool seated) {
-        CityPlayback playback;
-        playback.player = CityPlayerPose{{0.f, 0.f, 0.f}, 0.f};
-        playback.playerHealth = health;
-        playback.playerCombat.movementFlags = flags;
-        require(!playback.updatePlayerDeath(opening, terrain, seated), "OG-700: no second death");
-        return playback.playerCombat.movementFlags;
-    };
-    require(flagsAfter(0x2c00u, 0, true) == 0x4c00u, "OG-700: a dying player in a seat is dead");
-    require(flagsAfter(0x2000u, 0, false) == 0x2000u, "OG-700: on foot the death clip ends first");
-    require(flagsAfter(0x2c00u, 10, true) == 0x2c00u && flagsAfter(0x4c00u, 0, true) == 0x4c00u, "OG-700: nothing else changes");
-}
-
 // OG-710: the entry clip from the right door ends, and the driver whom the Player was to push out was despawned meanwhile.
 void testEjectWithoutDriver()
 {
@@ -3945,45 +2139,22 @@ int main()
     try {
         testEjectWithoutDriver();
         testEnterAnimIsLow();
-        testPlaybackCar();
-        testProductionGetSpeed();
         testOriginalCases();
         testTeleportCases();
         testMoveToCases();
         testScriptActorGetInWalk();
-        testDoorFeedWalkToDoor();
-        testCityMoveToSteering();
-        testCityCheckPlayerDestination();
-        testDoorFeedTransitions();
-        testDoorFeedTeleport();
-        testDoorFeedCarRemovedDuringExit();
-        testDoorFeedJumpOut();
-        testCityDyingWhenSeated();
-        testCityJumpOutPlayback();
-        testCityPlayerAnimationHost();
-        testCityDoorStepBeforeFeed();
-        testCityControlUpdateBeforeWorldStep();
-        testVehicleDisabled();
-        testMoveTargetWriters();
-        testRewindAfterObjectPass();
-        testCheckpointDuringDoorAnimation();
-        testVehicleExplosionFinished();
-        testDoorFeedCallerChecksVehicleProximity();
+        testCarSequence();
+        testWalkToDoor();
+        testTeleportFromSeat();
+        testStopDrivingSpeed();
+        testJumpOut();
         testEntryByDoorAndDriver();
-        testCityCheckVehicleProximityGuard();
-        testCitySniperReloadBeforeLock();
+        testDispatchWithoutVehicle();
+        testOrientTurn();
+        testMoveTargetWriters();
+        testVehicleExplosionFinished();
         testMoveIntoVehicleGetVehicle();
-        testCityFailureAndRewindGetVehicle();
-        testDoorFeedProximityGuardGetVehicle();
-        testCityOnFootReloadBeforeLock();
-        testCityLockBeforeDoorFeed();
-        testDoorFeedHiddenMeshDispatch();
-        testCityPlayerTestMeshHidden();
-        testDoorEntryMeshBit();
-        testCityPlayerTestHideMesh();
-        testCityLockTurn();
         testPlayerMoveBody();
-        testCityPlayerStickMove();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1248,12 +1248,28 @@ void og678Detaches()
     }
 }
 
+// The policeman's EvPlayer 2 (a shot of the Player): 30 m in space, the limit included (CopController::onEvent
+// 0x3414c4 and CopVehicleController::onEvent, __aeabi_fcmple with the literals 0x4b095440 at 0x3416c4 / 0x341d08).
+void copHearsShot()
+{
+    auto scene = std::make_unique<Og533Scene>(2);
+    auto &fx = scene->fx;
+    fx.playerPos = {100, -200, 50};
+    for (const auto &[offset, heard] : {std::pair<RetailAiPoint, bool>{{0, 0, 0}, true}, {{3000, 0, 0}, true},
+                                        {{0, -3000, 0}, true}, {{0, 0, 3000}, true}, {{3001, 0, 0}, false},
+                                        {{0, 0, -3001}, false}, {{2000, 2000, 1000}, true}, {{2000, 2000, 1001}, false}})
+        og533Check("a policeman hears the Player's shot within 30 m",
+                   retailCopHearsPlayerShot(fx, {fx.playerPos[0] + offset[0], fx.playerPos[1] + offset[1],
+                                                 fx.playerPos[2] + offset[2]}) == heard);
+}
+
 int runOg533()
 {
     og533Bad = 0;
     og533Checks = 0;
     for (auto [name, part] : {std::pair{"CivAgressive", &og533CivAgressive}, std::pair{"Guard", &og533Guard},
-                              std::pair{"OG-704 Guard", &og704Guard}, std::pair{"OG-678 detaches", &og678Detaches}}) {
+                              std::pair{"OG-704 Guard", &og704Guard}, std::pair{"OG-678 detaches", &og678Detaches},
+                              std::pair{"Player's shot", &copHearsShot}}) {
         try {
             part();
         } catch (const std::exception &e) {

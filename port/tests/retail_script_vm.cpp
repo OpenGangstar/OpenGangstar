@@ -7,8 +7,10 @@
 #include "filesystem.h"
 #include "retail_mission.h"
 
+#include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -33,6 +35,9 @@ public:
     Object playerObject = 1;
     int32_t currentContext = 0, carState = 0, mission = 0, cinematic = 0, wanted = 0, lastObjective = -1;
     uint32_t playerFlagsValue = 0;
+    uint32_t randomValue = 0;
+    float cruiseSpeedValue = 0;
+    bool raceRuns = false, raceWon = false;
     bool pressed = false, autoCreate = false, zeroWorld = false;
     int32_t defaultCategory = 0;
     std::map<std::string, Object> names;
@@ -100,6 +105,15 @@ private:
     }
 
 public:
+    // The place of the call's row in the log, or npos.
+    template<class... A> size_t place(const char* name, const A&... args)
+    {
+        record(name, args...);
+        const std::string row = log.back();
+        log.pop_back();
+        const auto it = std::find(log.begin(), log.end(), row);
+        return it == log.end() ? std::string::npos : static_cast<size_t>(it - log.begin());
+    }
     RetailScriptObject player() override
     {
         record("player");
@@ -370,7 +384,7 @@ public:
     float vehicleCruiseSpeed(RetailScriptObject vehicle) override
     {
         record("vehicleCruiseSpeed", vehicle);
-        return {};
+        return cruiseSpeedValue;
     }
     void setVehicleTargetSpeed(RetailScriptObject vehicle, float speed) override
     {
@@ -722,7 +736,7 @@ public:
     uint32_t lrand48() override
     {
         record("lrand48");
-        return 0;
+        return randomValue;
     }
     void raiseNpcDespawn(RetailScriptObject npc) override
     {
@@ -794,12 +808,12 @@ public:
     bool raceEvaluate() override
     {
         record("raceEvaluate");
-        return {};
+        return raceRuns;
     }
     bool racePlayerWinner() override
     {
         record("racePlayerWinner");
-        return {};
+        return raceWon;
     }
     void raceReady() override
     {
@@ -1270,6 +1284,222 @@ void testRewindActions()
     require(host.log.back() == "missionIdle", "rewindRunningScripts idles the mission");
 }
 
+// WaitForStop 0x33b6be in every object category. The Player waits on PlayerTest +0xf0 & 0xfe (0x33bf7c), category 1
+// on Character +0xec & 0xfe (0x33c850), 2 and 3 on GetSpeed() == 0 (__aeabi_fcmpeq 0x33b704), 5 on NPC +0x164 bit
+// 0x4000 (0x33bbd4); any other category goes on at once (0x33c848, 0x33bbca).
+void testWaitForStop()
+{
+    struct Row { int32_t category; uint32_t flags; float speed; bool goesOn; };
+    std::vector<Row> rows{{1, 0xffffff01u, 100, true}, {5, 0x4000u, 100, true}, {5, 0xffffbfffu, 0, false}};
+    for (uint32_t bit = 2; bit <= 0x80; bit <<= 1) rows.push_back({1, bit, 0, false});
+    for (const int32_t category : {2, 3}) {
+        for (const float speed : {0.f, -0.f}) rows.push_back({category, UINT32_MAX, speed, true});
+        for (const float speed : {1.f, -1.f, std::numeric_limits<float>::denorm_min(),
+                                  std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+            rows.push_back({category, 0, speed, false});
+    }
+    for (const int32_t category : {-1, 0, 4, 6, 13}) rows.push_back({category, UINT32_MAX, 100, true});
+    const auto waits = [](RecordingHost& host, const std::string& name, bool goesOn, const std::string& where) {
+        RetailScriptVm vm({{cmd(5, {name}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        vm.execute(0, 10);
+        vm.execute(0, 10);
+        require((vm.commandIndex(0) == 1) == goesOn, "WaitForStop: " + where);
+    };
+    for (size_t i = 0; i < rows.size(); ++i) {
+        RecordingHost host;
+        const Object object = host.add("Object", rows[i].category);
+        host.moveFlags[object] = host.npcFlagValues[object] = rows[i].flags;
+        host.speeds[object] = rows[i].speed;
+        waits(host, "Object", rows[i].goesOn, "category " + std::to_string(rows[i].category) + ", row " + std::to_string(i));
+    }
+    for (uint32_t bit = 1; bit <= 0x100; bit <<= 1) {
+        RecordingHost host;
+        host.names["Player"] = host.playerObject;
+        host.playerFlagsValue = bit;
+        waits(host, "Player", (bit & 0xfeu) == 0, "Player flag " + std::to_string(bit));
+    }
+}
+
+// Script::rewind 0x3399f1 over an object that the script enabled: it is disabled, but a living car (category 3 and not
+// isDead, 0x339be2) that is the Player's getVehicle (0x339c04) while flags240 has 0x400 (0x339c1a) stays and gets
+// +4 |= 0x400 (0x339c30).
+void testRewindPlayerCar()
+{
+    struct Row { int32_t category; bool dead, playersCar; uint32_t playerFlags; bool stays; };
+    for (const Row row : {Row{3, false, true, 0x400u, true}, Row{3, false, true, 0x401u, true},
+                          Row{3, true, true, 0x400u, false}, Row{3, false, false, 0x400u, false},
+                          Row{3, false, true, 0u, false}, Row{3, false, true, 0xfffffbffu, false},
+                          Row{5, false, true, 0x400u, false}}) {
+        RecordingHost host;
+        host.add("Marker");
+        const Object car = host.add("Car", row.category), other = host.add("Other", 3);
+        RetailScriptVm vm({{cmd(21, {"Marker", "Car"}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        vm.execute(0, 10);
+        require(host.enabled.count(car) == 1 && vm.objectActions(0).at(car) == 1, "rewind: the script enabled the car");
+        host.vehicles[host.playerObject] = row.playersCar ? car : other;
+        host.playerFlagsValue = row.playerFlags;
+        host.levelFlags[car] = 0x5u;
+        if (row.dead) host.dead.insert(car);
+        vm.rewindRunningScripts();
+        const std::string at = "rewind: category " + std::to_string(row.category) + (row.dead ? ", dead" : "") +
+                               (row.playersCar ? "" : ", another car") + ", flags240 " + std::to_string(row.playerFlags);
+        require((host.enabled.count(car) == 1) == row.stays, at + ": disable");
+        require(host.levelFlags[car] == (row.stays ? 0x405u : 0x5u), at + ": +4");
+    }
+}
+
+// VehicleChasePlayer 0x33afda: the car's +344 gets 0x400800 (0x33b044, literal 0x33b36c) and then 0x200000 for an even
+// lrand48 (0x33b052) or 0x100000 for an odd one (0x33b9d8); its AI target +140 is the Player's car while flags240 has 0x400
+// (0x33b02a) and there is one (0x33bc5c), else the Player (0x33b032); a target gives +776 = +188 and +344 |= 0x1000
+// (0x33b06c..0x33b07e). The car's AI is removed and added again in state 8 (0x33b012, 0x33b01a).
+void testVehicleChasePlayer()
+{
+    for (const uint32_t random : {0u, 1u, 0x7ffffffeu, 0x7fffffffu})
+        for (const uint32_t flags : {0u, 0x400u, 0xfffffbffu})
+            for (const bool rides : {false, true})
+                for (const bool present : {false, true}) {
+                    RecordingHost host;
+                    const Object npc = host.add("Cop", 2), car = host.add("Car", 3), own = host.add("Own", 3);
+                    host.enabled.insert(npc);
+                    if (!present) host.playerObject = 0;
+                    host.vehicles[host.playerObject] = rides ? own : 0;
+                    host.playerFlagsValue = flags;
+                    host.randomValue = random;
+                    host.cruiseSpeedValue = 12.5f;
+                    host.vehicleFlagValues[car] = 0x3u;
+                    RetailScriptVm vm({{cmd(37, {"Cop", "Car"}), cmd(57, {}, {99999})}});
+                    vm.bind(&host);
+                    vm.setState(0, State::running, RetailScriptVm::anyContext);
+                    vm.execute(0, 10);
+                    const Object target = (flags & 0x400u) && rides ? own : host.playerObject;
+                    const std::string at = "VehicleChasePlayer: lrand48 " + std::to_string(random) + ", flags240 " +
+                                           std::to_string(flags) + (rides ? ", in a car" : "") + (present ? "" : ", no target");
+                    const uint32_t side = random % 2 ? 0x100000u : 0x200000u;
+                    require(host.vehicleFlagValues[car] == (0x400803u | side | (target ? 0x1000u : 0u)), at + ": +344");
+                    require(host.place("setVehicleAiTarget", car, target) != std::string::npos, at + ": +140");
+                    require((host.place("setVehicleTargetSpeed", car, 12.5f) != std::string::npos) == (target != 0) &&
+                                host.count("setVehicleTargetSpeed") == (target ? 1u : 0u), at + ": +776");
+                    const size_t removed = host.place("aiRemoveVehicle", car);
+                    require(removed != std::string::npos && host.place("aiAddVehicle", car, 8) == removed + 1, at + ": AI");
+                    require(vm.commandIndex(0) == 1, at + ": one frame");
+                }
+}
+
+// The wait for the race's end 0x339f64: while Race::evaluate answers true and no blocking commands are skipped it waits,
+// the text of slot 12 goes once s_raceTimer is below 0 (0x339f90, 0x33cb3a), and the timer runs down (0x339f9a). Then a
+// race that the Player did not win (0x33b8b6) is reset and fails the mission, and the command stays (0x33c580..0x33c5a4,
+// r5 0); a won or skipped one (0x33b8c8) is reset, loses the script's action 0x40 and restores the wanted level.
+void testRaceEnd()
+{
+    for (const bool won : {false, true})
+        for (const bool skipped : {false, true}) {
+            RecordingHost host;
+            host.names["Path"] = host.add("Path");
+            host.raceRuns = true;
+            host.raceWon = won;
+            RetailScriptVm vm({{cmd(102, {"Path"}), cmd(104), cmd(57, {}, {99999})}});
+            vm.bind(&host);
+            vm.setState(0, State::running, RetailScriptVm::anyContext);
+            const std::string at = std::string("race end: ") + (won ? "won" : "lost") + (skipped ? ", skipped" : "");
+            for (int frame = 0; frame < 50 && vm.commandIndex(0) == 0; ++frame) vm.execute(0, 100);
+            require(vm.commandIndex(0) == 1 && vm.objectActions(0).at(0) == 64, at + ": the race is started");
+            host.texts[12] = 77;
+            const auto timer = vm.manager().raceTimer;
+            require(timer > 0 && timer <= 2000, at + ": s_raceTimer");
+            int waited = 0;
+            while (vm.manager().raceTimer >= 0) {
+                require(++waited <= 21, at + ": the timer runs");
+                const auto before = vm.manager().raceTimer;
+                vm.execute(0, 100);
+                require(vm.manager().raceTimer == before - 100 && host.texts.at(12) == 77, at + ": waits with the text");
+            }
+            vm.execute(0, 100);
+            require(host.texts.at(12) == -1 && vm.commandIndex(0) == 1, at + ": the text goes at the timer's end");
+            host.texts[12] = 77;
+            host.log.clear();
+            if (skipped) vm.skipBlockingCommands();
+            else host.raceRuns = false;
+            vm.execute(0, 100);
+            const bool passes = won || skipped;
+            require(host.texts.at(12) == -1 && host.count("raceReset") == 1, at + ": reset");
+            require(host.count("missionFail") == (passes ? 0u : 1u), at + ": missionFail");
+            require(host.count("unlockWantedLevel") == (passes ? 1u : 0u), at + ": WantedLevelManager::unlock");
+            require(host.count("restoreWantedLevel") == (passes ? 1u : 0u), at + ": restoreWantedLevel");
+            const auto& actions = vm.objectActions(0);
+            const auto race = actions.find(0);
+            require((race != actions.end() && (race->second & 64) != 0) == !passes, at + ": action 0x40");
+            require((vm.commandIndex(0) != 1) == passes, at + ": the command"); // a skipped script runs to its end
+        }
+}
+
+// Four commands whose call-order trace (testTraceDigest) says nothing about their result: LockScript (opcode 2,
+// Script::lockScript 0x33993c), StartRace's count-down (opcode 102, s_raceTimer 3000), the wait for the tagged kills (opcode
+// 91, ScriptManager +96, 0x33a470) and KillNPC (opcode 107, Character +0xdc = 0, 0x339f50).
+void testCommandResults()
+{
+    {
+        RecordingHost host;
+        RetailScriptVm vm({{cmd(2, {}, {1}), cmd(57, {}, {99999})}, {cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        for (uint32_t id : {0u, 1u}) vm.setState(id, State::running, RetailScriptVm::anyContext);
+        vm.execute(0, 10);
+        require(vm.state(1) == State::locked && vm.state(0) == State::running && vm.commandIndex(0) == 1, "LockScript");
+    }
+    {
+        RecordingHost host;
+        host.names["Path"] = host.add("Path");
+        RetailScriptVm vm({{cmd(102, {"Path"}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        std::vector<std::string> shown;
+        for (int frame = 1; frame <= 30; ++frame) {
+            host.log.clear();
+            vm.execute(0, 100);
+            require(vm.commandIndex(0) == 0 && host.count("raceGo") == 0 && vm.manager().raceTimer == 3000 - 100 * frame,
+                    "StartRace: frame " + std::to_string(frame) + " of the count-down");
+            for (const auto& entry : host.log)
+                if (entry.rfind("setTextString", 0) == 0) shown.push_back(std::to_string(frame) + ":" + entry.substr(entry.rfind(' ') + 1));
+        }
+        require(shown == std::vector<std::string>{"1:3", "11:2", "21:1"}, "StartRace: 3, 2, 1");
+        vm.execute(0, 100);
+        require(vm.commandIndex(0) == 1 && host.count("raceGo") == 1 && vm.manager().raceTimer == 2000, "StartRace: go");
+    }
+    for (const bool skipped : {false, true}) {
+        RecordingHost host;
+        host.names["Car"] = host.add("Car", 3);
+        host.names["Man"] = host.add("Man", 5);
+        RetailScriptVm vm({{cmd(85, {"Car"}), cmd(85, {"Man"}), cmd(91), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        for (int frame = 0; frame < 5; ++frame) vm.execute(0, 10);
+        require(vm.commandIndex(0) == 2 && vm.manager().taggedCount == 2, "the wait for the tagged kills: two live");
+        vm.taggedKilled();
+        vm.execute(0, 10);
+        require(vm.commandIndex(0) == 2, "the wait for the tagged kills: one lives");
+        if (skipped) vm.skipBlockingCommands();
+        else vm.taggedKilled();
+        vm.execute(0, 10);
+        require(vm.commandIndex(0) != 2, skipped ? "the wait for the tagged kills: skipped" : "the wait for the tagged kills: none lives");
+    }
+    {
+        RecordingHost host;
+        const Object man = host.names["Man"] = host.add("Man", 5);
+        RetailScriptVm vm({{cmd(107, {"Man"}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        host.log.clear();
+        vm.execute(0, 10);
+        const auto killed = std::find_if(host.log.begin(), host.log.end(),
+                                         [](const std::string& entry) { return entry.rfind("setHealth", 0) == 0; });
+        require(man && killed != host.log.end() && killed->substr(killed->rfind(' ') + 1) == "0" && host.count("setHealth") == 1,
+                "KillNPC: health 0");
+    }
+}
+
 // OG-430: ScriptManager::rewindRunningScripts 0x33ec05's per-script step (0x33ec4c..0x33ecaa, read in the ARM).
 void testRewindStep()
 {
@@ -1526,6 +1756,11 @@ int main(int argc, char** argv)
         testOwner();
         testCheckpointCarStates();
         testRewindActions();
+        testWaitForStop();
+        testRewindPlayerCar();
+        testVehicleChasePlayer();
+        testRaceEnd();
+        testCommandResults();
         testMissionFreeze();
         testRewindStep();
         testRewindStates();

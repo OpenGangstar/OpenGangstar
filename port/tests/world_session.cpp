@@ -18,6 +18,7 @@
 #include "world_session.h"
 
 #include "IFileStream.h"
+#include "application_input.h"
 #include "world_static_batches.h"
 #include "filesystem.h"
 #include "retail_batch_grid.h"
@@ -2992,6 +2993,187 @@ std::string og400CompileLights(RetailWorldSession &session) {
     return "";
 }
 
+// OG-746 (from the city's fog test): SMaterial flag 16, which setBasicRenderStates 0x2c6808 turns into GL_FOG, on
+// everything a frame of the session draws. The expectations are the original's calls with flag 16, all of them
+// (llvm-objdump --mcpu=arm1136jf-s; FOG.md "Producers"): on by loadCityPart 0x2df27c, Character::bindAnimation 0x2f24f8
+// (the shadow), showBloodPuddle 0x2f2d10, showBloodSplash 0x2f3178, PlayerTest::switchContext 0x301d10,
+// LevelObject::grabSceneNode 0x316ca2 / showHighlight 0x316d68 / Load 0x3170ea, Explosion::loadExplosion 0x32f698,
+// loadWeaponFlash 0x3305fa and Weapon::Load 0x3307aa; off by Trail::CreateMeshSceneNode 0x348e6e and the sky box
+// (0x2f9840). Whatever none of them reaches keeps the constructor's 0x387, without fog: the sun glow, an Item's glow, the Lock's sign and
+// a pooled Vehicle's shadow, which setupSceneNode 0x309c06 has moved out of the scene that grabSceneNode flags. So do the
+// smoke, fire and lights that Vehicle::grabSceneNode 0x310499 hangs into the car after the flags, until the car's scene
+// is grabbed again with them still in it.
+class DrawnFog {
+  public:
+    std::map<std::string, std::size_t> seen;
+
+    void frame(RetailWorldSession &session, const std::vector<RetailVideoDriverBatchDraw> &batches,
+               const std::vector<RetailVideoDriverVertexDraw> &vertices, const std::vector<RetailVideoDriverMeshDraw> &meshes) {
+        for (const auto &draw : batches)
+            expect((draw.material.flags & retailMaterialFogFlag) != 0, true, "city batch");
+        for (const auto &draw : vertices)
+            expect(retailMaterialFogEnabled(draw.material.state), false,
+                   draw.source == RetailVideoDriverVertexDraw::Source::sunGlow  ? "sun glow"
+                   : draw.source == RetailVideoDriverVertexDraw::Source::skyBox ? "sky box"
+                                                                                : "trail");
+        objects(session);
+        for (const auto &draw : meshes) {
+            if (!draw.actor) {
+                expect((draw.material->flags & retailMaterialFogFlag) != 0, true, "city billboard");
+                continue;
+            }
+            const RetailActorSceneNode *root = draw.actor;
+            std::string path;
+            while (root && !roots.count(root)) {
+                path = root->name() + "/" + path;
+                root = root->parent();
+            }
+            const bool fog = retailMaterialFogEnabled(draw.actorMaterial->state());
+            if (root) {
+                const auto &owner = roots.at(root);
+                if (owner.fog)
+                    expect(fog, *owner.fog, owner.kind);
+                else
+                    ++seen[owner.kind + ", taken out of a scene in the frame of its next grab"];
+            } else if (path.find("p_explosion_max/") != std::string::npos)
+                expect(fog, true, "explosion");
+            else if (path.find("collectible_glow_max/") != std::string::npos)
+                expect(fog, false, "Item glow");
+            else if (path.find("sfx_lock_max/") != std::string::npos)
+                expect(fog, false, "lock sign");
+            else
+                throw std::runtime_error("OG-746: a drawn node without an owner: " + path);
+        }
+    }
+
+    // A car gives its scene back to the pool and gets the same one again. This time LevelObject::grabSceneNode's flags
+    // reach the smoke, fire and lights that the first grab hung into the scene. The shadow is no longer in the scene and
+    // stays without fog.
+    void grabbedAgain(RetailWorldSession &session) {
+        auto &lists = session.loader().manager()->lists();
+        RetailVehicle *car = nullptr;
+        for (auto *entry = lists.first(0); entry && !car; entry = entry->next())
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(entry); vehicle && vehicle->sceneNode() && vehicle->pooledScene().siren)
+                car = vehicle;
+        require(car != nullptr, "OG-746: a car with a pooled scene");
+        car->disable(); // an enabled car would make its body a second time
+        if (!car->sceneNode())
+            car->grabSceneNode(0, nullptr);
+        auto *const scene = car->sceneNode();
+        const auto nodes = car->pooledScene();
+        const std::map<std::string, const RetailActorScene *> hungFirst{{"smoke", nodes.repairGlass}, {"fire", nodes.repairLight},
+                                                                       {"light", nodes.lights[0]}, {"siren", nodes.siren}};
+        car->dropSceneNode();
+        // Every other free scene of the car's pool is taken, so that the pool has only this one left.
+        auto &pools = session.pools();
+        int id = -1;
+        for (std::size_t p = 0; p < pools.poolCount(); ++p)
+            for (std::size_t n = 0; n < pools.pool(p).size(); ++n)
+                if (&pools.pool(p).node(n).scene() == scene)
+                    id = static_cast<int>(p);
+        require(id >= 0, "OG-746: the car's scene is of a pool");
+        for (int left = static_cast<int>(pools.pool(id).size()) - pools.pool(id).used(); left > 0; --left)
+            pools.grab(id, nullptr, 0, nullptr);
+        require(pools.drop(id, scene), "OG-746: the car's scene was free");
+        car->grabSceneNode(0, nullptr);
+        require(car->sceneNode() == scene, "OG-746: the car has the same scene again");
+        for (const auto &[kind, effect] : hungFirst) // only a police car has the node that the siren hangs from
+            materials(effect->root(), kind != "siren" || nodes.sirenMount, "Vehicle's " + kind + " of a scene grabbed again");
+        materials(scene->root(), true, "Vehicle grabbed again");
+        materials(*car->pooledScene().shadow, false, "shadow of a Vehicle grabbed again");
+    }
+
+  private:
+    struct Owner {
+        std::string kind;
+        std::optional<bool> fog;
+    };
+    std::map<const RetailActorSceneNode *, Owner> roots;
+    std::map<const RetailActorScene *, const RetailVehicle *> holders;                     // the car of each scene
+    std::map<const RetailActorSceneNode *, const RetailActorSceneNode *> hung;             // the car scene that each effect hung in, a frame ago
+    std::set<const RetailActorSceneNode *> cars;                                           // the root of each car's scene
+    std::set<const RetailActorSceneNode *> flagged, either;                                // effects a second grab reached
+
+    void expect(bool fog, bool expected, const std::string &kind) {
+        ++seen[kind];
+        require(fog == expected, "OG-746: material flag 16 of a " + kind + " is " + std::to_string(fog));
+    }
+    void materials(const RetailActorSceneNode &node, bool expected, const std::string &kind) {
+        for (std::size_t i = 0; i < node.materialCount(); ++i)
+            expect(retailMaterialFogEnabled(node.materialOwner(i)->state()), expected, kind);
+        for (const auto *child : node.children())
+            materials(*child, expected, kind);
+    }
+    void objects(RetailWorldSession &session) {
+        roots.clear();
+        const auto add = [&](RetailLevelObject &object) {
+            auto *scene = object.sceneNode();
+            if (!scene)
+                return;
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object)) {
+                const auto &nodes = vehicle->pooledScene();
+                const bool pooled = (object.flags() & 0x200u) != 0; // LevelObject::Load step 3: a pooled model
+                roots[&scene->root()] = {"Vehicle", true};
+                roots[nodes.shadow] = {pooled ? "pooled Vehicle's shadow" : "loaded Vehicle's shadow", !pooled};
+                effects(*vehicle, *scene);
+            } else if (auto *character = dynamic_cast<RetailCharacter *>(&object)) {
+                const bool player = &object == static_cast<RetailLevelObject *>(session.player().get());
+                roots[&scene->root()] = {player ? "Player" : "Character", true};
+                roots[character->shadowNode()] = {player ? "Player's shadow" : "Character's shadow", true};
+            } else
+                roots[&scene->root()] = {"LevelObject", true};
+        };
+        auto &lists = session.loader().manager()->lists();
+        for (int list = 0; list < 3; ++list)
+            for (auto *entry = lists.first(list); entry; entry = entry->next())
+                if (auto *object = dynamic_cast<RetailLevelObject *>(entry))
+                    add(*object);
+        if (session.player())
+            add(*session.player());
+        for (auto &[effect, car] : hung)
+            car = carOf(effect);
+        for (auto holder = holders.begin(); holder != holders.end();) // a scene that no car has now is in its pool
+            holder = roots.count(&holder->first->root()) ? std::next(holder) : holders.erase(holder);
+    }
+    const RetailActorSceneNode *carOf(const RetailActorSceneNode *node) const {
+        while (node && !cars.count(node))
+            node = node->parent();
+        return node;
+    }
+    void effects(const RetailVehicle &vehicle, const RetailActorScene &scene) {
+        const auto &nodes = vehicle.pooledScene();
+        cars.insert(&scene.root());
+        const auto within = [&](const RetailActorSceneNode *node) { return carOf(node) == &scene.root(); };
+        if (auto &holder = holders[&scene]; holder != &vehicle) { // Vehicle::grabSceneNode ran on this scene
+            holder = &vehicle;
+            // One that is no longer in it can have been taken out by another car before or after that.
+            for (const auto &[effect, top] : hung)
+                if (top == &scene.root())
+                    (within(effect) ? flagged : either).insert(effect);
+        }
+        const auto effect = [&](const RetailActorScene *child, const std::string &kind) {
+            if (!child)
+                return;
+            const auto *root = &child->root();
+            hung.emplace(root, nullptr);
+            if (flagged.count(root))
+                roots[root] = {kind + " of a scene grabbed again", true};
+            else if (either.count(root))
+                roots[root] = {kind, std::nullopt};
+            else
+                roots[root] = {kind, false};
+            // Most of them are hidden (no fire, no lights by day), so every one in a car is checked, not only the drawn.
+            if (const auto &owner = roots.at(root); owner.fog)
+                materials(*root, *owner.fog, "hidden or drawn " + owner.kind);
+        };
+        effect(nodes.repairGlass, "Vehicle's smoke");
+        effect(nodes.repairLight, "Vehicle's fire");
+        for (const auto *light : nodes.lights)
+            effect(light, "Vehicle's light");
+        effect(nodes.siren, "Vehicle's siren");
+    }
+};
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -3327,6 +3509,12 @@ void retail(const std::filesystem::path &directory) {
             rejection([&] { session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost()); });
         const auto drawn = session->boundary().takeMeshDraws();
         const auto drawnCalls = session->boundary().takeDriverCalls();
+        {
+            DrawnFog fog;
+            fog.frame(*session, {}, {}, drawn);
+            require(fog.seen["Item glow"] == 1 && fog.seen["LevelObject"] && fog.seen["Player"] && fog.seen["Player's shadow"],
+                    "OG-746: the first frame draws an Item with its glow, and the Player with his shadow");
+        }
         const auto &registered = session->boundary().registrations();
         std::cout << "OG-387 drawAll over it: " << registered.size() << " registrations, stop: "
                   << (walkStop.empty() ? std::string("none") : walkStop) << '\n';
@@ -4983,6 +5171,110 @@ void og670UsedCarCategory(RetailWorldSession &session, RetailGameObjectManager &
               << elevens << ", then " << lists.typeCount(3) << " and " << lists.typeCount(11) << '\n';
 }
 
+// OG-746 (from the city's tap lock test): a touch beside the HUD, through the production ApplicationPlayInput, CHudManager
+// and CameraManager. CameraManager::processTouchRelease 0x333095: a release within 499 ms is a tap; tappedTarget 0x332f95
+// gives getClickedTarget 0x332cf5 the ray of the touched point, and that takes list 0's objects that are shown, on the
+// screen, alive and have +4 bit 2. The hit becomes the Player's target (0x333194); the same one again (0x333188) or
+// nothing (0x3331f8) lets the target go, and a second tap within the time of a double tap too.
+void tapToLock(Application &app, RetailWorldSession &session, const std::function<void()> &frame) {
+    ApplicationPlayInput input({session, app.touch, app.hud, app.camera, app.menuRuntime, app.stateMachine,
+                                [] { return std::array<std::int32_t, 2>{480, 320}; }});
+    const auto &player = session.player();
+    const auto step = [&] {
+        input.beforeHud(33.0);
+        session.hud().update(33.0);
+        input.afterHud();
+        frame();
+    };
+    // The Player steps in front of a man on the street, as a player walks up to somebody.
+    RetailNpc *man = nullptr;
+    const auto standBefore = [&] {
+        const auto at = man->getPosition(), front = man->getFront();
+        player->setPosition({at[0] + 200 * front[0], at[1] + 200 * front[1], at[2]});
+        player->turnToward(RetailActorHeadingPoint{at[0], at[1], at[2]});
+        player->sceneNode()->root().updateAbsolutePosition(true);
+        for (int i = 0; i < 10; ++i)
+            step();
+    };
+    // The screen point whose ray passes nearest to `at`, by the ray of the original (tests/retail_visibility.cpp).
+    const auto pointOf = [&](const std::array<float, 3> &at) {
+        std::array<short, 2> best{-1, -1};
+        float least = 0.f;
+        for (short y = 40; y < 280; y += 4)
+            for (short x = 40; x < 440; x += 4) {
+                const auto ray = retailVisibilityRayFromScreen(*session.boundary().cameraViewFrustum(), x, y, 480, 320);
+                float length = 0, dot = 0, off = 0;
+                for (int i = 0; i < 3; ++i) {
+                    length += (ray[1][i] - ray[0][i]) * (ray[1][i] - ray[0][i]);
+                    dot += (ray[1][i] - ray[0][i]) * (at[i] - ray[0][i]);
+                }
+                for (int i = 0; i < 3; ++i)
+                    off += std::pow(at[i] - ray[0][i] - (ray[1][i] - ray[0][i]) * dot / length, 2.f);
+                if (dot > 0 && (best[0] < 0 || off < least))
+                    best = {x, y}, least = off;
+            }
+        return best[0] >= 0 && least < 50.f * 50.f ? std::optional(best) : std::nullopt;
+    };
+    const auto touch = [&](const std::array<short, 2> &at, int frames) {
+        require(app.touch.fingerBegan(77, Point2D<short>(at[0], at[1])), "OG-746: the finger landed");
+        for (int i = 0; i < frames; ++i)
+            step();
+        app.touch.fingerEnded(77);
+        step();
+        step();
+    };
+    const auto onMan = [&](int frames) {
+        const auto at = pointOf(man->getPosition());
+        require(at.has_value(), "OG-746: the man left the screen");
+        touch(*at, frames);
+    };
+    const auto pause = [&] {
+        for (int i = 0; i < 20; ++i) // no double tap
+            step();
+    };
+    // The cinematic ended without its script's CamDefault.
+    app.camera.enterMode(session.host().playerCameraHost(), 0, retailPlayerCameraObject, 0.f, 0);
+    std::vector<std::weak_ptr<RetailLevelObject>> men;
+    for (auto *entry = session.loader().manager()->lists().first(0); entry; entry = entry->next())
+        if (auto *npc = dynamic_cast<RetailNpc *>(entry); npc && !(npc->flags() & 4u))
+            men.push_back(npc->weak_from_this());
+    for (const auto &each : men) {
+        man = dynamic_cast<RetailNpc *>(each.lock().get());
+        if (!man || !man->enabled() || !man->sceneNode() || man->isDead() || man->getVehicle())
+            continue;
+        standBefore();
+        if (!each.expired() && man->sceneNode() && pointOf(man->getPosition()))
+            break;
+        man = nullptr;
+    }
+    require(man != nullptr, "OG-746: a man on the street");
+    require(app.camera.mode == 0 && app.camera.target == retailPlayerCameraObject && !player->targetLocked,
+            "OG-746: the follow camera, and nobody locked");
+    onMan(2);
+    require(!player->targetLocked, "OG-746: a tap locked a man without +4 bit 2");
+    man->tagForKill(true);
+    require((man->flags() & 4u) != 0, "OG-746: NPC::tagForKill 0x2fd661 sets +4 bit 2");
+    standBefore();
+    pause();
+    onMan(20); // 660 ms
+    require(!player->targetLocked, "OG-746: a drag locked the man under it");
+    pause();
+    onMan(2);
+    require(player->targetLocked && app.camera.mode == 1, "OG-746: a tap did not lock the man, or the lock camera did not start");
+    pause();
+    onMan(2);
+    require(!player->targetLocked && app.camera.mode == 0, "OG-746: a tap on the locked man did not let him go");
+    pause();
+    onMan(2);
+    require(player->targetLocked, "OG-746: a tap did not lock the man again");
+    pause();
+    touch({240, 45}, 2); // the sky
+    require(!player->targetLocked, "OG-746: a tap on nothing did not let the man go");
+    pause();
+    man->tagForKill(false);
+    std::cout << "OG-746: a tap locks, the next one or a tap on nothing releases, a drag or a man without bit 2 does nothing\n";
+}
+
 void retailStealOccupiedCar(const std::filesystem::path &directory) {
     std::vector<unsigned> played;
     auto app = std::make_unique<Application>(directory, std::make_unique<RecordingMedia>(played));
@@ -5019,11 +5311,14 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     // OG-651: the last drawAll's trail draws by trail manager index, checked against the trails and the call order.
     std::map<std::size_t, RetailVideoDriverVertexDraw> trailDraws;
     std::vector<RetailVideoDriverMeshDraw> lastMeshDraws;
+    std::vector<RetailVideoDriverVertexDraw> lastVertexDraws;
+    DrawnFog fog;
     std::set<const RetailActorSceneNode *> beforeTrails, afterTrails; // the transparent actor nodes of that drawAll
     const auto checkTrails = [&] {
         auto &boundary = session->boundary();
         const auto &trails = *session->host().trailManager();
-        const auto vertexDraws = boundary.takeVertexDraws();
+        lastVertexDraws = boundary.takeVertexDraws();
+        const auto &vertexDraws = lastVertexDraws;
         const auto calls = boundary.takeDriverCalls();
         trailDraws.clear();
         beforeTrails.clear();
@@ -5100,9 +5395,10 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
             (void)session->boundary().takeVertexDraws();
             (void)session->boundary().takeMeshDraws();
             session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
-            (void)session->boundary().takeBatchDraws();
+            const auto batchDraws = session->boundary().takeBatchDraws();
             lastMeshDraws = session->boundary().takeMeshDraws();
             checkTrails();
+            fog.frame(*session, batchDraws, lastVertexDraws, lastMeshDraws);
             for (const auto &draw : lastMeshDraws) {
                 if (draw.source != RetailVideoDriverMeshDraw::Source::actorParticles)
                     continue;
@@ -5356,6 +5652,7 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         require(trailManager.used(t) && trailManager.trail(t).visible() && trailDraws.count(t),
                 "OG-651: the other car's trails are still drawn");
     std::cout << "OG-651: trails drawn under two braking cars; one car destroyed while its trails fade\n";
+    tapToLock(*app, *session, frame);
     // OG-663: a traffic car beside the Player burns for 5 s and explodes: its emitters in the camera's view are drawn.
     RetailVehicle *victim = nullptr;
     float nearest = 0.f;
@@ -5375,6 +5672,14 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     require(particleDraws > 0, "OG-663: the exploding car's particle nodes were drawn");
     std::cout << "OG-663: " << particleDraws << " particle draws in the 200 frames of a car's 5 s fire and its explosion\n";
     og670UsedCarCategory(*session, manager);
+    for (const auto &[kind, count] : fog.seen)
+        std::cout << "OG-746 fog: " << count << ' ' << kind << '\n';
+    for (const char *kind : {"city batch", "city billboard", "sky box", "sun glow", "trail", "Player", "Player's shadow", "Character",
+                             "Character's shadow", "Vehicle", "pooled Vehicle's shadow", "hidden or drawn Vehicle's smoke", "hidden or drawn Vehicle's fire",
+                             "explosion", "lock sign", "hidden or drawn Vehicle's light", "hidden or drawn Vehicle's siren"})
+        require(fog.seen[kind] != 0, std::string("OG-746: no frame of the drive drew: ") + kind);
+    require(fog.seen["Vehicle's fire"] + fog.seen["Vehicle's fire of a scene grabbed again"] != 0, "OG-746: the car's fire was drawn");
+    fog.grabbedAgain(*session);
     // The session ends with trails still fading: ~GS3DStuff's vehicles free them and the manager goes with the session.
     require(trailManager.trail(kept[0]).visible() && trailManager.trail(kept[1]).visible(),
             "OG-651: two trails are live at the session's teardown");

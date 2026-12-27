@@ -1,6 +1,20 @@
-#include "city_assets.h"
-#include "city_particles.h"
+#include "bres_animation.h"
+#include "bres_mesh.h"
+#include "bres_reader.h"
+#include "bres_scene.h"
 #include "filesystem.h"
+#include "game_assets.h"
+#include "metatype_loader.h"
+#include "navigation_loader.h"
+#include "retail_actor_graph.h"
+#include "retail_animation.h"
+#include "retail_collada_animator.h"
+#include "retail_material.h"
+#include "retail_particles.h"
+#include "retail_timeline.h"
+#include "retail_world_resources.h"
+#include "script_program.h"
+#include "world_session.h"
 #include "texture.h"
 #include "vorbis_audio.h"
 #include "retail_radio.h"
@@ -201,13 +215,22 @@ bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
 
 bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::set<std::string>& textures)
 {
+    // The session's own table: LevelObject::loadHighlights 0x316a85 makes one scene pool per highlight model.
     CityAnimationLibraries libraries(assets);
-    const auto highlights = loadCityHighlights(assets, libraries);
-    if (highlights.empty()) throw std::runtime_error("Empty retail highlight table.");
+    RetailColladaAnimatorDatabase animators(assets);
+    RetailActorGraph graph;
+    RetailDeviceTimer timer;
+    RetailColladaSceneFactory gameFactory(assets, animators, RetailColladaSceneFactory::Kind::gameFactory);
+    RetailScenePoolManager pools(graph, timer);
+    RetailLevelObjectHighlights highlights;
+    retailLoadHighlights(assets, "./Highlights.array", pools, gameFactory, highlights);
+    if (highlights.pools.empty()) throw std::runtime_error("Empty retail highlight table.");
     size_t surfaces = 0;
     bool ok = true;
-    for (const auto& highlight : highlights) {
-        const auto& scene = highlight.model;
+    for (const auto pool : highlights.pools) {
+        const std::string path = pools.pool(static_cast<size_t>(pool)).name();
+        const auto scene = loadCityScene(assets, path);
+        readClip(*libraries.require(path), &scene, "AUTO_SceneAnims_Range"); // throws when the model is not animated
         size_t modelSurfaces = 0;
         for (const auto& node : scene.nodes) {
             for (const auto& instance : node.geometry) {
@@ -229,7 +252,7 @@ bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::
         if (!modelSurfaces) throw std::runtime_error("Missing highlight surfaces in " + scene.path);
         surfaces += modelSurfaces;
     }
-    std::cout << highlights.size() << " animated retail highlight models, " << surfaces << " surfaces checked\n";
+    std::cout << highlights.pools.size() << " animated retail highlight models, " << surfaces << " surfaces checked\n";
     return ok;
 }
 
@@ -513,8 +536,14 @@ bool auditAudio(FileSystemBase& assets, const std::vector<std::string>& paths)
     return decoded + empty == paths.size();
 }
 
-void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& emitter)
+void auditParticleSimulation(FileSystemBase& assets, const CityScene& scene, const CityParticleEmitter& emitter)
 {
+    // The emitter's BirthRate track (SChannel+8 28) of the library that the session's animator samples.
+    constexpr uint32_t birthRateProperty = 28;
+    const auto library = loadCityAnimationLibrary(assets, scene.path);
+    const auto birthRate = std::find_if(library.tracks.begin(), library.tracks.end(), [&](const auto& track) {
+        return track.property == birthRateProperty && track.target == emitter.name;
+    });
     // The original irr::ps port (OG-152) over the scene's own SEmitter and BirthRate track.
     auto simulation = cityParticleSystem(scene);
     constexpr float step = 1.f / 60;
@@ -522,17 +551,19 @@ void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& 
     float seconds = 0;
     for (unsigned frame = 0; frame < 600; ++frame) {
         const auto elapsedMs = frame * step * 1000;
-        simulation.settings.birthRate = cityParticleBirthRate(emitter, static_cast<int32_t>(elapsedMs));
+        if (birthRate != library.tracks.end())
+            simulation.settings.birthRate = sampleRetailAnimationLibraryTrack(*birthRate, static_cast<int32_t>(elapsedMs),
+                birthRate->interpolationSelector ? RetailAnimationInterpolation::linear : RetailAnimationInterpolation::step)[0];
         seconds += step;
         simulation.update(seconds);
-        const auto particles = cityParticles(simulation);
+        const auto& particles = simulation.particles();
         emitted |= !particles.empty();
         if (emitter.maxParticles && particles.size() > emitter.maxParticles)
             throw std::runtime_error("Particle emitter exceeded its authored limit.");
         const auto finite = [](float component) { return std::isfinite(component); };
         for (const auto& particle : particles) {
             const auto color = retailMaterialRgba(particle.color);
-            if (particle.age >= particle.lifetime || particle.size < 0 || !finite(particle.size) ||
+            if (particle.age >= particle.life || particle.size < 0 || !finite(particle.size) ||
                 !std::all_of(particle.position.begin(), particle.position.end(), finite) ||
                 !std::all_of(particle.velocity.begin(), particle.velocity.end(), finite) ||
                 !std::all_of(color.begin(), color.end(), finite))
@@ -847,7 +878,7 @@ try {
             if (!scene.particleEmitters.empty()) {
                 ++particleScenes;
                 for (const auto& emitter : scene.particleEmitters) {
-                    auditParticleSimulation(scene, emitter);
+                    auditParticleSimulation(assets, scene, emitter);
                     ++simulatedEmitters;
                     particleTracks += emitter.tracks.size();
                 }
