@@ -1,12 +1,12 @@
 # Original indexed metatype catalogue
 
 `loadCityMetatypeCatalog` exposes the real ordered `metatypes.gmap` records for
-native object construction. It reuses the existing private `CityDataReader` and
+native object construction. It reuses the private `CityDataReader` and
 its bounded record/string operations; there is no second production parser.
 The file begins with a big-endian count and each entry has a big-endian payload
 length. Every payload is copied before reading its signed type. The retained
 `encoded` bytes therefore include type, serialized name and all remaining object
-fields, including kinds not yet implemented by the native object manager.
+fields.
 
 All196 supplied slots survive in original order. Their payloads total37,000
 bytes; the complete file is37,788 bytes including count and record framing.
@@ -52,8 +52,7 @@ the retained payloads through the same bounded reader. No separate lowercase
 prefix loop or filtered/reindexed name table remains. The original requirement
 for a nonempty catalogue during actual spawn binding is unchanged.
 
-The catalogue owns every copied payload. Future native manager pointers/sizes
-must derive from those owned bytes, keeping the catalogue alive and avoiding
+The catalogue owns every copied payload. Native manager pointers/sizes must derive from those owned bytes, keeping the catalogue alive and avoiding
 mutation/reallocation while borrowing. It does not cast original ARM pointers,
 retain a loaded game object, instantiate unknown factory kinds, create pools or
 replace an unavailable object constructor. A city-loading path without spawn

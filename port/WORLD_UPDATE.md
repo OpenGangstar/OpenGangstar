@@ -1,6 +1,6 @@
 # Native fixed-step world update
 
-OG034 implements the physics leaf of `GS3DStuff::update(StateMachine*)`, original0x002e078d, on the caller's genuine shared native Box2D2.0.1 world. It does not implement the complete original world update, construct a parallel world, replace contact callbacks, or infer missing vehicle behavior. The application owns one `RetailWorldStepState` and one `RetailWorldUpdate` binding for that shared world. Bodies, filters and listeners installed by the existing terrain/actor/contact components participate in the real Step.
+OG034 implements the physics leaf of `GS3DStuff::update(StateMachine*)`, original0x002e078d, on the caller's genuine shared native Box2D2.0.1 world. It does not construct a parallel world, replace contact callbacks, or infer missing vehicle behavior. The application owns one `RetailWorldStepState` and one `RetailWorldUpdate` binding for that shared world. Bodies, filters and listeners installed by the existing terrain/actor/contact components participate in the real Step.
 
 ## Original evidence
 
@@ -26,11 +26,11 @@ The literal pool at0x2e0b00/04/08 contains float1000,0x3c888889 and float1. Do n
 
 ## Clock and host integration contract
 
-The existing Windows runtime already reads `std::chrono::steady_clock` in `vulkan.cpp`. There is no existing native shared-world accumulator to reuse; the animation clock represents another timeline and must not become this clock. The new physics leaf accepts raw uint32 elapsed milliseconds and creates no additional wall-clock timer or competing last-tick state. The actor host should obtain integer milliseconds from its existing single clock epoch, subtract uint32 current-minus-previous modulo2^32 and pass that value here. Truncating every floating frame delta independently loses fractional time and does not reproduce an integer device clock. A wrapped previous0xfffffff8/current9 yields17ms and one step.
+`RetailWorldUpdate::advance` accepts raw uint32 elapsed milliseconds and creates no wall-clock timer or last-tick state of its own. The caller subtracts uint32 current-minus-previous modulo2^32 of one integer device clock and passes that value. Truncating every floating frame delta independently loses fractional time and does not reproduce an integer device clock. A wrapped previous0xfffffff8/current9 yields17ms and one step.
 
 Original GS3DStuff::wakeup/resume reset lastTime from the device timer; they do not clear application accumulator/counter. The host must preserve this shared state across pause/resume and reset only its appropriate timestamp. This leaf does not own/commit lastTime: the complete original update commits it at0x2e0a8c, outside the leaf. Frame work before/after this boundary must use the host's single captured elapsed/timestamp, rather than advance animation or physics with separately sampled clocks.
 
-Original actor updates, including Character animation/body velocity, precede the leaf. Original player/actor scene synchronization, camera/trails and other world work follow it. Those are mandatory future controller/host operations, not empty substitutes installed here. A direct on-foot host can compose its genuine body/height/animation components before/after this leaf, but that does not establish complete GS3DStuff::update integration.
+Original actor updates, including Character animation/body velocity, precede the leaf. Original player/actor scene synchronization, camera/trails and other world work follow it. `RetailGS3DStuff::update` (retail_state_machine.*) composes them in the original order; the session runs it each frame (WORLD_LOAD.md).
 
 `RetailWorldVehicles` is a required host interface. It represents the actual eligible vehicle vector prepared by the preceding original object/despawn pass, preserving order and identities. It must resolve the current indexed vehicle on each operation and implement actual Update(int), UpdatePhysic(float) and stepPhysic() behavior. It must not map present but unported vehicles to an empty vector or no-op callbacks. A genuinely empty eligible collection is valid and still steps the shared world. Native pointers/indices retain their full width; no ARM pointer truncation or copied vector snapshot is used.
 

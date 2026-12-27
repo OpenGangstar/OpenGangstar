@@ -18,7 +18,7 @@ family has at least 90% of its bytes in functions with implemented evidence; `pa
 or partial evidence or a curated uncited native adaptation (named in the notes). Third-party and platform
 families are classified by the native replacement the build actually uses. Implemented evidence states that
 native code reproduces cited original behavior; it does not by itself establish that all callers are composed
-into the running game (see `CLAUDE_HANDOFF.md`).
+into the running game (see `STATUS.md`).
 
 ## Inputs
 

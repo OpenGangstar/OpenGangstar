@@ -189,16 +189,13 @@ compiled into `tests/retail_billboard_fixtures.inc`:
 
 The original never compiles a billboard subtree into the static batch: every root is
 hidden at load step 4, and ISceneNode+0x12c is hierarchical (BATCH_GRID.md, executed by
-the OG-144 oracle). The edge-on palms of OG-138 came from compiling the mesh children at
-their load-time matrices.
+the OG-144 oracle).
 
 OG-378: one owner per billboard. The OnAnimate state (RetailCustomBillboard, the root's
 relative and stored absolute matrices, the subtree's stored matrices) lives in
-`RetailCityScene` only: the session's (`RetailWorldSession::cityScene()`, walked by the
-scene manager root walk, OG-373) or, on the switch-off CityRender, which has no session, the
-one `CityStaticBatches` builds for its own step-3 / step-4 city (`cityScene()`).
+`RetailCityScene` only (`RetailWorldSession::cityScene()`, walked by the scene manager root walk, OG-373).
 
-Each frame, `CityStaticBatches::update` (switch-off path) does the following:
+Each frame:
 
 1. It runs the visibility pass (GS3DStuff::update's updateVisibility).
 2. It runs the root walk's billboard roots in BuildRootNodes order:
@@ -224,12 +221,7 @@ Not modelled:
   +0x1d8 is 0. The billboard ctor's CRootSceneNode ctor stores +0x1d8 = 1 (0x2f7af2) and
   nothing else writes it, so a billboard root registers through ISceneNode::OnRegisterSceneNode
   directly and +0x1dc has no reader (OG-378 review). The root's register itself is not composed.
-- On the switch-off path the walk time is the `batchTick` stand-in (SCENE_MANAGER.md), and
-  the city node / light walks are not composed there (nothing on that path reads them). The
-  city billboards have no parent and no armed animation, so the time only lands in +0x208 /
-  +0x1dc.
 - Any billboard animation clip. The retail city billboards have none.
 
 Opening smoke test, frame 10 (the four palms of the opening shot), before and after:
 `port/build/reviews/OG-144/compare_frame_10.png`.
-

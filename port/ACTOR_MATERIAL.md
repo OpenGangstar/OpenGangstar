@@ -158,7 +158,7 @@ NULL == NULL and sets nothing, so its hash keeps the ctor's texture bits (word0
 Vehicle body store, whose ./car_texture.tga and ./car_texture_damage.tga both
 exist in the supplied data, so it never stores NULL and no run reaches the edge.
 
-## Checked input domain and remaining hosts
+## Checked input domain
 
 The original allocates one raw binding slot per actual buffer, then writes the
 authored binding count. A missing entry can retain uninitialized allocator
@@ -169,14 +169,10 @@ The other10 kind1 splines have no mesh. Original adversarial execution with
 poisoned allocation proves the missing-slot and extra-store cases. This is an
 explicit native safety boundary, not parity with legacy undefined memory use.
 
-This supplies genuine static prepared material ownership and scalar mutation,
-not the complete Character animation/material/render host. Original CMaterial
+This supplies static prepared material ownership and scalar mutation. Original CMaterial
 get0x2a2625 can also observe dynamic CImage texture replacement and adjust
 texture refs/dirty state; that image owner path is not represented by current().
-General reprepare/read-only-material rendering, external material databases,
-texture/driver ownership, renderer submission/culling and full world scheduling
-remain separate. No empty image callback or fabricated renderer multiplier is
-added. Existing055 skin-cache and077/078 scene behavior are preserved.
+MATERIAL_RENDERERS.md and ACTOR_RENDERING.md describe the renderers and the drawing.
 
 Validation covers real Player/jail factory materials, root-local sharing,
 indexed duplicate/case controls, source/proxy material separation, detached

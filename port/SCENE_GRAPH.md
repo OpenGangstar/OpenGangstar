@@ -117,5 +117,5 @@ Production users:
 Still unported:
 
 * Authored-node reparenting or drops.
-* The K03 highlight `removeChild` host (no producer, no graph).
+
 * Nested skin-node drawing through a parent scene's draw list.

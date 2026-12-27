@@ -4,8 +4,7 @@
 singleton (Map.cpp) that it drives. It is renderer independent: `draw2d` emits `RetailHudCommand`s
 (retail_hud.h) in the original call order. The older approximate helpers in the same files
 (`retailMinimapUv`, `retailMinimapSample`, `retailMinimapMarkerOffset`, `retailMinimapScale`,
-`retailMinimapAnimationStep`) stay for the asset audit. vulkan.cpp no longer uses `retailMinimapSample`
-or `retailMinimapMarkerOffset`.
+`retailMinimapAnimationStep`) stay for the asset audit. The game does not use them.
 
 ## What is ported
 
@@ -184,53 +183,10 @@ case (the draw2d trace with no followed object).
 - **Inputs.** `RetailHud::Frame::minimap` (a `RetailMinimapScene`) carries the followed object, the
   camera, the wanted level and the tracked-object source. When it is null, MiniMap +68 is null.
 
-## Vulkan integration (vulkan.cpp, minimap code only)
+## Drawing (OG-407)
 
-`CityRender` builds the ported MiniMap from the huds sprite. It checks that frames 5 and 22 are
-MINIMAP_BG and MINIMAP_NORTH, then calls `setMap(city, 1024, 1024)` and shows the MiniMap. Each
-frame that shows the minimap does the following:
-
-- **Inputs.** The followed position is the player or the occupied vehicle, with the port's km/h
-  vehicle speed (unchanged). The camera is this frame's CameraManager pose, the same eye/target that
-  OG-138 feeds the visibility pass.
-- **Tracked objects.** The existing `CityRender::MinimapTarget` route position and the tagged kill
-  targets become tracked objects. Each one has the ICON_CHECKPOINT animation, category 1 and
-  `flag` true.
-- **Map.** The texture quad's UVs are the `drawMapImage` source corners mapped through the
-  `setTextureTransform` matrix. This replaces `retailMinimapSample`.
-- **North.** MINIMAP_NORTH is drawn at the `draw2d` position, after MINIMAP_BG and before the
-  markers. This frame was not drawn before.
-- **Markers.** Marker positions are `calculateXYOffset` with the `draw2d` clip, drawn only at x > 0
-  and y > 0. This replaces `retailMinimapMarkerOffset` (the shrink-to-limits clamp).
-
-On the first such frame the smoke run printed this line:
-
-```
-Presented the original MiniMap through Vulkan: map source 194,684..271,761, scale 1.5,
-rotation -0.0174558, top-left UV 0.169731,0.650015, north at 52,16, 1 tracked.
-```
-
-A one-off comparison with the replaced approximation on that frame gave these results. The six map
-UVs agreed within 0.0005, and the rotation sign was consistent. The difference comes from the
-original's integer source rectangle. The marker moved from (0.99, 0.04) to (-0.5, -0.5) pixels from
-the centre.
-
-**Not replaced.** These parts are not exact comparisons:
-
-- **Player arrow.** The arrow keeps its unrotated MINIMAP_PLAYER overlay, and its shadow is not
-  drawn. TargetMarker's angle needs the followed object's `GetFront`. The port's yaw conventions
-  are not proven to match it, so the scene passes no front. The arrow position (45, 48) is the same
-  as the original's.
-- **Blip animation step.** It keeps the existing route-start timing. The port has no real
-  `displayOnMinimap` registration time.
-- **A route target at the followed object.** This is the occupied vehicle on the port's
-  `nextVehicle` route. It keeps the centred marker. The original's zero-length return applies only
-  to a real registration.
-
-## Switch-on draw (OG-407)
-
-On the switch-on path (ApplicationWorld) CHudManager's draw list goes through the application's `RetailVideoDriver2D`
-(retail_video_rect.h), which now executes Map::draw 0x328c49's calls (llvm-objdump --mcpu=arm1136jf-s):
+CHudManager's draw list goes through the application's `RetailVideoDriver2D`
+(retail_video_rect.h), which executes Map::draw 0x328c49's calls (llvm-objdump --mcpu=arm1136jf-s):
 
 - **Map +0.** The Map singleton's texture is `RetailMapState::texture`, the video-driver identity Map::setMap 0x328b41's
   `driver->getTexture` returned (the session's Player context writes it; it was a word of that context before). The
@@ -242,32 +198,19 @@ On the switch-on path (ApplicationWorld) CHudManager's draw list goes through th
   0x28f29c) and the texture is not a render target. The batching flush's identity texture matrices (+0x4d4, set only
   inside flush 0x2c6040..0x2c6096) are not the 2D path's. So a texture coordinate (s, t) samples (M0 s + M4 t + M8,
   M1 s + M5 t + M9): `retailTextureMatrixCoordinates` (retail_sprite_globals.h), which the CPU raster
-  `retailDriver2DDrawQuad` applies per fragment and the switch-off quad's vertices use too (one mapping).
+  `retailDriver2DDrawQuad` applies per fragment.
   beginScene2D 0x2c9400 resets ETS_TEXTURE_0 (0x2c949e).
 - **draw2DImage(texture, pos, source, NULL, 0xffffffff, true).** Map::draw calls vt+0xbc, CCommonGLDriver::draw2DImage
   0x2c470d: set2DTexture(texture, true), set2DUseVertexAlpha(alpha != 0xff), dest (pos, pos + |source size|), the
   colour in all four corners, draw2DRectangle 0x2c77c5, whose texture branch with a NULL clip calls drawQuads directly.
   GL_LINEAR / GL_REPEAT sampling and material 0x1a, as every 2D draw (OG-337).
 
-The retail-session smoke draws it at update 587 (HUD.md; SCENE_MANAGER.md "OG-407"). The switch-off CityRender keeps
-its GPU quad: its texture-matrix UVs now come from the shared mapping, and its 127 opening-smoke frame dumps are
-byte-identical before and after.
-
-## Opening smoke test
-
-`gangstar-wch.exe <extracted> --save-dir <fresh temp dir> --opening-smoke-test` exits 0 with the
-ported MiniMap drawing. The run used a new directory under %TEMP%, not the user's saves.
+The opening smoke draws it at update 587 (HUD.md; SCENE_MANAGER.md "OG-407").
 
 ## Limitations
 
 - **libm.** cos/sin/acosf/cosf/sinf/sqrt are modelled as correctly rounded host functions (the oracle
   does the same). Bionic's results could differ in the last bit for some inputs.
-- **Texture matrix meaning.** The Vulkan UV mapping assumes Irrlicht's GL texture-matrix convention:
-  `(u, v, 1)` with the translation in M[8]/M[9]. The command stream is proven; the renderer's meaning
-  of it is not.
-- **No live registrations.** Script `displayOnMinimap` call sites, NPC/vehicle registrations and the
-  WaitEscape marker are outside this task. They still reach the MiniMap only through the
-  `MinimapTarget` routes in vulkan.cpp (SCRIPT_VM.md).
-- **Item tracking.** The category-15 Item path (wanted level and `unlocked`) is proven, but no
-  Vulkan caller provides Items.
-- **Touch.** MiniMap touch handling (`processTouch`, opening the pause map) is not ported.
+- **Item tracking.** `ApplicationWorld` passes the kind and `unlocked` of the session's Items (category 15).
+- **Touch.** A touch on the MiniMap goes through `VirtualButton::processTouch` 0x32c729 and
+  `processTouchRelease` 0x32c68d, as in the original.

@@ -1,10 +1,8 @@
 # Original jump-surface height and state
 
 OG-020, native baseline80705a2. This component implements the original snapshot,
-jump-height query and composition with the ordinary terrain wrapper. It does not
-implement authored jump-body creation, actor steering, vehicle airborne dynamics,
-vertical impulses, animation or the production game-loop binding. Existing approximate
-CityTerrain jumpRamps are not inputs to this component or evidence of its parity.
+jump-height query and composition with the ordinary terrain wrapper. The jump bodies are made by the producer
+(JUMP_SURFACE_PRODUCER.md).
 
 ## Original evidence
 
@@ -164,14 +162,7 @@ Build/test results and artifact hashes are recorded in the submitted ignored
 OG-020-report.md and OG-020.patch. No matching-project edits, manual gameplay or
 mission progression are used for validation.
 
-## Remaining work
+## In the game
 
-Authored jump-body producers still need their original vertex ordering, metadata
-heights and opaque flag sources bound to decoded scene data. Existing approximate
-rendering ramps do not establish that contract. The host must dispatch every relevant
-owner to the correct existing jump and terrain components. Complete actor/controller
-clock, jump-related animation, vehicle airborne systems, collision-listener side
-effects, proximity helper IsPositionOnJump0x31a67d and other consumers of raw byte113
-remain separate unimplemented branches. This component adds no guessed implementation
-for them. Terrain's existing explicit12-body-capacity and original-world bounds
-limitations remain unchanged.
+The jump bodies come from the authored `Jump` nodes of the city (JUMP_SURFACE_PRODUCER.md, VISIBILITY.md "Production scene
+host"). `PhysicAttributes::IsPositionOnJump` 0x31a67d is in `retail_jump.h` and is used by the vehicles (VEHICLE.md).

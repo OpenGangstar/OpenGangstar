@@ -20,8 +20,7 @@ host-owned manager object.
 | `LevelObject::setupSceneNode` vtable+0x8 | `RetailScenePoolOwner::setupSceneNode(poolID, scene, count, parameters)` |
 | `CCustomFileSystem::getAbsolutePath` | Identity, as in the original override, which returns its input |
 
-The timer, the Collada database/factory dispatch and LevelObject are not yet
-ported owners, so they are explicit injected interfaces. A factory must return a
+The timer, the Collada database/factory dispatch and LevelObject are explicit injected interfaces. A factory must return a
 genuine scene or throw. A null scene, or a pool created with a null factory, is
 rejected with an exception. The original default-factory path for a NULL
 `CColladaFactory*` is not ported. Scene type is the existing `RetailActorScene`,
@@ -127,8 +126,4 @@ report text and teardown order.
 
 ## Limits
 
-The native Collada database cache, the default factory, the device timer and
-LevelObject owners remain host prerequisites. They are injected, not simulated.
-No caller in the port uses the pool yet. Integration into Character, NPC,
-Vehicle and Item spawning is separate work. Nothing in the original schedules
-`reclaimGarbage` from `update`, and no caller is invented here.
+Nothing in the original schedules `reclaimGarbage` from `update`, and no caller is invented here.

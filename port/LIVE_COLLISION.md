@@ -125,6 +125,4 @@ geometry, fraction/scratch and binding tests remain enabled.
 The ignored research report provides exact scripts, hashes, commands and build
 results. Getter exceptions during legacy Box2D stepping are fatal binding errors;
 the world is not a supported recovery boundary. Bind correct supported resources
-before stepping. This slice supplies a real retained filter/body/steering binding;
-the complete production actor factory, world host, vehicle transfer, AI and game
-contact-listener installation remain separate integration work.
+before stepping.

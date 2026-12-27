@@ -4,8 +4,8 @@ Status: **implemented** in `retail_game_object_manager.h/.cpp`, with
 `tests/retail_game_object_manager.cpp`. Every retail level object file and every
 valid metatype payload loads natively. The resulting creation sequence matches
 original ARM execution line by line. The derived object kinds (Vehicle, NPC,
-Weapon, SceneCamera and the others) are **not ported**. They are reached through
-a required creator interface. See "Boundaries".
+Weapon, SceneCamera and the others) are reached through
+a required creator interface, `RetailCanonicalGameObjectFactory` in the session. See "Boundaries".
 
 | Original (Thumb) | Native |
 | --- | --- |
@@ -246,10 +246,10 @@ CTest runs the synthetic checks without retail data. They cover:
 * tail-byte seek;
 * genuine destruction through the lists.
 
-## Boundaries (not claimed)
+## Boundaries
 
-* **Derived kinds are not ported.** Their constructors, derived Load tails,
-  WarmUp overrides and destructors are required creator implementations.
+* **Derived kinds.** Their constructors, derived Load tails,
+  WarmUp overrides and destructors belong to the creators (LEVEL_OBJECT.md, VEHICLE.md, NPC.md, WEAPON.md).
   Examples:
   * Item::Load and Rocket::Load delete the name after the base Load.
   * NPC, Item and Vehicle WarmUp call `SceneNodeManager::manage`.
@@ -259,16 +259,13 @@ CTest runs the synthetic checks without retail data. They cover:
   * Vehicle::Load uses CCarFactory.
   * SpawnPoint has spawn-group tables.
 
-  The proof covers the GOM dispatch, framing and placement with the genuine
-  base Load state. Derived tails are not executed on either side, so any change
-  they make to flags or the selector before Add is *unverified*. In retail data,
+  The oracle of this document covers the GOM dispatch, framing and placement with the genuine
+  base Load state. Derived tails are not executed on either side. In retail data,
   no Item has flag 0x100 or bit 1. That rules out the Item::lock RemoveAndDestroy
   and hide branches in the source.
 * Pool ids in the original probe are captured values (first-request order).
   Native ids come from the real OG-103 pool, and they agree.
 * OG-136 (WORLD_LOAD.md) adds `SpawnGameObject`, the GS3DStuff::load /
   World::AddFromDescriptor driver with `LevelObject::setup` sequencing, and the
-  canonical Vehicle/NPC creators (`RetailCanonicalGameObjectFactory`). Tag-3
-  records now also carry their record image (`RetailVehicleRecord::encoded`)
-  for the existing Structs::Car decoder. The remaining creators stay required.
-  No production caller constructs the manager yet.
+  canonical Vehicle/NPC creators (`RetailCanonicalGameObjectFactory`). Tag-3 records also carry their record image (`RetailVehicleRecord::encoded`)
+  for the existing Structs::Car decoder.

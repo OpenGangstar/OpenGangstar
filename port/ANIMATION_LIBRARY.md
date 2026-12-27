@@ -85,20 +85,14 @@ names the library once, `./anim_ingame.bdae` (.rodata 0x41bcb0, passed to
 `RetailColladaAnimatorDatabase` is a `CityAnimationLibraries`, so the DefaultFactory
 animators, the Character globals (`RetailActorAnimationGlobals(CityAnimationLibraries&)`)
 and the clip readers share one library instance. The session builds its database
-before the globals, which require the library at session construction as before.
-The renderer load passes one database to `loadCityOpening`, `appendCitySpawnMeshes`
-(`loadCitySpawnActors`) and `loadCitySpawnCars`, then keeps it as Vehicle::loadExplosion's
-database. The opening's checkpoint and highlight clips are cut from the same owner's
-library of their scene, once per scene name rather than once per checkpoint. The
-per-consumer decodes (three in the opening / spawn loaders, the globals' own, the
-separate catalogue loader and `readClip(const CityScene&)`) are removed.
+before the globals, which require the library at session construction.
 
 OG-393: the vehicle libraries use the same owner. Vehicle::Load 0x30ff41 passes the
 Car door texts (+132 / +172, stored at Vehicle +0x300 / +0x304) to
 `constructAnimator(char const*, factory)` 0x298068 (calls at 0x310188 / 0x310196),
 which is `CResFileManager::load` 0x2aec78. `loadCityDoorClips(CityAnimationLibraries&,
 path)` cuts the clips from `require(path)`, so each door library is decoded once per
-load for the opening's placed car and every SpawnPoint car that names it. A missing
+load for every car that names it. A missing
 file stops with the loader's message; the original dereferences the NULL animator at
 0x3101aa. The effect scenes reach the same manager: `./p_smoke_00.bdae` and
 `./p_fire_00.bdae` (.rodata 0x41f6dc / 0x41f6f0) through `SceneNodeManager::Pool::extend`
@@ -106,10 +100,7 @@ file stops with the loader's message; the original dereferences the NULL animato
 (0x4271cc) through `Explosion::loadExplosion` 0x32f669 -> `constructScene(name, true,
 factory)` 0x297e45. Both call `CResFileManager::load` (0x297df8 / 0x297e64), and
 `constructScene(bool) const` 0x297d8d builds the scene's animator from that resource.
-`readCityParticleClip(CityAnimationLibraries&, scene)` therefore cuts the clip from
-`require(scene.path)`. The renderer loads the effect scenes under the original names
-and passes its load database. `cityParticleClip(library, scene)` is only the cut, with
-no decode. The per-record and per-call decodes are removed.
+`cityParticleClip(library, scene)` is only the cut, with no decode.
 
 The owner's keys are the exact request names, as in the original. `CResFileManager::get`
 0x2aea68 builds its key with the file system's vtable +0x20 (0x2aeaac), which is
@@ -128,8 +119,7 @@ period (`__aeabi_uidivmod` 0x2af422). `RetailColladaAnimator::applyAnimationValu
 models both (`detachedTime`, `applyAt`). Character's animator is the detached one
 (`RetailActorPose`), and every production `advanceRetailAnimation` call passes it,
 so Character samples go through `detachedTime`. Clip channels themselves are
-bound to no animator: their samplers (`sampleRetailAnimationChannel`, city_view's
-staged `sample`) take the absolute time as handed. The detached path is oracle
+bound to no animator: their sampler (`sampleRetailAnimationChannel`) takes the absolute time as handed. The detached path is oracle
 checked against 0x2af67d / 0x2af335 (port/build/reviews/OG-386/og386_clip.py).
 The weighted applyValue (vt+0x54, 0x28d89d) is not reachable in the original:
 nothing but the CSceneNodeAnimator constructors (1.0f: C1 at 0x2af828, literal
@@ -162,7 +152,7 @@ constructAnimator() const 0x297c51 applies to every SAnimation:
   key words unchecked, so this is a native domain limit, not original behaviour;
   the retail data has none.
 
-The clip readers keep the visibility tracks since OG-589 (see below), with one staged
+The clip readers keep the visibility tracks (see below), with one
 exception: `cityParticleClip`.
 
 ### OG-538: the shared clip cut keeps every float-keyed class
@@ -170,11 +160,9 @@ exception: `cityParticleClip`.
 `constructAnimator() const` 0x297c51 has no per-clip filter: the loop at
 0x297cc4..0x297cf6 calls `constructAnimation(i)` 0x297c3d for every root+16
 SAnimation and hands each non-NULL track to `addAnimationTrack` 0x2af67d. The
-clip records (root+28/+32) only bound the timeline. `readClipIndexed`
-(bres_animation.cpp) still keeps the four transform classes (1/4/5/10) only.
+clip records (root+28/+32) only bound the timeline.
 
-`cutRetailAnimationClip` (retail_animation.h) is the shared cut that reader
-should delegate to. It keeps every class whose keys are floats, in library
+`cutRetailAnimationClip` (retail_animation.h) is the shared cut. `readClipIndexed` (bres_animation.cpp) uses it. It keeps every class whose keys are floats, in library
 order, each the whole track plus the clip start:
 
 - Node tracks bind to the model node the target names: CPosition, CPositionX /
@@ -192,8 +180,8 @@ CVisibility to `RetailAnimationPoseTransform::visible`. It throws for CFloat and
 colour channels, which do not write a node pose.
 
 Census of the retail assets (`retail_collada_animator_test --assets`, and the raw
-SChannel audit in `port/build/reviews/OG-538/arm/`): 435 clips. The current cut
-drops 21 channels over 9 scenes:
+SChannel audit in `port/build/reviews/OG-538/arm/`): 435 clips. 21 channels over 9 scenes
+are of a class other than the four transform classes (1/4/5/10):
 
 - CVisibility: anim_car_explode (4 wheel tracks x 2 clips) and cop_lights (2).
 - CPositionX: beretta_flash (1).
@@ -203,48 +191,14 @@ drops 21 channels over 9 scenes:
 Material colour tracks are left out of the cut by design. They are in
 car_light_00/01, p_explosion_00, p_fire_00, p_sand_00/01 and p_smoke_00.
 
-Every consumer of these scenes reads the dropped tracks another way today:
-
-- anim_car_explode: the full `RetailColladaAnimator` (OG-511).
-- cop_lights: `readCityCopLightsClip` appends its CVisibility tracks (OG-531).
-- beretta_flash: the weapon effects' `RetailColladaAnimator`.
-- CFloat: the emitter's own `CityParticleEmitter::tracks`.
-- Colour: `readCityColorAnimationTracks`.
-
-So no scene renders differently yet. Two follow-ups are open, in files outside
-OG-538's ownership:
-
-- bres_animation.cpp: make `readClipIndexed` delegate to `cutRetailAnimationClip`,
-  and give `bindCityAnimationTracks` the cut's binding rule (a CFloat channel
-  binds to the node holding its emitter, not a node of the emitter's name).
-  Today it rebinds by node name only, so a CFloat channel of a catalog cut with
-  no model would lose its node. No door or actor library holds a CFloat track.
-- city_view.cpp: drop the CVisibility append in `readCityCopLightsClip`, and
-  give `applyAnimationChannel` the CPositionX / Y and CVisibility cases.
-
 ### OG-589: the CityAssets clip reader is the shared cut
 
-This closes the first follow-up of OG-538 and supersedes its "current cut" wording.
-
-- `readClipIndexed` (bres_animation.cpp) delegates to `cutRetailAnimationClip`; its
-  own four-class copy is deleted. Every CityAssets clip (actors, doors,
-  highlights, checkpoints, effects, the actor catalogue) now holds each library
+- `readClipIndexed` (bres_animation.cpp) delegates to `cutRetailAnimationClip`. Every clip holds each library
   track but the material colour ones.
 - `retailAnimationTargetNode` (retail_animation.h) is the one binding rule: the
   node of the target's name, or for a CFloat track the node holding that emitter.
   The cut and `bindCityAnimationTracks` both call it.
-- `cityParticleClip` leaves CVisibility channels out, as a staged exception.
-  `readCityCopLightsClip` (city_view.cpp) still appends the two cop_lights tracks
-  itself, so keeping both would bind each track twice. The exception goes together
-  with that append.
-
-`applyAnimationChannel` (city_view.cpp) still has no case for CPositionX / Y and
-CFloat, so the channels a clip gained move nothing there. The clips that gained
-some are p_explosion_00, p_fire_00 and p_smoke_00 (CFloat, which the emitter reads
-from `CityParticleEmitter::tracks`). beretta_flash (CPositionX) and
-anim_car_explode (CVisibility) are not drawn through a CityAssets clip. The
-remaining city_view / vulkan changes are in
-`port/build/reviews/OG-589/OG-589-followup-city_view.patch`.
+- `cityParticleClip` leaves CVisibility channels out.
 
 ## Original validation
 

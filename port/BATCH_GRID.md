@@ -114,7 +114,7 @@ The node is visited from `CCustomSceneManager::OnRegisterSceneNode` when not com
    - The index list is the concatenation of the visible segments' retained index ranges, in visit order (`updateIndices`, 0x2b73b1).
    - The list is rebuilt only when the record is dirty: a segment newly visible, or a different count. Otherwise the previous list is drawn again.
 
-OG-381: `RetailBatchGrid::frame` is kept for the switch-off CityRender and the fixtures. The two halves are also
+OG-381: `RetailBatchGrid::frame` is kept for the fixtures. The two halves are also
 public on their own:
 - `onRegisterSceneNode(RetailBatchGridSceneHost&)` is 0x2da2e1 against a scene manager: isVisible,
   isCullingEnabled, isCulled(this), disableCulling, the active camera's getViewFrustum, TickCount, the
@@ -124,7 +124,7 @@ public on their own:
 - `renderBatches(data)` is IBatchSceneNode::render's batch part (renderBatch 0x2b7825 per batch).
 
 `frame()` with culling enabled runs onRegisterSceneNode over a local host, then renderBatches per registration. The
-session (`--retail-session`) drives the same split through RetailWorldSessionBoundary's grid node
+session drives the same split through RetailWorldSessionBoundary's grid node
 (SCENE_MANAGER.md). `retailBatchFrustumIntersects3` is SViewFrustum::intersects3 0x219cc1, for isCulled's EAC 8.
 
 ## API contract for OG-138
@@ -297,13 +297,10 @@ AbsoluteTransformation. BuildRootNodes reparents the root to the scene root with
 changing its relative transform. The oracle's real `updateAbsolutePosition` after the move
 reproduces the native load-time absolute matrix of all 801 billboard meshes.
 
-### The 15-surface gap
+### Mesh buffers that are not drawn as district nodes
 
-The gap is OG-138's 2,861 per-node district surfaces against 2,876 registered mesh
-buffers. `city_view`'s `appendScene` builds one surface per buffer of each district SNode's
-instance mesh. It skips every SNode whose name contains `Plane` or `Jump`, and draws an
-xref as its single referenced mesh. The world graph constructs the libraries. The 15
-buffers it has in addition:
+The graph has 2,876 registered mesh buffers. Without the SNodes whose name contains `Plane` or `Jump`, and with
+an xref taken as its single referenced mesh, 2,861 remain. The other 15 buffers are:
 
 - 7 district-scene Plane meshes:
   - beverly_hills `Plane04-mesh` (100 vertices);
@@ -315,11 +312,7 @@ buffers it has in addition:
 - 6 `Plane01-mesh` markers of `emty`-typed libraries: sign_roadblock_00, 2x light_park_00
   and 3x stage_light_00. They are never drawn (database-path filter).
 - 2 extra meshes of the `china_town.bdae` xref (`Object01-mesh`, `Object02-mesh`). The
-  original constructs and compiles them. appendScene draws only `china_town-mesh`.
-
-The per-node district surfaces are not drawn since OG-138, so this affects nothing on
-screen. It does affect what they feed: collision, terrain walls and the sampler set. That
-code belongs to other tasks.
+  original constructs and compiles them.
 
 ### drawAll list sorts
 
@@ -409,8 +402,7 @@ The culling-disabled universe path is ported but was not exercised by the oracle
 step 3, before compileBatch. For every material whose layer-0 texture is
 `props_alpha.tga` or `props_alpha_01.tga`, it sets type 15
 (TRANSPARENT_ALPHA_CHANNEL_REF). When the type changes, it also ORs dirty bit 1.
-city_view already applied this rule to the per-node surfaces.
-`retailBatchCityStream` now applies it before the solid/transparent split and
+`retailBatchCityStream` applies it before the solid/transparent split and
 the SMaterial words, through `placedCityMaterialType`.
 
 **Type 15 renderer.** `CCommonGLMaterialRenderer_TRANSPARENT_ALPHA_CHANNEL_REF::isTransparent`
@@ -441,12 +433,13 @@ regenerated construction digest and 38 frame digests.
 - **`retailBatchFrameDigest`.** The frame digest moved from the test into the
   component. The production smoke test and the fixtures use the same function.
 - **Camera `opening`.** The test's camera list ends with `opening`, the
-  production opening camera (VISIBILITY.md, "Production integration"). In dump
+  production opening camera (CAMERA.md). In dump
   mode the test prints the digests instead of enforcing them.
 
 ### Production use
 
-`CityStaticBatches` (world_static_batches) builds the stream and grid once at load:
+`CityStaticBatches` (world_static_batches) turns the session's compiled grid into vertices and surfaces once at load
+("Session feed", below):
 
 - **Batch surfaces.** For each batch, it appends one CitySurface built from the
   batch SMaterial:
@@ -470,7 +463,7 @@ regenerated construction digest and 38 frame digests.
 - **Billboards (OG-144).** For each drawable mesh node of a billboard subtree, it appends
   one surface per buffer and a vertex range with the mesh-local vertices. Drawable means
   not `emty`, because render() filters those. Retail has 801 nodes.
-- **Each frame.** vulkan.cpp calls `update(camera, tick, elapsedMs, vertices)`:
+- **Each frame.** `CityStaticBatches::draw` runs, after the root walk has posed the billboards:
   - `CustomBillboardSceneNode::OnAnimate` sets the camera-facing rotation of each visible
     root.
   - The absolute matrices of its subtree are recomputed:
@@ -489,42 +482,21 @@ regenerated construction digest and 38 frame digests.
   "drawAll list sorts"). The texture table order stands in for ITexture pointers in the
   SMaterial tie-break. Otherwise it keeps registration order.
 
-The per-node district surfaces that the batch replaces are no longer drawn.
-They still feed collision and terrain walls.
-
 ## Session feed (OG-286)
 
-`CityStaticBatches` has a second constructor, fed from the world session. It borrows the objects
+`CityStaticBatches` is fed from the world session. It borrows the objects
 of `GS3DStuff::load` step 4: `RetailWorldSession::visibilityWorld()`, `batchStream()`,
-`batchGrid()` (a new non-const accessor: the grid node's per-frame records) and `octTree()`. It
-builds the same batch vertices, surfaces and billboard records as the City path, and refuses a
-grid that was not compiled from the stream it is given.
+`batchGrid()` (the grid node's per-frame records) and `octTree()`. It
+refuses a grid that was not compiled from the stream it is given.
 
 - It owns no visibility pass. In the session, `GS3DStuff::update` runs
   `GS3DStuff::updateVisibility` (`RetailWorldSession::updateVisibility`, the K23 host).
 - `CityStaticBatches::draw(visibility, scene, camera, tick, vertices)` is the drawAll half: the
   grid's OnRegisterSceneNode / render, then the billboard mesh nodes at the stored matrices of
-  `scene`, the RetailCityScene whose root walk ran the billboard OnAnimate (OG-378: draw runs none
-  of its own; on the session that is `RetailWorldSession::cityScene()`). The City path's `update`
-  is its own pass, the billboard roots' OnAnimate on its own RetailCityScene, then the same `draw`.
-- `update` and `cityVisibilityHost` throw on a session-fed instance.
+  `scene`, the RetailCityScene whose root walk ran the billboard OnAnimate (`RetailWorldSession::cityScene()`;
+  OG-378: draw runs none of its own).
 
-`retail_world_session_assets` (`retailStaticCityFeed`, tests/world_session.cpp) compares both over
-the retail session: the summary, every batch and billboard vertex, index and surface, and two
+`retail_world_session_assets` (`retailStaticCityFeed`, tests/world_session.cpp) checks the feed over
+the retail world: the summary, every batch and billboard vertex, index and surface, and two
 frames of the opening camera (`opening148`). The session grid gives the original-oracle draw list
-0x51cf5fe1673f877f, equal to the City path's, with the same billboard draws and posed vertices. The
-same function checks that the K02 boundary's fog, sky box and sun glow equal the renderer's own
-constructions (`render->fog`, `prepareCitySky`).
-
-Not switched:
-
-- vulkan.cpp still uses the City path. It constructs no `RetailWorldSession` (WORLD_LOAD.md, "Not
-  done: precise blockers", table A).
-- The session's `updateVisibility` stops at the `CreateStaticBodies` 0x2ddf79 bodies over the
-  retail world (OG-279), so the test draws the session grid with the City pass's visibility frame.
-- `CityVisibilityHost` (world_static_batches) agrees with the K23 host on the step-4 graph (type, IsVisible,
-  children; tests/world_session.cpp K23 section). It differs outside it: its `dynamicScene` has
-  only the lights and the bullet manager (no sky box, sun glow, objects, Player, Lock or impact
-  nodes), and its spawn-point and collision-body callees do nothing. Its renderables are therefore
-  the static subset of the original's; it is a consolidation target once the session drives
-  production.
+0x51cf5fe1673f877f.

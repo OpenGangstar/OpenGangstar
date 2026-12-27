@@ -2,8 +2,8 @@
 
 `retail_script_vm.h/.cpp` is a native port of the retail Script VM in
 `libsanangeles.so`. The VM decodes and dispatches every opcode of
-`Script::executeCommand` 0x00339cb9, but in production a subset of opcodes reaches host
-methods with no backing (see "Production reach of executeCommand (OG-317)").
+`Script::executeCommand` 0x00339cb9, and in the game every opcode the retail scripts use reaches its world
+(see "Production reach of executeCommand (OG-317)").
 It ports `Script::execute` 0x0033cf55, `Script::nextCommand` 0x0033ce19,
 `Script::rewind` 0x003399f1 and the Script methods those functions and
 `executeCommand` reach:
@@ -23,10 +23,7 @@ loops of `loadScript` 0x0033ef8d and `resetGame` 0x0033ed95 are
 `src/game/scripting/Script.cpp` and `ScriptManager.cpp` compile to the retail
 bytes. The port follows those sources statement by statement.
 
-Since OG-115, production playback runs on this VM: `RetailScriptExecution` in
-`retail_mission.cpp` delegates every command to `RetailScriptVm` through the
-`RetailMissionScriptHost` adapter (see "Production binding"). There is one
-interpreter.
+The game runs all its scripts on this VM ("Production binding (OG-115)"). There is one interpreter.
 
 ## Command layout and decoding
 
@@ -40,13 +37,10 @@ seeks to the record end, so trailing bytes are ignored. An opcode without a
 case returns null, and `loadScript` does not add a null command. The command
 index therefore counts loaded commands, not file records.
 
-The record framing comes from the existing reader, `loadCityScriptProgram` in
-`city_assets.cpp`, which yields `{opcode, payload}` per record. There is no
-second file parser. `decodeRetailScriptProgram` decodes only the payload
+The record framing comes from `loadCityScriptProgram` in
+`script_program.cpp`, which yields `{opcode, payload}` per record. `decodeRetailScriptProgram` decodes only the payload
 fields, using the `loadCommand` schema table (`retailScriptOpcodes()`).
-`city_assets` has typed decoders for about 40 opcodes and none for the rest, so
-a VM-side field decoder was needed. It reuses the framing and reproduces only
-the per-opcode `Read` field order. Errors are checked: a truncated payload
+Errors are checked: a truncated payload
 throws, and dropped records and trailing bytes are counted.
 
 Retail `allscripts.gmap` has 106 scripts, 12,450 commands and 93 distinct
@@ -121,8 +115,7 @@ WaitIfNotPhotographed counter), `unknown44` +44 (Dialog waits for a press),
 ## Script 33 ordering case
 
 Retail script 33 commands 42-50 are WalkTo(Player), Wait 700, SetAnim2, Wait
-300, Dialog(duration 0, held), Wait 400, WaitForStop(Player) (opcode 5, which
-`city_assets` calls StopObject), MoveTo(Marker_Pedro_C3M1_02A, Player) and
+300, Dialog(duration 0, held), Wait 400, WaitForStop(Player) (opcode 5), MoveTo(Marker_Pedro_C3M1_02A, Player) and
 Wait 500. The cases below use 100 ms ticks with the screen pressed from tick 20.
 
 - If the player has stopped by the time Wait 400 ends (tick 25), Wait 400,
@@ -135,68 +128,33 @@ Wait 500. The cases below use 100 ms ticks with the screen pressed from tick 20.
 The original ARM code produced both sequences, and the native VM reproduces
 them exactly, with the decoded retail commands and with the synthetic slice.
 
-## Script 31 van (OG-174)
+## StopObject and WaitCheckpointCar (OG-174)
 
-The Continue path from a script 31 checkpoint stopped at the first van entry.
-Three causes, each fixed where it lives:
+- **goBehind.** The enter press runs `PlayerTest::initDriving` 0x301911. With
+  +368 null it copies +312 (the car in proximity) into +368 and calls
+  `CameraManager::goBehind(+368)` 0x332201 (call at 0x3019ac).
+- **StopObject is not an exit.** `Script::executeCommand`'s jump table
+  (0x339cec) sends 99 to 0x33a280: findObject, then the LevelObject::Stop
+  virtual (vtable +0x70), and nothing else. ActorGetOut is 39 (0x33af0c,
+  `PlayerTest::stopDriving(6)`). In script 31 the acquisition is WaitStolen(aVan_00) (89),
+  Wait 7000 (57), StopObject(aVan_00) (99). The briefing that follows is
+  cinematic start (15), Dialog (56), cinematic end (16), CamDefault (13) and
+  MissionObjective (66): no exit and no placement. The player stays in the
+  stopped van and drives on to WaitCheckpointCar (105).
+- **WaitCheckpointCar** highlights the car while the player
+  is not in it. It also shows messages 0x3021-0x3024 through Mission::message.
+  While the player
+  is out of the car, the command disables its checkpoint, then tests
+  `isEnabled` (LevelObject flags & 1) before enabling it again.
 
-1. **goBehind.** The enter press runs `PlayerTest::initDriving` 0x301911. With
-   +368 null it copies +312 (the car in proximity) into +368 and calls
-   `CameraManager::goBehind(+368)` 0x332201 (call at 0x3019ac). The host threw
-   "unbound host: CameraManager::goBehind (aVan_00, no camera object)".
-   `CityPlayerCarHost::cameraGoBehind` now binds the production player car to
-   `CityCameraWorld::vehicle` through `cityCameraGoBehind` (city_view).
-2. **StopObject is not an exit.** `Script::executeCommand`'s jump table
-   (0x339cec) sends 99 to 0x33a280: findObject, then the LevelObject::Stop
-   virtual (vtable +0x70), and nothing else. ActorGetOut is 39 (0x33af0c,
-   `PlayerTest::stopDriving(6)`). The acquisition is WaitStolen(aVan_00) (89),
-   Wait 7000 (57), StopObject(aVan_00) (99). The briefing that follows is
-   cinematic start (15), Dialog (56), cinematic end (16), CamDefault (13) and
-   MissionObjective (66): no exit and no placement. The player stays in the
-   stopped van and drives on to WaitCheckpointCar (105). The site's `actorGetOut`
-   hook (and the 99 fallback in retail_mission that called it) treated
-   StopObject as an exit. Both are removed, together with three other
-   `actorGetOut` bindings that `travel.stopObject` already made unreachable.
-   The pending briefing starts with the player seated, as `vanClosing` does.
-3. **Van drive site.** WaitCheckpointCar highlights the van while the player
-   is not in it. It also shows messages 0x3021-0x3024 through Mission::message.
-   The site now binds `trackVehicle` and the Mission lifecycle. While the player
-   is out of the van, the command disables its checkpoint, then tests
-   `isEnabled` (LevelObject flags & 1) before enabling it again.
-   `travel.checkpointEnabled` answers it from the marker that `setActive`
-   drives (`vanDriveMarker`). An object no query owns is still an explicit
-   unbound error.
-
-Character::getVehicle (+0xbc) and flag 0x400 belong to the native PlayerTest
-(`city.scriptPlayerCar`, fed each frame by `feedCityPlayerDoorAnimation`).
+Character::getVehicle (+0xbc) and flag 0x400 belong to PlayerTest.
 `PlayerTest::startDriving` 0x303ab9 sets them when the entry animation seats
-the player, not at the enter press. The shared `bindRetailScriptWorld`
-`occupiedVehicle` now answers from `scriptPlayerCar.vehicle` and
-`flags240 & inVehicleFlag` whenever the player car clips bind the native
-PlayerTest. Without the clips there is no native PlayerTest, and the car's
-occupancy stays the answer. The per-site `occupiedVehicle` overrides that
-answered at the enter press are removed, and `objectPosition("Player")` uses
-the same state.
+the player, not at the enter press.
 
-The Continue self-test follows the faithful order:
-
-- It waits for the entry animation before the WaitStolen timings.
-- It keeps the player seated from the briefing to the first drive checkpoint.
-- On foot, it expects the fourth checkpoint hidden and the van highlighted.
-- After the protection kills, it gives Wait(1000) one more tick.
-
-That extra tick follows from Wait (57). Its first call only loads the counter,
-and it ends once the counter drops below zero. The kills release
-wait-for-tagged-kills (91) in the 16 ms frame after the second kill, which
-loads Wait(1000). The following update(1000) brings the counter to 0, not
-below it, so the script ends one tick later. The fixture's update(1000) was written for
-the retired interpreter and never ran under the VM, because the Continue path
-stopped at the first van entry before OG-174.
 ## Vehicle exits in cinematics (OG-176)
 
-No script that the production opening reaches leaves a car through ActorGetOut.
-Opcode 39 occurs 13 times in allscripts.gmap: for the Player only in scripts 5,
-53, 59, 62 and 64, none of them on the opening route. Between missions, the car
+Opcode 39 (ActorGetOut) occurs 13 times in allscripts.gmap: for the Player only in scripts 5,
+53, 59, 62 and 64. In all other scenes the car
 is left in one of two ways:
 
 - **StopObject (99).** PlayerTest::Stop 0x301a3c stops the player and the car and
@@ -213,211 +171,77 @@ is left in one of two ways:
 The cinematic start (15) and end (16) do not exit. Cinematic end restarts the
 car with `startDriving` when the player still has one.
 
-The port follows this:
+The rules of the original:
 
-- `CityCinematicPlacement::playerTeleport` marks a Player MoveTo whose target is
-  not a vehicle (`resolvePlacements`, city_assets).
-- OG-179: `teleportCityPlayer` (vulkan) applies it at the placement's time, in the
-  payphone cinematic and the mission cinematics, through the native
-  `RetailPlayer::teleportTo` 0x304895 (PLAYER.md, original cases in
-  tests/retail_player.cpp), seated or on foot. It replaced OG-176's seated-only
-  `CityPlayback::teleportSeatedPlayer`. The door feed's `teleport` transition sets
-  the fed phase to on foot, so the next frame no longer runs the exit-press
-  transitions (stopDriving(6), switchAnim). The playback pose follows from the
-  production host's callees, the one native player state:
-  `Vehicle::stopDriving` (setDriver(0)) leaves the seat, `Vehicle::Stop` stops the car,
-  `setCameraOffset` writes `playerCameraOffset`, facing = GetFront writes
-  `playerFacing` (from the pose yaw), the scene rotation sets the pose yaw
-  (toEulerDegree Z), `SetPosition` places the pose, and `PhysicAttributes::Init`
-  takes the triangle and its height (`CityPlayback::setTeleportedPlayer*`,
-  `storeTeleportedPlayerFacing`, `initTeleportedPlayerPhysics`; a triangle the
-  production heightmap does not have throws). `GS3DStuff::s_vehicle` is the host's
-  `doorVehicle` (the session's reader is `RetailWorldGs3d::initializeDriver`, OG-649). `CHudManager::walking`
-  checks the production walking layout, which is the car not being occupied, and
-  throws if the car is still occupied.
-- The target is a Transformation (marker type 10, or a checkpoint 6 / 13). The
-  target reads are `cityTeleportTarget`: its rotation field (the authored degrees
-  through `Transformation::setRotationEuler`, `quaternion::set`), its position,
-  and GetMatID / GetTriID (Transformation.cpp:74/79). Those return the authored
+- The target is a Transformation (marker type 10, or a checkpoint 6 / 13). GetMatID / GetTriID (Transformation.cpp:74/79) return the authored
   `Structs::Marker` +72 / +76 that `Transformation::Load` stores (both 0 when the
-  material is above 59999). `findObject` (city_assets) reads them into
-  `CityCinematicPlacement::targetMaterial` / `targetTriangle` through
-  `cityTransformationTriangle`, which `RetailTransformation::load` also uses.
+  material is above 59999).
 - `ScriptManager::moveObject` (ScriptManager.cpp:1881-1903) follows teleportTo
   with `getPhysicAttributes()->Init(GetMatID, GetTriID, GetPosition())`.
-  `teleportCityPlayer` makes that second Init through the same host callee. Its
-  `isEnabled` early return has no production Player state. No resolved scene
-  enables or disables the Player: every Player cue is a MoveTo. `resolvePlacements`
-  throws for a scene that does, so the test is never needed.
-- Each MoveTo(Player) placement runs once per cinematic run (`CityCinematicRun`),
-  also while a dialogue hold keeps the clock on its time. Script 33's MoveTo,
-  applied after the title before the scene starts, is not repeated by the scene.
-- MissionOver (67) in a cinematic track runs once per run as well (OG-232).
-  Script::executeCommand case 67 (0x33a872) calls ScriptManager::missionOver
+- MissionOver (67): Script::executeCommand case 67 (0x33a872) calls ScriptManager::missionOver
   (bl 0x33a876), whose only Mission::end call is bl 0x33e894, once, then
   unlockFrozenScripts (bl 0x33a87e), sets r5 = 1 and returns 1, so the script
   moves on. Mission::end keeps currentMissionId, and keeps returning true, until
-  Mission::update state 5 clears it. A per-frame call would repeat
-  recordMissionEnded (0x3459dd, called only at bl 0x336a38 in Mission::end,
-  stat 49), recordMissionCash (stats 8/9),
-  PlayerTest::addCash (cash and the HUD reward) and the slot-9 completion
-  message. The cinematic MissionOver sites (titles 0, 5, 9, 10, 11 and 12) take
-  `CityCinematicRun::firstCommand`, keyed on the field that holds the command's
-  time. The sites at a scene's end (titles 1, 4, 6, 7 and 8) run once already.
-  The cinematic tracks are not VM threads, so they have no frozen scripts to
-  unlock.
-- `isInCinematic` at the command is true in the payphone cinematic and in the
-  mission cinematics. A cinematic start (15) precedes every such MoveTo:
+  Mission::update state 5 clears it.
+- `isInCinematic` is true at most of these MoveTo commands, because a cinematic start (15) precedes them:
   - script 17: 57 -> 63;
-  - El Toro, script 30: 87 -> 89 and 122 -> 130;
+  - script 30: 87 -> 89 and 122 -> 130;
   - script 36: 6 -> 11; the arrival MoveTo 69 has no cinematic end (16) after
     the start at 6; the closing goes 185 -> 223.
 
   It is false for script 33, whose MoveTo 5 comes before its cinematic start 9.
-- The follow-camera commit and the payphone cinematic's end no longer place the
-  player when the scene's last Player placement is a teleport with no later
-  motion. teleportTo has already placed the player.
-- OG-178: every pending mission scene starts with the player where they are,
-  seated or on foot. It waits only for an entry or exit animation the player
-  started. OG-176's per-scene list (`cinematicStartsSeated`) is gone: after
-  OG-178 no forced exit precedes any scene, and ActorGetOut(Player) occurs in
-  none of the scripts the route runs (see the table below).
-- OG-178: every StopObject a site issues for its scene goes through
-  `stopCityObject` (vulkan), which calls the VM's own binding
-  (`bindRetailScriptWorld`'s `travel.stopObject`: PlayerTest::Stop for the
-  Player, Vehicle::Stop for the production car). The names at the sites are the
-  objects city_assets reads and checks there (it throws when the script names
-  another object).
-- OG-180: no per-scene table says which scenes stop the Player. city_assets
-  derives each mission cinematic's entrance at load
-  (`CityMissionCinematic::entrance`, `CityScriptMap::sceneEntrance`): the
-  commands from the world wait (or cinematic end, 16) that triggers the scene to
-  the scene's first Dialog (56), MoveTo(Player) (24) or world wait. Script::
-  executeCommand runs these without yielding to the world. `playerStopped` is a
-  StopObject(Player) (99, 0x33a280) in that window; `playerGetsOut` an
-  ActorGetOut(Player) (39, 0x33af0c, PlayerTest::stopDriving 0x304700), which no
-  route scene has. vulkan's `stopSeatedPlayerBefore` and the fade-before-scene
-  stop read `playerStopped` (an ActorGetOut there: see OG-291 below). The payphone StopObject (script 17 54) is
-  issued by advancePayphone's caller through `stopCityObject` when the checkpoint
-  is reached. Test: `city_cinematic_entrance_assets`.
-- OG-291: the per-site Player stops (script 28 22, 29 105, 30 22 / 158, 31 192,
-  33 102) also go through `stopSeatedPlayerBefore`, reading the derived flag
-  (the hand-read van escape debrief now has its entrance, script 31 189-193). An
-  ActorGetOut(Player) in an entrance calls the native PlayerTest::stopDriving(6,
-  true) (case 39's unskipped branch 0x33c782) through `travel.playerCar`, or
-  throws `unbound host` without the native PlayerTest. locoCooperIntro (script 26
-  32-35): the StopObject(Player) is the guard script's own 99, run by the VM; the
-  scene starts with no occupancy gate. script19Closing (script 19 105-110) has no
-  StopObject: the stop is the WaitCheckpoint's (Checkpoint_C2M101 +96 is set, so
-  case 64 calls PlayerTest::Stop); vulkan's own `speed = 0` there is removed.
-  OG-671: 109 Release(aPimpCarF_00) only sets the car's +4 bit 0x400: a player
+- ActorGetOut(Player) is PlayerTest::stopDriving(6, true) (case 39's unskipped branch 0x33c782). In script 19 105-110
+  there is no StopObject: the stop is the WaitCheckpoint's (Checkpoint_C2M101 +96 is set, so
+  case 64 calls PlayerTest::Stop). 109 Release(aPimpCarF_00) only sets the car's +4 bit 0x400: a player
   who finished seated is taken out by 112 MoveTo(Player), and the car stays.
-  deliveryClosing (script 29 125-127) is the same: WaitCheckpointCar
+  Script 29 125-127 is the same: WaitCheckpointCar
   (CheckpointDrive_C2M701, +96 set; case 105 shares case 64's code) and no
-  StopObject, so vulkan's `speed = 0` there is removed too.
+  StopObject.
 
-Every site that forced the animated exit (`scriptedVehicleExit`), with its
-evidence:
+The scenes that a player can reach in a car, and what takes him out ("teleport" is the MoveTo(Player) of the scene):
 
-| Site (vulkan / city_view) | Retail commands | Faithful exit | Change |
-|---|---|---|---|
-| payphone (`advancePayphone`, payphone cinematic start) | script 17: 53 WaitCheckpoint, 54 StopObject(Player), 55 HideTutorial, 56 FadeOut 500, 57 cinematic start, 63 MoveTo(Marker_C2M0_CAR_P, Player) | teleport at 500 ms in the payphone cinematic | Stop bound; cinematic starts seated |
-| van protection locked -> `vanHandshake` | script 31: 104-114 protection, 115 FadeOut 500, 116 cinematic start, 121 MoveTo(van), 125 MoveTo(Marker_C2M9P02, Player), 142 ActorGetIn(Player, aVan_00) | teleport at the scene's MoveTo, re-seated at the ActorGetIn | forced exit removed |
-| Script 20 retreat locked -> `script20Closing` | script 20: 226 cinematic start, 227 StopObject(Player), 228 Dialog, 229 cinematic end | none | forced exit removed; Stop bound |
-| tagged fight locked -> `script20Interlude` | script 20: 96 cinematic start, 97 StopObject(Player), no Player MoveTo until 136 | none | forced exit removed; Stop bound |
-| tagged fight -> `script20Retreat` | script 20: 147 cinematic start, 156 MoveTo(Marker_C2M11P03A, Player) | teleport | forced exit removed |
-| tagged fight -> `script19SecondDebrief` | script 19: 85 StopObject(Player), 86 cinematic start, 87 Dialog, 88 cinematic end | none | forced exit removed; Stop bound |
-| tagged fight -> `script36Debrief` | script 36: 147 StopObject(Player), 150 cinematic start, 152 ActorWalkTo(Player, Juan_00), 156 StopObject(Player), 177 cinematic end | none | forced exit removed; Stop bound |
-| tagged fight -> `script36Closing` | script 36: 221 FadeOut 500, 222 Wait 400, 223 MoveTo(Marker_Pedro_C3M2_03, Player) | teleport | forced exit removed |
-| tagged fight -> `elToroInterlude` / `elToroDeparture` | script 30: 86 FadeOut 800, 89 MoveTo(Marker_C2M8P02, Player); 121 FadeOut 500, 130 MoveTo(Marker_C2M8P03, Player) | teleport | forced exit removed |
-| tagged fight -> `basketballClosing` | script 28: 52-75, no StopObject(Player) and no Player MoveTo | none | forced exit removed |
-| tagged fight -> `cooperNextClosing` | script 27: 84 FadeOut 500, 85 cinematic start, 89 StopObject(Player), 90 MoveTo(Marker_C2M5P02, Player) | teleport | forced exit removed; Stop bound |
-| next mission locked, mission 11 paid -> `script36Intro` / `script36Arrival` | script 36: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut, 3 MissionStart, 10 FadeIn 500, 11 MoveTo(Marker_Pedro_C3M2_01A, Player); 65 WaitCheckpoint, 66 StopObject(Player), 68 FadeOut 500, 69 MoveTo(Marker_Pedro_C3M2_02, Player) | teleport | forced exit removed; Stop bound |
-| next mission locked, mission 10 paid -> `script33Intro` | script 33: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut 500, 3 MissionStart, 5 MoveTo(Marker_Pedro_C3M1_01A, Player), 8 Enable(aLincoln_00) | teleport after the title, before the Lincoln replaces the production car | forced exit removed; Stop bound |
+| Retail commands (`script:command`) | How the Player leaves the car |
+| --- | --- |
+| script 17: 53 WaitCheckpoint, 54 StopObject(Player), 55 HideTutorial, 56 FadeOut 500, 57 cinematic start, 63 MoveTo(Marker_C2M0_CAR_P, Player) | teleport at 500 ms in the payphone cinematic |
+| script 31: 104-114 protection, 115 FadeOut 500, 116 cinematic start, 121 MoveTo(van), 125 MoveTo(Marker_C2M9P02, Player), 142 ActorGetIn(Player, aVan_00) | teleport at the scene's MoveTo, re-seated at the ActorGetIn |
+| script 20: 226 cinematic start, 227 StopObject(Player), 228 Dialog, 229 cinematic end | none |
+| script 20: 96 cinematic start, 97 StopObject(Player), no Player MoveTo until 136 | none |
+| script 20: 147 cinematic start, 156 MoveTo(Marker_C2M11P03A, Player) | teleport |
+| script 19: 85 StopObject(Player), 86 cinematic start, 87 Dialog, 88 cinematic end | none |
+| script 36: 147 StopObject(Player), 150 cinematic start, 152 ActorWalkTo(Player, Juan_00), 156 StopObject(Player), 177 cinematic end | none |
+| script 36: 221 FadeOut 500, 222 Wait 400, 223 MoveTo(Marker_Pedro_C3M2_03, Player) | teleport |
+| script 30: 86 FadeOut 800, 89 MoveTo(Marker_C2M8P02, Player); 121 FadeOut 500, 130 MoveTo(Marker_C2M8P03, Player) | teleport |
+| script 28: 52-75, no StopObject(Player) and no Player MoveTo | none |
+| script 27: 84 FadeOut 500, 85 cinematic start, 89 StopObject(Player), 90 MoveTo(Marker_C2M5P02, Player) | teleport |
+| script 36: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut, 3 MissionStart, 10 FadeIn 500, 11 MoveTo(Marker_Pedro_C3M2_01A, Player); 65 WaitCheckpoint, 66 StopObject(Player), 68 FadeOut 500, 69 MoveTo(Marker_Pedro_C3M2_02, Player) | teleport |
+| script 33: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut 500, 3 MissionStart, 5 MoveTo(Marker_Pedro_C3M1_01A, Player), 8 Enable(aLincoln_00) | teleport after the title, before the Lincoln is enabled |
+| 29:92 WaitEscape, 93 cinematic start, 94 FadeOut 200, 95 StopObject(Player), 96 FadeIn, 101 cinematic end; no Player MoveTo | none |
+| 19:29 WaitCheckpointCar, 30 FadeOut 300, 31 Wait 200, 32 StopObject(Player), 33 cinematic start, 53 cinematic end; no Player MoveTo | none |
+| 19:60 Wait 800, 61 FadeOut 250, 62 StopObject(Player), 63 cinematic start, 70 cinematic end; no Player MoveTo | none |
+| 20:30 WaitCheckpointCar, 31 FadeOut 500, 32 cinematic start, 33 MoveTo(Marker_C2M11P01, Player) | teleport |
+| 32:1 WaitCheckpoint, 2 FadeOut 500, 3 MoveTo(Marker_Pedro_C3M0_01A, Player), 8 cinematic start | teleport |
+| 18:151 WaitCheckpointCar, 152 FadeOut 200, 153 Wait, 154 StopObject(aHummer_00), 155 MissionClearConditions, 156 cinematic start, 159 MoveTo(Marker_Hummer_LC, aHummer_00), 161 MoveTo(Marker_c2m1LC, Player) | teleport |
+| 18:81 WaitCheckpointCar, 82 HideTutorial, 83 StopObject(aHummer_00), 84 FadeOut 400, 85 cinematic start, 103 CamDefault, 112 the next WaitCheckpointCar; no Player MoveTo and no cinematic end before 133 | none: the player drives on to the weapon shop seated |
+| 18:112 WaitCheckpointCar, 113 StopObject(aHummer_00), 114 FadeOut 500, 116 MoveTo(Marker_Hummer_gunshop, aHummer_00), 117 cinematic start, 124 MoveTo(Marker_C2M1p0, Player) | teleport |
+| 25:46 WaitCheckpointCar, 47 StopObject(aHummer_00), 48 FadeOut 300, 54 cinematic start, 71 CarDriveTo(aHummer_00), 75 Disable(aHummer_00), 77 MoveTo(Marker_C2M2p, Player) | teleport (after the Hummer drove off with the player in it) |
+| 27:21 WaitCheckpointCar, 22 StopObject(aHummer_00), 23 FadeOut 300, 24 cinematic start, 27 MoveTo(CheckpointDrive_C2M501, aHummer_00), 43 MoveTo(Marker_C2M5P00, Player) | teleport |
+| 28:21 WaitCheckpoint, 22 StopObject(Player), 23 FadeOut 300, 24 Wait 300, 25 cinematic start, 41 cinematic end; no Player MoveTo | none |
+| 29:103 WaitCheckpointCar, 104 cinematic start, 105 StopObject(Player), 106 FadeOut 250, 114 cinematic end; no Player MoveTo | none |
+| 30:21 WaitCheckpoint, 22 StopObject(Player), 23 cinematic start, 26 MoveTo(Marker_C2M8P01, Player) | teleport |
+| 30:157 WaitCheckpointCar, 158 StopObject(Player), 159 FadeOut 500, 160 MissionClearConditions, 161 cinematic start, 164 MoveTo(Marker_c2m8_CarStopped, aCooper_00), 188 Release(aCooper_00); no Player MoveTo | none: the player stays in the released Cooper |
+| 31:27/75/158/196 WaitCheckpointCar, 28/76/159/197 StopObject(aVan_00), 29/77/160/198 FadeOut, 31/78/161/199 cinematic start, 35/82/164/205 MoveTo(Marker_C2M9P01/P02/P03/P04, Player) | teleport |
+| 31:170 MissionObjective, 171 Wait 6000, 172 cinematic start, 173-182 the police; no Player command | none |
+| 31:186 WaitStolen(aVan_00), 188 WaitWantedLevel 0, 190 Wait 2000, 191 cinematic start, 192 StopObject(Player), 193 Dialog, 194 cinematic end | none |
+| 33:100 wait race end, 102 StopObject(Player), 103 MissionClearConditions, 104 StopObject(aPimpCar_00), 106 FadeOut 500, 107 Disable(aPimpCar_00), 108 MoveTo(Marker_Pedro_C3M1_03, Player), 112 cinematic start | teleport |
 
-OG-178 audited the remaining forced sites. Each row gives the retail commands
-(allscripts.gmap, `script:command`), what leaves the car in the original, and
-the change. "Stop" means the site now runs the script's StopObject through
-`stopCityObject` at the command's time; "teleport" means the scene's
-MoveTo(Player) to a marker (`CityCinematicPlacement::playerTeleport`,
-`teleportCityPlayer` -> `RetailPlayer::teleportTo`).
-
-| Site (vulkan) | Retail commands | Original exit | Change |
-|---|---|---|---|
-| pending block, `fadeBeforeExit` -> `postBasketballBriefing` | 29:92 WaitEscape, 93 cinematic start, 94 FadeOut 200, 95 StopObject(Player), 96 FadeIn, 101 cinematic end; no Player MoveTo | none | forced exit removed; Stop at the fade end |
-| pending block -> `script19Arrival` | 19:29 WaitCheckpointCar, 30 FadeOut 300, 31 Wait 200, 32 StopObject(Player), 33 cinematic start, 53 cinematic end; no Player MoveTo | none | forced exit removed; Stop at fade + wait |
-| pending block -> `script19Interlude` | 19:60 Wait 800, 61 FadeOut 250, 62 StopObject(Player), 63 cinematic start, 70 cinematic end; no Player MoveTo | none | forced exit removed; Stop at the fade end |
-| pending block -> `script20Arrival` | 20:30 WaitCheckpointCar, 31 FadeOut 500, 32 cinematic start, 33 MoveTo(Marker_C2M11P01, Player) | teleport | `occupied = false` removed; the scene's teleport |
-| pending block -> `script32Intro` | 32:1 WaitCheckpoint, 2 FadeOut 500, 3 MoveTo(Marker_Pedro_C3M0_01A, Player), 8 cinematic start | teleport | `occupied = false` removed; the scene's teleport (time 0) |
-| return to LC fade (`returnToLcFadeMs`) -> `lcClosingCinematic` | 18:151 WaitCheckpointCar, 152 FadeOut 200, 153 Wait, 154 StopObject(aHummer_00), 155 MissionClearConditions, 156 cinematic start, 159 MoveTo(Marker_Hummer_LC, aHummer_00), 161 MoveTo(Marker_c2m1LC, Player) | teleport | forced exit removed; Stop at fade + wait; the scene starts then (it waited for the exit before) |
-| Hummer route -> `pierCinematic` | 18:81 WaitCheckpointCar, 82 HideTutorial, 83 StopObject(aHummer_00), 84 FadeOut 400, 85 cinematic start, 103 CamDefault, 112 the next WaitCheckpointCar; no Player MoveTo and no cinematic end before 133 | none: the player drives on to the weapon shop seated | forced exit removed; Stop |
-| Hummer route -> `weaponShopCinematic` | 18:112 WaitCheckpointCar, 113 StopObject(aHummer_00), 114 FadeOut 500, 116 MoveTo(Marker_Hummer_gunshop, aHummer_00), 117 cinematic start, 124 MoveTo(Marker_C2M1p0, Player) | teleport | forced exit removed; Stop |
-| Hummer route -> `postLcAmbush` | 25:46 WaitCheckpointCar, 47 StopObject(aHummer_00), 48 FadeOut 300, 54 cinematic start, 71 CarDriveTo(aHummer_00), 75 Disable(aHummer_00), 77 MoveTo(Marker_C2M2p, Player) | teleport (after the Hummer drove off with the player in it) | forced exit removed; Stop |
-| Hummer route -> `cooperNextArrival` | 27:21 WaitCheckpointCar, 22 StopObject(aHummer_00), 23 FadeOut 300, 24 cinematic start, 27 MoveTo(CheckpointDrive_C2M501, aHummer_00), 43 MoveTo(Marker_C2M5P00, Player) | teleport | forced exit removed; Stop |
-| basketball route -> `basketballArrival` | 28:21 WaitCheckpoint, 22 StopObject(Player), 23 FadeOut 300, 24 Wait 300, 25 cinematic start, 41 cinematic end; no Player MoveTo | none | forced exit removed; Stop |
-| repair drive -> `repairArrival` | 29:103 WaitCheckpointCar, 104 cinematic start, 105 StopObject(Player), 106 FadeOut 250, 114 cinematic end; no Player MoveTo | none | forced exit removed; Stop |
-| El Toro destination -> `elToroArrival` | 30:21 WaitCheckpoint, 22 StopObject(Player), 23 cinematic start, 26 MoveTo(Marker_C2M8P01, Player) | teleport | forced exit removed; Stop |
-| El Toro drive -> `elToroClosing` | 30:157 WaitCheckpointCar, 158 StopObject(Player), 159 FadeOut 500, 160 MissionClearConditions, 161 cinematic start, 164 MoveTo(Marker_c2m8_CarStopped, aCooper_00), 188 Release(aCooper_00); no Player MoveTo | none: the player stays in the released Cooper | forced exit removed; Stop; a seated player keeps the Cooper at the scene end |
-| van drive (4 legs) -> `vanArrival` .. `vanFourthArrival` | 31:27/75/158/196 WaitCheckpointCar, 28/76/159/197 StopObject(aVan_00), 29/77/160/198 FadeOut, 31/78/161/199 cinematic start, 35/82/164/205 MoveTo(Marker_C2M9P01/P02/P03/P04, Player) | teleport | forced exit removed; Stop |
-| van police wait -> `vanPoliceReveal` | 31:170 MissionObjective, 171 Wait 6000, 172 cinematic start, 173-182 the police; no Player command | none | forced exit removed |
-| van police escape -> `vanEscapeDebrief` | 31:186 WaitStolen(aVan_00), 188 WaitWantedLevel 0, 190 Wait 2000, 191 cinematic start, 192 StopObject(Player), 193 Dialog, 194 cinematic end | none | forced exit removed; Stop |
-| Script 33 race won -> `script33Closing` | 33:100 wait race end, 102 StopObject(Player), 103 MissionClearConditions, 104 StopObject(aPimpCar_00), 106 FadeOut 500, 107 Disable(aPimpCar_00), 108 MoveTo(Marker_Pedro_C3M1_03, Player), 112 cinematic start | teleport | forced exit and the bare `speed = 0` replaced by Stop(Player); the scene's teleport |
-
-The remaining `scriptedVehicleExit` writer is `CityPlayerCarHost::openDoorFromInside`,
-the exit PlayerTest starts itself (an ActorGetOut, or a jump-out at speed); no
-script site sets it.
-
-The Continue self-tests follow the original: the van arrivals, Script 25's
-ambush and Script 33's closing check the player seated until the teleport, the
-debrief and Script 19's fights keep the player in the car, and the player
-leaves by the exit press where the test then walks (Script 31 after the
-debrief, Script 19 before its return checkpoint). Those runs reach the seated
-`teleportTo` path in production.
-
-Limitations:
-- OG-179: the production frame loop feeds PlayerTest only on gameplay frames. The
-  `finishedStopDriving` that the original runs on the frame after a seated teleport
-  (+376 was cleared) runs on the first gameplay frame after the scene, with
-  `isInCinematic` false: `exitCar(true)` restores the follow camera and the
-  controls unlock then.
-- OG-178: `Vehicle::GetSpeed` 0x307ba5 (vt+0x58: +976 / 1000.0f * 3600.0f, km/h) is
-  bound for the production car (`cityVehicleGetSpeed`, city_view, shared by the
-  city host's `vehicleSpeed` and the camera host's `speed`). PlayerTest::stopDriving
+Two more facts:
+- `finishedStopDriving` runs on the frame after a seated teleport (+376 was cleared).
+- `Vehicle::GetSpeed` 0x307ba5 (vt+0x58) is +976 / 1000.0f * 3600.0f, km/h. PlayerTest::stopDriving
   reads it at 0x3047f6 and compares it with 18.0f (`__aeabi_fcmpgt` at 0x3047fa)
   before it tests the state, so every exit and teleport reads it; only state 6
-  (the exit door) jumps out above 18 km/h (`testProductionGetSpeed`,
-  tests/retail_player.cpp). Another vehicle name throws "unbound host". A seated
-  player whose car is still moving at a MoveTo(Player) (El Toro 30:86-89, the
-  Script 19 closing 19:105-112, script 20 20:30-33, script 32 32:1-3) is
+  (the exit door) jumps out above 18 km/h. A seated
+  player whose car is still moving at a MoveTo(Player) (30:86-89, 19:105-112, 20:30-33, 32:1-3) is
   teleported out; teleportTo's own Vehicle::Stop stops the car.
-- OG-178: the Script 19 / 20 / 33 drive site (`missionCarDriveScript`) no longer
-  zeroes the speed at the WaitCheckpointCar. Only script 33 stops there
-  (33:82 StopObject(aLincoln_00), through `stopCityObject`); script 19 stops at
-  19:32 after the fade and wait (the pending block); script 20 issues no
-  StopObject before its teleport. The script 32 walk checkpoint site dropped its
-  `speed = 0` the same way (32:1-3 has no StopObject).
-- Queued (pre-existing, not changed): `travel.stopObject("Player")` zeroes the
-  production car's speed and the walk. It omits PlayerTest::Stop's
-  `_SetTarget(0, false)` and its +0xb8 velocity zeroing, which have no production
-  state here.
-- OG-178: the script 18 (pier, weapon shop, LC), 28, 29 and 30 sites have no
-  production self-test run (the Script 30 fixture now expects the player seated in
-  the stopped Cooper through the finale and the kept Cooper after it): the Continue checkpoints 28-30 stop earlier (28: the
-  basketball marker; 29, 30: `WantedLevelManager +8` unbound), both before and
-  after OG-178, and the smoke test presents the script 18 scenes without the drive.
-- OG-179: the production player animation (`CityPlayerCarHost::characterSetAnimation`)
-  follows Character::setAnimation's lock (flags 0x800), the -1 clear and the
-  same-animation return. It does not model the deferral of a non-interruptible
-  running clip outside a cinematic (Character.cpp:560-566). The native door
-  animation keeps no clip frame or loop state for it.
-- OG-179: the self-test routes reached teleportTo only on foot. OG-178: the
-  Script 31, 25 and 33 Continue runs now reach the seated path (see above).
-- The payphone cinematic waits for a door animation that is still running when
-  the checkpoint is reached. The original continues the entry during the scene.
-- ~~The single production vehicle: a car the player leaves goes when another one
-  is enabled or entered.~~ Done in OG-579 (MISSIONS.md): the car stays the
-  Vehicle it is, and an Enable leaves the player seated in his own car until the
-  script's MoveTo(Player).
 
 ## Opcode table
 
@@ -531,29 +355,7 @@ the first world access. A null object that the original would dereference
 throws `RetailScriptError` with the opcode and record index. The original
 faults at that point.
 
-These existing native systems could back the host methods:
-
-| Host group | Candidate native backing |
-|---|---|
-| object lookup, `gameObjects` | `RetailGameObjectManagerLists` / `RetailGameObjectList` (retail_game_object_list), OG-099 LevelObject |
-| enable/disable/position/rotation/physics | OG-099 LevelObject lifecycle (LEVEL_OBJECT.md), `RetailScenePoolManager` (retail_scene_pool), PhysicAttributes height state in retail_height |
-| animation | retail_actor_animation / retail_actor_animation_host / retail_timeline |
-| Character walk/run/turn/vehicle | retail_actor_controller (`RetailDirectPlayerController`), retail_steering, retail_actor_heading |
-| NPC path, flags, AI add/remove | retail_npc_path (`RetailNpcPath`), retail_random_position; AIManager is not ported |
-| Vehicle path/speed/drive/explode | not ported (Vehicle row in ORIGINAL_COVERAGE.md) |
-| camera | city_view camera (scene cameras decoded in city_assets); CameraManager is not ported |
-| menu/text/tutorial/dialog arrow | menu_runtime (`MenuRuntime`), retail_text |
-| HUD, weapons | retail_weapon, `RetailMissionHooks::limitHudWeapon` and the HUD path in city_view |
-| sound | retail_audio (`RetailAudio`), retail_radio, vorbis_audio |
-| wanted level | `RetailWantedState` (retail_mission) |
-| mission and conditions | `RetailMissionConditions` / `RetailBeQuick` / `RetailStayWithin` / ... (retail_mission) |
-| race, shops, items, Lock | not ported |
-| factions | `RetailFactions` (retail_factions, OG-170) through `RetailTravelHooks::factions` / `npcFaction` (OG-181, "Factions (OG-181)") |
-| achievements | retail_achievements (`RetailAchievementState`) |
-| save | retail_save (`SaveBlock`, `RetailSavedState`) |
-| `lrand48` | retail_random48 (`RetailRandom48`) |
-| events refresh / NPC despawn | `RetailEventManager` (retail_events, OG-115); production passes its own refresh callback |
-| ScriptManager state / setState / moveObject / displayOnMinimap | `RetailMissionHooks` phase/placement hooks (OG-115); minimap markers are only bound where a hook owns them |
+The game's implementation of the interface is `RetailWorldScriptHost` ("Production binding (OG-115)" below).
 
 ## Evidence
 
@@ -614,40 +416,20 @@ These existing native systems could back the host methods:
   the original pointer order only if handles keep address order. Rewind visits
   objects in that order.
 - The host fakes in the tests are recording doubles, not world
-  implementations. The production binding is `RetailMissionScriptHost`
-  (OG-115), described below.
-
-## Changes needed in files owned by others (not made)
-
-- Done in OG-115: `readActorMovement` now maps 34 to `walkPath` and 35 to
-  `runPath` (CINEMATIC_SCHEDULER.md updated), and `RetailScriptExecution`
-  delegates to `RetailScriptVm`.
-- Done in OG-176: the opcode 5 decoder is `decodeCityWaitForStop` (retail struct
-  `WaitForStop`), and the opcode 99 decoder, formerly `decodeCityActorGetOut`, is
-  `decodeCityStopObject` (`StopObject`, `LevelObject::Stop`). The payphone route no
-  longer treats 99 as an exit (section "Vehicle exits in cinematics (OG-176)").
-- `CityScriptTutorial` stores `text = argument1` and `title = argument2`. The
-  original passes `setTutorialIds(argument2, argument1)`. Only the field names
-  are a guess.
+  implementations.
 
 ## Production binding (OG-115)
 
-Base: main `6824c46` (OG-118). `RetailScriptExecution` keeps its public API
-(city_view, vulkan and the tests use it). It holds a `RetailScriptVm` built
-from the same `CityScriptProgram` with `decodeRetailScriptProgram`, and its
-own command switch is gone. There is one interpreter.
+The running game binds the VM to `RetailWorldScriptHost` (world_host_script_facade.h). It routes each of the 182
+`RetailScriptHost` methods to one native owner of the world (HOST_INVENTORY.md, cluster K33).
+`RetailSessionHost::loadScript` makes it the owner of the Script table ("The owner of the scripts (OG-702)").
+`RetailScriptExecution` (retail_mission.h) is the thin wrapper that holds the `RetailScriptVm`. It can also run a script
+over callbacks (`RetailMissionScriptHost` with `RetailMissionHooks` and `RetailTravelHooks`); that form serves tests.
 
-- `execute(id, ...)` and `tick(...)` bind a `RetailMissionScriptHost` built
-  from that call's `RetailMissionHooks`, `RetailTravelHooks`, audio, refresh
-  and save callbacks. They then run `Script::execute` (tick runs the
-  `ScriptManager::update` script loop in index order), unbind, and report
-  `s_fadeIntensity` changes to `setFadeOpacity`. `-999` draws nothing, so it
-  is reported as 0.
 - `reset` is the script loop of `ScriptManager::resetGame` (`resetScripts`).
   `unlock` is `Script::setState(State2, context)`. `unlockFrozenScripts` is the
   VM's.
-- The `dispatch` parameter is kept for source compatibility and is never
-  called. A command that reaches a world call with no backend throws
+- A command that reaches a world call with no backend throws
   `RetailScriptError("unbound host: <callee> [script S opcode O record R]")` to
   the caller. There is no fallback and no silent success.
 - `skipBlockingCommands = true` is `ScriptManager::skipCutscene` 0x0033d3f1. It
@@ -655,20 +437,17 @@ own command switch is gone. There is one interpreter.
   `cutsceneSkipped`, and calls `Mission::update(0)`. Then
   `setManagerState(3 or 6)` resumes blocking commands, which is the
   State3/State6 case of `ScriptManager::setState`.
-- `pushBlockingTutorial` (112) shows the tutorial through `blockingTutorial`.
-  It pauses the scripts from the next call until the hook reports the
-  dismissal. This is `GSBlockingTutorial::ctor` calling
+- `pushBlockingTutorial` (112) pauses the scripts from the next call until the player dismisses the tutorial. This is `GSBlockingTutorial::ctor` calling
   `ScriptManager::pause` and its dtor calling `resume`. The tick that pushed
   the tutorial finishes, because `StateMachine::_pushState` runs the ctor
   immediately and `ScriptManager::update` tests `paused` only on entry.
 - Tagged kills: `NPC/Vehicle::tagForKill` set one flag bit while TagForKill
   counts every command. A death with the bit set runs `tagForKill(false)` and
-  `taggedKilled` once (NPC.cpp:676, Vehicle.cpp:4132). The native death state
-  is `actorKilled`, polled before each call. Retail behavior is kept: a target
+  `taggedKilled` once (NPC.cpp:676, Vehicle.cpp:4132). Retail behavior is kept: a target
   tagged twice leaves one count behind.
-- The first-call Wait off-by-one is gone. `Wait(400)` at 100 ms ticks
+- `Wait(400)` at 100 ms ticks
   finishes on the 6th call and `Wait(0)` on the 2nd. At 16 ms ticks, startup
-  script 94 hands off after 1132 ticks, one tick later per Wait than before.
+  script 94 hands off after 1132 ticks.
 
 ### Retail level data (`RetailScriptObjectIndex`)
 
@@ -689,108 +468,10 @@ own command switch is gone. There is one interpreter.
   `RetailGameObjectManager::loadGameObject`. The checkpoint creator captures
   the record and stops the creation before any object is constructed.
   `Checkpoint::Load` 0x2f7601 maps the record as follows: radius (+84) =
-  `unknown88`, +88 = `unknown84`, +92 = `unknown80`, +96 = `unknown92`. The
-  radius is the same field `CityCheckpoint::radius` holds;
-  `city_collision --assets` checks this for the pier checkpoint.
+  `unknown88`, +88 = `unknown84`, +92 = `unknown80`, +96 = `unknown92`.
 
 The player is `objectType` 254 with `s_type[254] = 8`, set in the PlayerTest
 ctor (PlayerTest.cpp:2199).
-
-### Backed host methods
-
-| Host method | Native backend |
-|---|---|
-| player, gameObjectByName, objectName | name handles ("Player" is the player) |
-| objectCategory | the player gives 8; level objects give `RetailScriptObjectIndex::category[metatype]`; any other object uses `objectMotion` |
-| metatype, checkpointRadius, checkpointMinimum/MaximumWanted, checkpointStopsPlayer | `RetailScriptObjectIndex` |
-| position | `travel.objectPosition` for objects the playback moves, else the level position of static records (tags 6, 7, 10, 13, 14) |
-| playerFlags | `objectMotion` (WaitForStop and other full reads). In 16/18 only bit 0x8000 matters (`playerScriptedMovement`). Elsewhere the VM tests only 0x400 (in a vehicle, `occupiedVehicle`) and clears 0x1000 (move-to-target, set only by PlayerTest's scripted moveTo, which no native path issues) |
-| setPlayerFlags, setPlayerCarState, controlLock/Unlock | accepted only when the native state already has the stored value |
-| playerCarState | `travel.playerCarState` |
-| speed, movementFlags, npcFlags | `objectMotion`; OG-175 review: `speed` of a name with a genuine Vehicle (`RetailTravelHooks::driveWellVehicle`) is `Vehicle::GetSpeed` 0x307ba5 (`RetailVehicle::getSpeedKmh`) |
-| playerContext, refreshEvents, saveGame | the call's arguments |
-| vehicle(player), isEnabled(occupied vehicle) | `travel.occupiedVehicle` |
-| enable in 64/105, and disable/isEnabled of an enabled checkpoint | `travel.setActive` |
-| disable (22 / other) | `placeActor` disable (22), else `disableActor(name, true)` |
-| setObjectFlags(flags \| 0x400) in 23 | `disableActor(name, false)` |
-| showHighlight/displayOnMinimap in 89 and 105 (vehicle "get in" highlight) | `travel.trackVehicle` |
-| showHighlight/displayOnMinimap in 87 and 108, lockTarget in 108 | `markLockTarget`, `clearKilledTarget` (87 done), `actorLocked` |
-| isDead | `actorKilled` |
-| npcTagForKill/vehicleTagForKill | `tagKillTarget` / `clearKilledTarget` |
-| vehicleExploding | `travel.vehicleExploding` |
-| stop | `travel.stopObject` (99 StopObject and the WaitCheckpoint stop; never a vehicle exit, OG-174) |
-| shopTriggered, shopLock/Unlock | `travel.shopTriggered`, `setShopUnlocked` |
-| setNpcFaction in 44/45 | `setFightSide` |
-| vehicleExplode | `explodeVehicle` |
-| moveObject | `placeActor` moveTo |
-| setSceneCamera + cameraEnterMode | `selectCamera` (the scene name and authored ms for CamSet, the follow camera otherwise) |
-| soundPlayEx (with +140 set), soundStop, soundPlayPriority | the audio callback (playOnce, stop, playPriorityLoop). PlayMusic's stops of 25 and 14 are part of the priority cue |
-| cinematicState, setManagerState | `cinematicPhase`, `setCinematicPhase` (State0..6 follow the phase order) |
-| missionState, missionStart, missionOver | `missionState`, `startMission` (Mission::start's lastObjectiveText = -1 is stored), `finishMission`; with `RetailMissionHooks::mission`/`missionHost` bound (OG-119), the ported Mission (MISSIONS.md) instead |
-| missionUpdate, missionFail, missionIdle (OG-119) | the ported `RetailMission::update/fail/idle` when `mission`/`missionHost` are bound; otherwise as listed under "Unbound host methods" |
-| missionObjective, missionMessage, missionLastObjectiveText | the Mission message/objective port (`RetailMissionTextState`, below), plus the native `showObjective` presentation |
-| setPlayerPendingVehicle (+312), setPlayerCheckpointObject (+368) | `RetailPlayerScriptState` stores (below); ScriptManager::moveObject's own +312 store too |
-| missionClearConditions, missionRegisterCondition | `conditions` (`RetailMissionConditions::clear/apply`); opcode 72 DriveWell (OG-166) builds a `RetailDriveWellSlot` over `RetailTravelHooks::driveWellVehicle` (the player's RetailVehicle) and `RetailMissionHooks::wanted`, and is unbound without either |
-| missionUpdate | no effect while `missionState()` is 0 (Mission::update has no state-0 transition) |
-| menuDepth, menuStateDepth, menuPopTo, menuPopAll, menuPush (47) | `menuDepth`, `hideTutorial`, `showTutorial` |
-| pushBlockingTutorial (112) | `blockingTutorial`, plus the ScriptManager pause above |
-| setTextId(2, -1, null), hideDialogArrow and SetAnim(-1) in 56 | `clearDialogue` |
-| hudLimitToWeapon, weaponLimitedTo, hudBlink, recordEndChapter, setIntroAnimation, tutorialsEnabled, wantedLevel | the hook of the same name |
-| setTouchScreenInputs, setSoundUnknown140, missionSkip/ResumeFadeOut | `RetailScriptWorldFields`, pure stores that the frame loop can read |
-
-Fused commands: 6, 7, 21, 25, 26, 29, 34, 35 and 46 each map one hook
-(`animateActor`, `placeActor`, `actorMove`, `actorAttack`,
-`factionsAttack`; OG-423 renamed `clearActorAttacks`: opcode 46 issues NPC::attackTarget(NULL) on every
-faction 1 / 2 NPC, it does not clear attacks) onto the whole command. The command's other world reads
-(position, front, rotation, flags, faction, NPC category) feed only that
-command's own writes, which the hook replaces. The adapter therefore answers
-them with neutral values (NaN vectors, 0) and runs the hook once per command.
-No VM state depends on those values.
-
-### Production state bound by vulkan.cpp
-
-`bindRetailScriptWorld(CityRender&, RetailTravelHooks&)` fills the world
-queries at all 22 script call sites. Each one reads the same
-`CityPlayback`/`CityRender` field that the retired interpreter's predicates
-read:
-
-| Hook | Production field |
-|---|---|
-| `objects` | `CityRender::scriptObjects`, built once from `loadCityAssets` and `loadCityMetatypeCatalog` where the render is created |
-| `occupiedVehicle` (unless a site binds its own) | `playback.vehicle->occupied`, with `opening.actors[*opening.vehicleActor].name` |
-| `objectPosition` | "Player": `playback.player->position` on foot. The current vehicle: `playback.vehicle->position`. Fight actors: `playback.locoOpponents[name].pose.position`. Cooper: `CityRender::locoCooper->position`. Anything else: nullopt |
-| `playerCar` / `playerCarHost` (OG-140) | `CityRender::scriptPlayerCar`, the one PlayerTest's +372 state machine (`retail_player.h`), fed each frame by `feedCityPlayerDoorAnimation` from `CityVehiclePose::doorAction`; `CityPlayerCarHost` answers its callees (below). Bound when the native player car clips exist (`opening.vehicleCharacterClips`) |
-| `playerCarState` (only without those clips) | 0 with no door animation (on foot, or seated: the entry's case 5 stores 0); nullopt during `doorAction` |
-| `vehicleExploding` | `CityVehiclePose::exploded` (set where `Vehicle::explode` runs) for the current vehicle |
-| `stopObject` | Player: `vehicle->speed = 0` when seated and `player->walking = false`. Current vehicle: `speed = 0`. Fight actors: `pose.walking = false` |
-| `missionText` | `CityRender::scriptMissionText`, the one Mission's message/objective state shared by every script execution |
-| `player` | `CityRender::scriptPlayer`, the one PlayerTest's +312/+368 |
-| audio (every call site) | `playCue` -> `RetailAudio::playScriptCue` -> `RetailAudio::play` (SoundManager::playEx 0x352b69, AUDIO.md): script sound opcodes and Mission::message's sound 224 |
-
-Site hooks added:
-
-- `shopTriggered`: the nextMission site's `enterShop` press at
-  `next.weaponShopEntrance`.
-- `actorAttack`: the post-basketball escape's opponent `rangedTarget`, as at
-  the other fight sites. Its dispatcher used to skip opcode 29.
-- `placeActor` disable: the van-handshake `locoOpponents[actor].disabled`. Its
-  dispatcher used to handle opcode 22.
-
-The fused `travel.reached` and `travel.escapePositions` predicates are removed,
-because the VM computes those tests itself.
-
-`city_view.cpp` (`CityStartupPlayback`) binds constants. Its scope has no live
-variable for any of these, because the playback state lives in vulkan.cpp:
-
-- `missionState` 0 for the startup and for `beginMission`. No mission has
-  started before `beginMission`, which itself requests mission 0.
-- `menuDepth` 0. No in-game menu exists during the startup.
-- `controlsLocked`: true during the startup, which routes no player input.
-  False for `beginMission`, after the handoff.
-- `playerScriptedMovement` false. The startup issues no ActorWalkTo/RunTo.
-- An empty `occupiedVehicle` for the startup. The player starts on foot and
-  enters the Lincoln only by interaction after the startup.
-- `cinematicPhase` for `beginMission` is the member `phase`, a live variable.
 
 ### Mission message and objective text (Mission.cpp, all `matched`)
 
@@ -809,34 +490,14 @@ it presents the objective through the native `showObjective` and then calls
 `message(id)`. `getLastObjectiveText` 0x335c35 reads the field back, and
 `Mission::start` resets it to -1.
 
-Since OG-119, `retailMissionMessage` (retail_mission_lifecycle.h) is the one
-implementation of `Mission::message`; the adapter and `RetailMission::message`
-both call it. When `RetailMissionHooks::mission` and `missionHost` are bound,
-the mission wrappers run the ported Mission lifecycle (MISSIONS.md):
-`getLastObjectiveText` then returns -1 outside state 4, as the original does,
-and `Message::clearMessage` calls are recorded in `hudClears`/`hudClearAnimation`.
+`retailMissionMessage` (retail_mission_lifecycle.h) is the one
+implementation of `Mission::message`. `getLastObjectiveText` returns -1 outside state 4, as the original does.
 
-The state lives in `CityRender::scriptMissionText`, like the original's single
-Mission. WaitCheckpoint completion's `message(-1)` therefore clears it and no
-longer throws.
-
-Presentation is missing. vulkan.cpp has no runtime string-id text path. Its
-objective texts are fixed captions, rasterized at load
-(`rasterCaption(...route objective...)` into `returnToLcObjectives`,
-`missionCompleteObjectives` and similar) and drawn by per-route conditions.
-These parts of the HUD box are not drawn yet:
-- `Message` (message172) itself: `setMessage(int, int, eText)` 0x329189,
-  `update` 0x328f15 with its messageAnimation/defaultAnimation AnimObject
-  sequence and timers, and `draw2d` 0x328ef9.
-- The slot-9 `MenuManager::setText` text drawing.
-
-These belong to the HUD manager, OG-123, recorded in WORK_QUEUE.json. That task
-should draw `RetailMissionTextState::hud`, which is already live.
+WaitCheckpoint completion's `message(-1)` clears the message. The HUD draws it (HUD.md).
 
 ### PlayerTest +312 and +368
 
-`RetailPlayerScriptState` (`CityRender::scriptPlayer`) holds both fields as
-object names:
+Both fields hold a vehicle:
 - **+312** is the vehicle the player is near or entering. `GS3DStuff::checkVehicleProximity`
   sets it each frame, and `initDriving`, `startDriving` and `switchAnim` use it
   to enter.
@@ -856,23 +517,19 @@ Every original reader (from the matched sources and functions.tsv):
 | PlayerTest::startDriving | 0x00303ab9 | +312 | `RetailPlayer::startDriving` (OG-140) |
 | PlayerTest::switchAnim | 0x00303bb9 | +312 | `RetailPlayer::switchAnim`, car cases (OG-140) |
 | PlayerTest::updateCarInteraction | 0x0030406d | +312 | `RetailPlayer::updateCarInteraction` (OG-140) |
-| PlayerTest::Update | 0x00304ec9 | +312, +368 | the +372 dispatch only (`RetailPlayer::update`); the +368 moveTo block is not ported |
+| PlayerTest::Update | 0x00304ec9 | +312, +368 | `RetailPlayerObject::update` (retail_player_object.cpp) |
 | PlayerTest::onTargetReached (justStoleCar) | 0x003017b1 | +368 | `RetailPlayer::onTargetReached` (OG-140) |
-| CopVehicleController::onEvent | 0x00341a3d | +312, +368 | not ported |
-| GS3DStuff::forceDespawn | 0x002db721 | +312, +368 | not ported (OG-118 ports visibility only) |
-| GS3DStuff::checkForDespawn | 0x002dd0c1 | +312, +368 | not ported |
-| GS3DStuff::checkVehicleProximity (inline refreshNearCar) | 0x002dc715 | +312, +368 | not ported |
-| Vehicle::disable | 0x00310fa9 | +312, +368 | OG-308: RetailVehicle::disableVehicle over RetailVehicleDisableHost (cleanTargets 0x30a491 native); OG-336: the vt+0x78 override over the host bound at creation (every vt+0x78 caller, K33 included) |
-| Vehicle::OnDespawn | 0x00310e75 | +312, +368 | not ported |
-| Vehicle::~Vehicle | 0x00311251 / 0x00311499 | +368 | `~RetailVehicle` (`RetailVehicleHost::playerMoveTarget`; updated in OG-317) |
-| Vehicle::_processAIFlags (inline isDrivenByPlayer) | see Vehicle.cpp:4725 | +312, +368 | not ported |
+| CopVehicleController::onEvent | 0x00341a3d | +312, +368 | retail_ai.cpp |
+| GS3DStuff::forceDespawn | 0x002db721 | +312, +368 | world_host_npc.cpp |
+| GS3DStuff::checkForDespawn | 0x002dd0c1 | +312, +368 | `RetailWorldGs3d` (world_host_gs3d.cpp) |
+| GS3DStuff::checkVehicleProximity (inline refreshNearCar) | 0x002dc715 | +312, +368 | `RetailWorldGs3d` (world_host_gs3d.cpp) |
+| Vehicle::disable | 0x00310fa9 | +312, +368 | `RetailVehicle::disableVehicle` over RetailVehicleDisableHost |
+| Vehicle::OnDespawn | 0x00310e75 | +312, +368 | retail_vehicle.cpp (OG-339) |
+| Vehicle::~Vehicle | 0x00311251 / 0x00311499 | +368 | `~RetailVehicle` (`RetailVehicleHost::playerMoveTarget`) |
+| Vehicle::_processAIFlags (inline isDrivenByPlayer) | see Vehicle.cpp:4725 | +312, +368 | retail_vehicle.cpp (OG-142) |
 
 The other writers are the PlayerTest ctor 0x00303701, initMoveTo 0x00300dc1,
-onTargetCancelled 0x00301569 and the Vehicle teardown functions above. The
-OG-140 `RetailPlayer` reads and stores +312/+368 through
-`RetailPlayerScriptState` (its `script` pointer); the other readers above are
-still not ported. OG-317 updated only the ~Vehicle row; ORIGINAL_COVERAGE.md has the current
-state of the other readers.
+onTargetCancelled 0x00301569 and the Vehicle teardown functions above.
 
 ### PlayerTest +372 car state (OG-140)
 
@@ -917,7 +574,7 @@ speed. Six cases dereference NULL in the original: switchAnim 22/23 (inline
 reads +312 + 0x11c) with +312 = 0. The port throws `RetailPlayerNullDereference`
 there.
 
-WaitCheckpoint's tail (Script.cpp:1503) now stores into the state machine:
+WaitCheckpoint's tail (Script.cpp:1503) stores into the state machine:
 +372 < 5 stores 0, == 5 does nothing, > 5 calls `stopDriving(MovingOut, true)`.
 OG-708 keeps +312 and +372 in the states of getting in (1 to 5, 12, 13; below).
 ActorGetOut's `playerStopDriving` and `playerFinishedStopDriving` reach it too.
@@ -953,126 +610,8 @@ NULL: `Vehicle::disable` 0x311082 takes the car away while the player gets out,
 and a checkpoint can end after it. ActorGetOut during an entry goes the same
 way. On foot (+372 = 0) `RetailPlayerNullDereference` is still reported.
 
-**Production feed.** `RetailPlayerDoorFeed` turns the native door animation
-into the original transitions, one `GS3DStuff::update` frame per call, in the
-original order (the +372 dispatch, switchAnim at a phase end, the press, then
-checkVehicleProximity). `observeCityDoorAnimation` (vulkan.cpp) maps the
-production fields:
-
-| Production (`CityVehiclePose`, `vehicleCharacterFrame`) | Feed phase | Original state |
-|---|---|---|
-| `doorAction`, not exiting, `elapsedMs < open.durationMs` | opening | anim 22/23, +372 2 |
-| then `< open + enter.durationMs` | entering | anim 9..12, +372 4 |
-| then until `doorAction` ends | closing | anim 1..4, +372 4 |
-| `doorAction->exiting` | exiting | anim 13..16, +372 8 |
-| no `doorAction`, `occupied` | seated | +372 0, flags240 0x400 |
-| no `doorAction`, not occupied | onFoot | +372 0 |
-| `doorAction->side` 0 / 1 | +324 left / right door | `dummy_door_front_left-node` is side 0 |
-| player within 350 cm (xy) and 180 cm (z) of the car, not exploded | +312 proximity | CityPlayback::drive's entry test |
-
-The press starts the entry with initDriving(true); the native animation starts
-at the door, so `PlayerTest::moveTo` 0x302361 (the walk) is not run and
-onTargetReached follows at once. The vehicle's enter/exit/close anim names are
-the Car text fields the native clips were loaded from (the clip names without
-`_left`/`_right`). `CityPlayerCarHost` answers the callees: `enterCar` runs
-`startDriving`; ambient sounds go to `RetailAudio::play`/`stop`;
-`immobilize`/`mobilize` keep +1006 and stop the car; `openDoorFromInside` of an
-occupied car sets `CityPlayback::scriptedVehicleExit` (an exit that PlayerTest
-started); `isCurrentAnimation` reads the animation the state machine set. The
-remaining callees (camera, controls, collisions, pose, mesh, HUD, events,
-GS3DStuff::s_vehicle, setVehicle bookkeeping) have their effect in the native
-door animation and change nothing. `lrand48`, `GetMetatype` (a car with a
-driver) and `GetSpeed` of a moving car throw unbound: the production cars carry
-no driver, and the native speed units are not Vehicle::GetSpeed's.
-
-Limitations: the production player has no Character weapon or +212 context, so
-`getSpecificAnimation(165)` answers 165; the vehicle entry/door animation
-scales (+308/+312) are not loaded natively (they set only animation speeds the
-native clips do not read); a cutscene skip is not visible to the host
-(`areBlockingCommandsSkipped` answers false); `ScriptManager::moveObject`'s
-+372 = 5 store is ported (`RetailPlayer::moveIntoVehicle`) but the adapter's
-`moveObject` does not call it, because the production placement seats the
-player without the door animation the state machine would then expect. When
-the native car is removed while a door animation was fed, the fields return
-to PlayerTest::teleportTo's end state (no original transition does this).
-
-### Unbound host methods
-
-Each of these throws `unbound host: <callee>` when it is reached. A hook-backed
-method also throws when its hook is not bound for that call, and the message
-names the missing hook. None is reached by the opening smoke test, and
-checkpoint completion no longer reaches any of them. These remain reachable in
-gameplay:
-
-- **WaitEscape (101).** `ISceneNode::isVisible` (LevelObject +20 = +0x14, the
-  highlight node, not the +0x10 scene node; OG-223 K36 `sceneNodeVisible`) and its
-  minimap marker. OG-140 checked both: no production object has a scene-node
-  visibility (`retail_visibility` is not used by vulkan.cpp/city_view), and the
-  production minimap draws one marker chosen from the fixed
-  `CityRender::MinimapTarget` routes, with no per-object registration that
-  `displayOnMinimap(object)` could reach. Both stay unbound.
-- **WaitKilled on a production vehicle.** `Vehicle +901` (explosion finished).
-  OG-140 binds `RetailTravelHooks::vehicleExplosionFinished` for a genuine
-  `RetailVehicle` (its `state().explosionFinished`, set by `postExplosion`
-  0x30a2ad). The production cars are `CityVehiclePose`, not `RetailVehicle`
-  instances, so vulkan.cpp leaves the hook unset and the read throws
-  `unbound host: Vehicle +901 explosion finished (<name> is not a RetailVehicle)`.
-- **Dialog (56) when not skipped.** `MenuManager::getTextId`, the layout and
-  the dialog arrow.
-- **ActorGetIn (38) for the player.** `PlayerTest::initDriving(false)` stores
-  +368 for `PlayerTest::moveTo` 0x302361 (the walk to the door), which is not
-  ported.
-
-The door-animation sub-states of PlayerTest +372 are no longer unbound (OG-140,
-below).
-
-Never backed: LevelObject isPhotographed, setAnimationSpeedMultiplier and the
-setters outside fused commands; Character startTurn, vehicle entry/exit, follow,
-health and SetTarget outside 29; NPC weapon, path queries, loop, faction outside
-29/44/45, category and chase; Vehicle flags, AI, speeds, paths, driveTo,
-startDriving and health; Path::getSize; Shop::trigger; PlayerTest
-addPhotoTarget, initDriving (ActorGetIn), switchContext and
-getAmbientSound; AIManager outside fused commands; CameraManager modes other
-than 0, 2 and 3; MenuManager text other than the Dialog clear and the arrows;
-Application::GetScreenDimensions; CHudManager switchWeapon, showSpyGauge and
-show; WeaponManager::unlockWeapon; Item; Factions outside 29 ("Factions (OG-181)"); lrand48;
-EvNPCDespawn; SoundManager fades and loops; WantedLevelManager stores; Race
-(state is idle 0); Mission::update outside state 0, missionIdle and missionFail
-unless the OG-119 Mission is bound (`RetailMissionHooks::mission`, which no
-production site binds yet);
-checkScreenPress; and displayOnMinimap outside the contexts above.
-
-### Opening and smoke-test result
-
-Opening smoke test (fresh `--save-dir`): exit 0, and all 54 baseline lines of
-`6824c46` are identical. The smoke test activates checkpoints but completes
-none. Checkpoint completion end to end is covered by tests:
-- `retail_events` `testCheckpointCompletion`: marker release, Stop, message(-1),
-  the +312/+368/+372 stores and the script end;
-- `city_collision` `verifyScriptCheckpoints`;
-- the retail-data Hummer pier arrival.
-
-### Test impact
-
-`tests/city_collision.cpp` script checks are rewritten against the VM. The
-unrelated collision and camera checks are unchanged. The new checks cover:
-
-- the 34/35 actions;
-- Wait timing (load first, finish below zero, LockScript keeps the counter,
-  completion resets it);
-- skip only inside a cinematic, with the state-6 resume;
-- the retail double-tag count;
-- MenuManager depth gating of HideTutorial;
-- WaitForStop through `objectMotion` for "Player";
-- the 87 and 108 markers;
-- checkpoint completion end to end;
-- Mission::objective/message state and sound 224;
-- unbound-host errors where no backend exists (WaitEscape, played Dialog).
-
-With retail data, `city_collision` also runs the startup on the VM, script 17
-up to MissionStart, and the script 18 Hummer route. In the Hummer route the
-blocking tutorial pauses the ScriptManager after its tick, and arrival completes
-the checkpoint.
+Checkpoint completion end to end is covered by `retail_events` `testCheckpointCompletion`: marker release, Stop, message(-1),
+the +312/+368/+372 stores and the script end.
 
 ## Factions (OG-181)
 
@@ -1080,45 +619,20 @@ The only Script call into `Factions` is ActorAttack 29 (0x0033b186). When an NPC
 Player, `movs r3, #0xd4; lsls r3, r3, #1; ldr r0, [r5, r3]` (0x0033c8da..0x0033c8de) loads the
 attacker's NPC +424 word. That word feeds `Factions::setFactionAsEnemy` 0x002fbfcd (`bl` at
 0x0033c8e0). The VM keeps that call as `RetailScriptHost::setFactionAsEnemy(npcFaction(actor))`.
-The mission adapter binds both callees through `RetailTravelHooks`, inside the fused ActorAttack
-too:
+The rules:
 
-* `RetailTravelHooks::factions` is the ONE application `RetailFactions`. `setFactionAsEnemy`
-  writes it; unset, the call is "unbound host: Factions::setFactionAsEnemy 0x002fbfcd". An NPC
+* The application has ONE `RetailFactions` table. `setFactionAsEnemy` writes it. An NPC
   +424 word outside 0..5 throws `std::out_of_range`; the original's write there is undefined.
-* `RetailTravelHooks::npcFaction` is the named NPC's +424 word, read whenever it is bound and
-  independent of the table. Unset, every read is "unbound host: NPC +424 faction".
 * AttackAsBad 45 / AttackAsGood 44 store 2 / 1 into NPC +424 (`str r2, [r0, r3]` at 0x0033ac94 /
-  0x0033acc0 after `movs r2, #2` / `#1`). The production `setFightSide` hook stores the same word
-  into the opponent.
+  0x0033acc0 after `movs r2, #2` / `#1`).
 
-Production binding (vulkan.cpp): `CityRender::factions` is the table. `Factions::init` runs at
-these points:
+`Factions::init` runs at these points of the original:
 
-* when the world load creates the CityRender (the PlayerTest ctor's 0x3039e6);
-* after `restoreOpeningCheckpoint` (SaveGame::LoadAndApply 0x3447ee -> PlayerTest::Respawn
-  0x304ba0);
-* in the death-failure acknowledgement, after the Revive (GSFailure::update 0x2e226a ->
-  PlayerTest::Respawn). The busted path that also reaches Respawn does not exist in production
-  (vulkan.cpp, "PlayerTest +424 (busted)").
+* in the PlayerTest ctor (0x3039e6);
+* in PlayerTest::Respawn 0x304ba0, which SaveGame::LoadAndApply (0x3447ee) calls;
+* in the respawn after a death or an arrest (GSFailure::update 0x2e226a -> PlayerTest::Respawn).
 
-`bindRetailScriptWorld` binds `factions` and `npcFaction` at every script site.
-`CityPlayback::npcFaction` answers a spawned `CityFightOpponent`'s live `faction` (copied at
-spawn, rewritten by `setFightSide`) or else the `CityActor::npcFaction` that city_assets parses
-from the type-5 record (`NPC::Load` unknown72[4], record offset 88). An NPC without the word
-throws.
-
-No production code reads the relation yet: shoot, isHostileTo and getDistanceFromAttackableTarget
-are not in the production frame loop.
-
-Native checks are in `city_collision`:
-
-* `verifyActorAttackFactions`: the write, a non-Player target, out of range, an unbound word and
-  an unbound table.
-* `verifyWaitForLock`: ActorAttack bound to a table.
-* The retail-data block: every retail NPC actor carries a parsed 0..5 word. A spawned opponent's
-  ActorAttack on the Player makes exactly that faction an enemy, and after an AttackAsGood store it
-  makes faction 1 an enemy.
+The NPC's faction comes from the type-5 record (`NPC::Load` unknown72[4], record offset 88).
 
 ## EventManager (OG-115)
 
@@ -1186,27 +700,16 @@ refresh, an empty `update`, and the non-terminating `update`.
 10. The intro animation and Revive.
 
 The freeze paths are `freezeRunningScripts` and `unlockFrozenScripts` (VM,
-OG-114), `skipCutscene` and the setState State3/State6 resume
-(`RetailScriptExecution`), and `pause`/`resume` here.
+OG-114), `skipCutscene` and the setState State3/State6 resume, and `pause`/`resume` here.
 `PlayerTest::switchContext` (retail_player_object.cpp) and
 `SideMission::start/stop` (retail_side_mission.cpp) call the VM's
-freeze/unlock through `RetailSessionHost`. The GSBlockingTutorial pause/resume is
-ported in `RetailScriptExecution` (opcode 112).
+freeze/unlock through `RetailSessionHost`.
 
 `RetailScriptManager` is tested with recording hosts in the matched-source
-order (`testScriptManagerUpdate`). It has no oracle run.
-`CityStartupPlayback::advance` still applies the 4 to 5 and 6 to 0 transitions
-itself. Production does not drive `RetailScriptManager` yet, because
-city_view/vulkan own the frame loop.
+order (`testScriptManagerUpdate`). In the game `RetailWorldSession::updateScripts` runs it over
+`RetailWorldScriptManagerHost` (world_host_script_manager.h) on every GS3DStuff::update.
 
-**OG-147 production.** Production runs steps 1, 6, 7 (`Mission::update` only)
-and 10 of the list above through `RetailMissionManager`
-(retail_mission_production.h), on every retail game update. The per-site
-`RetailScriptExecution` runs remain the script loop. MISSIONS.md
-"Production" lists the hosts.
-
-With `RetailMissionHooks::mission` bound, the condition wrappers also reach
-the Mission:
+The condition commands also reach the Mission:
 
 - `missionRegisterCondition` 0x33e869 runs `Mission::registerCondition`, then
   adds the condition to `conditions`. A ninth condition is added to neither.
@@ -1217,9 +720,6 @@ the Mission:
   registration, as the original does. The three retail opcode-72 commands are
   script 2 record 71 and script 45 records 101 and 174
   (`retail_mission_production_assets`).
-
-Production binds the Mission only at the VM sites that do not bind
-`conditions`. `CityPlayback::updateMission` still evaluates those lists itself.
 
 ## resetGame and loadGame (OG-171)
 
@@ -1278,11 +778,11 @@ empty and over an invalid file, the empty Script table, and resetGame for both f
 `tests/retail_script_game.cpp` (CTest `retail_script_game`, `retail_script_game_assets`) replays
 each through the port and matches every token digest (`tests/retail_script_game_original.inc`).
 
-## Production script game world (OG-192)
+## The script game world of the session (OG-192)
 
 `RetailWorldScriptGame` (`world_host_script_game.h/.cpp`, HOST_INVENTORY.md cluster K28) is the
-production `RetailScriptGameWorld`: the session's `RetailSessionBoundary::scriptGameWorld()` returns
-it. The six `RetailScriptGameManager` methods were already the session's own (OG-171,
+session's `RetailScriptGameWorld`: the session's `RetailSessionBoundary::scriptGameWorld()` returns
+it. The six `RetailScriptGameManager` methods are the session's own (OG-171,
 `RetailSessionHost::ScriptGame`). Every world method is the original call over its native owner:
 
 | Method | Original | Native owner |
@@ -1307,10 +807,8 @@ The seven statics have one owner each: `Checkpoint::s_bTutoCallContact` is
 `WantedLevelManager::s_bTutoWantedLevel` is the session's `RetailWantedLevelManager::tutorialShown`
 (`RetailSessionHost::wantedTutorialShown`, no getInstance), `CControlManager::s_cameraTutorial` /
 `s_sniperTutorial` are `RetailControlManager::cameraTutorialShown` / `sniperTutorialShown`, and
-`GSFailure::s_bCutsceneDie` / `Busted` / `MissionFailed` (no ported reader) are the new
-application-owned `RetailFailureCutsceneStatics`. vulkan.cpp holds a second
-`s_bTutoWantedLevel` in both `CityRender::wanted` copies (and `CityRender::achievements` is a
-second AchievementManager): OG-151 deletes them.
+`GSFailure::s_bCutsceneDie` / `Busted` / `MissionFailed` (no ported reader) are the
+application-owned `RetailFailureCutsceneStatics`.
 
 Owners that exist only after world-load steps 2 / 9 (s_gom, GetPlayer, Application +0x50 in the
 native world) and GSLoading's `s_bGameLoaded` are resolved per call through
@@ -1341,148 +839,28 @@ original.
 
 ## Production reach of executeCommand (OG-317)
 
-The VM side of `executeCommand` is complete: every `loadCommand` opcode is decoded and dispatched, and the
+Every `loadCommand` opcode is decoded and dispatched, and the
 differential trace ("Evidence") runs all 97 against recording hosts. Whether an opcode does its world work in
-the running game depends on the `RetailScriptHost` bound to the VM, and no production host answers every
-method. ORIGINAL_COVERAGE.md therefore counts the function as partial (the VM itself, not the opcode count,
-is what the earlier "all opcodes" wording described). This audit is from the sources at the OG-317 base;
-`port/build/reviews/OG-317/work/` holds the extraction scripts.
+the running game depends on `RetailWorldScriptHost`, the `RetailScriptHost` of the session. It routes all 182 methods to
+native owners. HOST_INVENTORY.md lists each method with its owner and evidence, and the checks that still throw because
+the retail data cannot reach them.
 
-There are three paths:
-
-1. **World session (GS3DStuff::update step, `RetailWorldSession::updateScripts`).** At the audit the session's
-   ScriptManager update ran with no host bound and stopped before any opcode. Since OG-280b it runs on the K33
-   facade (path 3), and since OG-702 the facade owns the session's Script VM: see "The owner of the scripts
-   (OG-702)" below.
-2. **City playback (vulkan.cpp / city_view through `RetailScriptExecution`).** The host is the hook-based
-   `RetailMissionScriptHost` (retail_mission.cpp). Of its 182 methods, `host_inventory.json` records 59 that
-   always throw `unbound host: ...`, 46 that throw on some branches (mixed), 41 that work only when vulkan.cpp
-   binds the `RetailMissionHooks` / `RetailTravelHooks` function for that call (hook), and 36 that are real
-   (35) or recorded (1).
-   The table below classifies each opcode by the worst host method it can reach. OG-175 (after the audit): opcode
-   86's five Vehicle methods and `speed` (OG-175 review: Vehicle::GetSpeed 0x307ba5) read the CityPlayback car's RetailVehicle through `RetailTravelHooks::driveWellVehicle`
-   and throw only for a name without one, so its row is `mixed`; the counts above are the OG-317 audit's.
-3. **K33 facade (`RetailWorldScriptHost`, world_host_script_facade.h).** It routes all 182 methods to native
-   owners. At the audit nothing outside the tests composed it; the world session does since OG-280b (retiring `RetailMissionScriptHost` is OG-289). Its
-   direct strict stops on the executeCommand path are: `enable` / `disable` of a Vehicle (opcodes 21, 22,
-   23, 37, 64/105, 65 and a released checkpoint in 2 when the object is a Vehicle); `setManagerState` with a
-   changed state (the K29 ScriptManager host has no owner for the state switch: 15, 16, 17, 18);
-   `goToVehicle` for a Character that is not an NPC (38); `getOutOfVehicle` for the Player (39);
-   and `playerAttack` when the current weapon needs the
-   unported snipe, photo or target-acquisition steps (29). The audit followed each part method into its
-   named native owner; deeper host bindings are tracked in HOST_INVENTORY.md.
-
-City playback classes: `real` reaches only real methods; `vm` reaches no host method; `hook` needs a bound
-hook; `mixed` reaches a method that throws on some branches; `strict` can reach a method that always throws
-(on the branch that calls it). Opcode 1 lists only its own host call; in reach mode it executes the child's
-commands, which have their own classes. Counts of retail commands (opcode table) per class: real 573, vm
-2,919, hook 3,518, mixed 2,774, strict 2,666 (12,450 in all).
-
-| Op | Class | Always-throwing methods | Branch-throwing methods | Hook-backed methods |
-|---|---|---|---|---|
-| 0 | real | - | - | - |
-| 1 | real | - | - | - |
-| 2 | hook | - | - | `disable`, `displayOnMinimap` |
-| 3 | real | - | - | - |
-| 5 | mixed | - | `playerFlags` | - |
-| 6 | hook | - | - | `setAnimation` |
-| 7 | mixed | - | `setNextAnimation` | `setAnimation` |
-| 8 | strict | `setAnimationSpeedMultiplier` | - | - |
-| 12 | hook | - | - | `cameraEnterMode` |
-| 13 | mixed | - | `isEnabled`, `vehicle` | `cameraEnterMode` |
-| 15 | hook | - | - | `cinematicState`, `menuPopTo`, `setManagerState` |
-| 16 | strict | `vehicleStartDriving` | `playerFlags`, `setPlayerFlags`, `vehicle` | `cinematicState`, `setManagerState` |
-| 17 | hook | - | - | `cinematicState`, `menuPopTo`, `setManagerState` |
-| 18 | strict | `vehicleStartDriving` | `playerFlags`, `setPlayerFlags`, `vehicle` | `cinematicState`, `setManagerState` |
-| 21 | strict | `shopTrigger`, `vehicleAiState` | `aiAddNpc`, `aiAddVehicle`, `initPhysics`, `isEnabled`, `materialId`, `npcCategory`, `objectFlags`, `position`, `rotation`, `setNpcSearchOrigin`, `setPosition`, `setRotation`, `triangleId` | `disable`, `enable` |
-| 22 | hook | - | - | `disable` |
-| 23 | mixed | - | `objectFlags` | `disable`, `setObjectFlags` |
-| 24 | strict | `initInVehicle`, `raiseNpcDespawn`, `startTurn` | `front`, `position`, `setTurnDirection`, `vehicle` | `moveObject` |
-| 25/26 | mixed | - | `front`, `position`, `setTurnDirection` | `moveObject` |
-| 29 | mixed | - | `npcAttackTarget`, `playerAttack`, `setFactionAsEnemy`, `setNextAnimationIndex`, `setTarget` | `npcFaction` |
-| 32 | strict | `setFollowTarget` | - | - |
-| 33 | strict | `setFollowTarget` | - | - |
-| 34/35 | mixed | - | `aiAddNpc`, `aiRemoveNpc`, `setNextAnimationIndex`, `setNpcFlags` | `npcSetPath` |
-| 36 | strict | `npcLoopPath`, `vehicleLoopPath` | - | - |
-| 37 | strict | `aiRemoveVehicle`, `initInVehicle`, `lrand48`, `setNpcChaseVehicle`, `setVehicleAiTarget`, `setVehicleFlags`, `setVehicleTargetSpeed`, `vehicleCruiseSpeed`, `vehicleFlags` | `aiAddNpc`, `aiAddVehicle`, `isEnabled`, `npcCategory`, `playerFlags`, `vehicle` | `enable` |
-| 38 | strict | `goToVehicle` | `playerInitDriving` | - |
-| 39 | strict | `getOutOfVehicle` | `playerFinishedStopDriving`, `playerStopDriving` | - |
-| 41 | hook | - | - | `cinematicState`, `controlLock`, `controlUnlock` |
-| 42 | hook | - | - | `cinematicState`, `controlLock`, `controlUnlock` |
-| 43 | hook | - | - | `setIntroAnimation` |
-| 44/45 | hook | - | - | `setNpcFaction` |
-| 46 | mixed | - | `npcAttackTarget`, `setNextAnimationIndex` | `gameObjects`, `npcFaction` |
-| 47 | hook | - | - | `menuPopAll`, `menuPush`, `menuStateDepth`, `tutorialsEnabled` |
-| 48 | hook | - | - | `menuDepth`, `menuPopTo` |
-| 49 | strict | `npcPath`, `npcWaypoint`, `pathSize`, `vehiclePath`, `vehicleSetPath`, `vehicleWaypoint` | - | - |
-| 52 | strict | `vehicleDriveTo`, `vehicleSetSpeed` | `position` | `moveObject` |
-| 53 | strict | `setVehicleTargetSpeed` | - | - |
-| 55 | strict | `aiRemoveVehicle`, `vehicleSetPath`, `vehicleSetSpeed` | `aiAddVehicle` | - |
-| 56 | strict | `dialogBottomLimit`, `screenDimensions`, `screenPressed`, `showDialogArrow`, `textId` | `hideDialogArrow`, `setDialogCharacterAnimation` | `setTextId` |
-| 57 | vm | - | - | - |
-| 60 | mixed | - | `soundPlayEx` | - |
-| 61/63 | mixed | - | `soundStop` | - |
-| 62 | mixed | - | `soundPlayPriority`, `soundStop` | - |
-| 64/105 | strict | `shopTrigger`, `vehicleAiState` | `aiAddNpc`, `aiAddVehicle`, `isEnabled`, `metatype`, `npcCategory`, `playerFlags`, `playerStopDriving`, `position`, `setPlayerCarState`, `setPlayerFlags`, `stop`, `vehicle` | `cinematicState`, `disable`, `displayOnMinimap`, `enable`, `missionObjective`, `missionState`, `moveObject`, `playerCarState`, `shopTriggered`, `shopUnlock`, `showHighlight`, `wantedLevel` |
-| 65 | hook | - | - | `disable`, `displayOnMinimap`, `menuPopTo`, `missionStart`, `missionState` |
-| 66 | hook | - | - | `missionObjective` |
-| 67 | hook | - | - | `missionOver` |
-| 68 | mixed | - | `missionClearConditions` | - |
-| 69 | mixed | - | `missionRegisterCondition` | - |
-| 70 | mixed | - | `missionRegisterCondition` | - |
-| 71 | mixed | - | `missionRegisterCondition` | - |
-| 72 | mixed | - | `missionRegisterCondition`, `vehicle` | - |
-| 73 | mixed | - | `missionRegisterCondition` | - |
-| 74 | mixed | - | `missionRegisterCondition` | - |
-| 76 | hook | - | - | `shopLock` |
-| 77 | hook | - | - | `shopUnlock` |
-| 79 | strict | `hudSwitchWeapon`, `unlockWeapon` | - | - |
-| 80 | hook | - | - | `hudLimitToWeapon` |
-| 81 | hook | - | - | `hudLimitToWeapon`, `weaponLimitedTo` |
-| 82 | strict | `npcEquipWeapon`, `npcSetWeapon` | - | - |
-| 83 | strict | `placeItem` | `position` | - |
-| 84 | strict | `removeAllPlacedItems` | - | - |
-| 85 | real | - | - | - |
-| 86 | mixed | - | `setVehicleEventFlags`, `speed`, `vehicle`, `vehicleEventFlags`, `vehicleHealth`, `vehicleSkid`, `vehicleWheelContacts` | `displayOnMinimap`, `missionObjective`, `showHighlight`, `wantedLevel` |
-| 87 | mixed | - | `isDead`, `vehicleExplosionFinished` | `displayOnMinimap`, `showHighlight` |
-| 88 | strict | `isPhotographed` | - | `displayOnMinimap`, `showHighlight` |
-| 89 | mixed | - | `missionFail`, `vehicle` | `displayOnMinimap`, `moveObject`, `showHighlight`, `vehicleExploding` |
-| 90 | hook | - | - | `wantedLevel` |
-| 91 | vm | - | - | - |
-| 96 | real | - | - | - |
-| 97 | hook | - | - | `wantedLevel` |
-| 98 | hook | - | - | `wantedLevel` |
-| 99 | mixed | - | `stop` | - |
-| 100 | mixed | - | `missionRegisterCondition` | - |
-| 101 | mixed | - | `isDead`, `isEnabled`, `playerFlags`, `position`, `sceneNodeVisible`, `vehicle` | `displayOnMinimap`, `showHighlight` |
-| 102 | strict | `hudShow`, `raceGo`, `raceReady`, `raceSetPlayerPath`, `setTextString` | `soundPlayEx` | `missionObjective`, `setTextId` |
-| 103 | strict | `raceAddOpponent` | - | - |
-| 104 | strict | `raceEvaluate`, `racePlayerWinner`, `raceReset` | `missionFail` | `setTextId` |
-| 106 | hook | - | - | `vehicleExplode` |
-| 107 | strict | `setHealth` | - | - |
-| 108 | mixed | - | `isDead` | `displayOnMinimap`, `lockTarget`, `showHighlight` |
-| 109/110 | strict | `playerAmbientSound`, `playerSwitchContext` | `soundPlayEx`, `soundStop` | - |
-| 111 | hook | - | - | `hudBlink`, `tutorialsEnabled` |
-| 112 | hook | - | - | `pushBlockingTutorial`, `tutorialsEnabled` |
-| 113 | hook | - | - | `recordEndChapter` |
-| 114 | strict | `playerAddPhotoTarget` | - | `displayOnMinimap`, `showHighlight` |
-| 115 | strict | `setVehicleFlags`, `vehicleFlags` | - | - |
-| 116 | strict | `isPhotographed` | - | - |
-| 117 | mixed | - | `missionRegisterCondition` | - |
+All 106 retail scripts and 15 special cases have been run to their end in the real program ("OG-748" in MISSIONS.md). The runs
+needed help: they set the save to the script, switched damage off, teleported the player to markers, and hurt or killed
+mission targets directly. They show that the commands work. They do not show that a player can finish each mission at its
+real difficulty. The conditions of the runs are in MISSIONS.md.
 
 ## The owner of the scripts (OG-702)
 
 A Script keeps objects from one call to the next: Target +4 (`Script +0x44`, the checkpoint a waiting script has
 enabled), Target +8 (`+0x48`, the car of opcode 105) and the keys of the object action map (`+0x4c`). In the port these
-are `RetailScriptObject` handles, and a handle is valid only for the `RetailScriptHost` that returned it. The hook host
-of `RetailScriptExecution` numbers object names, the K33 facade of a world session stands for the session's objects.
+are `RetailScriptObject` handles, and a handle is valid only for the `RetailScriptHost` that returned it. The K33
+facade of a world session stands for the session's objects.
 
-Up to OG-695 each caller bound a host for its own call. `ScriptManager::update` ran a session's scripts on the facade,
-but `freezeRunningScripts` 0x33e9c1 from `PlayerTest::switchContext` 0x301a75 ran on the hook host. As soon as a script
-waited at a checkpoint (opcodes 64 and 105), entering or leaving the prison, or quitting to the menu in the prison,
-ended the game with "Script host received an unknown or null object.".
+`RetailScriptVm::setOwner` gives the table one host for every entry point, for example `freezeRunningScripts` 0x33e9c1 from
+`PlayerTest::switchContext` 0x301a75.
 
-`RetailScriptVm::setOwner` closes this for every entry point. `RetailWorldSessionScriptFlowOwners` hands the facade to
+`RetailWorldSessionScriptFlowOwners` hands the facade to
 `RetailSessionHost::bindScriptHost`, and `loadScript` 0x33ef8d makes it the owner of the new Script table before the
 first script starts. From then on:
 
@@ -1490,8 +868,6 @@ first script starts. From then on:
 - `bind` throws for any other host, so no path can run the scripts on the wrong one;
 - `RetailScriptExecution`'s `reset`, `unlock`, `unlockFrozenScripts` and `freezeRunningScripts` run on the owner, and
   `tick`, `execute` and a `reset` with travel hooks throw, because the hooks would be ignored.
-
-The CityRender start has no owner and keeps the hook host for all its calls.
 
 `PlayerTest::switchContext(context, save)` in the original's order: return when the context is the same;
 `freezeRunningScripts(NULL, old context)`; store `+0x1ac`; `unlockFrozenScripts`; then the wanted level, the scene, the
@@ -1517,33 +893,19 @@ byte +0x178 is 0 and areBlockingCommandsSkipped is 0. (Script::rewind's 0x339c26
   metatype-34 one, on foot). Each follows a +0xf0 / +0xec 0x400 test, and NULL takes the on-foot branch.
 - WaitEscape's other four (0x33b74e, 0x33b762, 0x33bf1e, 0x33c1d0) follow an s_type 5 test, so the receiver is an NPC.
 
-RetailMissionScriptHost::vehicle (retail_mission.cpp) is the production body of all of them. For the Player it returned
-RetailTravelHooks::occupiedVehicle, the plain word. With the native PlayerTest bound (playerCar and playerCarHost) it now
-returns NULL whenever RetailPlayer::getVehicle does. playerFlags and isEnabled keep the plain word: they do not call
-getVehicle. The VM's reads through PlayerTest's own slot, vt+0x1c, come through the same body: that slot is
-PlayerTest::getVehicle 0x301231 too (_ZTV10PlayerTest 0x4aaf30 + 8 + 0x1c), so they get the same NULL (CinematicEnd
+RetailWorldScriptNpcs::vehicle (world_host_script_npcs.cpp) goes through RetailPlayerObject::getVehicle for all of them.
+playerFlags and isEnabled do not call getVehicle. PlayerTest's own slot, vt+0x1c, is
+PlayerTest::getVehicle 0x301231 too (_ZTV10PlayerTest 0x4aaf30 + 8 + 0x1c), so its readers get the same NULL (CinematicEnd
 0x33c188, StartupCinematicEnd 0x33c134, DriveWell 0x33a772, Script::rewind 0x339c00 and the others).
-RetailWorldScriptNpcs::vehicle (world_host_script_npcs.cpp) already went through RetailPlayerObject::getVehicle.
 
 The two differ only while a cinematic runs with 0x400 and +0xc0 set and +0x178 clear: updateCarInteraction case 5 seated
 the Player before the last stopDriving finished, and PlayerTest::Update has not yet called finishedStopDriving. That is
-one Update long, and no smoke or matrix case reaches it, so no output moves.
+one Update long.
 
 tests/retail_mission_wait_escape.cpp (verifyPlayerGetVehicle) runs WaitEscape and WaitCheckpoint 23 / 34 over five
-getVehicle states. The full table of vt+0xbc call sites, with the ones that live in other files, is in the OG-635 notes
-(port/build/reviews/OG-635/notes.md).
-
-Open: the host's isInCinematic is the frame's value (scriptPlayerCinematic, as OG-632 left it), not the state a
-CinematicStart of the same ScriptManager::update has just stored. While getVehicle is NULL here, CityRender's
-objectPosition("Player") answers the CityPlayback player's pose (bindRetailScriptWorld), so WaitEscape and WaitCheckpoint
-measure from it instead of throwing. Two things stay as they were before OG-635: that pose is not moved while the car
-drives, and with getVehicle non-NULL objectPosition("Player") still answers nothing, so a MoveTo (24) of a seated Player
-through this adapter throws `unbound host: LevelObject::GetPosition`.
+getVehicle states.
 
 ## The Player's position in MoveTo and the distance conditions (OG-646)
-
-This supersedes the end of the OG-635 section above: objectPosition("Player") now answers in every state, so a MoveTo of a
-seated Player no longer throws.
 
 MoveTo (24, 0x33b270..0x33b318 and 0x33baf6..0x33bb50) always reads both objects' GetPosition (vt+0x30). For a target of
 s_type 5 or 8 at most 10 cm away (x and y), it tests +0xec 0x400 with getVehicle. Seated: ScriptManager::moveObject
@@ -1552,47 +914,21 @@ Character::setTurnDirection 0x2f2119, then Character::startTurn(8.0f) 0x2f1781 p
 sets the turning byte +0x120. PlayerTest::Update's first step (0x304eec..0x304f26) then runs Character::turnToward
 0x2f22d5 every Update until it is aligned, and plays getSpecificAnimation(165) and clears the turn (0x305460..0x30548e).
 
-CityRender's host stopped in every state: seated at any distance (`LevelObject::GetPosition 0x0031684d`), on foot at most
-10 cm away (`Character +236`, behind which `LevelObject::GetFront 0x0031782d`, `Character::setTurnDirection 0x002f2119` and
-`Character::startTurn 0x002f1781` were unbound too), and on foot farther away (moveObject had no CityRender body for the
-Player: `placeActor`). RetailTravelHooks now has:
+The retail scripts hold 294 MoveTo commands of the Player.
 
-| Hook | Original | CityRender |
-|---|---|---|
-| objectPosition("Player") | GetPosition | CityPlayback::scriptObjectPosition: the player's pose, seated or not |
-| objectFront | Transformation::GetFront 0x30794d | the front of the pose that a teleport to the marker leaves |
-| playerSetTurnDirection, playerStartTurn | 0x2f2119, 0x2f1781 | CityPlayback::playerTurn |
-| movePlayer | moveObject 0x33f0f9 of the Player | teleportCityPlayer (PlayerTest::teleportTo 0x304895) |
-
-CityPlayback::updatePlayerTurn is the per-Update step; vulkan.cpp runs it at the start of the pass, before CheckDestination.
-An object that is not a Transformation (record types 6, 10 and 13) still stops with "unbound host": a vehicle, an NPC or a
-camera has no GetFront here, and the seat that moveObject gives the Player in a vehicle target is not bound.
-
-The retail scripts hold 294 MoveTo commands of the Player. CityRender plays the ones it reaches as cinematic placements
-(CityCinematicPlacement), not through the Script VM: the programs it builds for the VM do not contain opcode 24, and of the
-whole script file it gives the VM only the startup script (94), the start of script 17 (commands 0 and 1) and the failure
-scenes (90 to 92) run, which have none. So no shipped CityRender path reached the throws, and none runs the in-place turn
-yet. (The world session runs script 17's MoveTo through its own host.)
-
-Two things are open. First, the retail data often moves the Player between two markers at the same point with different
-rotations: of the scripts CityRender plays, 20 (156, then 190), 25 (213, 220), 31 (35, 63), 32 (3, 25), 33 (5, 26) and 36
-(49, 56). There the cinematic placement teleports him to the new rotation at once, where the original, unless he has moved
+The retail data often moves the Player between two markers at the same point with different
+rotations: scripts 20 (156, then 190), 25 (213, 220), 31 (35, 63), 32 (3, 25), 33 (5, 26) and 36
+(49, 56). The original, unless he has moved
 between the two commands, turns him 8 degrees each Update with clip 201.
 
-Second, CityRender mirrors authored yaws: a marker of yaw t has the front (-sin t, -cos t) in the original, and a teleport
-in CityRender leaves the Player facing (sin t, -cos t). objectFront follows the teleport, so the turn ends where the teleport
-would, and both read the yaw through teleportedYaw: one correction there moves both.
+A marker of yaw t has the front (-sin t, -cos t).
 
 MissionConditionStayWithin::evaluate (0x338232..0x338294) measures from the Vehicle when +0xf0 0x400 is set and getVehicle
-is not NULL. MissionConditionStayBetween::evaluate (0x337dda..0x337e04) does the same without the 0x400 test. The city
-frames used the player's pose for both, and that pose stays where the seat began while the car drives.
-CityPlayback::missionConditionPlayer now fills both positions through retailStayWithinPlayerPosition and
-retailStayBetweenPlayerPosition. They differ during the exit clip, when stopDriving 0x3047ee has cleared 0x400 and the
-vehicle word is still set. RetailMissionConditions uses the StayBetween body for a bound Player as well, so the strict world
-session, which also measured StayBetween from the Player himself, is corrected with it.
+is not NULL. MissionConditionStayBetween::evaluate (0x337dda..0x337e04) does the same without the 0x400 test. The port's
+bodies are retailStayWithinPlayerPosition and retailStayBetweenPlayerPosition. They differ during the exit clip, when stopDriving 0x3047ee has cleared 0x400 and the
+vehicle word is still set.
 
-Tests: tests/retail_mission_wait_escape.cpp (verifyPlayerMoveTo), tests/city_collision_vehicles.cpp
-(verifyPlayerScriptPosition), tests/city_collision_assets.cpp (verifyRetailScriptTransformations) and
+Tests: tests/retail_mission_wait_escape.cpp (verifyPlayerMoveTo) and
 tests/retail_mission_stay_within.cpp (verifyStayBetweenPlayer).
 
 # OG-711: a death in the arrest scene, or an arrest in the death scene (deviation)
@@ -1623,14 +959,10 @@ run a command already, or, when neither has, 90 for a death and 91 otherwise. `s
 `s_failure` 1. The new failure's scene plays once. With only one of the scenes running nothing changes: it starts
 over, as in the original, for example after a death whose own scene was seen before, or a failed mission.
 
-Both modes run the rewind and this rule through one function, `rewindScriptsAfterFailure` (retail_mission.cpp, OG-720):
-`RetailScriptManager::update` in the retail session, and `RetailScriptExecution::rewindRunningScripts` in CityRender, whose
-`CityMissionHost::rewindRunningScripts` calls it for the failure scripts 90 to 92. Before OG-720 CityRender started the second
-scene without a rewind, and both Dialogs stayed open for ever.
+The rewind and this rule are one function, `rewindScriptsAfterFailure` (retail_mission.cpp), which
+`RetailScriptManager::update` calls.
 
-Tests: tests/retail_script_scene_end.cpp (`testFailureInAFailureScene`: both orders, one scene alone, a failed mission) and
-tests/retail_mission_production.cpp (`testCityFailureInAFailureScene`: both orders, early and with the Dialog open, one scene
-alone).
+Tests: tests/retail_script_scene_end.cpp (`testFailureInAFailureScene`: both orders, one scene alone, a failed mission).
 
 # OG-712: ActorGetOut (39) 'Player' on foot, and MoveTo (24) into a car on the way out (deviation)
 
@@ -1708,8 +1040,7 @@ The original's ScriptManager lives as long as the application. `ScriptManager::u
 menu runs, deletes the scripts, the Race and the Mission, but not the Revive (+0x40), the intro AnimObject (+0x28), the time
 of the car's name (+0x50), the time of the achievement widget (+0x68) or the animations of the cinematic bars (+0x54, +0x58,
 which an open or skipped Dialog low on the screen leaves at those of the high bars). So the next game's `ScriptManager::update` goes on with a police or hospital bill that was counting
-down at the quit, and `Revive::update` 0x338c41 takes the weapons and the armour at its end. The port rebuilt them with each
-world session, so a player who quit during the bill of an arrest and continued kept the weapons. The achievement widget
+down at the quit, and `Revive::update` 0x338c41 takes the weapons and the armour at its end. The achievement widget
 belongs to the MenuManager, which lives on too: without +0x68 nothing would hide a widget that was on screen at the quit.
 
 `RetailScriptManagerKept` (world_host_script_manager.h) is the application's copy: `RetailWorldSession::unloadScriptManager`

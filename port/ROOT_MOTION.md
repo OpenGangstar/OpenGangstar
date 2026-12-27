@@ -1,9 +1,6 @@
 # Original animation clock and sampled root displacement
 
-OG-018 adds a native animation prerequisite against baseline `141928a`. It does
-not replace the production movement controller, physics synchronization, renderer
-animation path, or cinematic command scheduler. See `ACTOR_MOVEMENT.md` for those
-dependencies. No gameplay progression or manual playthrough is required or used.
+OG-018 ports the animation clock and the sampled root displacement of a character. `ACTOR_MOVEMENT.md` names the components that use them.
 
 The reference is the pinned retail `libsanangeles.so`, SHA-256
 `b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`.
@@ -45,14 +42,13 @@ Function addresses below retain the Thumb bit; instruction addresses do not.
   `0x002f1f18`; this must not be confused with `0x8000`.
 
 The original rocket reload runs before committing accepted clock state. Returning
-an intent does not establish complete callback-order parity. A future host must
-perform that mandatory operation with the original live actor state before the
+an intent does not establish complete callback-order parity. The host (CHARACTER_RELOAD.md) must perform that mandatory operation with the original live actor state before the
 accepted clock commit, preserving any live flag/cache effects. Selection can be
 previewed on copied state, but the host must then commit only the fields justified
 by the original order; it must not blindly overwrite the live actor or flags from
 a preview, or mutate the live clock and perform the reload afterward. Matched
 `reloadRocket` has no direct Character clock/flag access, but indirect object-load
-effects remain unverified. This requirement belongs to future host integration.
+effects remain unverified.
 
 The default native clock represents the cleared state after the original spawn
 selection of ID `-1`. This is not a claim that every constructor field was already
@@ -190,9 +186,5 @@ directly and retains addition only where the original adds.
 
 Reverse/negative-rate playback, negative elapsed/cursor values, nonfinite clocks,
 int32 conversion overflow and velocity-denominator underflow are explicitly
-unsupported in this prerequisite instead of being silently clamped. Full actor
-binding, clip selection by weapon/context, material/skeleton animation,
-`switchAnimation`, weapon intent consumption, body collision/height handling,
-physics stepping, player reset, and production controller integration remain
-separate work. No movement-readiness or complete native movement claim follows
-from these clock tests.
+unsupported here instead of being silently clamped. CHARACTER.md, PLAYER.md and ACTOR_CONTROLLER.md describe the
+actors that use this clock.

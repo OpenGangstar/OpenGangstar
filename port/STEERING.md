@@ -4,8 +4,7 @@ OG-017 reconstructs both original LevelObject::canGoToPoint overloads as native
 retailCanGoToPoint functions. The implementation uses the pinned real Box2D
 2.0.1 world, body transforms, shape queries and TestSegment methods, with
 RetailPhysicsBodyData pointers. It does not use ARM class layouts or execute
-ARM code at runtime. Production actor/world ownership and controller binding
-remain incomplete; these functions do not by themselves move an actor.
+ARM code at runtime. These functions do not by themselves move an actor; ACTOR_CONTROLLER.md and NPC.md do.
 
 ## Source evidence and native boundary
 
@@ -144,11 +143,4 @@ strict endpoint behavior. The oracle does not claim to validate Box2D geometry:
 the separate native tests use actual engine geometry and independent analytic
 expected positions. No emulator or new external dependency enters the port.
 
-Integration includes retail_steering.cpp in opengangstar_physics and registers
-retail_steering_test. Full Release and Debug builds and all nine CTests pass.
-Independent source-copy harnesses also pass in both configurations. Both native
-test executables are AMD64 PE32+. The orchestrator independently reran all nine
-original ARM oracle fixtures with an additional return-sentinel assertion.
-Exact harness commands and oracle evidence remain ignored build artifacts. No production physics/controller installation,
-ContactListener Add/Persist, terrain lifecycle, runtime motion flags or mission
-progression is claimed. No manual gameplay was used.
+`retail_steering_test` is the test of this component. LIVE_COLLISION.md and ACTOR_TARGET.md describe its use.

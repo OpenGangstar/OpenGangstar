@@ -10913,9 +10913,9 @@
     },
     {
       "id": "OG-536",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Retail-session smoke with a damaged car so the OG-515 layer-0 re-sync after setTexture is exercised end to end (OG-515 review FU-2).",
-      "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap. The smoke found a fault: damaged cars were drawn with the intact texture. Fixed; wrecks stay 5 s before they fade (decision: fadeTimer starts at -5000). In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
+      "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap. The smoke found a fault: damaged cars were drawn with the intact texture. Fixed; wrecks stay 5 s before they fade (decision: fadeTimer starts at -5000). In review. Reviewed (OG-763/review/); waits for the batch after BATCH261. Landed with BATCH262 (2026-12-28)."
     },
     {
       "id": "OG-537",
@@ -11183,9 +11183,9 @@
     },
     {
       "id": "OG-581",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Smoke that completes an achievement so the live Menus::Achievement popup (widget 10, sound 0xd9, 5000 ms) is exercised end to end; also check the swf frame-label path for help-icon categories 3..12.",
-      "notes": "From the OG-401 review; only unit tests cover the popup today. Smoke written, no fault found. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
+      "notes": "From the OG-401 review; only unit tests cover the popup today. Smoke written, no fault found. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261. Landed with BATCH262 (2026-12-28)."
     },
     {
       "id": "OG-582",
@@ -12263,9 +12263,9 @@
     },
     {
       "id": "OG-761",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "STATUS.md still has old statements (unresolved systems that are finished since). Rewrite it as a true, short record: implemented, partial, validated, unresolved, deviations, limits.",
-      "notes": "With the document part of OG-746 step 8, and a check of the BLOCKED tickets. Written (82 documents), review after the code of OG-746 and OG-760 is settled. BLOCKED tickets: OG-005 obsolete, OG-040, OG-135, OG-151 done (evidence in OG-761/notes.md). Reviewed (OG-761/review/); waits for the batch after BATCH261. Left: evidence rows and generated files at the landing, comments and tool texts of review.md section 5."
+      "notes": "With the document part of OG-746 step 8, and a check of the BLOCKED tickets. Written (82 documents), review after the code of OG-746 and OG-760 is settled. BLOCKED tickets: OG-005 obsolete, OG-040, OG-135, OG-151 done (evidence in OG-761/notes.md). Reviewed (OG-761/review/); waits for the batch after BATCH261. Left: evidence rows and generated files at the landing, comments and tool texts of review.md section 5. Landed with BATCH262 (2026-12-28)."
     },
     {
       "id": "OG-762",
@@ -12275,9 +12275,9 @@
     },
     {
       "id": "OG-763",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "The intro (about 70 seconds) cannot be skipped. Find out from the original whether and how it can be skipped there, and do the same.",
-      "notes": "Found by OG-761. Needs startup_loop.*, after OG-746 steps 2c/4. The original: from 7 s on a tap shows a skip button. The port does the same now. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
+      "notes": "Found by OG-761. Needs startup_loop.*, after OG-746 steps 2c/4. The original: from 7 s on a tap shows a skip button. The port does the same now. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261. Landed with BATCH262 (2026-12-28)."
     },
     {
       "id": "OG-764",
@@ -12289,7 +12289,13 @@
       "id": "OG-765",
       "status": "IN_PROGRESS",
       "description": "Judge each of the 1083 throws of the inventory's class guard: a stop that play can reach where the original plays on must go. A comment alone must not make an empty method pass the gate.",
-      "notes": "From the review of OG-760. Written: 1,617 guards, none reachable; the stress test found another stop (a destroyed scene node in the list of visible nodes while the pause menu opens), fixed. 1,476 guards were judged by their text only: the review samples them. The review also judges six stops that the OG-760 review left open (camera object, closest shop, two raycast bodies, spawn pool, mission scripts without a mission)."
+      "notes": "From the review of OG-760. Written: 1,617 guards, none reachable; the stress test found another stop (a destroyed scene node in the list of visible nodes while the pause menu opens), fixed. 1,476 guards were judged by their text only: the review samples them. The review also judges six stops that the OG-760 review left open (camera object, closest shop, two raycast bodies, spawn pool, mission scripts without a mission). Reviewed (OG-765/review/): two more stops that play can reach fixed (a save that cannot be written; a burning car given back with the Player in it); the six open ones cannot be reached. Waits for the batch after BATCH262."
+    },
+    {
+      "id": "OG-766",
+      "status": "IN_PROGRESS",
+      "description": "A damaged car that is repaired, reused from the pool, saved and loaded, or drawn after a device loss: compare with the original and check by pictures",
+      "notes": "Open point 5 of STATUS.md (OG-761 review)."
     }
   ],
   "orchestrator_resources": [
@@ -12315,7 +12321,7 @@
     "recipient": "Claude",
     "mode": "Stopped after requested in-flight verification; no new tasks scheduled.",
     "goal_status": "resumed 2026-11-29 by Claude orchestrator",
-    "entry_point": "CLAUDE_HANDOFF.md",
+    "entry_point": "port/STATUS.md",
     "workers_stopped": true,
     "unreviewed_product_submissions": [],
     "verified_code_commit": "42b2861"

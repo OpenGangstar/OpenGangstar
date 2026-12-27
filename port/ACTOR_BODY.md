@@ -4,8 +4,7 @@ OG-025, initial native baseline 141928a; cleanup revision verified against 330d2
 The bounded RetailActorPhysics backend creates and
 owns the actor body and metadata, uses the verified shared terrain-controller pool,
 and implements the original body placement/refilter and saved-filter operations.
-It is not a complete Character, scene hierarchy, movement controller or production
-binding. It does not consume unintegrated jump, animation or contact-listener APIs.
+It is not a complete Character, scene hierarchy or movement controller.
 
 ## Original source and corrected circle settings
 
@@ -173,11 +172,7 @@ scene behavior; independent native tests validate the real bodies, contacts and
 cleanup. Emulator packages, ELF bytes, captures and generated ARM views stay ignored
 research artifacts and are absent from the native build/runtime.
 
-## Remaining production boundaries
+## In the game
 
-Vehicle PhysicInfo transfer, full scene graph commit, owner/bbox synchronization,
-actor spawn/clean wiring, root motion/steering/animation clock and production movement
-integration remain separate tasks. This backend installs no collision-listener
-substitute and makes no full-controller/gameplay completion claim. Invalid borrowed
-world/terrain/ownership bindings remain caller errors. Exact validation results,
-commands and patch hash accompany the ignored OG-025-report.md submission.
+The session's Player and NPCs own this body (PLAYER.md, NPC.md). CONTACT_LISTENER.md describes the collision listener,
+CHARACTER.md the scene commit and WORLD_UPDATE.md the fixed step.

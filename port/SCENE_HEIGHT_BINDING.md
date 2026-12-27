@@ -1,7 +1,6 @@
 # Original height-scene loading and native binding
 
-OG035 supplies the static default-factory scene prerequisite for the already
-implemented height controller. It constructs an owning, stable native node graph
+OG035 supplies the static default-factory scene of the height controller. It constructs an owning, stable native node graph
 from the authoritative decoded CityScene, retains the original global mesh identity,
 and exposes genuine raw bounds and loaded absolute translations. It does not add
 a nearest-Z query, renderer transform rewrite, actor animation graph or gameplay loop.
@@ -66,7 +65,7 @@ The mesh getter checks case-sensitive database-path substrings car_light,
 light_park, light_street, stage_light and sign. Any match returns the empty tag;
 otherwise it returns the ordinary mesh tag. It applies only to the ordinary mesh
 class: the skinned scene-node getter at0x002b255d instead returns fixed0x73656164.
-The jump collector rejects unported node/controller/modular-skin factories before
+The jump collector rejects other node/controller/modular-skin factories before
 any library-wide ordinary filename skip, including sign-marked controller inputs.
 It does not inspect the mesh UID, SNode UID, raw metatype or LevelObject::s_type category. Vtable slots in the
 original ELF confirm these exact class getters. Raw game metadata namespaces
@@ -157,8 +156,6 @@ Unit fixtures cover raw bbox distinct from extrema, raw-box rejection despite
 translated vertex containment, nonidentity hierarchy and exact signed zeros,
 light/mesh ordering, stable owning storage, first global versus later helper
 selection, exact type predicates and explicit unsupported/missing metadata.
-The authoritative animation-catalogue prerequisite was split and integrated as
-OG039; its already merged hunks/test are excluded from this scene submission.
 
 ## Original executable proof and limits
 
@@ -196,9 +193,5 @@ assertions, and adds genuine original negative-type coverage. Neither the render
 nor skeleton transform path was globally changed.
 
 Alternate billboard/optimized factories, node/controller/external instance factories,
-animated scene updates, streaming/unload and live actor/skin graph binding remain
-explicit prerequisites. Unsupported branches throw; no relevant mesh is silently
+animated scene updates, streaming/unload and the live actor/skin graph are not part of this binding. Unsupported branches throw; no relevant mesh is silently
 dropped or replaced with an approximate terrain, wall-slide or constant plane.
-Existing native Windows smoke checks validate compatibility, not production use of
-this new binding or completion of the full game port. Final configuration/gate results
-and patch hashes accompany the ignored OG-035-report.md submission.

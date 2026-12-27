@@ -150,9 +150,7 @@ state, nonuniform/negative scale and nonunit quaternion, option1 frame, and
 transformed getter identity. Actual original scene construction/update/attach,
 cache preparation and bounds/getters match 14,200 float component bits per
 configuration, including live joint matrices and final palettes. The standalone
-core also matches 108 bits across 18 original cases. No gameplay progression,
-renderer integration, process-buffer toggle integration or whole-game completion
-is claimed.
+core also matches 108 bits across 18 original cases.
 
 OG077 additionally compares both actual Player owners across 19 enabled/cache/box
 phases each: 27,056 exact state and component words per configuration. Repeated

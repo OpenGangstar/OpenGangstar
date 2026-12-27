@@ -78,9 +78,6 @@ query occurs after the setter, and no prefetch of later getters is permitted.
 Callbacks must not invalidate the active host or reenter the operation. The
 actor and selected node binding stay fixed during that serial operation; this
 interface does not claim parity for scene-instance replacement inside a getter.
-The original scene/root factory and full pose/application adapter remain separate
-production prerequisites. RetailDirectPlayerHost::turnToward can delegate its
-point-facing operation through this host when those bindings are genuine.
 
 ## Validation boundaries
 

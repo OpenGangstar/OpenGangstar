@@ -86,7 +86,7 @@ never reached.
   For each absent name it prints a stderr line `Original texture load failure:`
   with both fopen strings and the referencing BRES. The audit still exits 1. That
   exit records the data gap and is not hidden.
-- At runtime (OG-133), `vulkan.cpp` loads each texture through
+- At runtime (OG-133), `loadCityMaterialTexture` (world_material_pipelines.cpp) loads each texture through
   `loadCityBresTexture` (`bres_texture.h`), which calls `openRetailBresImage` with
   the first owning BRES path. A missing file logs `Missing city texture <name>`;
   a file that opens but does not decode logs `Could not load texture <attempt>`

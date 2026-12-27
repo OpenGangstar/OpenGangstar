@@ -118,7 +118,7 @@ The port keeps the load order for the whole process, and this is right as it is:
   games in one process and one in a fresh process had the same 60 names in the same order at their start and after a tour of
   the city, with the same pixels (port/build/reviews/OG-743/logs/textures598.txt).
 - **Releasing the names would only move the port's order away.** backgroundTex, add-sun, add-glow and the trail texture stay
-  loaded in the original, so with a release they came first in the second game. In the original the number is a heap address,
+  loaded in the original, so with a release they came first in the second session. In the original the number is a heap address,
   and where the new textures land beside those four is the allocator's choice. No data says that it changes.
 
 The functions that OG-598 had prepared for a release were never called, and OG-743 removed them.
@@ -172,7 +172,7 @@ The driver has a second path for PVRTC files, which ends in the same state. The 
 is ATC. BMP and PNG files get mipmaps made by the driver and GL_LINEAR_MIPMAP_NEAREST. In the game data the 22 BMP and 2 PNG files
 are 2D pictures: no BRES file and no 3D code names one. All 74 .tga files are DDS files of exactly one level.
 
-The port: `RetailTextureParameters` (retail_material.h) holds the four bytes and the two tables. `cityTextureSampler` (vulkan.cpp)
+The port: `RetailTextureParameters` (retail_material.h) holds the four bytes and the two tables. `cityTextureSampler` (world_material_pipelines.cpp)
 makes one Vulkan sampler for each combination. The session has two: the loaded state, and the sky's, whose wrap modes come from
 `RetailSkyTextureState`. A 3D texture throws if its file has more than one level (the original would upload it incompletely) or is not
 a DDS file (the original would make mipmaps). A texture that is missing or cannot be decoded is not affected: its stage is off. The

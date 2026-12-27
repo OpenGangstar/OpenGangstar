@@ -2,9 +2,7 @@
 
 OG-021 reconstructs the installed game ContactListener Add, Persist and Remove
 policies using real native Box2D callbacks and RetailPhysicsBodyData. Result
-is genuinely empty in the original. Production actor ownership and the game's
-AI, damage, animation, controls, audio, rocket and event bindings remain required.
-A passing policy test does not mean those game systems are implemented.
+is genuinely empty in the original. The AI, damage, animation, controls, audio, rocket and event effects are calls of the listener's host, which the session binds.
 
 ## Evidence and identity contract
 
@@ -127,7 +125,7 @@ SetCurrentJumpShape0x0031ccf1 dependency (OG020). This listener neither fakes th
 operation nor infers jump flags from contact duration. The filter/height/jump
 host and listener must share the same genuine owner and live state in production.
 
-## Validation and integration limits
+## Validation
 
 Actual native Box2D callback records, bodies and fixtures pass x64 Release and
 Debug tests with strict FP and Debug assertions. Tests cover both shape orders,
@@ -152,14 +150,9 @@ its collision callback: collisionA(other3), EvPlayer22/4, collisionB(other5)
 still occurs. The native regression fails against the frozen initial submission
 and passes with the retained dispatch flag in both configurations.
 
-No CMake or shared-header change is part of this patch. An ignored standalone
-harness builds the new policy/test against each existing native Box2D library;
-root will wire opengangstar_physics/CTest when ownership allows. Production role
-records, actual host methods, independent actor/world updates and complete
-terrain/controller/AI/damage/event bindings remain incomplete. Missing mandatory
+Missing mandatory
 bindings are fatal errors: the old b2World cannot safely resume after an exception
 escapes Step. Negative binding tests call the listener directly, outside Step.
-No manual gameplay or progression was used.
 
 ## Production host (OG-200, HOST_INVENTORY.md K23)
 

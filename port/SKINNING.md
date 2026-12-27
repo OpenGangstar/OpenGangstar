@@ -135,7 +135,7 @@ OG054 removes the authoritative readActorSkins rejection of authored empty
 influence rows. They consume no joint/weight pairs and remain empty; the existing
 nonempty-row checks and total validation are preserved. The existing CPU core
 therefore produces the original nonfinite result without an invented bind-pose
-weight. Driver/proxy ownership and live vehicle deformation remain separate.
+weight.
 
 Root Release/Debug catalogue validation enumerates all359 supplied BRES and
 accepts all83 skins/27,434 vertices. Every controller index, empty/nonempty row,
@@ -147,8 +147,7 @@ identity is not claimed. All83 authored joint-box tables (5,676 component bits)
 also match raw data, including both previously withheld limo controllers.
 A serialized mixed empty/nonempty fixture rejects on the old decoder and passes
 after the correction; excess/unconsumed pairs and malformed nonempty totals still
-reject. No renderer or full vehicle-host completion is inferred from catalogue
-acceptance.
+reject.
 
 ## Verification and limits
 
@@ -165,8 +164,7 @@ decoding; it is not evidence of the Player's runtime object category/factory.
 Three explicit final-cache fixtures per model cover2,363 processed vertices and
 partial ranges;14,418 output/untouched components match original execution exactly.
 These matrices are caller inputs, not an invented animation or duplicate skeleton
-cache. Genuine live-owner integration can use the separately verified actor scene
-cache; it remains a later integration gate.
+cache.
 
 The reference executes actual skin0x002b1c6d and signed-short range getters with
 nonzero buffer slot2, independent raw retail values and padded source/output float
@@ -176,32 +174,17 @@ renderer/actor ownership are not established by that loop oracle. All reference
 bytes/tools/logs remain ignored research artifacts; native code uses no ARM or
 Python runtime.
 
-Full native build/test/smoke/audit results accompany the ignored OG-051-report.md.
-They validate compatibility, not production rendering through this new backend or
-completion of the whole Windows port.
+## Skinned actors (OG-185)
 
-## city_view skinned actor streams (OG-185)
+Every actor skin is drawn through this kernel (ACTOR_RENDERING.md):
 
-city_view (the production actor renderer) now draws every actor skin through this kernel:
-
-* `skinModelVertices` (city_view.cpp) builds the palette with the arithmetic of
-  `RetailActorSceneMesh::prepareSkinMatrices`: joint absolute, times inverse bind, times
-  bind shape (`retailSceneMultiply`). It then calls `retailSkinVertexRange` over the current
-  source streams. For a vehicle with a pose, the damage morph runs first, because the body
-  skin's immediate source (`CitySkin::sourceUid`) is that morph.
-* Node absolutes come from `retailSceneRelative`, the same matrix path RetailActorScene uses.
-  The former city_view formula rotated non-skeleton nodes in the opposite sense. That moved
-  the absolute origin of `car_limo`'s `wheel_front_right-node1` by 8.778 cm (canonical_r2.log;
-  its drawn centroid by 8.42 cm) and flipped the axes of every +-90 degree
-  `dummy_door_*` node. Rotations written by city_view's own channel sampler (a component lerp)
-  are normalized first, as the former formula's `2/|q|^2` factor did. Authored rotations stay raw.
-* The original skin node always draws the software-skinned stream while skinning is enabled.
-  `appendScene` therefore writes the rest-pose skinned stream for each skinned actor mesh.
-  `poseCityActors` re-skins the same range for clips (character animation, vehicle doors).
-  `poseCityVehicle` re-skins the body over its damage morph each frame
-  (`CityVehicleMorphRange::skin`). Static and animated cases share one implementation.
-  Before this change, vehicle interiors were drawn unskinned outside door animations:
-  70.2 cm off on cop, lincoln and taxi, and 0.13 cm off on bmw, delivery and plymouth.
+* `RetailActorSceneMesh::prepareSkinMatrices` builds the palette: joint absolute, times inverse bind, times
+  bind shape (`retailSceneMultiply`). `retailSkinVertexRange` then runs over the current
+  source streams. For a damaged vehicle the damage morph runs first, because the body
+  skin's immediate source is that morph.
+* Node absolutes come from `retailSceneRelative`. Authored rotations stay raw.
+* The original skin node always draws the software-skinned stream while skinning is enabled, also at the rest pose
+  (vehicle interiors outside door animations).
 * Normals are the kernel's raw linear model-space normals. They are placed like the
   ordinary path: inverse transpose for lighting, the raw linear transform for texgen. A skin
   over packed (non-float) normals is rejected. No retail actor has one.
@@ -217,44 +200,7 @@ hardware.
 
 Instead, one deterministic rule stands in for that undefined handling:
 `cityAppendDrawnTriangles` (world_static_batches.h). It leaves every triangle with a nonfinite vertex
-position out of the index stream. Both actor draw paths use it:
+position out of the index stream. `retailActorSceneDrawList` (ACTOR_RENDERING.md) uses it on the current stream.
 
-* city_view's `appendScene`, for every actor mesh, against the rest-pose stream. The zero
-  total is a property of the weights, so the set is the same in every pose, and the kernel
-  rejects a nonfinite palette.
-* `retailActorSceneDrawList` (ACTOR_RENDERING.md), against the current stream.
-
-For the limo, each path removes the same 32 body triangles. The NaN positions stay in the
+For the limo, 32 body triangles are left out. The NaN positions stay in the
 vertex streams, unreferenced.
-
-`city_actor_canonical_test --assets` checks these city inputs against RetailActorScene with
-RetailActorDeformationPipeline (CarFactory for vehicles). It covers both Player models and
-all 21 vehicle models, 18,649 vertices in all. For each authored geometry block it compares
-the canonical ordinary stream (current stream under the node absolute) or the skinned
-process stream. Results:
-
-* The maximum position difference is 0 cm.
-* A city vertex is nonfinite exactly when the canonical vertex is: 96, all on the limo body.
-* No drawn index references a nonfinite vertex.
-* Every vehicle dummy and wheel frame equals the canonical node absolute.
-* `poseCityVehicle` at rest reproduces the static stream. With damage, it keeps the same
-  nonfinite pattern.
-
-The synthetic case checks the rotation sense against `retailSceneRelative`, and checks
-zero-weight triangle removal and the weight-total division.
-
-The node transform is shared, so the corrected rotation sense also reaches city_view's
-non-actor scenes:
-
-* **District and geometry-library nodes.** About 1,400 district nodes with geometry move,
-  with axes flipped or turned. In district 3 a nested origin moves up to 6,994 cm. These
-  nodes feed only city_view's terrain/collision build (`appendStaticPlane`, `appendJumpRamp`,
-  `appendModelCollision`, follow-camera walls). The static city is drawn by the batch grid,
-  whose stream already used `retailSceneRelative`. The static-city draw digest
-  0x51cf5fe1673f877f is unchanged.
-* **The height map.** No node with geometry moves.
-* **Checkpoint and vehicle-objective markers** (`poseCityMarker`) and particle frames
-  (`cityParticleFrame`) also take the corrected sense. The animated vehicle-objective arrow
-  above the target car is drawn inverted relative to before.
-
-The diagnostic `city_actor_canonical_test --audit <assets>` lists the moved nodes per scene.

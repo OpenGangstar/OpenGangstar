@@ -100,8 +100,4 @@ without private-layout bypass or a test-only mutation seam. No unsupported
 native actual-type-mutation fixture is claimed.
 
 This completes the bounded Character functions given genuine required hosts.
-Canonical actor/weapon lifetime and Player context composition, the live NPC
-role, real sound playback, actual animation binding/pose effects and the wider
-Character update remain separate integration work. No Scene/Graph/Pose,
-weapon scalar or clock/store implementation was changed, and no manual
-gameplay was used.
+CHARACTER.md and WEAPON.md describe the owners that provide them.

@@ -47,8 +47,7 @@ stores. Original execution from that seed gives 632802407, 1669591634,
 
 There must be one instance per application, shared by every Randomizer
 consumer. The single implementation is `retail_randomizer.h`. The radio draws
-from `retailApplicationRandomizer()` (retail_radio.cpp), the same instance the
-production SpawnPoint system must borrow once it is constructed (OG-151).
+from `retailApplicationRandomizer()` (retail_radio.cpp), the same instance the session's SpawnPoint system borrows.
 
 ## Statics and ownership
 
@@ -223,7 +222,7 @@ Then, in `RetailVisibilityHost::updateSpawnPoint(spawn, elapsed)`, call
 `system.point(spawn).update(int(elapsed))`. That applies to every entry of the
 query, duplicates included.
 
-**Despawn** (GameObjectManager::despawn 0x316579, not ported here; GOM-owned):
+**Despawn** (GameObjectManager::despawn 0x316579, GOM-owned):
 for an unnamed category 3 or 5 object, the GOM calls:
 
 1. `object.onDespawn()`;
@@ -239,7 +238,7 @@ for an unnamed category 3 or 5 object, the GOM calls:
   * `RetailVehiclePhysicAttributes::height(point, 0, false)` for a vehicle;
   * the character's height controller for an NPC.
 * `vehicleNodeRotation`, `vehicleNodePosition`: `RetailVehicle`'s +672 skin node.
-* `vehicleSetSpeed`: `Vehicle::setSpeed` 0x30bccd (unported).
+* `vehicleSetSpeed`: `Vehicle::setSpeed` 0x30bccd.
 * `addVehicleAI`, `addNpcAI`: `AIManager::addAI` 0x340305 / 0x340455 (OG-113).
 * `clean`: `Vehicle::clean` 0x310dcd for `RetailVehicle`; `LevelObject::clean`
   0x3168b1 is empty. A `RetailCharacter` gets `RetailCharacter::clean` (NPC
@@ -256,7 +255,7 @@ corrects two points of this list (the +672 node and the PhysicAttributes split).
 `world_host_spawn.h` / `world_host_spawn.cpp`. `RetailWorldSession` owns one
 `RetailWorldSpawnHost` (built in its constructor, after the session host) and binds
 the step-2 `RetailSpawnPointSystem` to it. The session's owners pass only the
-other-cluster callees (`RetailWorldSessionOwners::spawnDependencies`).
+other-cluster callees (`RetailWorldSpawnDependencies`).
 
 | K22 method | Implementation | Original |
 | --- | --- | --- |
@@ -288,11 +287,9 @@ the ISceneNode vptr is at +0x14 of that block): +0xac setRotation(quaternion), +
 getPosition, +0xb4 setPosition. PlayerTest +4's slots are from the secondary
 vtable of `_ZTV10PlayerTest` (0x4aaf30 + 0x34), Vehicle's from `_ZTV7Vehicle`.
 
-**Dependencies (reported, not stubbed).** `RetailSpawnVehicleCallees` and
+**Callees of other owners.** `RetailSpawnVehicleCallees` and
 `RetailSpawnPhysicCallees` (K09: Vehicle::clean, Vehicle::setSpeed,
-PhysicAttributes::Init / GetHeight read and write Vehicle / PhysicAttributes state that
-the native RetailVehicle keeps private). `RetailSpawnAiBindings` (K21: no native owner
-holds the AIManager singleton or the per-object `RetailAiNpc` / `RetailAiVehicle` views).
+PhysicAttributes::Init / GetHeight). `RetailSpawnAiBindings` (K21: `RetailWorldAi`, AI.md "OG-209").
 `RetailSpawnSeatVehicles` (K20: the native Player returns a `RetailCharacterVehicle` seat
 view where the original returns the Vehicle*).
 
@@ -309,26 +306,7 @@ every K22 method against its native owner or recorded dependency. The addAI call
 a real `RetailAiManager` (an invalid AI type, so no controller is built).
 
 **World load.** With the session's host, step 5's CreateAllSpawnInstances passes
-`releaseName`. The load now stops at the first non-Character pool object's clean: K09
-`Vehicle::clean` 0x310dcd (see WORLD_LOAD.md).
-
-**CitySpawnScheduler (city_view, OG-151 consolidation).** `CitySpawnScheduler`
-(city_view.h:70) is a second spawn implementation used by vulkan.cpp. It keeps its own
-groups, timers and pool (`CitySpawnPool`) from `CityAssets::spawnGroups`, advances only
-the points inside a point-in-box query, computes the centers per group
-(`CitySpawnGroup::spawnCenters`), and spawns through a callback into city_view actors.
-`RetailSpawnPointSystem` + `RetailWorldSpawnHost` replace all of it:
-
-* the timers and `canSpawn` / `spawn` with `RetailSpawnPoint::update` from
-  `RetailVisibilityHost::updateSpawnPoint` (the octree spawn roots, duplicates
-  included);
-* the pool with `s_spawnPool` (`createAllSpawnInstances` / `getSpawnObject` /
-  `releaseSpawnObject`);
-* the centers with one `updateSpawnCenters()` per frame;
-* the spawn callback with real GOM objects.
-
-Removing the scheduler needs the frame loop (OG-151) and the K09 / K21 owners above.
-city_view is not edited here.
+`releaseName` and then cleans each pool object (WORLD_LOAD.md).
 
 ## Evidence (original execution)
 
@@ -425,24 +403,21 @@ python port/build/reviews/OG-117/og117_spawn.py   # needs frames.json from the t
 port/build/x64/Release/retail_spawn_point_test.exe --assets <extracted gangstar> [--dump f.json] [--trace t.txt]
 ```
 
-## Limitations
+## Limits of the tests
 
-* The pool instances in the retail test are `RetailLevelObject` test objects
+* The pool instances in `retail_spawn_point_test` are `RetailLevelObject` test objects
   built by the canonical GOM from the real metatype catalogue (base
   ctor/Load/OnSpawn/OnDespawn). Their setSpawnType/getSpawnType keep the stored
-  value, as Vehicle and Character do. They are not full `RetailNpc` / `RetailVehicle`,
-  which need complete scene, physics and AI hosts. The oracle uses the same
+  value, as Vehicle and Character do. The oracle uses the same
   base-LevelObject capture. Per-class `OnSpawn`/`clean`/`setPosition` behaviour
   belongs to those classes. OG-339: `RetailVehicle::onSpawn` is `Vehicle::OnSpawn`
   0x30bbbd and `RetailVehicle::despawnVehicle` is `Vehicle::OnDespawn` 0x310e75 (the vt+0x1c
   `onDespawn` runs it over the OG-336 `RetailVehicleDisableHost` bound at creation, so
-  `GameObjectManager::despawn` reaches it; unbound it throws), both against the original execution
+  `GameObjectManager::despawn` reaches it), both against the original execution
   (`port/build/reviews/OG-339/og339_oracle.py`, `tests/world_host_vehicle_spawn_original.inc`,
-  checked by `retail_vehicle_test`). `RetailNpc::onDespawn` rejects as unported.
-* `PhysicAttributes::Init/GetHeight`, `Vehicle::setSpeed`, `AIManager::addAI`
+  checked by `retail_vehicle_test`).
+* In that test `PhysicAttributes::Init/GetHeight`, `Vehicle::setSpeed`, `AIManager::addAI`
   and the vehicle node calls are host boundaries. Their effects were captured,
-  not executed.
-* `GameObjectManager::despawn` and `GS3DStuff::checkForDespawn` (the despawn
-  decisions) are not ported here. The test despawns everything spawned two
+  not executed. The test despawns everything spawned two
   frames earlier, using the original pool-branch calls.
-* `SpawnPoint::spawn(int)` 0x3069f9 is not ported.
+* `SpawnPoint::spawn(int)` 0x3069f9 is not ported. Only the original's debug keys call it.

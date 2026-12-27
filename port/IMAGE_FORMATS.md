@@ -109,7 +109,6 @@ README and clearly document changes; this integration changes no upstream source
 files and supplies its own C wrapper and build configuration. The release's
 `ansi2knr.c` utility is not part of the compiled library.
 
-
 ## PCX source and behavior
 
 The PCX signature probe at 0x002bd2cd recognizes manufacturer byte 0x0a. The
@@ -327,12 +326,11 @@ decoded and zero opened-image decode failures.
 
 ### Renderer texture loads and decode failure (OG-133)
 
-`prepareCityTextures` in `vulkan.cpp` loads each city texture through
+`prepareCityMaterialTextures` (world_material_pipelines.cpp) loads each texture of the 3D world through
 `loadCityBresTexture` (`bres_texture.h`). That function calls
 `openRetailBresImage` with the owning BRES path, so it follows the
 `CResFileManager::updateExternalResources` (`0x2adb90`) order: first
-`getFileDir(bres) + "/" + name`, then the bare name. The owning BRES comes from
-`cityImageOwners`, which `loadScene` fills from every decoded image table. The
+`getFileDir(bres) + "/" + name`, then the bare name. The owning BRES comes from `cityImageOwners`. The
 renderer's texture map is keyed by image name, so the first BRES that loaded the
 name is used. On the flat retail data, every owner directory is `.`.
 
@@ -374,5 +372,4 @@ A nonzero word throws an error that includes the record, the value, the BRES
 and the evidence above. Before this change, only the value 1 was rejected, and
 only when a material referenced the record. All 730 retail records hold 0, so no
 retail scene is affected. `texture_resolution_test` checks the values 0, 1, 2,
-`0x80000000` and `0xffffffff`. `city_collision_test` checks rejection through
-the loader for 1 and 2.
+`0x80000000` and `0xffffffff`. No test checks the rejection through the loader.

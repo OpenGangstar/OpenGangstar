@@ -2,11 +2,7 @@
 
 OG-014, investigated against native baseline f5723dd and the pinned original ARM
 library. This document extends ACTOR_COLLISION.md with implementation-level data
-and control-flow evidence. It does not claim that native height search has been
-ported or that every exceptional original branch has been reconstructed.
-
-Only this document is changed. No gameplay, ARM edits or native controller edits
-were performed. Addresses retain the Thumb bit used by config/functions.tsv.
+and control-flow evidence. `retail_height.*` is the port; HEIGHT_FROM.md and HEIGHT_INITIALIZATION.md describe it. Addresses retain the Thumb bit used by config/functions.tsv.
 
 ## Native implementation update: OG-015
 
@@ -14,8 +10,7 @@ The ordinary no-jump backend is implemented in retail_height.h/.cpp and its
 native subsystem test. It preserves original buffer/indexOffset identity,
 mutable lane-7 generations, query/cache/reseed ordering and exact local cliff
 strip construction with real native Box2D ownership. The investigation below
-remains the source map; separate jump and point/info helpers are not implicitly
-implemented by this component.
+remains the source map; the jump and point/info helpers are in JUMP_SURFACE_PRODUCER.md, HEIGHT_FROM.md and HEIGHT_INITIALIZATION.md.
 
 Independent integration builds and all eight CTests pass in Release and Debug.
 A research-only execution of the original ARM height core matches all 12,998
@@ -34,9 +29,7 @@ Capacity beyond twelve strips and out-of-range polygons fail before replacing
 old bodies. Query/marker/cache state can already have changed; these are not
 resumable transactions. Reset or reinitialize from known state. Native metadata
 outlives DestroyBody callbacks. One shared terrain context per world and borrowed
-object lifetimes are caller invariants. Arbitrary boxes differing from decoded
-vertex extrema, full actor Init, jumps, steering/controller binding and the
-original out-of-world scene policy remain incomplete.
+object lifetimes are caller invariants. The original policy for a scene outside the world bounds was not established.
 
 ## Functions and evidence
 
@@ -188,7 +181,7 @@ The remaining math is XY barycentric interpolation. It forms the reciprocal
 signed area, computes two weights and the remainder 1-weight0-weight1, tests
 all three against the inclusive range [0,1], and combines original vertex Z
 values. There is no query-Z proximity ranking or rise/drop cutoff here. There
-is no observed 0.001 determinant guard matching cityTriangleHeight. Preserve
+is no determinant guard. Preserve
 single-precision operation order when establishing numerical parity; malformed
 or degenerate triangles need an explicit documented policy, not an invented
 constant plane or epsilon.
@@ -203,9 +196,7 @@ reseed unless the original caller actually retries.
 
 The uncommon case of an exhausted edge search mutating info through the global
 reseed and then continuing with already-computed local side differences needs a
-literal control-flow implementation and independent fixture before parity is
-claimed. This report establishes the calls and ordering, but does not claim a
-simplified high-level rewrite of that mixed old/new-state continuation is safe.
+literal control-flow implementation; a simplified rewrite of that mixed old/new-state continuation is not safe.
 
 ## The two SetHeightAttributes overloads
 

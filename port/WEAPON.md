@@ -214,7 +214,7 @@ production class supplies the rest:
   `limitToWeapon(id)` = `limitToWeapon(id, -1)`.
 * The manager must be initialized before a sample or a load. The target's `switchContext` must
   store the Player context word that the manager's `RetailWeaponAmmo` borrows, because block 13
-  resolves context -1 after block 12. Nothing is bound in vulkan.cpp yet.
+  resolves context -1 after block 12. The session binds it (SAVES.md).
 
 ## OG-210: the production K14 hosts
 
@@ -250,7 +250,7 @@ creators), the WeaponManager built at step 9 and K28's `PlayerTest::switchWeapon
 * The K11 rows go to the session's `RetailWorldHud`, the K13 row to `RetailWorldAchievements`, and the K12
   `playSound` to the borrowed `RetailWorldWeaponSound`.
 
-Precise blockers. Each one throws and names the unported owner:
+What this host does not support. Each case throws:
 
 * Moving or dropping an authored scene node: `addChild` of a `getSceneNodeFromUID` node, or `removeAll` /
   `remove` of a child that its scene's vectors own. Whole scenes move under any parent (OG-244 nested
@@ -258,7 +258,6 @@ Precise blockers. Each one throws and names the unported owner:
   `flash_dummy_gun-node`, and `WeaponManager::setWeapon` moves a gun's LevelObject scene under the
   Player's `r_h_weapon-node`.
 * `getAnimators` of a node whose first animator the host did not add (the native list is private).
-* `Weapon::photo`'s CHudManager +0x74 (Background) byte +0x38, which `RetailHud` does not model.
 
 OG-243: the original `WeaponManager::createWeapon` 0x33172d calls only CreateGameObjectFromMetatype,
 setVisible(false) and AddGameObjectOfType. It links the Weapon into no list. `LevelObject::Load` already

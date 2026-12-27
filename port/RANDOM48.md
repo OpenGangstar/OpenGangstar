@@ -100,14 +100,13 @@ No gameplay progression is used for validation.
 
 ## Production ownership (OG-345)
 
-The process has one stream: vulkan.cpp presentImages' `gameRandom48`, which
+The process has one stream: startup_loop.cpp presentImages' `gameRandom48`, which
 lives for the whole application. `retailApplicationSeedRandom48(stream,
 deviceTimer)` is Application::Init `0x2d56da..0x2d56ea`: it reads the device
 clock's getRealTime, returns it (the +0x5c store) and passes it unchanged to
 srand48. presentImages calls it once, when the RetailApplication (InitWin32
 `0x2d5821`, which runs Init) is built. Building an ApplicationWorld does not
-reseed. Before OG-345, ApplicationWorld reseeded its own stream from
-GetTickCount (boot-relative, not the original's clock).
+reseed.
 
 The production device clock is `RetailWallClockTimer`, os::Timer::getRealTime
 `0x1e0911`: system_clock milliseconds since 1970, `seconds*1000 +
@@ -117,15 +116,11 @@ instead, an explicit device clock that reads 0 ms at Init (smoke time starts
 there). Those runs therefore seed srand48(0) and are reproducible. There is no
 hidden seed constant: Init still reads the injected clock.
 
-Borrowers: the ApplicationWorld (RetailWorldSessionOwners::random and the K21
-AIManager), and each CityRender's `random48`. CityRender's borrowers are
-PlayerTest's driver sounds, `CityCameraWorld::random` (CameraManager::update's
-shake) and the pedestrian walk (PhysicAttributes::GetNextRandomPos `0x31d026`).
-The camera's private stream and the walk's `std::minstd_rand` are removed.
+Borrower: the ApplicationWorld (RetailWorldSessionOwners::random and the K21
+AIManager), with everything the session gives it to.
 SpawnPoint (resetSpawnTime `0x30642a`, spawn `0x3067f6`) calls
-irr::os::Randomizer::rand `0x1e07ed`, not lrand48, so the CityRender spawn
-scheduler borrows `retailApplicationRandomizer()`. ApplicationWorld's
-Randomizer is that same instance.
+irr::os::Randomizer::rand `0x1e07ed`, not lrand48: ApplicationWorld uses
+`retailApplicationRandomizer()`.
 
 The library imports no rand, srand, random or srandom. All 58 lrand48 call
 sites and the one srand48 site are in port/build/reviews/OG-345/notes.md.

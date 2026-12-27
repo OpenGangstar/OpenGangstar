@@ -6,7 +6,6 @@ algorithm or build changes: none of those rows proves a new retail numerical
 correction. The existing dependency provenance, 1,024-proxy adaptation, native
 alignment repairs, all 31 engine translation units and strict floating-point
 settings remain as documented in [PHYSICS_DEPENDENCY.md](PHYSICS_DEPENDENCY.md).
-The library is a native foundation, not a completed production actor simulation.
 
 ## Method and limits
 

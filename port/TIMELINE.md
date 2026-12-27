@@ -92,7 +92,7 @@ Each timeline owns only that backing and its own state. Callback userdata is
 borrowed and creates no implicit ownership cycle. There are no raw ARM layouts,
 narrow pointer casts or source resource reference-count overlays.
 
-## Validation and integration boundary
+## Validation
 
 The test uses public operations and subsequent updates, not raw-state access or
 test friends. Persistent expectations were captured from actual original ARM
@@ -109,8 +109,4 @@ probe executes real animation post-load fixups and const/default factory
 construction; file manager/allocation/soft-float math remain explicit host
 interception boundaries. The reference interpreter is not a runtime dependency.
 
-This implements the mutable controller. It does not attach a timeline to the
-retained native plain animator, replace Character's detached clock, install
-the shared first-timeline owner, or complete the concrete Character animation
-scene host. Those operations must preserve the independently proved original
-construct/retain/detach/bind/drop order.
+ACTOR_ANIMATION_HOST.md describes the first timeline of a scene and the detached clock of the Character.

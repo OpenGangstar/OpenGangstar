@@ -141,8 +141,7 @@ Vulkan and its buttons are released through the patched hit test.
 
   For the retail SWFs, then, the original draws filtered placements without their filters, through
   a raster cache. The fork draws them as vectors without filters. The two agree except for
-  resampling. A port of `run` would need frame-buffer readback in `vulkan.cpp`, which is out of
-  scope, so it is not ported.
+  resampling. A port of `run` would need to read the picture back from the device, so it is not ported.
 - **BufferedRenderer** (`queueBuffer` 0x3cca79, `setMaterial` 0x3ccc05, `flush` 0x3cc785).
   - `queueBuffer` appends vertices, texture coordinates and colours in submission order. It flushes
     first when the primitive type changes or the buffer would overflow. It joins triangle strips
@@ -150,7 +149,7 @@ Vulkan and its buttons are released through the patched hit test.
   - `setMaterial` flushes when the material differs.
 
   Batching therefore never reorders draws, and the draw order is the submission order. That is the
-  order the fork's render-handler calls reach `vulkan.cpp`. Nothing is needed for draw order.
+  order of the fork's render-handler calls. Nothing is needed for draw order.
 - **texture_cache, glyph_texture_cache, bitmap_glyph_provider.** These are raster caches: region
   allocation in one texture, and device-font glyph images from the platform font provider. Rendering
   of the retail text in Vulkan goes through the fork's glyph shapes and the device font that

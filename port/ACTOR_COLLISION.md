@@ -1,8 +1,7 @@
 # Original actor collision and terrain contract
 
 OG-012, investigated against native baseline 670e056 and the pinned retail ARM
-reference. This is a controller prerequisite and a bounded source investigation,
-not a completed collision port. No gameplay was performed. The corrected
+reference. This document records the source investigation. The port is in ACTOR_BODY.md, CONTACT_LISTENER.md, HEIGHT_SEARCH.md and JUMP_SURFACE_PRODUCER.md. The
 category interpretation also applies to ACTOR_MOVEMENT.md and the cinematic VM.
 
 ## Evidence and naming
@@ -157,9 +156,7 @@ at 0x0031e830 creates ownerless/node-less 28-byte metadata with Z min/max at
 +8/+12, flags false, and creates a static body. The final polygon filter at
 0x0031e908..0x0031e91e has category 0, mask 0xffff and group index+1. Therefore
 custom filtering can associate this terrain body with its owning actor even
-though metadata.owner is null. Exact edge eligibility, width choices, all
-neighbor transitions and other jump-shape producers remain required ports; this
-investigation has not supplied a complete AddCollisionShapes implementation.
+though metadata.owner is null. HEIGHT_SEARCH.md gives the edge eligibility, the width choices and the neighbor transitions, JUMP_SURFACE_PRODUCER.md the jump shapes.
 
 ## Custom contact filtering
 
@@ -293,8 +290,7 @@ is a separate adjusted destination, calculated from the selected shape's
 normal/vertices and metadata. Polygon-specific adjustment at
 0x00318618..0x00318824, differing-height branches, and vehicle-relative branches
 are substantial; constants include 50/75 cm as well as the query margin.
-The entire adjustment formula and all degenerate cases are not yet recovered.
-Replacing it with the first hit point or an arbitrary slide is not justified.
+STEERING.md describes the adjustment formula.
 
 Character::CheckDestination owns the meaning of these outputs. On true it marks
 destinationReachable and copies the original destination to adjustedDestination;
@@ -304,48 +300,12 @@ completion compares the original destination. No-hit third-output contents need
 not be consumed by this caller. VM blocking cannot own this update: independent
 actor updates and the subsequent physics step must continue during dialogue.
 
-## Native reuse and smallest correct implementation boundary
+## In the game
 
-The current cityTriangleHeight geometry calculation, decoded height triangles,
-triangle adjacency and spatial candidate indexes are reusable data/query
-building blocks, subject to preserving original buffer/triangle identity and
-checking candidate coverage. They have not been proven to implement the core
-GetHeight selection contract. CityTerrain::groundContact chooses the closest
-absolute height within caller rise/drop bounds and optional preferred neighbors;
-it lacks the original cache, markers, jump and local-body transitions.
-CityTerrain::rampContact chooses the highest eligible ramp independently.
-crossesWall slices triangle faces at max(startZ,endZ)+55 and uses distance and
-crossing tests with caller radius. Those are current native approximations,
-not original custom filtering, body collision response, or canGoToPoint.
+These parts are ported and used by the session: the body and the filter (ACTOR_BODY.md), the contact listener
+(CONTACT_LISTENER.md), the height search (HEIGHT_SEARCH.md, ACTOR_FLOOR.md), the edge bodies of the terrain (ACTOR_BODY.md), the jump surfaces (JUMP_PHYSICS.md) and the destination adjustment (ACTOR_TARGET.md).
 
-A faithful first direct-destination controller can be restricted to an alive,
-on-foot player/NPC without authored path, combat, vehicle interaction or jump
-state, in explicitly supported original terrain. That scope still requires:
-
-1. The real Box2D body/circle, original world settings and correctly owned
-   native metadata; original filter and the reachable callback branches.
-2. Original selected-triangle height state, initialization, local edge bodies
-   and transitions. Port core GetHeight and AddCollisionShapes for the accepted
-   terrain cases before claiming retail terrain parity.
-3. Both offset segment queries and the selected blocker adjustment for accepted
-   shapes. Unsupported blocker/terrain cases must be reported and prevent a
-   parity claim, not silently pass through a no-op adapter.
-4. The animation-root motion and update order in ACTOR_MOVEMENT.md, with real
-   body integration, post-step position synchronization, original destination
-   tolerance and NPC/player readiness words.
-
-A synthetic flat, unobstructed fixture is a useful first independently tested
-slice, with explicit initialized height state and actual empty-world queries.
-It is not evidence that retail movement or collision is complete. The next
-necessary bounded ports are core height/triangle state and cliff-body creation,
-then polygon destination adjustment, followed by the actor-contact branches.
-Vehicles, vehicle entry, bullets/rockets, combat damage, NPC paths/AI, jumps,
-unverified rectangle-area behavior and unclassified factory categories remain
-outside this first slice. Their absence must stay visible in status and dispatch.
-
-## Acceptance cases and validation performed
-
-These are required implementation acceptance cases, not tests executed here:
+## Cases a test must cover
 
 - Body initialization: player/other category bits 2/4; radius 0.5, friction 0.3, mass from
   density, friction/restitution, metre conversion, correct non-sensor group,
@@ -377,9 +337,5 @@ These are required implementation acceptance cases, not tests executed here:
   and NPC::Stop alone does not invent it. Preserve player teleport reset versus
   NPC placement retaining destination state.
 
-Executed validation was read-only comparison of recovered C++, original ARM
-branches, ELF/GOT names and literal values, plus inspection of current native
-terrain queries. No new native implementation, compilation, automated runtime
-fixture, matching ARM build, asset mutation or manual progression was performed.
-In particular, this report does not claim the large pending core height,
-collision-shape and adjusted-destination functions have been fully reconstructed.
+This document rests on a read-only comparison of recovered C++, original ARM
+branches, ELF/GOT names and literal values. The documents named above describe the tests of the ports.

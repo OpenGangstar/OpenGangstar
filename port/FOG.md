@@ -4,7 +4,7 @@ The original draws its 3D world with OpenGL ES 1.1 linear fog. The single owner 
 state is `RetailVideoDriverFog` (OG-191, `world_host_boundary.h`), the port of
 `CCommonGLDriver::setFog`. `retail_fog.h/.cpp` composes the step-12 call over the loaded profile
 and holds the GL ES equations over that state and the material GL_FOG test. The city pipeline
-(`shaders/city.vert`, `shaders/city.frag`, set up by `vulkan.cpp`) evaluates the equations for
+(`shaders/city.vert`, `shaders/city.frag`, set up by `world_material_pipelines.*`) evaluates the equations for
 every draw whose material enables GL_FOG; the sky box, the sun glow, particles without a material
 state and the 2D menus and HUD are drawn unfogged (below).
 
@@ -77,8 +77,7 @@ every child):
 The 2D path does not fog. `CCommonGLDriver::setRenderStates2DMode` 0x2c79f8 applies the
 driver's 2D material (driver+0x4e4) through the material renderer. The driver ctor builds that
 material with the `SMaterial` ctor 0x20e7ed (the GOT call at 0x2caa1e), so `flags40` is 0x387
-and the fog bit is clear. The menus and the HUD (`overlay()` in `vulkan.cpp`, stageState 0) stay
-unfogged.
+and the fog bit is clear. The menus and the HUD (`session_ui_renderer.*`) stay unfogged.
 
 ### Static city
 
@@ -98,8 +97,7 @@ SetMaterialTypeCondition calls; the new construction fixtures in
 (BATCH_GRID.md, OG-237).
 
 CityStaticBatches (world_static_batches) resolves the billboard mesh surfaces from the decoded materials
-itself, not from the stream. `vulkan.cpp` applies the same `retailLoadCityPartMaterialFlags` to
-them after construction and checks that every batch surface already carries flag 16.
+itself, not from the stream, and applies the same `retailLoadCityPartMaterialFlags` to them.
 
 ## The equation
 
@@ -125,11 +123,11 @@ fragment color becomes `C' = f * C + (1 - f) * Cf` for R, G and B. Fog leaves al
 The camera's far plane is 9000 (CameraManager / GS3DStuff::load). The largest visible fog
 weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unchanged.
 
-- `vulkan.cpp` loads `PhonePerformanceProfiles.gmap` with `retailLoadPerformanceProfile` next to
-  the sky setup and stores `retailWorldLoadGlFog(profile)` in `CityRender::fog`. No second fog
+- The session loads `PhonePerformanceProfiles.gmap` with `retailLoadPerformanceProfile`, and step 12 of the
+  world load sets the `RetailVideoDriverFog` of its video driver. No second fog
   constant or GL state exists: the specialization constants, the CPU equations and the pixel
   checks read `glStart`, `glEnd` and `glColor` of that `RetailVideoDriverFog`.
-- `prepareCityPipeline` passes start and end as `city.vert` specialization constants 0 and 1,
+- `CityMaterialPipelines` passes start and end as `city.vert` specialization constants 0 and 1,
   and the color RGB as `city.frag` constants 2..4. It throws when the state is missing or not
   `GL_LINEAR`.
 - `cityFragment` sets stageState bit 64 from `retailMaterialFogEnabled`, and the draw paths keep
@@ -148,27 +146,26 @@ weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unch
   - the material flag, `retailLoadCityPartMaterialFlags` (flags40 0x397, dirty mask 1), and that
     the sky box and sun glow are unfogged.
 - The production GPU pixel checks (`verifyCityMaterialPixels`, opening smoke test) add four fog
-  cases, compared with the CPU equations: eye distance 4000 (unchanged), 16500 (`f = 0.5`),
-  30000 (the fog color), and 30000 without flag 16 (unchanged). The count goes from 48 to 52.
+  cases (of 51), compared with the CPU equations: eye distance 4000 (unchanged), 16500 (`f = 0.5`),
+  30000 (the fog color), and 30000 without flag 16 (unchanged).
 - `port/build/reviews/OG-237/` holds before/after frame dumps of the opening smoke test.
   - Changed pixels move toward (160, 218, 255) with a per-pixel `f` between about 0.82 and 1.
   - Near actors and ground are unchanged.
   - The sky and the menu frame are bit-identical.
 
-### city_view preview surfaces and vehicle effects (OG-238)
+### LevelObjects and vehicle effects (OG-238)
 
-- **Preview surfaces.** `appendScene` sets flag 16 (`RetailMaterialState::setFlag`) on the
-  resolved material of every LevelObject surface: the placed opening actors (`LevelObject::Load`
-  0x3170ea, `LevelObject::grabSceneNode` 0x316ca2), the ambient NPCs (`NPC::grabSceneNode`
-  0x2fd952), the checkpoint and payphone markers (`Transformation::grabSceneNode` 0x3078ba) and
+- **LevelObjects.** Flag 16 is set on every LevelObject scene: `LevelObject::Load`
+  0x3170ea, `LevelObject::grabSceneNode` 0x316ca2, `NPC::grabSceneNode`
+  0x2fd952, the checkpoint and payphone markers (`Transformation::grabSceneNode` 0x3078ba) and
   the vehicle highlight (`LevelObject::showHighlight` 0x316d68). The exception is a Vehicle's
   `shadow-node` subtree: `Vehicle::setupSceneNode`, which `SceneNodeManager::grab` runs before the
   0x316ca2 recursion, moves it to the device root (VEHICLE.md step 6), so it stays unfogged.
-  `cityLevelObjectFogged` encodes that rule. The car_light pool scenes are grabbed and attached by
+  The car_light pool scenes are grabbed and attached by
   `Vehicle::grabSceneNode` after its `LevelObject::grabSceneNode` call (0x3104b6), so they stay
-  unfogged.
+  unfogged at the first grab.
 - **Vehicle effects.** `Explosion::loadExplosion` 0x32f668 sets flag 2 off (0x32f68e) and 16 on
-  (0x32f698) on `s_explosion` (p_explosion_00), `cityLoadExplosionMaterialFlags`. The
+  (0x32f698) on `s_explosion` (p_explosion_00). The
   p_smoke_00 / p_fire_00 pool scenes (`findOrCreatePool` 0x32268c, `Pool::extend` 0x3225bc) get
   no flag 16. The effect draw reads the bit from the scene material.
 - Scan (direct calls, GOT-indirect `SMaterial::setFlag` calls, `flags40` stores): flag 16 is
@@ -184,21 +181,18 @@ weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unch
 
 ### LevelObject material flags and pool history (OG-263)
 
-- **The whole flag sequence.** `appendScene` now applies every `SMaterial::setFlag` the original
-  makes on a LevelObject preview surface (`cityLevelObjectSurfaceFlags`), not only flag 16:
+- **The whole flag sequence** the original makes on a LevelObject scene:
   - LevelObject::Load step 5 (0x3170d2 / 0x3170dc / 0x3170ea), LevelObject::grabSceneNode
     (0x316c8e / 0x316c98 / 0x316ca2) and LevelObject::showHighlight (0x316d54 / 0x316d5e /
-    0x316d68): flags 2, 4 and 16 true (`cityLevelObjectMaterialFlags`).
-  - A vehicle's shadow-node subtree: flags 0x400 false, 0x200 false, 4 true
-    (`cityVehicleShadowMaterialFlags`), from `Vehicle::setupSceneNode` (0x309c06 / 0x309c12 /
+    0x316d68): flags 2, 4 and 16 true.
+  - A vehicle's shadow-node subtree: flags 0x400 false, 0x200 false, 4 true, from `Vehicle::setupSceneNode` (0x309c06 / 0x309c12 /
     0x309c1c) for a pooled scene or the non-pooled `Vehicle::Load` block (0x3102ca / 0x3102d6 /
     0x3102e0).
   - A vehicle's car_body-node (+692) subtree: flag 0x200 true from
     `Vehicle::enableBackfaceCulling(true)` 0x308045 (0x308054), called by `Vehicle::grabSceneNode`
     at 0x310864 and by the non-pooled `Vehicle::Load` at 0x3103a2.
 - **Non-pooled vehicle shadow.** `LevelObject::Load` step 3 takes the scene from a pool only when
-  the record names a model, no node, and flags4 has 0x200 (`cityVehicleScenePooled`, which reads the
-  district vehicle record that loadCityOpening places). A non-pooled `Vehicle::Load` runs
+  the record names a model, no node, and flags4 has 0x200. A non-pooled `Vehicle::Load` runs
   `LevelObject::Load` (0x30ff66) over the whole scene first and moves the shadow to the device root
   only at 0x3103c6, so its shadow gets 2 / 4 / 16 and then the shadow flags: it is fogged. A pooled
   shadow gets only the shadow flags and is not fogged. The retail opening's 8 vehicles are all
@@ -209,25 +203,7 @@ weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unch
   cop_lights siren (+0x374, flag 2 false at 0x31069a), and addChilds them under the scene's mounts.
   `SceneNodeManager::drop` never detaches them, so when the pool hands the same vehicle scene out
   again, the next 0x316c8e..0x316ca2 recursion sets 2 / 4 / 16 on them, and no producer clears 16
-  again. `cityVehicleEffectChildFlags(state, child, laterGrabs)` models that history; each entry is
-  one later recursion that reaches the child, true when the same grab grabs the child again and
-  re-applies its flags. The preview's opening vehicle is the first grab of its pooled scene, so the
-  smoke / fire effects (`prepareVehicleEffects`) and the car_light surfaces get only the first
-  grab's flags and stay unfogged.
+  again.
 - On the retail opening, these flags change no placed-actor material word beyond flag 16 (the
   decoded materials already carry them). They make the material words exact for the transparent
-  tie-break (`cityTransparentSortMaterial`) and the colour-stream choice. The car_light surfaces
-  now carry `_resetLights`' 0x200 / 2 false.
-
-## Open
-
-- **Colours.** The non-pooled `LevelObject::Load` step 5 and `Vehicle::setupSceneNode` also call
-  `GS3DStuff::SetColor` (emissive, diffuse, ambient, specular) on these scenes. The preview
-  surfaces do not apply those colours yet.
-- **Material types.** `Vehicle::grabSceneNode` also sets material types (glass 25, light 13,
-  `_resetLights` 13) on its children. The preview keeps the decoded material modes.
-- **Pool test granularity.** `Vehicle::Load` chooses its shadow block at 0x3100f2 from the
-  metatype's pool-id table byte (`!= 0xff`), which any earlier `LevelObject::Load` of the same
-  metatype with flags4 & 0x200 sets. `cityVehicleScenePooled` reads the placed record only, which
-  agrees whenever the records of a metatype agree on step 3 (true for the retail opening's 8
-  vehicles, all pooled).
+  tie-break and the colour-stream choice.

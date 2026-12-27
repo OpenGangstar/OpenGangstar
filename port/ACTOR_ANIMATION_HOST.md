@@ -94,7 +94,7 @@ second session timeline field.
 Original `animateNode` at `0x2af0a1` only forwards its supplied time to apply;
 it does not inspect the timeline. Existing apply/animateNode arithmetic remains
 unchanged. The separate general attached-time/event path at `0x2af435` and base
-`0x2b3301` is unported and unexposed here; it is not replaced by a no-op.
+`0x2b3301` is not exposed here (OG-389 and OG-511: `RetailColladaAnimator`, WORLD_LOAD.md "Factory animator tail").
 Character detaches before binding and manually evaluates its pose, so that
 general event path is outside this host's operation.
 
@@ -118,10 +118,8 @@ target and local hierarchy comparison remains exact. Imported allocation,
 file-manager and soft-float/CRT boundaries remain research-only; no interpreter
 is linked into the native runtime.
 
-The default Player/Bip01 path is supported. Fresh host construction is required
-for another complete binding session; general NPC roots, live model switching,
-node-pool policy, weapon behavior, attached event dispatch, renderer submission
-and full outer Player Update are separate work. Invalid setup/failure after
+Fresh host construction is required
+for another complete binding session. Invalid setup/failure after
 binding or ownership transfer is not a rollback-safe game session. Release
 consumers before their explicitly borrowed owners; do not destroy an owner
-during dispatch. No gameplay progression is used as validation.
+during dispatch.

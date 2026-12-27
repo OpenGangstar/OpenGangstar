@@ -106,13 +106,11 @@ transitions are:
   `clearOnAlert`/`attackTarget`; since OG-143 also `equipWeapon` 0x2fe269,
   `acquireTarget` 0x2fd839, `freeze` 0x2fe999, `flee` 0x2fea79 and `_arrest`
   0x2fd6c1 (over `combat(RetailNpc&)`) and `goToIdle` 0x2f1cfd
-  (`RetailCharacter::goToIdle`). `RetailAiNpcBindingHost` keeps the unported
-  callees required: `canSeeLevelObject` 0x317381,
+  (`RetailCharacter::goToIdle`). `RetailAiNpcBindingHost` keeps these callees required (`RetailWorldAiNpcHost` implements them): `canSeeLevelObject` 0x317381,
   `GetNextRandomPos` 0x31cf75, scene visibility, `Character::show` 0x2f4659
   (production: `RetailCharacter::show`, OG-349),
   `getOutOfVehicle` 0x2f4ead, the Vehicle identity as `RetailNpcVehicle`, and
-  EvNPC raising. `disable` reaches `RetailNpc::disable`, which still rejects
-  (NPC::disable 0x2fec29 is unported).
+  EvNPC raising. `disable` reaches `RetailNpc::disable` (NPC::disable 0x2fec29).
 * `RetailAiBoundNpcHost` is a `RetailNpcHost` whose `detect`, `attackTarget`,
   `triggerCombatSFX` and `removeAI` are bound to this port (`detect` through a
   `RetailAiDetectHost`: cinematic, the target's scene node, category, movement
@@ -217,21 +215,17 @@ braking, cop pursuit with siren, target loss, wait and resume).
   row reaches 11, so the use-after-free is unreachable in retail; the port
   keeps the original order.
 
-## Not ported (remaining boundaries)
+## Limits
 
 * `NPC::attackTarget()` 0x2ff5d1, `_arrest`, `equipWeapon`, `acquireTarget`,
-  `freeze` and `flee` are ported by OG-143 (COMBAT.md): `RetailAiBoundNpcHost`
+  `freeze` and `flee` are in COMBAT.md (OG-143): `RetailAiBoundNpcHost`
   binds `attackCurrentTarget`, `isTargetInRange`, `switchAnimation`,
   `goToCombatIdle` and `die` (final) through `combat(RetailNpc&)`, and
-  `RetailAiNpcBinding` runs the ports; `RetailAiNpcBindingHost` replaced its
-  six combat requirements with `combat(RetailNpc&)`. `canSeeLevelObject`
-  0x317381 remains a binding-host call.
+  `RetailAiNpcBinding` runs the ports.
 * `acosf` / `sqrt` run on the host CRT on both sides; the _detect cases keep the
   cone angle away from the 1.5 rad threshold, so bionic ulp behaviour is not
   established here.
-* `RetailAiVehicleBinding` (OG-142, below) binds `RetailAiVehicle` to the
-  canonical `RetailVehicle`; `Vehicle::setDriver` 0x308e49, the driver as NPC
-  (+696) and `GetNextRandomPos` 0x31cf75 remain binding-host calls.
+* `RetailAiVehicleBinding` (OG-142, below) binds `RetailAiVehicle` to the canonical `RetailVehicle`.
 * SWAT and gang-member tables exist but no controller constructs them in
   retail (`addAI` has no such arm).
 * OG-209 (below): `RetailWorldAi` is the production AIManager owner; the Script
@@ -304,59 +298,31 @@ session's creators, OnSpawn before initInVehicle's seat calls, AddGameObjectOfTy
 after them, against the oracle's order) and stops at step 9's
 K13 `RetailWeaponHost::recordWeapon` (WeaponManager::init).
 
-## CityPlayback fight opponents (OG-415)
-
-The CityRender fight opponents and the payphone attacker run the NPC melee AI of this document's
-`RetailAiNpcCore` / `RetailNpcCombat` functions instead of the old `pursueMeleeTarget`
-approximation: NPC::Update 0x2ffe0d's combat subset (the get-up at 0x2ffeb8, the animation
-advance and switchAnim at 0x2fff0c, triggerCombatSFX and NPC::attackTarget() at 0x300206),
-`retailNpcAttackTarget` (NPC::attackTarget(obj) 0x2fe339) and `retailNpcAttackCurrentTarget`
-(0x2ff5d1). The adapter is `MeleeNpc` in city_view.cpp; it is not the world session's
-`RetailAiNpcBinding`. COMBAT.md (OG-415) lists the original logic and the deviations (OG-423 replaced
-opcode 46's clear semantics and the nearest-hostile target choice; the guards' AIManager is below).
-
-OG-422: the opponents are armed as in the original. NPC +392 is the record's weapon (field 10) or
-the value an NPCWeapon (82) set this session (`CityPlayback::npcWeaponTypes`, applied by
-`CityPlayback::setNpcWeapon` where the script runs it). NPC::attackTarget(obj) equips that weapon
-at once, NPC::attackTarget() switches to Fists inside 150 cm and back to the gun beyond, and shoots
-in the 800..1200 cm band through Character::shoot, LevelObject::CastRay and Character::shooted.
-COMBAT.md (OG-422) lists who is armed in each scripted fight and the remaining gaps (nothing drawn
-for the gun, flash, traces or hit warning; no car body in the ray world). (OG-423 supersedes the note
-that these opponents are not AIManager controllers; see below.)
-
-### OG-423: the fight NPCs' AIManager and opcode 46
+## The controllers of guards (OG-423, OG-439)
 
 * Enable 0x33b490 calls AIManager::addAI(NPC*, 0) 0x340455 for an NPC whose +428 is neither -1 nor 6
   (addAI(NPC) call sites in Script::executeCommand: 0x33b0e2, 0x33b148, 0x33bdae, 0x33c87e, 0x33cc20,
-  0x33cdd4). The fight records give +428 6 (Loco_00..07, Juan_00, LC_00, the Yakuza and Mafia men: no
-  controller) or 5 (LocoGuard_00..03: a GuardController in state 3). `CityPlayback::spawnFightOpponent`
-  now does the same through `CityFightAi` (city_view.cpp): its own RetailEventManager, the production
-  `RetailAiEventManagerBinding`, a `RetailAiWorld` and the ported `RetailAiManager`, so the guards run
-  the ported `RetailGuardController` (retail_ai.cpp), not a copy. Each controller drives its NPC
-  through `CityFightAi::Npc`, a `RetailAiNpc` resolved by name in the playback that raised the event
-  (CityPlayback copies share the manager); the operations no fight NPC reaches throw (wait, flee,
-  freeze, goToVehicle and the rest). A respawn drops the NPC's earlier controller (removeAI 0x3407e5);
-  `~CityFightAi` runs AIManager::clean 0x3406a9.
+  0x33cdd4). The records of the scripted fights give +428 6 (Loco_00..07, Juan_00, LC_00, the Yakuza and Mafia men: no
+  controller) or 5 (LocoGuard_00..03: a GuardController in state 3).
 * GuardController::switchState 0x3420cc, state 3: clearOnAlert (0x3420ee), goToIdle (0x3420f4),
   SetTarget(the player's vehicle when PlayerTest +0xf0 has 0x400 and getVehicle answers one, else the
   player) through vt+0xdc, +356 |= 0x80. State 8: NPC::attackTarget(target) (0x3421d4). State 10:
   +356 &= ~0x40, then runToLocation(player) unless the weapon type is 8. The ctor clears 0x40000,
   attaches 16 and 22 and enters state 3.
-* The EvNPC raises of the fight bodies (`MeleeNpc::raiseNpcEvent`) reach the controllers:
+* The EvNPC raises that reach the controllers:
   NPC::notifyAttacked 0x2fed45 (SetTarget(source), then EvNPC 9; called by NPC::applyDamage 0x2fed91
   from Character::punched / shooted), NPC::_detect 0x2ff181 (`retailNpcDetect`: EvNPC 18 for the target
   in sight within the search radius, 4,000,000 cm^2, and inside the facing cone, acos <= 1.5 rad, or
   within a quarter of the radius; 19 when it is lost), clearOnAlert's 19, Character::punched's 8 and
   setHitByCar's 21. NPC::Update runs _detect while +356 has 0x80 (NPC.md step 6), before the animation
-  step and the attack branch (`updateMeleeNpc`).
+  step and the attack branch.
 * The transitions that matter (`retail_ai::guard`): 3, 10, 2 and 1 go to 8 on EvNPC 9 or 18; 8 goes to
-  10 on 19 and to 2 on 26; 10 goes to 2 on 1; 2 goes to 1 on 5; 1 goes to 3 on 1. OG-439: EvNPC 26, 1 and 5
-  are raised by `updateMeleeNpc` as NPC::Update raises them, so states 2 and 1 are reached (below).
+  10 on 19 and to 2 on 26; 10 goes to 2 on 1; 2 goes to 1 on 5; 1 goes to 3 on 1.
 * OG-439, the guard's give-up. `build/reviews/OG-439/scripts/evnpc_raisers.py` lists every EvNPC
   construction in libsanangeles.so (the GOT slot 0x4b06f8 of the EvNPC vtable 0x4aa120): 26 only at
   0x3003e4 (NPC::Update step 3), 5 only at 0x30027c (the wait branch), 1 at 0x300848..0x300874 (the
   movement branch's arrival) and in Character::exitVehicle 0x2f612a (category428 <= 2 only, never a
-  guard). In `updateMeleeNpc` (NPC.md Update steps):
+  guard). In NPC::Update (NPC.md Update steps):
   * step 3 (0x2ffe94): NPC::isOutsideSearchRadius 0x2fd565 (+428 5, the NPC farther than sqrt(+388) =
     2000 cm from its +360 origin) with a typed weapon whose Character::isTargetInRange 0x2f3d41
     (float(range * 2), float(cone)) fails raises 26 (state 8 to 2);
@@ -367,8 +333,8 @@ that these opponents are not AIManager controllers; see below.)
     direction is zero: no turn);
   * the wait branch (0x30022a, +356 & 8): +352 += elapsed; +352 / 1000 > +348 raises 5 (2 to 1), then
     +356 &= ~8.
-  * `CityFightAi::Npc::wait` is NPC::wait 0x2fd735 (alive: setAnimation(165 specific, loop), +352 = 0,
-    +348 = duration, +356 = (+356 & ~0x17) | 8). 0x40 survives it, so a guard sent to state 2 by EvNPC
+  * NPC::wait 0x2fd735, when alive: setAnimation(165 specific, loop), +352 = 0,
+    +348 = duration, +356 = (+356 & ~0x17) | 8. 0x40 survives it, so a guard sent to state 2 by EvNPC
     26 keeps attacking in place (the attack branch has precedence) until NPC::_detect's 19 clears 0x240.
   * The give-up in play: a player who gets more than 2000 cm from an attacking guard is lost (19, state
     10: run to where the player was); at that spot EvNPC 1 (state 2, wait 5 s, 6000 ms by the integer
@@ -378,53 +344,11 @@ that these opponents are not AIManager controllers; see below.)
   * GuardController::onEvent 0x341f31 calls NPCController::onEvent first (bl at 0x341f38), so its EvNPC 1
     test `state == 1` (SetRotation(+372), clear 0x80000) runs after the 1 to 3 transition and never
     passes; `rotation372` stays unported.
-  * Deviation: NPC::Update step 4's CheckDestination (LevelObject::canGoToPoint, a Box2D ray) has no
-    Box2D world in CityPlayback; the adjusted destination is the destination, as step 4 sets it in a
-    cinematic. The root motion still stops at walls (crossesWall).
-  * `CityPlayback::clearFightOpponents` replaces every `locoOpponents.clear()` (vulkan.cpp): the
-    opponents and the playback's AIManager go together (NPC::clean 0x2fd869 calls removeAI), so no
-    stale controller is kept.
 * GuardController's 0x80 blocks only NPC::attackTarget()'s distance gun switch after a switch to Fists.
   NPC::attackTarget(obj) (state 8, opcode 46, ActorAttack) always calls equipWeapon(false, false),
   which draws the record gun. So an armed guard draws its Beretta when state 8 starts and shoots while
   the player approaches through the 800..1200 cm band, but a guard that switched to Fists within
   150 cm keeps Fists (and runs) until the next attackTarget(obj).
-* `CityFightAi::World`: the player's car has no LevelObject in CityPlayback, so getVehicle answers the
-  player (as MeleeNpc::objectVehicle does) and the riding target is the player either way. PlayerTest
-  +240 is the player's Character +236 word: the seat bit 0x400 and (OG-532) the player's Character clock word, whose
-  bit 31 the 164 get-up sets, so _detect's arrest test passes in the get-up (WANTED.md "OG-532"). ScriptManager::isInCinematic answers false: updateLocoFight runs
-  only outside the cinematics.
-* Opcode 46 0x33ac02 is `CityPlayback::factionsAttack` (COMBAT.md OG-423).
-* OG-438: script 27's allies LC_00 and Juan_00 (+428 6) are CityPlayback fight bodies with no controller (Enable
-  adds none for 6); opcode 46 and NPC::Update's attack branch drive them (COMBAT.md "Script 27's allies").
-* OG-447: the player's lock is PlayerTest's: the punch press (PlayerTest::attack 0x305a1d -> acquireTarget 0x3035d1)
-  takes PlayerTest::getAttackableTarget 0x303315's choice (the shared `retailPlayerGetAttackableTarget`: s_type 5,
-  NPC::isTargetable, on screen through the camera frustum, NPC::isHostileTo unless Fists, Fists within twice the
-  range, the best front / distance score); the lock button (toggleLock 0x301359) only releases it. An ally (+4 0x240,
-  no bit 2) is never locked, and Character::punch's filter (`retailCharacterPunchTarget`, 0x2f71cc) keeps the
-  player's punch off him: the player's punch on an NPC raises NPC::notifyAttacked (its EvNPC 9 to a GuardController)
-  only through that filter (COMBAT.md "The player's lock and punch (OG-447)").
-* OG-444: `CityPlayback::detachedCopy` gives a test step's copy (the script 36 harness's `isolatedFight` and
-  `secondFight`) its own AIManager, so the copy's updates cannot reach this playback's controllers. A RetailAiManager
-  is not copyable, so a playback whose AIManager holds a controller is refused (logic_error) rather than shared.
-
-## CityRender's vehicle controllers (OG-441)
-
-CityRender's race rival (script 33, `Race::addOpponent`: RaceDriving) and the Cooper (script 26,
-`VehicleChasePlayer`: state 8) are driven by `RetailVehicleController` over `RetailAiVehicleBinding`, owned by
-`CityVehicleWorld::Impl::Ai` (city_vehicle_physics.cpp): the vehicle half of AIManager for one CityRender vehicle
-world, with its own `RetailEventManager`. CityFightAi (OG-415 / OG-423) keeps the NPC half; the original has one
-AIManager for both (deviation). The bound callees, deviations and evidence are in VEHICLE.md "OG-441".
-
-## SpawnPoint cops and gang members (OG-524)
-
-`CityPlayback::addPedestrianAi` now gives the SpawnPoint pedestrians with NPC +428 1 / 2 / 3 their
-`RetailCivAgressiveController` (1 and 2) and `RetailCopController` (3) (AIManager::addAI
-0x340455) on the session's one AIManager, beside OG-501's CivPassiveControllers. The controllers reach their NPC
-through `CityPedestrianAi` (SetTarget, attackTarget, runToLocation, clearOnAlert, canSeeLevelObject; goToVehicle
-runs `npcGoToVehicle`, WANTED.md "OG-595"), and `CityPlayback::updatePedestrian` runs NPC::Update's _detect, attack branch, run arrival and wait end
-for them. EvWantedLevelChanged / EvWantedEscaped reach the cops through `CityWantedHost::raise`. Original addresses,
-the port, evidence and the open items (CopVehicleController, the arrest and busted flow): WANTED.md "OG-524".
 
 ## OG-533: the guards and the remaining CivAgressiveController paths
 
@@ -487,11 +411,6 @@ next to the OG-113 oracle replay.
   * EvPlayer seen and not seen.
 * 13 mutations of retail_ai.cpp (`build/reviews/OG-533/scripts/mutate.py`) each fail a named OG-533 check
   (`build/reviews/OG-533/logs/mutations.log`).
-* CityRender. The guards are the fight NPCs' GuardControllers (OG-423 above). No SpawnPoint metatype has +428 5,
-  so `addPedestrianAi` refuses it (OG-524 retail pin). The gang members' CivAgressiveControllers are bound through
-  `CityPedestrianAi` (goToNextPoint, wait, SetTarget, attackTarget). No CityRender smoke yet drives a gang member
-  through EvPlayer 9 / 10 or the 8 -> 6 -> 2 -> 1 cycle. The smoke wiring in city_view.cpp / vulkan.cpp is the OG-533
-  follow-up (`build/reviews/OG-533/notes.md`).
 
 ## OG-693: the Player's stale driver word (deviation)
 
@@ -655,10 +574,6 @@ he despawns.
 Script 41 has the same order without the dead end. Command 96 gives Abuelita_00 `cut_gesture_pointFront`, and command 101
 orders her to run while she is down. No command waits for that run, and command 116 puts her at her next marker. In the
 original she stays where she is until then; in the port she runs as the script says.
-
-Deviation of CityRender: `readCinematicAnimation` (city_assets.cpp) translates four of the names (cut_cellphoneTalk_idle,
-cut_gesture_pointFront, cut_gesture_comeHere and cut_gesture_pointRight) to the spelling in the file, so these four clips
-play in the city game's cinematics. The retail session does not use that code and keeps the original behaviour.
 
 ## OG-716: a script waits for a man who does not come (deviation)
 

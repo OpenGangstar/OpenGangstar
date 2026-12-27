@@ -68,13 +68,9 @@ Original execution also checks those inputs against the supplied raw resources.
 These are CPU-core proofs with supplied final matrices, not allocator/driver or
 complete animation-controller integration proofs.
 
-## Remaining integration
+## Contract with the caller
 
-The caller still resolves genuine resource/controller identity, maintains final
+The caller resolves the resource/controller identity, maintains final
 skeleton-cache freshness, and owns current/output storage. A stream name is the
-existing validation identity, not a new runtime resource UID or chain resolver.
-This change does not add the original driver/process allocator, compact used-span
-adaptation, nested resource factory, weight animator, renderer upload, or full
-retained actor pipeline. Those responsibilities remain separate; the borrowed
-seam removes the need to fabricate or copy a `CityMesh` to connect their CPU
-operations.
+existing validation identity, not a runtime resource UID or chain resolver.
+ACTOR_DEFORMATION.md describes the owner that connects the resources, the weight animator and the driver process.

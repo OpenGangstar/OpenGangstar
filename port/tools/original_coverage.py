@@ -1084,7 +1084,7 @@ def write_report(path, results, funcs, info, args, files_scanned, matched_tsv, c
     w("or partial evidence or a curated uncited native adaptation (named in the notes). Third-party and platform")
     w("families are classified by the native replacement the build actually uses. Implemented evidence states that")
     w("native code reproduces cited original behavior; it does not by itself establish that all callers are composed")
-    w("into the running game (see `CLAUDE_HANDOFF.md`).")
+    w("into the running game (see `STATUS.md`).")
     w("")
     w("## Inputs")
     w("")

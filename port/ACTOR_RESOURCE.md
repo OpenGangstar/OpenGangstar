@@ -90,7 +90,7 @@ Native storage is deinterleaved decoded float vectors. It preserves logical
 source-array sharing and initial decoded bits; it does not claim the original
 raw byte layout, allocation addresses or GPU descriptor layout.
 
-## Validation and remaining composition
+## Validation
 
 Focused tests cover same-load identity and mutation visibility, separate-load
 isolation despite shared metadata, equal-name source record separation,
@@ -100,7 +100,7 @@ gate compares initial position/normal bits and normal-format flags against a
 separate authoritative decode for every source geometry. Both Player models
 and all 21 nested vehicle metadata catalogues are retained by the loader.
 
-The explicit loaded `RetailActorScene` constructor now consumes this handle.
+The explicit loaded `RetailActorScene` constructor consumes this handle.
 Every constructed ordinary resource retains the exact current-stream alias for
 its source geometry, including separate base/target roles and transferable
 ordinary shadows. Extraction therefore preserves loaded storage without
@@ -109,7 +109,4 @@ compatibility domain and does not invent a physical-load identity.
 
 Scene owns canonical morph weights; the separate
 `RetailActorDeformationPipeline` composes actual source/morph/skin resources
-without duplicating this bank. See ACTOR_DEFORMATION.md. This storage owner does
-not schedule deformation, implement CarFactory damage policy or upload/draw
-Vulkan data. A resource manager must still distribute the same genuine load
-handle rather than recreate a bank for each actor.
+without duplicating this bank. See ACTOR_DEFORMATION.md. This storage owner does not schedule deformation.

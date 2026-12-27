@@ -2,7 +2,7 @@
 
 Status: **implemented** (OG-106) in `retail_level_object.h/.cpp` with
 `tests/retail_level_object.cpp`. The boundaries are listed under "Native
-implementation" and "Remaining boundaries" below. Behavior marked *executed*
+implementation" and "Limits" below. Behavior marked *executed*
 was observed by running the original retail ARM functions under the
 reference-only unicorn harness. Behavior marked *unverified* was not executed
 and is not implemented from this document alone.
@@ -190,7 +190,7 @@ its one `RetailCharacterTarget` bound to `*this`.
 | SetName / GetMetatype | `setName` (rejects embedded NUL) / `metatype()` via `CityMetatypeCatalog::find` |
 | Load `0x316fed` | `load(CityGameObjectBasic, RetailLevelObjectFactory&)`; the record comes from `readCityGameObjectBasic`, which runs the existing bounded `readBasicObject` over a catalogue payload |
 | grab / drop / Update | `grabSceneNode` / `dropSceneNode` / `update`, through `RetailScenePoolManager` |
-| showHighlight(-1) | `showHighlight(icon < 0)`; `icon >= 0` rejects as not ported |
+| showHighlight | `showHighlight(icon)`; an icon >= 0 needs the tables of loadHighlights 0x316a85 |
 | enable / disable | same names, exact executed order, using `RetailGameObjectManagerLists` |
 | OnSpawn / OnDespawn | `onSpawn` / `onDespawn` |
 | GetPosition / isDead | `getPosition` (cached absolute translation, original vt+0xb8 getAbsolutePosition) / `isDead` (base returns true) |
@@ -223,8 +223,7 @@ defaults, and all must outlive every object:
   boundary the pool uses, and `constructNode`. Load stores a NULL construction
   as "no scene", which is the original executed branch.
 * `RetailLevelObjectHighlightHost::removeChild(main, highlight)`. The native
-  graph owns only global-root children, so the nested highlight edge belongs to
-  the unported showHighlight(icon >= 0) producer.
+  graph owns only global-root children, so the nested highlight edge belongs to `showHighlight(icon >= 0)`.
 * `RetailLevelObjectPhysics`: the owned PhysicAttributes, whose genuine
   destructor is `~PhysicAttributes`. Producers hand over physics with
   protected `adoptPhysics`, and record a grabbed highlight with
@@ -296,7 +295,7 @@ allowed.
 * Checked domains, all at the original faulting or corrupting point: NULL
   objectList in enable or disable; a linked re-Load into another list; a
   metatype lookup without a name; GetPosition without a scene; a host with no
-  Player; a pool id >= 255; showHighlight(icon >= 0) (not ported); an invalid
+  Player; a pool id >= 255; showHighlight(icon >= 0) without loaded tables or past their end; an invalid
   manager category in the type counts.
 * A pool-owned scene reached by the non-pooled D2 path happens only when tables
   `setup()` runs after a grab, which is outside the per-level order. Native
@@ -367,7 +366,7 @@ components are composed, not copied:
 
 The class statics (`s_numHealthCrate`, `s_numArmorVest`, `s_numShopWeapon`,
 `s_numShopRental`, `s_bTutoCallContact`) are one
-`RetailLevelObjectKindsGlobals`. Every unported callee is a required
+`RetailLevelObjectKindsGlobals`. Every callee of another owner is a required
 `RetailLevelObjectKindsHost` method naming its original call; none has a
 default.
 
@@ -580,24 +579,9 @@ its three `std::logic_error` stops.
 * **Verification.** retail_level_object_kinds_test replays all 3642 rows through the native members
   over a recording `RetailItemPickupHost` with the oracle's model, plus the two NULL-weapon refusals.
 
+## Limits
 
-## Remaining boundaries
-
-* Derived overrides (Character, NPC, Vehicle and others) of slots 0, 4, 0x20,
-  0x24, 0x40, 0x44 and 0x64, and derived destructor order, are *unverified*
-  except for the OG-155 kinds above (Transformation, Checkpoint, Shop, Item,
-  Path), whose vtables and destructors were executed, and SceneCamera
-  (OG-156: vtable dumped, ctor / Load executed; its destructors are not run).
-* Derived `delete[] name; name = 0` (Item::Load) uses the new protected
-  `releaseName()` (OG-155, the only change to `retail_level_object.*`).
-* Not ported: showHighlight(icon >= 0), the nested highlight attach,
-  `CColladaDatabase` construction, `PhysicAttributes` construction and
-  teardown, and the Lock and Player owners. These remain required host
-  implementations. The metatype factory (`createFromMetatype`, WarmUp
-  dispatch, the byte-36 overwrite after WarmUp) is now ported in
-  `RetailGameObjectManager` (OG-116, `GAME_OBJECT_MANAGER.md`); its derived
-  creators remain required factory implementations.
-* The producer of bytes 37..39 and 49+ (including byte 50) is unknown.
-  `GameObjectBasic+0x10` is unread by base Load.
-* No production caller constructs LevelObjects yet. Integration into the world
-  loader and spawn system is separate work.
+* `GameObjectBasic+0x10` is unread by base Load. The producer of bytes 37..39 and 49+ (including byte 50) is unknown.
+* The derived classes are described in their own documents (CHARACTER.md, NPC.md, VEHICLE.md, WEAPON.md,
+  GAME_OBJECT_MANAGER.md, CAMERA.md). Derived `delete[] name; name = 0` (Item::Load) uses the protected
+  `releaseName()`.

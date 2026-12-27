@@ -76,8 +76,7 @@ A list is read by index while it renders, so an entry registered during its pass
 stores used = 0, which keeps `is_sorted`. The sort gate (`retailDrawAllSortGate`) heapsorts only when
 `sWindowWidth` > 800, `is_sorted` is clear and the list holds more than one entry; it then sets
 `is_sorted` (BATCH_GRID.md "drawAll list sorts"). `retailSortTransparentList` is the transparent
-heapsort. RetailSceneManager::drawAll and vulkan.cpp `flushTransparent` both use it; the CityRender list
-is refilled every frame, so its `is_sorted` is clear at the flush and its behaviour is unchanged.
+heapsort.
 
 Evidence: tests/retail_scene_manager.cpp replays og343_scene_manager.py (port/build/reviews/OG-343).
 The oracle runs 0x2d7b99, 0x2196fd, 0x219d2d, 0x2d87a9 and 0x2d7a59 unmodified under unicorn, with the
@@ -86,7 +85,7 @@ solid sort (getRenderVertexCount ties), the transparent sort at widths 1280 and 
 driver. All 158 non-CAttributes rows of 170 match. The native "drawn" is a stored word, so the 12
 `CAttributes` rows are checked against `drawnAttribute()` instead.
 
-## Production: the BulletTraceManager
+## The BulletTraceManager
 
 `RetailWorldSessionBoundary` owns the session's `RetailSceneManager` (`sceneManager()`). Its active
 camera is the CameraManager node (addCameraSceneNode 0x332539 makes it active).
@@ -99,7 +98,7 @@ camera is the CameraManager node (addCameraSceneNode 0x332539 makes it active).
 
 Each of these throws before `attachBulletManager`.
 
-## Production: the camera and the driver rows (OG-377, OG-369)
+## The camera and the driver rows (OG-377, OG-369)
 
 `RetailWorldSessionBoundary::cameraOnRegisterSceneNode()` is `CCameraSceneNode::OnRegisterSceneNode` 0x256fbd on the
 CameraManager node. Both the drawAll's active-camera row (0x2d8832, `ActiveCamera::onRegisterSceneNode`) and the root
@@ -215,7 +214,7 @@ callers are the two CIrrDeviceStub ctors (0x1deda8, 0x1defac), reached once from
 `Java_..._nativeInit` 0x2d144c -> appInit 0x2d2758 -> createDevice 0x2d27ce -> createDeviceEx -> CIrrDeviceWin32
 0x1df7bc (stub ctor at 0x1df7e2), before appInit's Application::InitWin32 0x2d27e2 (whose Application::Init seeds
 lrand48 from the same clock). So the virtual timer starts once, at device creation, and runs for the device's life
-(OG-367). The native owner is the application's device: `presentImages` (vulkan.cpp) builds the one
+(OG-367). The native owner is the application's device: `presentImages` (startup_loop.cpp) builds the one
 `RetailVirtualTimer` over OG-345's device clock (`RetailWallClockTimer`; the smokes inject `RetailSimulatedClock`,
 0 ms) before RetailApplication and the lrand48 seed. ApplicationWorld and its RetailWorldSession borrow it
 (`RetailWorldSessionOwners::virtualTimer`; `RetailWorldSession::virtualTimer()` throws when none was passed), so a
@@ -223,9 +222,9 @@ second session continues the device's virtual time instead of restarting it at 0
 it first: nothing reads the virtual timer between appRun's tick and Application::_Update.
 
 TickCount (0x4b6154, GOT slot 0x4b4610) is also read by the batch nodes (CBatchGridSceneNode / CBatchSceneNode
-OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). OG-381: the switch-on
-drawAll's batch grid registration reads `RetailVirtualTimer::tickCount()` (the boundary owners' `tickCount`). The switch-off CityRender's millisecond
-`batchTick` stand-in stays until OG-290 retires the switch. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
+OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). OG-381:
+drawAll's batch grid registration reads `RetailVirtualTimer::tickCount()` (the boundary owners' `tickCount`).
+No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
 virtuals that reach them have no ported caller); they are ported for the timer's state and the oracle.
 
 ### The root walk
@@ -293,16 +292,11 @@ runs 0x273335, 0x273141, 0x29c541, 0x2d29a9, 0x2a2749, 0x2f800d (hidden) and 0x2
 
 OG-378: RetailCityScene is the only owner of the billboard OnAnimate state. `CityStaticBatches::draw` (drawAll's
 half) runs no OnAnimate and poses the billboard mesh nodes at the stored matrices of the RetailCityScene it is
-given. The switch-off CityRender has no session, so its `CityStaticBatches` builds its own step-3 / step-4
-RetailCityScene and its `update` runs the billboard roots' `animateBillboardRoot` between updateVisibility and the
-draw: the root parent is the never-moved manager root (identity, 0x40 clear after the load's first walk, byte clear;
-tests/world_session.cpp checks the session's root has these values), and the camera position is the camera's
-stored +0x24 from the previous walk (the camera follows the billboard roots in the Children list). The walk time
-there is the `batchTick` stand-in above; the city node and light walks are not composed on that path.
+given. The camera position a billboard root reads is the camera's
+stored +0x24 from the previous walk, because the camera follows the billboard roots in the Children list.
 
 The actor scenes are not a segment of their own: each is appended at its own addChild, so actor scenes and the
-children above interleave in call order, and an actor spawned after the load follows the trail meshes. In the retail
-session at step 7 the list is the city node, the 2 lights, 174 actor scenes added after step 4's collect and before the
+children above interleave in call order, and an actor spawned after the load follows the trail meshes. At step 7 the list is the city node, the 2 lights, 174 actor scenes added after step 4's collect and before the
 camera (step 5 runs SpawnPoint::CreateAllSpawnInstances 0x2dfee2 before CameraManager::getInstance 0x2dfee6), the camera, the sky box, then
 later actor scenes and children (tests/world_session.cpp prints this as "OG-366 root Children shape").
 
@@ -373,9 +367,6 @@ billboard, impacts, then the lights):
   sorts **throw** when they would compare a CMaterial SMaterial (SDefaultNodeEntry::operator< 0x29f205 / the
   STransparentNodeEntry heapsort 0x29f149: no native SMaterial word image). The +0x120 construction values are
   modelled: geometry mesh 1 (ISceneNode ctor 0x274338), controller mesh / skin 2 (constructNode 0x296c60), particle 1.
-  The switch-off `retailActorSceneDrawList` registers through the same function onto its own RetailSceneManager (no
-  active camera: nothing culled) and renders that manager's solid list, then its transparent list; it keeps no
-  registration lists of its own.
 
 Stale entries: a drawAll that stops inside the walk leaves the entries registered before the stop in the scene
 manager's lists until a drawAll completes. The load's drawAlls now complete (+0x3ac is empty until the first
@@ -431,70 +422,22 @@ step 7 (city node, the step-4 lights, the 801 billboard roots, OG-381: the grid 
 OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode over hand-built nodes;
 `tests/retail_actor_graph.cpp` (`rootChildren`) checks the same order rules on the native list.
 
-## Switch-on path: what is drawn
+## drawAll on the session: what is drawn
 
-On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above), then (OG-377) the scene
-manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw
-(OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
-registration (above), then (OG-387) walks +0x3ac. The load's draws (updates 31 to 33) complete: grid only, one
-solid entry, its render's batch draws. Before OG-396 the `--retail-session` smoke's draw stop was at update 36 (the second draw after
-the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac). OG-390 / OG-391: entries 0 to 15
-(2 actor nodes, the sun glow, the sky box, the bullet manager, 11 actor nodes) register through their own vt+0x10, and
-entry 16, the first light, stopped at doLightRecalc (no LightData).
-OG-396: the lights register too (pass 1), so update 36's drawAll completes (registered and accepted: the grid, the sky
-box, the sun glow and both lights; the 13 actor entries make no registerNodeForRendering call in the smoke and the
-bullet manager has no trace). OG-396 review (temporary instrumented build, reverted): of the 13 actor entries, 9
-(Plane02-mesh and 8 beretta_flash-mesh) are hidden (+0x12c clear: 0x2a2a1a returns before isCulled) and 4 are culled
-by the smoke camera (+0x24 translation (-50752.25, -32711.8828, 1002.01172), ViewArea box x -60688.2..-49560.0):
-collectible_glow-mesh, armor_vest-mesh and shadow-mesh (EAC_BOX: their boxes lie at x > -3100) and pthug-mesh-skin
-(EAC_FRUSTUM_BOX: every corner in front of five of the six planes). tests/retail_scene_manager.cpp `og396SmokeCulled`
-replays those boxes and that ViewArea through isCulled against an independent computation. The draw stop moves to update 37: `irr::scene::CColladaMeshSceneNode::
-OnRegisterSceneNode 0x2a2a09 on billboard mesh node 598 (renderable entry 1): its per-buffer registration (CMaterial::
-get 0x2a2625 SMaterials, the mesh's vt+0x2c buffer kind, the +0x174 pass bytes) has no native RetailSceneRenderNode on
-the session's scene manager.` (a city billboard subtree's mesh, listed by updateVisibility). OG-399: city mesh nodes
-register (below), so update 37's walk completes and its drawAll stops in the solid pass at the first registered
-city mesh's render: `irr::scene::CColladaMeshSceneNode::render 0x2a2f5d (CCustomSceneManager::drawAll 0x2d87a9,
-render vt+0x1c) on city mesh node 492 (mesh buffer 0): its setTransform(WORLD) / setMaterial / drawMeshBuffer have
-no native video driver record on the session's scene manager.` OG-397: that render records driver rows (below), so
-update 37's drawAll completes (11 city mesh draws, 50 batch draws and 4 vertex draws recorded by then) and the draw
-stop is the frame's missing consumer: `CCustomSceneManager::drawAll 0x2d87a9 (Application::_Draw 0x2d5058): its 11
-CColladaMeshSceneNode::render 0x2a2f5d mesh draws (and 50 batch / 4 vertex draws) on the session's video driver have
-no Vulkan consumer on the switch-on path; their owner is the switch-on 3D frame (OG-286 / OG-290).` (vulkan.cpp
-drawState; with that check removed, a diagnostic run draws all 400 updates with no other stop.) OG-286b: the
-switch-on 3D frame consumes the records (below) and the check is gone: the smoke has no draw stop. Blockers:
-* The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). OG-286b: it has no draw stop either; 369 frames draw a 3D
-  frame (updates 31 to 400 except the switch update 34).
-* OG-391 review: a CGameFactory skin node that is not culled stops the walk. Its CColladaMeshSceneNode::
-  OnRegisterSceneNode 0x2a2ad6 reads the mesh's onPrepareBufferForRendering (vt+0x2c), whose native owner is the
-  scene's `RetailActorDeformationPipeline`, and production composed one for CCarFactory scenes only
-  (world_session.cpp `RetailColladaSceneFactory`). The smoke's camera (+0x24 at (-50752.6, -32711.9, 1002.01)) culls
-  the three actor nodes near the origin; the test rigs' first post-switch walk (camera +0x24 at (0, 450, 150)) does
-  not, and stopped at renderable entry 5 of 18, `pthug-mesh-skin`. OG-402: CGameFactory and the player's scenes
-  compose the DefaultFactory pipeline (below), so the walk and the drawAll complete.
-* After the walk, drawAll's solid pass renders the actor entries first: an ordinary mesh node records its
-  CColladaMeshSceneNode::render 0x2a2f5d draw (OG-397), a skin node its 0x2b26c9 draw (OG-402); the particle render
-  (0x2ab179) stopped there until OG-663 gave it a driver record, before the sky box and the sun glow render. An actor entry also makes the
-  sorts throw (0x29f205 / 0x29f149 compare its CMaterial SMaterial, which has no word image) once the window is wider
-  than 800; the smoke's lists hold no actor entry, so its order does not depend on them.
-* OG-286b: the batch grid's, the city mesh nodes' and the OG-391 sky box / sun glow records are drawn by the
-  switch-on 3D frame (below). An actor mesh record and a bullet trace record (`takeBulletTraceDraws()`) throw there,
-  naming their next owner (OG-286c); the smoke records neither. OG-286c: both are drawn (below).
+Each frame, `ApplicationWorld` composes Application::_Draw's update (OG-358, above), then the scene
+manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw.
+drawAll runs setDepthRange, setOption, the camera's registration, the batch grid's
+registration and the walk over +0x3ac (above), then renders the lists. The load's draws (updates 31 to 33) draw the grid only.
 
 Application +0x68 (the "draw the scene" flag) has one native owner, `RetailApplication::drawAllFlag`. The GS* menus
 write it through `RetailApplicationGSMenus::setDrawAll`. The world load's step 13 `Application::SetDrawAll(true)`
 writes it through `RetailSessionHost::setDrawAll`, over `RetailWorldSessionOwners::applicationDrawAll`
 (`RetailApplication::drawAllWord()`). A session host built without an application throws on that row.
 
-With the switch off (the default), CityRender is unchanged: `flushTransparent` keeps its gate and sort,
-now through the shared helpers.
+## OG-286b: the 3D frame
 
-## OG-286b: the switch-on 3D frame
-
-With an application world session (`--retail-session` / OPENGANGSTAR_RETAIL_SESSION=1), vulkan.cpp drawState
-renders what each Application::_Draw's drawAll recorded on the session's video driver, in the frame that recorded it,
-before StateMachine::draw and the 2D overlays paint on the same frame. The owner is `SessionFrameRenderer`
-(vulkan.cpp); the default Play path, the opening smoke and `--smoke-test` never build one.
+`SessionFrameRenderer` (session_frame_renderer.cpp) renders what each Application::_Draw's drawAll recorded on the
+session's video driver, in the frame that recorded it, before the 2D layers are drawn on the same frame.
 
 * **Call order.** `RetailVideoDriverState::callOrder` (`takeDriverCalls()`) lists the driver calls across the record
   lists in the order they were made: each draw names its list (batch, vertex, mesh, bullet trace) and its index since
@@ -502,44 +445,28 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   setTransform(ETS_PROJECTION) and setTransform(ETS_VIEW) carry their matrices. The renderer takes every list and
   the order in the same frame, checks that the order names each record once, and submits in that order. A draw before
   any camera transform throws.
-* **One material renderer.** `CityMaterialPipelines` holds what both frames use to draw the original's materials: the
+* **One material renderer.** `CityMaterialPipelines` (world_material_pipelines.cpp) holds what a frame uses to draw the original's materials: the
   render pass and targets, the city.vert / city.frag pipelines per material type (plus the sky and the sun glow
   pipelines), the BRES material textures with their descriptors, the texture-matrix bindings and the samplers.
-  CityRender (switch off) derives from it. So does SessionFrameRenderer, whose pipelines use a dynamic viewport so
-  that glDepthRangef becomes the viewport's depth range. The shared steps are `reserveCityMaterial`,
-  `loadCityMaterialTexture`, `prepareCityMaterialTextures`, `prepareCityTargets`, `prepareCityPipeline`
-  (`CityPipelineOptions`), `cityMaterialDescriptor`, `citySkyFragment` and `cityReflectionView`.
+  SessionFrameRenderer derives from it. Its pipelines use a dynamic viewport so
+  that glDepthRangef becomes the viewport's depth range.
 * **Render pass compatibility (OG-445).** A pipeline may only draw inside a render pass compatible with the one it
   was created against, and compatibility requires identical subpass dependencies (VUID-vkCmdDraw-renderPass-02684).
-  `citySubpassDependencies(finalLayout)` is the one definition: one incoming dependency (external to subpass 0, color
-  output and early fragment tests), plus an outgoing one to the transfer stage when the color target ends in
-  TRANSFER_SRC_OPTIMAL (the session frame's readback until OG-752; its target now ends in COLOR_ATTACHMENT_OPTIMAL). `prepareCityTargets` builds its pass from it and records the
-  layout in `CityMaterialPipelines::targetLayout`. The opening smoke's material pixel proof
-  (`verifyCityMaterialPixels`) draws with the swapchain pass's pipelines into its own offscreen pass; before OG-445
-  that pass had no dependencies, so every proof draw (64 per opening-smoke run, every matrix checkpoint included)
-  raised 02684. It now takes the swapchain pass's dependencies (`city.targetLayout`) and keeps its explicit barrier
-  before the readback copy. Since the OG-445 review that barrier also does the transition to TRANSFER_SRC_OPTIMAL
-  (the proof pass ends in COLOR_ATTACHMENT_OPTIMAL; attachment layouts do not affect compatibility): a final layout
+  `citySubpassDependency()` is the one definition: one incoming dependency (external to subpass 0, color
+  output and early fragment tests). There is no outgoing one; what follows the pass has its own barrier. The opening smoke's material pixel proof (`verifyCityMaterialPixels`, session_smokes.cpp) draws
+  with these pipelines into its own offscreen pass, takes the same dependencies and keeps its explicit barrier before
+  the readback copy. That barrier also does the transition to TRANSFER_SRC_OPTIMAL
+  (attachment layouts do not affect compatibility): a final layout
   transition runs in the pass's implicit outgoing dependency (BOTTOM_OF_PIPE), which the barrier's
-  COLOR_ATTACHMENT_OUTPUT scope does not chain with, and synchronization validation reported a
-  SYNC-HAZARD-READ-AFTER-WRITE on each of the 52 readback copies. Dependencies only order work, so rendering is
-  unchanged: the 52 proof pixel checks, the
-  opening digest 0x51cf5fe1673f877f, the retail-session pins and every matrix checkpoint log are byte-identical before
-  and after. With VK_LAYER_KHRONOS_validation (SDK 1.4.363, message limit off) `--smoke-test`, the opening smoke,
-  `--retail-session` and checkpoints 18..37 now log no validation error or warning, synchronization validation
-  included. CTest
-  `vulkan_validation_smoke-test` and `vulkan_validation_opening-smoke-test` (tests/vulkan_validation.cmake, defined
-  when OPENGANGSTAR_RETAIL_ASSETS is set) run those smokes under the layer and fail on any `Validation Error`; they
-  are skipped when the layer is not installed (the layer neither announces nor creates its log file).
+  COLOR_ATTACHMENT_OUTPUT scope does not chain with.
 * **Geometry.** The batch vertices and the billboard mesh ranges come from the session-fed `CityStaticBatches` over the
   step-4 objects (one CityDrawData per renderer). A batch draw is drawn with its recorded u16 indices over the batch's
   compiled vertices; the grid node's +0x24 must be the identity (the compiled vertices are world space). A city mesh
-  draw poses its billboard mesh range at the record's world matrix (`poseCityBillboardMesh`, the same posing the
-  switch-off frame uses) and draws the range's surface with the record's SMaterial (`cityBatchMaterialSurface`, the
+  draw poses its billboard mesh range at the record's world matrix (`poseCityBillboardMesh`) and draws the range's surface with the record's SMaterial (`cityBatchMaterialSurface`, the
   same conversion the compiled batches use). Sky box and sun glow draws are drawn from the record's S3DVertex vertices
   under its world matrix.
 * **Camera.** The camera rows are projection * view as CCommonGLDriver composes them (`retailVisibilityRowProduct`),
-  with the y axis flipped for Vulkan, as cityCameraMatrix does on the switch-off path.
+  with the y axis flipped for Vulkan.
 * **Sun glow submission point.** The glow's drawVertexPrimitiveList appends to the driver's CBatchBuffer while option
   0x80 is set; the batch is submitted at the next flush (setDepthRange, setOption(0x80, false) before the batch grid's
   renderBatch, the sky box's own flush, or endScene 0x2c5308's flush, vt+0x1d8, checked with llvm-objdump; OG-286b
@@ -547,21 +474,20 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   storing the matrix, while ETS_WORLD's 0x2c773e does not). The renderer submits a pending glow at those points. In
   the smoke the glow is the frame's last draw (depthRange, PROJECTION, VIEW, batch draws, mesh draws, depthRange(1, 1),
   sky, depthRange(0, 0.8), glow), so it reaches endScene's flush; the earlier flush points are not exercised there.
-  OG-286c: a drawMeshBuffer submits the pending draws first (below), where OG-286b threw.
-* **Output.** The frame is rendered into the session's picture (`SessionPicture`, vulkan.cpp), at the surface's size (OG-740,
-  below), cleared as _Draw clears (black, depth 1). OG-752: the picture stays on the graphics device. The 2D layers are drawn
+  A drawMeshBuffer submits the pending draws first (below).
+* **Output.** The frame is rendered into the session's picture (`SessionPicture`), at the surface's size (OG-740,
+  below), cleared as _Draw clears (black, depth 1). The picture stays on the graphics device. The 2D layers are drawn
   over the scene in the same command buffer (HUD.md "The 2D layers on the graphics device"), and the picture is copied to
-  the window in the same submission. Until then every frame was read back, painted on by the CPU and uploaded again.
+  the window in the same submission.
   OPENGANGSTAR_FRAME_DUMP reads the picture back in automated runs: `menu_session_3d.bmp` is the latest scene without the 2D
-  layers, `menu_session.bmp` the whole frame. The switch-off CityRender path renders straight into the swapchain.
+  layers, `menu_session.bmp` the whole frame.
 * **Size (OG-740).** The original draws the scene and every 2D layer on the whole surface: `nativeResize` 0x2d1420 and
   `CCommonGLDriver::setViewPort` 0x2c636d set `glViewport` to sWindowWidth x sWindowHeight (854 x 480). The device
   screen (569 x 320) is only the size the 2D projection is made from (beginScene2D 0x2c9400), so the original itself
   magnifies all of its 2D by 1.5, with GL_LINEAR texels at the surface's resolution. The port does the same:
-  `SessionPicture` (vulkan.cpp) has the size of the window's client area (OG-755; 854 x 480 before, whatever the window), and
+  `SessionPicture` has the size of the window's client area (OG-755), and
   `RetailVideoDriver2D::beginScene2D` takes the device screen as the projection's size. Every 2D coordinate, touch region
-  and the camera's aspect stay the device screen's. (OG-755 removed
-  `OPENGANGSTAR_OG740_DEVICE_SIZE`.)
+  and the camera's aspect stay the device screen's.
 * **Depth range (OG-286b review).** The camera's depth row is remapped from GL ES 1.1's clip volume (-w..w) to
   Vulkan's (0..w), z' = (z + w) / 2, so the viewport's (minDepth, maxDepth) = the recorded glDepthRangef(n, f) gives
   exactly GL's window depth n + (f - n) * (z / w + 1) / 2 and GL's near clip.
@@ -569,36 +495,29 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   the posed and S3DVertex vertices as the call order produces them, then each command as it is submitted (the
   viewport depth range, camera rows, fragment constants, vertex / index streams and index range; OG-286b review: so
   a change of submission order, depth range or camera changes the digest). The
-  retail-session smoke prints it per frame and checks the update-37 frame, the last frame and the frame count. The
+  opening smoke (session_smokes.cpp) prints it per frame and compares chosen frames and the frame count with pinned values. The
   smoke's session runs on the simulated device clock, advanced 33 ms per update, so its frames are reproducible
   (the application keeps the steady_clock).
-* **Open items (OG-286c).** Actor mesh draws (`RetailVideoDriverMeshDraw::Source::actorMesh`: the deformed vertex
-  streams and `RetailActorMaterial`), the skin / particle renders (they stop in drawAll first, OG-402) and the bullet
-  traces throw in the renderer, naming the next owner. Scene brightness is 1 (the switch-off frame's fade and mission
-  cover terms have no switch-on owner yet). OG-286c closes these (below) except the particle render, which OG-663
-  closes.
+* **Fades.** The scene is drawn at brightness 1. The original draws its fades as 2D layers over it (HUD.md).
 
-## OG-286c: the switch-on 3D frame's actor, skin and bullet trace records
+## OG-286c: actor, skin and bullet trace records
 
-`SessionFrameRenderer` (vulkan.cpp) now consumes every record kind the session's video driver makes:
+`SessionFrameRenderer` draws every record kind the session's video driver makes:
 
 * **Actor mesh and skin draws.** A `RetailVideoDriverMeshDraw` with `Source::actorMesh` (CColladaMeshSceneNode::render
-  0x2a2f5d) or `Source::actorSkin` (CSkinnedMeshSceneNode::render 0x2b26c9, the deformed `skinBuffer`) is converted by
-  the switch-off actor list's own conversion, now public: `retailActorDrawListMesh` / `retailActorDrawListSkin`
-  (retail_actor_scene_draw.h) run the same `Builder::ordinary` / `Builder::skinned` the switch-off `SwitchOffDraw`
-  driver runs (world-space CityVertex streams, the shared nonfinite-triangle rule, the registry's material selection).
-  The frame draws the surface with the node's CMaterial through the material pipelines (`materialPipelines[type][0]`,
-  no culling, as CityRender's actor surfaces), `cityFragment` and `cityMaterialDescriptor`. The actor vertices follow
+  0x2a2f5d) or `Source::actorSkin` (CSkinnedMeshSceneNode::render 0x2b26c9, the deformed `skinBuffer`) is converted by `retailActorDrawListMesh` / `retailActorDrawListSkin`
+  (retail_actor_scene_draw.h; world-space CityVertex streams, the shared nonfinite-triangle rule, the registry's material selection).
+  The frame draws the surface with the node's CMaterial through the material pipelines (back faces: ACTOR_RENDERING.md "Back-face culling"), `cityFragment` and `cityMaterialDescriptor`. The actor vertices follow
   the frame's S3DVertex vertices in the dynamic buffer and their u32 indices follow the u16 ones. An actor material's
   texture-matrix binding is made at its first draw (`SessionFrameRenderer::actorBinding`, through
-  `writeCityMaterialBinding`, the step `prepareCityMaterialTextures` now uses for the reserved bindings), because the
+  `writeCityMaterialBinding`, the step `prepareCityMaterialTextures` uses for the reserved bindings), because the
   actor materials are live words the frame cannot reserve when it is built. OG-286c review: the actor textures and
   bindings a session draws are open-ended (every actor scene it loads), so the frame counts the sets it allocates
   after construction (`reserveDriverSet`): when the 256 extra sets of the texture pool are used, it adds a pool of 256
   more (a Vulkan 1.0 pool asked past its size is undefined behaviour, not a reliable error). The bindings are kept per
   key for the session's frame renderer, which a new session or frame size replaces.
-* **The skin rows' call order.** OG-402 recorded the skin draw without its `RetailVideoDriverCall`, so a consumer could
-  not place it (world_host_boundary.cpp `ActorMeshDriver::drawSkinMeshBuffer` now pushes it like the ordinary node's).
+* **The skin rows' call order.** The skin draw has a `RetailVideoDriverCall` like the ordinary node's
+  (world_host_boundary.cpp `ActorMeshDriver::drawSkinMeshBuffer`).
 * **Submission order of a drawMeshBuffer (llvm-objdump).** CCommonGLDriver::drawMeshBuffer 0x2c58f1, with +0x544 (the
   compile recorder) NULL: getBufferLink (vt+0x1fc, CNullDriver 0x2bf9b9) is NULL, because isHardwareBufferRecommend
   0x2bf8e1 reads the buffer's mapping hints (vt+0x6c / vt+0x70) and a CColladaMeshBuffer's are the ctor's EHM_NEVER
@@ -608,53 +527,30 @@ before StateMachine::draw and the 2D overlays paint on the same frame. The owner
   than 0, 1, 3, 10, 16-bit indices) is appended after the pending ones (setCurrentMaterial 0x2c7ff1 flushes first on a
   material mismatch), and any other draw flushes first (0x2c9280: option 0x100 is clear, the word is the CNullDriver
   ctor's 0x12 plus the world load's 0x80) before drawing (0x2c8c49). Either way the pending draws reach the screen
-  before it, under their own camera and depth range, so the frame submits the pending batch at a mesh draw instead of
-  throwing (OG-286b's stop; it is reached as soon as a transparent actor entry renders after the sun glow).
+  before it, under their own camera and depth range, so the frame submits the pending batch at a mesh draw.
 * **Bullet traces.** BulletTraceManager::render 0x2f09c5's records (`RetailBulletTraceDraw`) are drawVertexPrimitiveList
   calls (EPT_TRIANGLES, EIT_16BIT, at most 24 vertices) under the ctor's SMaterial and setTransform(ETS_WORLD,
   identity). They are batched like the glow (option 0x80 is set while drawAll renders the transparent list) and join
   the same pending list (`pendingBatch`, submitted in call order at the next flush). The SMaterial is type 13 with
   flags 2, 256, 512 and 1024 off over the ctor's 0x387: depth test on, depth mask off, culling off, the state the type-13
-  material pipeline has; another type or any other flags word than 0x85 throws (OG-286c review: the check was the
-  three bits only). The vertices go through the sky / glow S3DVertex conversion (`citySkyVertex`). The ctor's colours
+  material pipeline has; another type or any other flags word than 0x85 throws. The vertices go through the sky / glow S3DVertex conversion (`citySkyVertex`). The ctor's colours
   (0x2f1092..0x2f1128) are SColor 0xffaaaaaa and, for every third vertex, 0xff007777; convertVertexType 0x2c65a9
   copies the word unchanged (0x2c65fa..0x2c6600) and setupArrays passes it to glColorPointer as bytes, so byte 0 is
   red (`retailMaterialRgba`, as glColor4ub(+0x54..+0x57) reads the material colour): (0x77, 0x77, 0x00).
-* **Scene brightness: the owner is ScriptManager::draw.** The switch-off frame multiplies its fragment brightness by the
-  startup, cinematic-track, next-mission, return-to-LC, arrival, payphone-reveal and script-19 fades and by the Mission
-  cover (`missionCover`). None of these is a 3D term in the original: Application::_Draw's ScriptManager::draw
-  0x33fe71 paints them after the scene as screen rectangles, drawFade 0x33d2f5 (draw2DRectangle(SColor(s_fadeIntensity,
-  0, 0, 0), screen)) for the script fades and Mission::draw 0x33620d's rectangle for the mission cover. On the switch-on
-  path both already run in `RetailWorldScriptManagerDraw` (OG-354) over the frame the 3D renderer returns, so the 3D
-  frame keeps brightness 1 and the switch-off approximation needs no switch-on twin.
-* **Counts.** `Result` and the smoke's per-frame line split the mesh records by source: batch, city mesh, actor mesh,
-  actor skin, vertex and bullet trace draws (before, "mesh" counted skin rows with the city meshes).
-* **Coverage.** The retail-session smoke culls every actor and fires no shot, so its digests are unchanged (369 frames,
-  update 37 0x19f2e91478d27796, update 400 0x34cf3e141d84bb0e). tests/world_session.cpp's post-switch rig (camera at
-  (0, 450, 150), which sees pthug) checks that the drawAll's call order names every mesh record (the skin row included)
-  and converts its 4 actor records (1 skin) through the shared conversion into 466 vertices and 1707 indices, pinned as
-  digest 0x107fdbb4c450e480. A temporary instrumented build (reverted; port/build/reviews/OG-286c/scripts/og286c_diag.patch) with actor culling off
-  and a bullet trace every 20 updates from update 100 drew 13 actor mesh + 3 skin draws at update 36, 1 + 1 per frame
-  after, and bullet traces in 18 frames through Vulkan, with no draw stop and no validation-layer message.
-  OG-286c review: the retail-session smoke now ends with an actor probe frame. After the 400 pinned updates, update
-  401 and its _Draw run with `RetailWorldSessionBoundary::setActorCullingProbe` set (actor registration answers
-  isCulled false; diagnostic only, cleared again), so the switch-on frame draws the player's actor mesh and skin
-  records through Vulkan: 19 batch, 8 city mesh, 1 actor mesh, 1 actor skin and 2 vertex draws, digest
-  0xd8bcb33fbba38a3c, required by the smoke. Bullet traces have no such probe (they need a shot). OG-405: the
-  culling is the original's, and the smoke then runs to update 481, its first natural actor frame (below). OG-407:
-  the probe is retired (the smoke's natural frames now draw actor mesh and skin records, below) and
-  `setActorCullingProbe` is removed; actor registration always answers CSceneManager::isCulled.
-* **Still open.** Nothing of the readback: OG-752 removed it (above). (OG-663: CParticleSystemSceneNode::render 0x2ab179 is
-  drawn, NPC.md "OG-663".) (OG-515: the drawAll sorts with an actor entry are ported, HUD.md
-  "OG-515".)
+* **Scene brightness: the owner is ScriptManager::draw.** None of the fades is a 3D term: Application::_Draw's
+  ScriptManager::draw 0x33fe71 paints them after the scene as screen rectangles, drawFade 0x33d2f5
+  (draw2DRectangle(SColor(s_fadeIntensity, 0, 0, 0), screen)) for the script fades and Mission::draw 0x33620d's rectangle
+  for the mission cover (`RetailWorldScriptManagerDraw`). The 3D frame keeps brightness 1.
+* **Coverage.** Particles are drawn too (NPC.md "OG-663"), and the drawAll sorts cover actor entries (HUD.md "OG-515").
+  tests/world_session.cpp checks that the drawAll's call order names every mesh record (the skin row included)
+  and converts its actor records through the same conversion into a pinned digest.
 
-## OG-405: the smoke's actor culling is the original's
+## OG-405: the actors of the opening are culled
 
-The OG-286c review asked why the `--retail-session` smoke culls every actor node, the Player's included. The answer is
-the opening cinematic: the original culls them too.
+In the first part of the opening cinematic every actor node is culled, the Player's included. The original culls them too.
 
 * **Where the actors are.** The Player (pthug-mesh-skin, EAC_FRUSTUM_BOX, and its shadow-mesh, EAC_BOX) stays at
-  (0, 0, 94.24) through the 400 pinned updates. Load step 9's `new PlayerTest` sets no position, the startup script 94
+  (0, 0, 94.24) through the first 400 updates. Load step 9's `new PlayerTest` sets no position, the startup script 94
   never moves it, and script 17's command 6, MoveTo(Marker_C2M0_P, Player), runs only at update 685 (CAMERA.md
   "When the Player is placed"). The pooled pickups (collectible_glow, armor_vest) sit within about 3.4 km of the origin.
 * **Where the camera looks.** Script 94's CamSets put the camera on SceneCamera_C2M0_08 and pan it to
@@ -671,49 +567,26 @@ the opening cinematic: the original culls them too.
   37, 400 and 481 and kept at 685 and 686.
 * **The +0x120 words** are the ones OG-390 established (geometry mesh 1, controller skin 2, from the ISceneNode ctor
   and constructNode 0x296c60); the frustum is OG-377's / OG-382's camera.
-* **The natural actor frame.** At update 481 the cinematic pan reaches a SpawnPoint car: its four wheels and its
-  shadow pass isCulled and render (5 actor mesh draws through the switch-on frame; its CSkinnedMeshSceneNode body
-  stays culled, EAC_FRUSTUM_BOX). The smoke requires update 481 to be the first frame with actor draws: 17 batch,
-  4 city mesh, 5 actor mesh, 0 actor skin, 2 vertex, digest 0xefc4d7260c38a8e7 (the same digest with and without
-  OG-286c's probe frame, so the probe left no state behind).
-* **The natural skin frames (OG-407).** The first natural actor skin draws come later: the car body at update 665 and
-  the Player after its MoveTo (update 685: 4 actor mesh and 2 actor skin draws, then 11 and 2). OG-405 found them
-  behind two HUD draw stops at script 94's handoff to script 17 (update 587): Cash::drawCash 0x327a71's
-  StringManager::formatAmount 0x34b3c5 and the switch-on HUD's Map::draw 0x328c49. OG-407 removed both (HUD.md,
-  MINIMAP.md "Switch-on draw (OG-407)"), so the smoke now reaches them on its own; see "OG-407" below.
-* **Still open.** At update 685 the Player's shadow-mesh is still culled: its +0x24 absolute matrix is still the
+* **The natural actor frames.** Later in the pan the camera reaches a SpawnPoint car, whose wheels, shadow and body render,
+  and after script 17's MoveTo (update 685) the Player renders. The opening smoke pins these frames ("OG-407", below).
+* **One frame without a shadow.** At update 685 the Player's shadow-mesh is still culled: its +0x24 absolute matrix is still the
   origin's (its +0x128 has no 0x200, so 0x272b05 returns the cache, as in the original). The shadow's local position is
   set by Character::updatePosition (ACTOR_SHADOW.md), which ran in update 685 before the script pass's MoveTo, so the
   update-685 walk has nothing new to apply; update 686's updatePosition moves it, and at 686 it renders.
 
-## OG-407: the retail-session smoke to update 686
+## OG-407: the opening smoke to update 686
 
-With the HUD's two stops at update 587 gone (the application's StringManager bound to the session, MiniMap::draw2d's
-Map::draw rasterised through the HUD's RetailVideoDriver2D; HUD.md, MINIMAP.md), the `--retail-session` smoke runs its
-400 pinned updates and then updates 401 to 686 with no draw or update stop, culling as always:
+`--opening-smoke-test` runs 686 updates with no draw or update stop. session_smokes.cpp holds the pinned update numbers, draw counts and digests:
 
-* **Pinned frames.** 369 frames to update 400 (update 37 0x19f2e91478d27796, update 400 0x34cf3e141d84bb0e), unchanged;
-  then, required in order:
-  * update 481, the first frame with actor draws: 17 batch, 4 city mesh, 5 actor mesh, 0 actor skin, 2 vertex,
-    0xefc4d7260c38a8e7 (unchanged without the probe frame);
-  * update 665, the first frame with an actor skin draw (the SpawnPoint car's car_body-mesh-morpher-skin): 18 batch,
-    7 city mesh, 10 actor mesh, 1 actor skin, 2 vertex, 0x94f1407db1f14e7f;
-  * update 685, script 17's MoveTo(Marker_C2M0_P, Player) and CamSet(SceneCamera_C2M0_06): the Player's
-    pthug-mesh-skin and char_juan render (2 skin draws) while the Player's shadow-mesh keeps the origin's absolute
-    matrix and is culled: 18 batch, 8 city mesh, 4 actor mesh, 2 actor skin, 2 vertex, 0xec63681a3579b393;
-  * update 686, the Player's shadow and nodes render too: 19 batch, 8 city mesh, 11 actor mesh, 2 actor skin,
-    2 vertex, 0x151ca60e0b765c32;
-  * the HUD: the only switch-on HUD frame with the MiniMap in updates 401 to 686 is update 587's (script 94's
-    UnlockScript(17) frame, under script 17's FadeOut on screen): 18 HUD draw commands (the RetailHudDrawList
-    ApplicationWorld::lastHudDraw rasterised, FNV-1a over every command field) 0x2510b75b690d3d5a. The HUD layer's
-    pixels sit over the GPU's 3D scene, so the smoke pins its draw list and tests/retail_video_rect.cpp pins its
-    rasterisation.
-* **The probe is retired.** These natural frames draw actor mesh and skin records through the switch-on frame, so
-  OG-286c's actor probe frame (update 401 with `setActorCullingProbe`) and the probe itself are removed.
-* **OG-405's rows from a real run.** The oracle's isCulled rows (37, 400, 481, 685, 686) were recorded again from this
-  smoke with OG-405's diagnostics only (no HUD bypass, no OG405_UPDATES; port/build/reviews/OG-407/scripts/
-  og407_diag_run.sh) and run through og405_actor_culling.py: 36 rows, 0 original/native mismatches, and the regenerated
-  tests/retail_scene_manager_og405_original.inc is identical to OG-405's.
+* the frames up to update 400, with their count;
+* the first frame with actor draws (5 actor mesh draws, the SpawnPoint car's wheels and shadow);
+* the first frame with an actor skin draw (update 597, the car's body);
+* update 685, script 17's MoveTo(Marker_C2M0_P, Player) and CamSet(SceneCamera_C2M0_06): the Player's
+  pthug-mesh-skin and char_juan render (2 skin draws) while the Player's shadow-mesh keeps the origin's absolute
+  matrix and is culled;
+* update 686, where the Player's shadow and nodes render too (11 actor mesh draws, 2 actor skin draws);
+* the one HUD frame with the MiniMap in updates 401 to 686, update 587 (script 94's
+  UnlockScript(17) frame, under script 17's FadeOut): its 18 HUD draw commands.
 
 ## OG-399: city mesh node registration
 
@@ -740,14 +613,13 @@ IColladaMesh::onPrepareBufferForRendering 0x2b2e11 (mesh vt+0x2c) under unicorn;
 * **'emty' mesh nodes.** getType 0x2a27b1 answers 'emty' for a mesh whose database path names car_light,
   light_park, light_street, stage_light or sign; the class keeps vt+0x10 0x2a2a09, so such nodes register like
   'daem'. render 0x2a2f5d strstr's the same five strings and returns before getVideoDriver, so they draw nothing.
-  `retailActorColladaMeshClass` (retail_actor_material.h) now accepts them for the +0x155 notify and refresh (before
-  OG-399 only 'daem' / 'daes' did), and the switch-off draw list and the session actor render return for them.
+  `retailActorColladaMeshClass` (retail_actor_material.h) accepts them for the +0x155 notify and refresh, and the
+  actor render returns for them.
 * **Byte 9** belongs to the mesh buffer, shared by every node over the same mesh (the last write stays): the
   boundary keeps it per mesh (`cityMeshBufferByte9`).
 * **Not modelled:** a CMaterial shared between nodes of the same root library (each node / buffer owns an image);
   ReadOnlyMaterials (+0x154, the ctor's 0) and a buffer without a node material **throw**; with a NULL driver the
-  original's onMaterialChanged dereferences NULL (the session always has one). The city mesh render 0x2a2f5d (its
-  setTransform / setMaterial / drawMeshBuffer driver records) is the new stop (OG-397: ported, below).
+  original's onMaterialChanged dereferences NULL (the session always has one). The city mesh render 0x2a2f5d is in "OG-397" below.
 
 ## OG-402: CSkinnedMeshSceneNode::render and the CGameFactory deformation composition
 
@@ -764,40 +636,26 @@ driver / mesh / buffer vtables and CMaterial::get recorded; `tests/retail_actor_
   onPrepareBufferForRendering(1, driver, data - 1) & 4 marks the release; the material as 0x2a2f5d (+0x154);
   setMaterial (vt+0x44), drawMeshBuffer (vt+0xe4), then the marked releaseProcessBuffer (mesh vt+0x30).
 * **One owner.** `retailSkinnedMeshRender` over a `RetailSkinnedMeshRender` (retail_actor_scene_draw.h). The actor
-  adapter (`retailActorSceneNodeRender`, used by the session's actor render nodes and the switch-off list) takes the
+  adapter (`retailActorSceneNodeRender`, used by the session's actor render nodes) takes the
   skin's `RetailDeformationMesh` process from the node's scene composition: `prepareBuffer` is its
   `prepare(1, buffer)`, `releaseProcessBuffer` its `release`, and the draw passes the proxy buffer's current
-  `RetailDeformationView` to `RetailActorMeshDriver::drawSkinMeshBuffer`. The switch-off list's skinned CityVertex
-  build no longer prepares or releases on its own.
+  `RetailDeformationView` to `RetailActorMeshDriver::drawSkinMeshBuffer`.
 * **Records.** The session's skin draw is a `RetailVideoDriverMeshDraw` with `Source::actorSkin`: the original's
   driver calls are the same three (setTransform, setMaterial, drawMeshBuffer), so no new record kind. Its `mesh` is
   the view's geometry, `world` the setTransform matrix (identity for a software-skinned buffer), `actorMaterial` the
   node's CMaterial, and `skinBuffer` the `RetailDeformationView` (the skinned positions / normals at the draw).
-* **The composition (the gap).** CGameFactory's vtable 0x4a8ae8 overrides only the destructors and createNode
+* **The composition.** CGameFactory's vtable 0x4a8ae8 overrides only the destructors and createNode
   0x2dbf59; createSkin / createSkinNode 0x29d061 and createMorph 0x29d27d are CColladaFactory's (vtable 0x4999d0),
   so a CGameFactory scene's skins are the DefaultFactory deferred composition. PlayerTest::switchContext 0x301cc0
   passes CColladaDatabase::DefaultFactory. Both `RetailColladaSceneFactory` (CGameFactory) and
-  `RetailWorldPlayerContext::constructContextScene` now create a DefaultFactory `RetailActorDeformationPipeline`
+  `RetailWorldPlayerContext::constructContextScene` create a DefaultFactory `RetailActorDeformationPipeline`
   whose ownership the returned scene reference shares (CCarFactory's is unchanged and still the only registered
   one). The boundary's actor driver finds it through `retailActorNodeDeformation` (the nearest scene root above the
   node: `rootScene()` answers only on a root).
-* **Rigs.** tests/world_session.cpp row 16's drawAll completes over 18 entries (1 sun glow, 5 mesh draws, 1 actor
-  skin draw); the post-switch walk registers the pthug skin node and renders it in drawAll order with no stop
-  (OG-387 block); tests/retail_script_manager_draw.cpp requires the pthug actorSkin draw.
-* **Still throws (reachability).** CParticleSystemSceneNode::render 0x2ab179 was in this list; a burning or exploding
-  car and blood do register particle entries on the session paths, and OG-663 draws them. (OG-515: the drawAll
-  sorts 0x29f205 / 0x29f149 / 0x29f005 over actor entries no longer throw: RetailSceneDrawAllHost::actorMaterialWords,
-  HUD.md "OG-515".) ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
-* **Review.** The session's actor driver (a boundary member) holds a skin's scene composition for that render only,
+* **Still throws (reachability).** ReadOnlyMaterials (+0x154): no caller of setReadOnlyMaterials 0x2a2699.
+* **Lifetime.** The session's actor driver (a boundary member) holds a skin's scene composition for that render only,
   so no scene outlives its owner's release (SceneNodeManager::tearDown 0x3221ad) through the driver. A proxy buffer
-  with no current position stream (a disabled skin over a deferred, unprepared source) stops the session record as it
-  stops the switch-off list. The switch-off list's skinned output is bit-identical to the pre-OG-402 build (48
-  draw lists, 46 of them over the actual assets; 90 skin registrations); the opening smoke never builds one (vulkan.cpp
-  `retailActors` has no production owner), so its digests do not cover skins. Tests added: the 0x2b27ca branch on the
-  switch-off list (transformed proxy stream), byte +0x26 from a near-identity bind shape (WORLD = +0x24 bit for bit),
-  a second mesh buffer's material, the pthug skin rendered disabled through the session driver, and the pthug
-  composition leaving with the session, and operator* 0x2b12e9's identity-hint copy (the byte reaches a skin's +0x24
-  through setRelativeTransformation(m, true) on its chain and an unparented root updated on flag 0x80 alone).
+  with no current position stream (a disabled skin over a deferred, unprepared source) stops the record.
 
 ## OG-397: CColladaMeshSceneNode::render
 
@@ -813,23 +671,18 @@ recorded; `tests/retail_actor_scene_draw.cpp` `colladaMeshRenderOracle` replays 
   +0x154 ReadOnlyMaterials set: the buffer's getMaterial (vt+0x10); else CMaterial::get(+0x160[data - 1]) (GOT
   +0x1170 = 0x2a2625). setMaterial (vt+0x44), drawMeshBuffer(buffer) (vt+0xe4).
 * **One owner.** `retailColladaMeshRender` (retail_actor_scene_draw.h) over a `RetailColladaMeshRender`. Its users:
-  the session's city mesh nodes (`CityMeshRenderNode::render`, world_host_boundary.cpp), the session's actor mesh
-  nodes (`retailActorSceneNodeRender` through the boundary's `ActorMeshDriver`, the actor render nodes' Renderer) and
-  the switch-off `retailActorSceneDrawList` (SwitchOffDraw as a `RetailActorMeshDriver`: drawMeshBuffer builds the
-  ordinary node's CityVertex stream under the setTransform / setMaterial before it). The 'emty' returns that OG-399
-  kept in SwitchOffDraw::render and RetailActorSceneRenderNode::render are retired into the owner's filter.
+  the session's city mesh nodes (`CityMeshRenderNode::render`, world_host_boundary.cpp) and the session's actor mesh
+  nodes (`retailActorSceneNodeRender` through the boundary's `ActorMeshDriver`, the actor render nodes' Renderer).
 * **Records.** The session's draws are `RetailVideoDriverMeshDraw` rows on the application driver (`meshDraws`,
   `takeMeshDraws()`): source (city / actor), the node, the mesh and buffer drawMeshBuffer draws, the world matrix
   (also written to `transforms`) and the SMaterial image (city: the CMaterial's `RetailBatchMaterial`; actor: the
   node's `RetailActorMaterial`). CCommonGLDriver::drawMeshBuffer itself is not run. tests/world_session.cpp consumes
   them (every buffer of each of the 801 lent billboard mesh nodes, 1108 draws: world = the node's +0x24, material =
-  its +0x160[i]; and the walk's 2 ordinary actor entries: world, CMaterial, mesh buffer);
-  on the switch-on path the switch-on 3D frame (OG-286b, below) draws the city ones and stops on an actor one. The records borrow the
+  its +0x160[i]; and the walk's 2 ordinary actor entries: world, CMaterial, mesh buffer).
+  The 3D frame (OG-286b, above) draws them. The records borrow the
   session's nodes, meshes and materials, so a taker takes them within the frame that drew them, and
-  ~RetailWorldSessionBoundary drops untaken ones (OG-397 review: the driver is the application's and outlives the
-  session). The vulkan.cpp check is reached only with an application world session (`--retail-session` /
-  OPENGANGSTAR_RETAIL_SESSION=1); the default launcher Play path, the opening smoke and `--smoke-test` run the
-  switch-off CityRender and never reach it.
+  ~RetailWorldSessionBoundary drops untaken ones (the driver is the application's and outlives the
+  session).
 * **Not modelled:** ReadOnlyMaterials (+0x154: the ctor's 0; no game code calls setReadOnlyMaterials 0x2a2699) and a
   buffer index past the mesh's array **throw**; a mesh-less node **throws** (the original faults).
 
@@ -840,8 +693,7 @@ From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs
 
 * **The row.** SCollada+44/+48 holds 24-byte irr::collada::SLight rows: +0 uid (util::find<SLight> 0x296845 strcmp),
   +4 name (not read by the ctor), +8 signed kind, +0xc..+0xf colour bytes, +0x10 float intensity, +0x14 a pointer to
-  float parameters. `CityLight` (city_assets.h) keeps each field (`CityScene::lights`, `findLight`); it replaces
-  `CityScene::lightUids`. Every lookup (city graph, height scene, actor scene) goes through `findLight`.
+  float parameters. `CityLight` (bres_scene.h) keeps each field (`CityScene::lights`, `findLight`). Every lookup (city graph, height scene, actor scene) goes through `findLight`.
 * **collada::CLightSceneNode ctor 0x2a00f1** (`retailColladaLightData`): a local SLight (ctor 0x258ef1), s = intensity /
   255; Specular = colour bytes * s; kind 1: Type 0, Diffuse, Attenuation = parameters 0..2; kind 2: Type 1, Diffuse,
   Attenuation, OuterCone = parameter 3, Falloff = parameter 4; kind 3: Type 2, Diffuse; kind 0: Type 3, Ambient,
@@ -855,10 +707,10 @@ From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs
   light record (the former type / radius / position / direction / +0x194 fields are its members).
 * **Owner.** `RetailCityScene::lightState(i)` (built when load step 4 lists the lights; the ctor depends only on the
   row), read and written by the session boundary's `cityLightOnRegisterSceneNode`.
-* **No second light model.** The switch-off renderer (city_view / vulkan.cpp, shaders/city.frag) has no dynamic light:
-  CommonGL disables GL_LIGHTING (BATCH_GRID.md), and nothing on either path calls CLightSceneNode::render 0x2596e1
+* **No second light model.** The renderer (shaders/city.frag) has no dynamic light:
+  CommonGL disables GL_LIGHTING (BATCH_GRID.md), and nothing calls CLightSceneNode::render 0x2596e1
   (addDynamicLight): drawAll never renders +0x174. So nothing else reads a light record.
-* **The compile drawAll's light registrations (OG-396 review gap, modelled since OG-400).** compileBatch's drawAll
+* **The compile drawAll's light registrations (OG-400).** compileBatch's drawAll
   0x2d87a9 calls this->OnRegisterSceneNode (vt+0x188, 0x2d8858) whatever +0x3ea, and CCustomSceneManager::
   OnRegisterSceneNode 0x2d7a59 walks the collectAllNodes snapshot (+0x3ac), which lists both step-4 lights (root
   children since 0x2dfd50). Each runs CLightSceneNode::OnRegisterSceneNode 0x259335: doLightRecalc, then pass 1 (no
@@ -891,10 +743,11 @@ From the ARM disassembly (`og396_light_ctor.py`, port/build/reviews/OG-396, runs
   * The light words are unchanged by the extra recalculation: every doLightRecalc rebuilds Direction, BBox, culling
     and the +0x194 copy from the same inputs. Still not modelled: the compile drawAll's driver calls
     (setDepthRange / setOption / the "drawn" attribute) on the session's driver state, and Stats for the compile's mesh
-    registrations (RetailBatchGrid). Not traced: a second load in one process. CameraManager::clean 0x332011 deletes
-    the manager and its cameras but not its scene node (~CameraManager 0x331d74 only resets the vtable), so whether
-    +0x22c still names the previous world's camera at that load's step 4 depends on GS3DStuff::unload's scene clear,
-    which was not followed; the native boundary (and its +0x22c) is per session.
+    registrations (RetailBatchGrid). A second load in one process starts the same way
+    (OG-764): CameraManager::clean 0x332011 leaves the camera's scene node (~CameraManager 0x331d74 only resets the
+    vtable), but GS3DStuff::unload 0x2de918 then calls CCustomSceneManager::removeAll 0x2d7134, and
+    CSceneManager::removeAll 0x217a64 ends with setActiveCamera(NULL) at 0x217a76. So +0x22c is NULL at that load's
+    step 4, as it is in a new session of the port.
 * **The light's +0x24 definitelyIdentity byte** is not modelled for a city node (RetailCityScene::NodeState), so the
   session's doLightRecalc copies it as `std::nullopt` (`RetailVideoLight::transformIdentity`): explicitly unknown, never
   read natively (only tests read it).
@@ -925,7 +778,7 @@ unicorn; `tests/retail_scene_manager.cpp` replays its 48 rows: 13 box, 8 render,
 * The draws are recorded as driver calls (`RetailVideoDriverVertexDraw`, `takeVertexDraws()`), as the batch grid's and
   the bullet traces' are: CCommonGLDriver::drawVertexPrimitiveList 0x2c90f5's own branch (the 0x2c9144 CBatchBuffer
   append while option 0x80 is set and the count is under +0x4e0, which setMaterial's setCurrentMaterial 0x2c7ff0
-  rewrites) is not run. The switch-on 3D frame draws them (OG-286b, below).
+  rewrites) is not run. The 3D frame draws them (OG-286b, above).
 
 ## OG-515: the sorted drawAll over actor entries
 
@@ -933,12 +786,12 @@ CCustomSceneManager::drawAll 0x2d87a9's sorts compare an actor entry's CMaterial
 (`RetailSceneDrawAllHost::actorMaterialWords`, asked once per sort for every actor entry; the session's is
 `RetailWorldSessionBoundary::actorMaterialWords` over `retailActorMaterialWords`), and SDefaultNodeEntry::operator<
 0x29f205's tie reads the actor node's getRenderVertexCount 0x2a26cd (`RetailActorSceneRenderNode::renderVertexCount`).
-The retail session's gate reads sWindowWidth 854, so both lists sort every frame. `RetailSceneManager::sortObserver`
+The session's gate reads sWindowWidth 854, so both lists sort every frame. `RetailSceneManager::sortObserver`
 (diagnostic only) records each sort for the og515 drawAll sort oracle. Details, evidence and pins: HUD.md "OG-515".
 
 ## OG-651: the tire trails' nodes
 
-A visible Trail registers and draws in the retail session.
+A visible Trail registers and draws.
 
 * **The node.** Trail::CreateMeshSceneNode 0x348cfd (`retailTrailCreateMeshSceneNode`) makes one CMeshSceneNode per Trail
   at load step 12: one mesh buffer of 2N S3DVertex vertices, one SMaterial of type 25 with texture `./trail.tga`, EAC_OFF,

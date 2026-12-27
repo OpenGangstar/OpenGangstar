@@ -1,30 +1,23 @@
-# Original material selection and native renderer gaps
+# Original material selection
 
-OG-004 investigated baseline `feb6317` on 2026-11-24. The reference library has
+The reference library has
 SHA-256 `b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`.
 Symbol addresses in the catalogue include the Thumb bit; individual instruction
-addresses below do not. This report changes no runtime implementation or original
-decompilation files.
+addresses below do not.
 
-The custom `CCustomMaterialRenderer_VERTEX_COLOR_ALPHA` is constructed and
-registered, but a concrete material that selects it has not been established.
-Registering an arbitrary native material enum or selecting it whenever vertex
-alpha is present would therefore be unsupported. A separate, directly evidenced
-gap is more actionable: ordinary Collada materials select the original
-`trans_alphach` and `trans_add` renderers, while the native scene decoder currently
-reduces material selection to a diffuse texture/color and an alpha-test flag.
+The custom `CCustomMaterialRenderer_VERTEX_COLOR_ALPHA` is selected by the sky box only (SKY.md, type 28).
+Selecting it whenever vertex alpha is present would be unsupported. Ordinary Collada materials select the
+original solid, `trans_alphach` and `trans_add` renderers.
 
-## Native implementation update: OG-009
+## Native implementation
 
-Verified on 2026-11-25. The initial investigation below describes the earlier
-baseline; its proposed follow-up is now implemented for modes 0, 13, 14, 15 and
-25. BRES material resolution uses the serialized effect index directly, retains
+BRES material resolution uses the serialized effect index directly, retains
 duplicate effect-name identities, validates indices and applies source image
 +36 as the later layer-0 override even when an effect texture is already bound.
-Actual-loader fixtures exercise conflicting images, absent URLs and bad indices.
+Loader fixtures exercise conflicting images, absent URLs and bad indices.
 
-Vulkan shares material pipelines across city geometry, actors, markers, lights
-and particles. Modes 13/14/25 retain LEQUAL depth testing, disable depth writes
+Vulkan shares material pipelines across the city, actors, markers, lights
+and particles (`world_material_pipelines.*`). Modes 13/14/25 retain LEQUAL depth testing, disable depth writes
 under the evidenced default option and use SRC_ALPHA with ONE or
 ONE_MINUS_SRC_ALPHA for both RGB and alpha. Modes 14/15 use texture alpha alone;
 0/13/25 multiply texture, primary and material alpha. Mode 15 discards alpha
@@ -35,11 +28,10 @@ Transparent draw entries share per-mesh-child origins and sort after opaque
 geometry, by descending rendering layer and squared node-origin distance plus
 camera offset. Shadow nodes retain the game layer override. Exact-distance ties
 use a strict native material/resource order: original pointer hashes and signed
-wrapped subtraction cannot safely define native C++ ordering. The native path
-does not sort triangles. Some unskinned attachments and wheel child origins
-still lack complete original transform propagation.
+wrapped subtraction cannot safely define native C++ ordering. The port
+does not sort triangles.
 
-Original evidence added by the implementation includes alpha-reference setup
+Original evidence includes alpha-reference setup
 at 0x002cd4a9, particle preparation at 0x002ac8f5, mode-25 setup at 0x002cbf29,
 basic depth state at 0x002c6661, transparent entry construction at 0x00217331 and
 ordering at 0x0029f005. The absent Allow_ZWrite_On_Transparent attribute and
@@ -47,32 +39,20 @@ driver default 0x12 support disabling transparent depth writes; arbitrary
 indirect attribute writes remain unexcluded. Source-image override at
 0x002a0972 follows the effect-texture loop returning at 0x002a0e02.
 
-Independent integration validation: all seven Release CTests passed, actual
-retail fixture passed, and automated opening plus checkpoint 19/20/32/33/36/37
-smokes passed without changing their temporary saves. Eleven actual offscreen
-GPU RGBA readbacks cover blending, alpha, cutoff, depth writes and equal-depth
-LEQUAL through production pipelines and shaders. The executable is AMD64 PE32+.
-
 All 359 retail scenes and 1,366 material records decode: 1,178 solid, 19 additive
 and 169 alpha-channel. Source-image bindings resolve four additional car-light
-mesh buffers. The audit still fails on the same 111 missing texture paths and
-two district bindings to missing light_parking.tga; all 98 supplied images decode.
-This is not full visual parity. The subsequent OG-027 update implements the
-texture-stage slice for modes3/12/17 described in REMAINING_MATERIALS.md. Custom
-GL_DECAL selection, full primary lighting, animated materials, arbitrary
-option changes and complete node transforms remain unimplemented or unverified.
-OG-237 implements the fog (FOG.md).
+mesh buffers. 111 texture paths are missing in the data, among them light_parking.tga of
+two district bindings (MISSING_ASSETS.md); all 98 supplied images decode.
+FOG.md describes the fog.
 
-## Native texture-stage update: OG-027
+## Texture stages of modes 3, 12 and 17
 
-Modes3/12/17 now share the actual indexed texture-record/sampler/image-list/image
+Modes3/12/17 share the actual indexed texture-record/sampler/image-list/image
 resolver, both static texture matrices, authored UV1, raw-normal reflection texgen
 and driver-lifetime stage-alpha state. Mode17 uses original screen blending and
-transparent depth behavior. Root integration Release/Debug builds and14CTest pass;
-31actual GPU RGBA readbacks per configuration validate texture-stage equations,
+transparent depth behavior. GPU RGBA readbacks (`verifyCityMaterialPixels`) validate texture-stage equations,
 matrices, inherited alpha, screen blending, depth and the one-stage UI descriptor.
-Full original primary lighting and tracked material color remain prerequisites;
-no unconditional source-color/alpha multiplier was added. See REMAINING_MATERIALS.md.
+See REMAINING_MATERIALS.md.
 
 The former secondary-binding count flattened image catalogues. The actual777diffuse
 texture records across776effects produce only1prepared secondary slot. Hospital
@@ -83,9 +63,9 @@ Default driver options0x12 convert uncompressed color to RGBA32. Original16_to32
 converters prove bit replication for all65536packed words, correcting the earlier
 nearest-UNORM BMP assumption. Nondefault upload options remain outside this slice.
 
-## Custom renderer registration and unresolved selection
+## Custom renderer registration and selection
 
-OG-168 update: the registry is now ported and checked against original execution
+The registry is ported and checked against original execution
 (MATERIAL_RENDERERS.md). After start-up and the first load, the custom renderer is id 28 and
 the GameSWF renderer is id 27. The sky box's literal type 28 selects the custom renderer. A
 reload appends the same object again as id 29.
@@ -124,9 +104,7 @@ conflated with this named renderer or with an assumed index 27 or 28.
 Executable literal references to GOT offset `0x14f0` were found in the getter,
 `Application::Init`, and `Application::Quit`. No callable pointer to the getter
 was found in allocated data outside symbol metadata. These checks and the
-identified caller establish the registration path; they are not a proof that
-every possible indirect material-type assignment is absent. No exact custom
-selection site, selected retail material, or stable custom enum is claimed.
+identified caller establish the registration path; they are not a proof that every possible indirect material-type assignment is absent.
 
 The custom renderer's established behavior remains:
 
@@ -277,16 +255,7 @@ flags; its flag-32 branch maps image formats 0 to 1 and 3 to 2. Thus a container
 bit depth alone does not prove the final GL base format. The native BGRA pixel
 storage is likewise not evidence of the original RGB/RGBA choice.
 
-## Implementation dependencies and validation boundary
-
-A focused follow-up should preserve original initial material mode and selector
-fields in the native BRES/material resolver, then propagate the selected mode
-through `CitySurface` to Vulkan. Begin with modes 0, 13, 14, and the independently
-evidenced game override 15. Reserve `city_assets.h/.cpp`, `city_view.h/.cpp`,
-`vulkan.cpp`, the city shaders, and the affected native tests before editing.
-Review existing effect-specific marker/light pipelines so their original material
-selection is shared rather than implemented a second time. Do not infer mode
-from texture alpha values, renderer names, or the mere presence of vertex colors.
+## Validation boundary
 
 Validation should cover additive precedence, the exact type-14 selector, the
 layer-0-only type-15 override, the hospital material, the fire additive override,
@@ -297,8 +266,8 @@ and 17 have identified selection branches but no occurrences in this supplied
 catalogue; they need independent format/subsystem fixtures and renderer-state
 coverage rather than invented retail examples.
 
-The custom `GL_DECAL` path remains blocked on an identified selection site. Its
-known shader equation alone does not justify routing any existing surface to it.
+The custom `GL_DECAL` renderer (type 28) is the sky box's (SKY.md). Its shader equation does not justify
+routing any other surface to it.
 
 Checks performed were original ELF symbol/GOT inspection, disassembly of the
 registration/selection/format paths, strict offline BRES index and selector

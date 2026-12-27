@@ -83,7 +83,7 @@ caches its pass (`RetailActorMaterialPasses::changed` starts true). Consequences
 * A type stored without a notification (setChildrenMaterialType, or a material shared with a node the
   call did not reach) leaves that node's pass stale until it is notified: the surface draws with the
   new type's renderer and pipeline in the old drawAll list (`RetailActorDrawList::Registration::
-  transparentList`, which vulkan.cpp's actor queue follows).
+  transparentList`, which the draw list follows).
 * A type without a registered renderer caches pass 4 (solid); the surface itself then throws (no
   city Vulkan path).
 
@@ -148,13 +148,13 @@ Every class except UNSUPPORTED calls `setBasicRenderStates` (services vt+0x23c).
 
 ## Vulkan mapping
 
-* `cityMaterialModeSupported` and `cityMaterialTransparent` (`bres_material.cpp`) now come from
+* `cityMaterialModeSupported` and `cityMaterialTransparent` (`bres_material.cpp`) come from
   the registry: a built-in id whose class has the city path, and that class's `isTransparent`.
-  They return the same values as before for every id. The test checks ids 0..63.
-* `vulkan.cpp` creates `city.materialPipelines[type]` for each supported built-in type. Each
+  The test checks ids 0..63.
+* `CityMaterialPipelines` (world_material_pipelines.*) creates `materialPipelines[type]` for each supported built-in type. Each
   blend factor is the renderer's `glBlendFunc` factor (`glBlendFactor`). The sun-glow pipeline
   takes the trans_add factors. The sky pipeline checks that the custom class has the sky DECAL
-  path and no blend. The resulting Vulkan state is the same as before. For mode 17, the alpha
+  path and no blend. For mode 17, the alpha
   factor `ONE_MINUS_SRC_ALPHA` is the alpha-channel value of GL's `ONE_MINUS_SRC_COLOR`.
 * `retail_batch_grid.cpp`'s mask and transparency table is replaced by the registry records.
 * `retailSelectVulkanMaterial(registry, type)` maps a registered id to its Vulkan path and throws
@@ -250,16 +250,11 @@ under unicorn. `tests/menu_raster_oracle.inc` is its fixture.
   `min(255, (s * Fs + d * Fd + 127) / 255)` in 8 bits; the GL_TEXTURE1 premultiply is
   `(s * a + 127) / 255`. The menu frame is opaque, so DST_COLOR is the background plus everything
   drawn before (the background `MenuRuntime::draw` receives is the whole destination).
-* **In-game text layer.** `drawOverlay` rasterises into a transparent layer that presentCity
-  composites over the city later as straight alpha (`layer * a + city * (1 - a)`). A multiply
+* **2D over the 3D picture.** `drawOverlay` rasterises into a transparent layer, and `SessionUiRenderer` draws the
+  same 2D pictures with a pipeline for each blend state of a draw. A multiply
   (`d * (s' + 1 - a)`), screen or overlay draw scales the destination per channel, which one
-  colour and one alpha per pixel cannot express. The destination needed is the city frame,
-  which exists only on the GPU. The exact composition is: carry, per pixel and channel, the
-  pair `(m, k)` with `result = city * m + k` through the draws (every factor pair above is affine
-  in d), then let presentCity compute `city * m + k`; GL also clamps after each draw, so mode 13
-  and a solid mode-3 draw (`s + 1 - a > 1`) are exact only with the city pixel itself. Both need
-  presentCity to sample the city frame in the composition, a `vulkan.cpp` change outside this
-  task. Until then, a GameSWF mode on the overlay layer throws. No retail SWF uses one (below).
+  colour and one alpha per pixel of a layer cannot express. A GameSWF blend mode on the overlay layer
+  throws. No retail SWF uses one (below).
 
 ### Retail usage
 
@@ -271,14 +266,11 @@ tag is registered once.) `menu.swf`: 14 PlaceObject3, none with a blend mode; `n
 PlaceObject3, none with a blend mode; no DefineButton2 in either. Every retail placement draws
 under type 25, so the retail menu frames are unchanged.
 
-## Production status and limitations
+## Session and limitations
 
-* `RetailSessionHost::addMaterialRenderer` now registers `applicationMaterialRenderer` in the
-  `materialRenderers` owner. Both are new `RetailSessionOwners` fields. The production
-  executable does not yet build a session (OG-151). When it does, it must call
-  `retailCreateMaterialRenderers` at driver creation and `retailRenderHandlerMaterialRenderer`
-  where the menus initialise GameSWF, before the first load. The session test does this and
-  checks that type 28 is the custom renderer after step 0.
+* `RetailSessionHost::addMaterialRenderer` registers `applicationMaterialRenderer` in the
+  `materialRenderers` owner. Both are `RetailSessionOwners` fields.
+  `retail_world_session_assets` checks that type 28 is the custom renderer after step 0.
 * The Vulkan renderer holds no registry instance. Its pipelines are selected by the built-in
   table, which is fixed because nothing registers before `createMaterialRenderers`. The sky
   box selects the custom-class pipeline directly.

@@ -80,8 +80,8 @@ a throw no longer makes a method unfinished by itself, and each production path 
 | All methods by status: routed / guarded / documented-noop / deviation / unreachable / partial / strict / noop / unbound | 2035 / 659 / 32 / 0 / 17 / 0 / 0 / 0 / 0 |
 | Host methods on the session path: routed / guarded / documented-noop / unreachable | 1533 / 502 / 15 / 16 |
 | Partial and strict host methods by reason: gap / unported / undecided | 0 / 0 / 0 |
-| Evidence rows: guard / noop / unreachable / not-applicable / deviation / gap / forwards | 325 / 43 / 83 / 1 / 0 / 0 / 24 |
-| Throw statements: elsewhere: guard / elsewhere: undecided / elsewhere: unported / elsewhere: unreachable / host bodies: guard / host bodies: not-applicable / host bodies: unreachable | 1345 / 949 / 2 / 26 / 658 / 1 / 72 |
+| Evidence rows: guard / noop / unreachable / not-applicable / deviation / gap / forwards | 327 / 43 / 83 / 1 / 0 / 0 / 24 |
+| Throw statements: elsewhere: guard / elsewhere: undecided / elsewhere: unported / elsewhere: unreachable / host bodies: guard / host bodies: not-applicable / host bodies: unreachable | 1354 / 978 / 2 / 26 / 658 / 1 / 72 |
 | Host methods with a forward the tool could not follow | 68 |
 | Open host methods (partial, strict, noop or unbound on a path) | 0 |
 | of which world / front-end (RetailFxEventListener, RetailMenuHost, RetailMenuMapHost, RetailRenderFXHost) | 0 / 0 |
@@ -93,7 +93,7 @@ a throw no longer makes a method unfinished by itself, and each production path 
 | **Acceptance gate: methods open on the session path (partial / strict / noop / unbound / adapter)** | **0** |
 | of which seam methods | 0 |
 | **Acceptance gate: open session throws outside host methods (gap / unported / undecided)** | **0** |
-| Session throws outside host methods: guard / helper / marked / overridden / reviewed | 1163 / 46 / 208 / 108 / 797 |
+| Session throws outside host methods: guard / helper / marked / overridden / reviewed | 1172 / 47 / 208 / 108 / 825 |
 | Clusters | 45 |
 
 Status (OG-656). A method has one status: the one of the bodies that the program can run. The program has one
@@ -242,7 +242,7 @@ All throws of those functions, by file:
 | filesystem.cpp | 1 | 11 | 0 | 0 |
 | game_assets.cpp | 12 | 1 | 0 | 0 |
 | intro_movie.cpp | 1 | 8 | 0 | 0 |
-| main.cpp | 8 | 26 | 0 | 0 |
+| main.cpp | 8 | 27 | 0 | 0 |
 | menu_raster.cpp | 2 | 0 | 0 | 0 |
 | menu_runtime.cpp | 18 | 6 | 0 | 0 |
 | menu_runtime_fx.cpp | 91 | 21 | 0 | 0 |
@@ -352,9 +352,12 @@ All throws of those functions, by file:
 | retail_world_load.cpp | 10 | 8 | 0 | 0 |
 | script_map.h | 4 | 4 | 0 | 0 |
 | script_program.cpp | 1 | 12 | 0 | 0 |
-| session_frame_renderer.cpp | 24 | 3 | 0 | 0 |
+| session_achievement_smoke.cpp | 3 | 15 | 0 | 0 |
+| session_damage_smoke.cpp | 4 | 5 | 0 | 0 |
+| session_frame_renderer.cpp | 24 | 4 | 0 | 0 |
 | session_script_checks.cpp | 17 | 18 | 0 | 0 |
-| session_smokes.cpp | 65 | 41 | 0 | 0 |
+| session_smokes.cpp | 66 | 47 | 0 | 0 |
+| session_street.h | 1 | 1 | 0 | 0 |
 | session_ui_compare.cpp | 0 | 3 | 0 | 0 |
 | session_ui_draws.h | 1 | 0 | 0 | 0 |
 | session_ui_reference.cpp | 0 | 4 | 0 | 0 |
@@ -909,6 +912,8 @@ body: its hash matches.
 | guard | session | `*` (world_session.cpp) | OG-760 | Checks of the owners. The session's other one refuses to destroy a Vehicle that a mission condition still reads, which the original never does either (OG-486). |
 | guard | session | `*` (world_static_batches.cpp) | OG-760 | Checks of the compiled city, the one input, which every session start builds, and of the order of the calls. |
 | guard | session | `*` (wave_output.cpp) | OG-762 | A wrong value of the test variable OPENGANGSTAR_AUDIO_FAULTS, and two signals of a lost sound output (WaveDeviceError), which WaveOutputs::open and the sound code catch: the game goes on in silence. |
+| guard | session | `*` (session_achievement_smoke.cpp) | OG-581 | Failures that an automated run reports. The code runs only with --achievement-smoke-test. |
+| guard | session | `*` (session_damage_smoke.cpp) | OG-536 | Failures that an automated run reports. The code runs only with --car-damage-smoke-test. |
 <!-- END GENERATED: evidence -->
 
 <!-- BEGIN GENERATED: status -->

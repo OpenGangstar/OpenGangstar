@@ -346,7 +346,7 @@ unreachable	session	retail_events.cpp	RetailEventManager::update	cfab4b9d6cb7	OG
 guard	session	retail_level_object.cpp	RetailLevelObjectHighlightHost::highlightTables	51980d38a6d1	OG-760		RetailWorldLevelObjectTargets, the session's host, overrides it.
 unreachable	session	retail_mission_car_explosion.cpp	retailCityExplosionPreflight	62a1c4bfc475	OG-760		No production code calls it since CityRender went (OG-746); the session explodes through RetailWorldExplosion.
 guard	session	application_world.cpp	ApplicationWorld::paintHud	bacf6c0e9f26	OG-765; OG-760		A check: RetailHud::draw emits this command for the retro effect only.
-guard	session	session_frame_renderer.cpp	SessionFrameRenderer::prepare	d01a0528dc9f	OG-765		Checks that the records name each other as RetailWorldSessionBoundary recorded them. Nothing moves the batch grid node, a child of the root: attachBatchGrid makes it with the identity and OnAnimate multiplies that by the root's. setFog has one caller, load step 12.
+guard	session	session_frame_renderer.cpp	SessionFrameRenderer::prepare	e44fb5324938	OG-765		Checks that the records name each other as RetailWorldSessionBoundary recorded them. Nothing moves the batch grid node, a child of the root: attachBatchGrid makes it with the identity and OnAnimate multiplies that by the root's. setFog has one caller, load step 12.
 noop	session	startup_loop.cpp	presentImages::SessionFrameOwner::rebuildDevice	bf21a9e8fbc5	OG-765; OG-648		Nothing to do here: releaseDevice drops the renderer, and drawState builds another from the session at the next frame.
 guard	session	application_input_smoke.cpp	*	c489316dbf5c	OG-760		Failures that an automated run reports. The code runs only with a smoke test, soak or comparison switch.
 guard	session	application_world.cpp	*	408036238fce	OG-765; OG-760		An order check: the controls are bound when the world has built its EventManager and CControlManager.
@@ -363,7 +363,7 @@ guard	session	bres_texture.cpp	*	2ef8ed3b35aa	OG-760		Checks of the file format 
 guard	session	filesystem.cpp	*	333be6c523bc	OG-760		Failures of the file system, and the check of the save folder.
 guard	session	game_assets.cpp	*	dde827ae595d	OG-760		Checks of the city's files, which every session start reads whole (retail_asset_limits_assets too).
 guard	session	intro_movie.cpp	*	77413e4c970b	OG-760; OG-762		Failures of the decoder and checks of the sound files. A lost sound output is WaveDeviceError, which the sound code catches: the game goes on in silence.
-guard	session	main.cpp	*	3dd82b750bc6	OG-765; OG-760		Command line checks, smoke test set-up, and files or a window that cannot be opened at the start.
+guard	session	main.cpp	*	48ba6dd8e86f	OG-765; OG-760		Command line checks, smoke test set-up, and files or a window that cannot be opened at the start.
 guard	session	menu_runtime.cpp	*	1c480b976c3e	OG-760		Failures to load the one menu file, and range checks.
 guard	session	menu_runtime_fx.cpp	*	18c9a03e0da5	OG-760		The original would write past a buffer or an array of a widget, or read past a file. retail_asset_limits_assets measures the texts, the achievements and the stats of the data in every language. The rest adds the place to an error.
 guard	session	menu_runtime_renderfx.cpp	*	29d06dfd8d5e	OG-760		A type check: RenderFX asks is(0x1e) before it uses an edit text.
@@ -444,9 +444,9 @@ guard	session	retail_weapon_manager.cpp	*	923935396a1b	OG-760		Checks of the wea
 guard	session	retail_world_load.cpp	*	14b30397ff78	OG-760		A short or empty file, and checks that the creators serve one world.
 guard	session	script_map.h	*	bc3388bb40f1	OG-760		Checks of the script files. Every script of the data is loaded at each session start, and the script checks run all 106.
 guard	session	script_program.cpp	*	7737c7e096a3	OG-760		Checks of the script files. Every script of the data is loaded at each session start, and the script checks run all 106.
-guard	session	session_frame_renderer.cpp	*	808b5440706e	OG-765		A check of an identity that the session recorded and of the pipeline that this file built, and the failed file of a picture dump, which only a switch for automated runs asks for.
+guard	session	session_frame_renderer.cpp	*	ad5d502bed5b	OG-765		A check of an identity that the session recorded and of the pipeline that this file built, and the failed file of a picture dump, which only a switch for automated runs asks for.
 guard	session	session_script_checks.cpp	*	50bbc67cc6b3	OG-760		Failures that an automated run reports. The code runs only with a smoke test, soak or comparison switch.
-guard	session	session_smokes.cpp	*	9ce6569dd85c	OG-765		Failures that an automated run reports. The code runs only with a smoke test or a soak switch.
+guard	session	session_smokes.cpp	*	d15908f624e6	OG-765		Failures that an automated run reports. The code runs only with a smoke test or a soak switch.
 guard	session	session_ui_compare.cpp	*	207455413328	OG-760		Failures that an automated run reports. The code runs only with a smoke test, soak or comparison switch.
 guard	session	session_ui_reference.cpp	*	aca2b19f0fb1	OG-760		Checks of the draw list that the comparison run rasterises.
 guard	session	session_ui_renderer.cpp	*	c6f9e3e2235c	OG-760		Failures of the Vulkan device or an API used out of order.
@@ -482,3 +482,5 @@ guard	session	world_material_pipelines.cpp	*	b644f1a64c37	OG-765		Checks of the 
 guard	session	world_session.cpp	*	ca2bfb2bbe6f	OG-760		Checks of the owners. The session's other one refuses to destroy a Vehicle that a mission condition still reads, which the original never does either (OG-486).
 guard	session	world_static_batches.cpp	*	70b9b3e166e8	OG-760		Checks of the compiled city, the one input, which every session start builds, and of the order of the calls.
 guard	session	wave_output.cpp	*	398d6c632a68	OG-762		A wrong value of the test variable OPENGANGSTAR_AUDIO_FAULTS, and two signals of a lost sound output (WaveDeviceError), which WaveOutputs::open and the sound code catch: the game goes on in silence.
+guard	session	session_achievement_smoke.cpp	*	e56dc65dc50e	OG-581		Failures that an automated run reports. The code runs only with --achievement-smoke-test.
+guard	session	session_damage_smoke.cpp	*	89503e01a7f0	OG-536		Failures that an automated run reports. The code runs only with --car-damage-smoke-test.

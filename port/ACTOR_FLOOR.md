@@ -54,19 +54,11 @@ at runtime rather than embedded in tests. The focused target is
 `retail_actor_floor_test`; `--dump` emits the five original-comparison profiles,
 and an optional asset directory runs decoded integration checks.
 
-## Remaining outer integration
-
-The genuine runtime must dispatch this leaf in its original reached branch,
-after real pose/animation work. It must synchronize the existing native contact
-owner metadata at the actual scene-commit phase before world/contact use.
-This operation does not invent automatic refilters or body placement.
+## Around this leaf
 
 Original post-world player readback uses the retained PRE-step floor/normal
 with the newly stepped body XY. It performs no second height query and calls
 qualified LevelObject placement, rather than Character teleport/SetXForm.
 The original outer loop clears player linear XY after all physics steps even
 if none ran, applies the live down/flag0x400 scene-dispatch gate, then advances
-vehicles/scripts. Target/facing, vehicle/death/visibility branches, global shadow
-ownership, late scene update and renderer integration remain separate genuine
-host requirements. This leaf supplies no fake full Player/NPC host, additional
-world clock, body teleport, shadow registry or manual gameplay validation.
+vehicles/scripts. PLAYER.md and WORLD_LOAD.md describe that frame.

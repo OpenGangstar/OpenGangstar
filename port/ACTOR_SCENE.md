@@ -1,7 +1,6 @@
 # Owned mutable DefaultFactory actor scene
 
-`RetailActorScene` implements the bounded live graph/cache prerequisite for the
-original Player models. Decoded source nodes are immutable data. Every root,
+`RetailActorScene` implements the live node graph and its matrix caches for the original actor models. Decoded source nodes are immutable data. Every root,
 container, generated mesh node, mesh resource, joint pointer array and mutable
 matrix cache has a separate stable native owner/identity. This is not a complete
 `RetailActorAnimationSceneHost`, renderer, Character controller or scene engine.
@@ -243,10 +242,9 @@ OG078 supports fixed empty-node local cubes and ordinary transformed-box caches
 with the distinct original transformBoxEx algorithm; see ACTOR_BOUNDS.md.
 The loaded process owner is documented in ACTOR_DEFORMATION.md; live material
 ownership/recursive mutation uses the separate verified material owner.
-Renderer upload, complete pool/streaming/context switching and full outer actor
-host composition remain separate work. The existing clock/catalogue/verified
+ACTOR_RENDERING.md describes the drawing, SCENE_POOL.md the pools. The clock/catalogue/verified
 pose components compose through real live references and original body/frame
-ordering; this owner does not duplicate them or claim a complete scene host.
+ordering; this owner does not duplicate them.
 
 ## CarFactory skin-node variant
 

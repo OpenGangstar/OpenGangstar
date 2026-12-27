@@ -28,7 +28,7 @@ reachable through `SoundManager::_getSoundData` 0x352f4d, which is only called
 from `_getReadySound` 0x353095 and `allocBuffers` 0x353051. `_getReadySound`
 has no caller in the library (no `bl 0x353094`). `allocBuffers` decodes only
 `mem_` (0x100000) entries, and the retail data has none. No retail file is WAV
-either. The decoder is not ported, so `retail_sound_decoder.*` does not exist.
+either. The decoder is not ported.
 
 ## Architecture of the Android SoundManager
 
@@ -118,9 +118,8 @@ algorithms are still ported and tested against an explicit host
   given `playbackVolume` when it is on. Populated restricted effects get
   `effectsPlaybackVolume`. `bIsInCutscene` is not cleared. The callers that
   remain on Android are `GSFailure::update` 0x2e20dd and `Menus::Map::Update`
-  0x2ebb31. GSFailure's pair is ported (`RetailGSFailure`, and on the Play path
-  `CityMissionHost::enterFailure` and the failure press, MISSIONS.md "OG-455").
-  The map's is not.
+  0x2ebb31. Both are
+  ported: `RetailGSFailure::update` (retail_gs_failure.*) and `ApplicationWorld::quitToMainMenu`.
 * `GLMediaPlayer` has no priority or voice stealing. Each id has its own player.
 
 `radioTrack` is the SoundManager's own word (see [Radio](#radio-og-165)). Before
@@ -220,15 +219,14 @@ last 4-cylinder sample has lower 7657 and upper 4000.
 The retail V6na ids do not follow the resource names. The startup id is 176
 (`sfx_v6na_onhigh`), while 175 is `sfx_v6na_startup`. The instruction is
 `movs r3, #0xb0` at 0x308b3a. The port keeps the retail 176. The other three
-startup ids match their `*_startup` names. The earlier native adaptation used
-175 and a hand-merged RPM table, and both are replaced.
+startup ids match their `*_startup` names.
 
 ### Vehicle feed (`Vehicle::UpdateCarSounds` 0x30822d)
 
 `RetailVehicleSoundFeed` derives `CarSoundParameters` from these explicit
 inputs:
 
-* `enginePitchSpeed` (vehicle simulation, not ported),
+* `enginePitchSpeed` (`RetailVehicle`),
 * gear,
 * `soundMaximumSpeed` (vehicle data +160).
 
@@ -263,10 +261,7 @@ The port has one radio implementation. It follows the original classes:
 `retail_radio.*` holds the controller, the scheduler and the Vehicle radio
 fields. `RetailAudio` owns the SoundManager words: `radioTrack` (+48),
 `radioStation` (+52) and the flags (+56: 1 radio on, 2 init, 16 cutscene,
-32 iPod radio, 64, 128 paused, 256 music disabled). The previous
-`RadioSelector`, the old `RadioPlayback` player and its private seed are deleted.
-`RadioPlayback` now only adapts the existing `vulkan.cpp` call sites to these
-calls (see the binding below).
+32 iPod radio, 64, 128 paused, 256 music disabled).
 
 ### Data and selection
 
@@ -371,17 +366,11 @@ The oracle executes the real `rand` and checks the seed after every operation.
   `now` is `System.currentTimeMillis` (GLMediaPlayer.smali, `isMediaPlaying`
   and `playSoundBig`), so a radio track ends on the wall clock, and
   `SoundManager::update`'s pick of the next track draws from the shared
-  `irr::os::Randomizer` that `SpawnPoint` also draws from. OG-411: the smokes
-  replace the clock through `RetailAudio(assets, mediaClock)`:
-  * the default CityRender's `RetailAudio` reads `cityMediaClock`, which each
-    opening-smoke CityRender frame advances by its simulated milliseconds;
-  * the `ApplicationWorld` `RetailAudio` reads the smokes' device clock
-    (`smokeClock`).
+  `irr::os::Randomizer` that `SpawnPoint` also draws from. The smokes
+  replace the clock through `RetailAudio(assets, mediaClock)`: they read their own device clock (`smokeClock`).
 
-  Production passes no clock and keeps `steady_clock`. Before OG-411 a track
-  ended at a wall-clock moment, so checkpoint 31's spawns, and its frame dumps,
-  differed between runs. The checkpoint 31 smoke now pins both random streams
-  after the van closing.
+  A player's run passes no clock and uses `steady_clock`. With it a track ends at a wall-clock moment, so the
+  spawns after a track end differ from run to run.
 
 ### Evidence
 
@@ -427,14 +416,12 @@ completion.
 
 ### Production binding
 
-The retail session follows this binding since OG-664 ("The radio in the retail session", below). The City path still
-goes through `RadioPlayback`.
+The world session is bound like this ("The radio in the session", below).
 
-At startup, right after `RetailAudio audio(assets)` (the SoundManager
-constructor):
+When a game starts (`ApplicationWorld`'s constructor):
 
 ```cpp
-audio.attachRadio(loadRetailRadio(assets), applicationRandomizer);  // the instance SpawnPoint also borrows
+audio.attachRadio(loadRetailRadio(files), randomizer);  // the instance SpawnPoint also borrows
 ```
 
 World-load step 13 binds the `RetailWorldLoadHost` methods:
@@ -471,21 +458,11 @@ The vehicle owns a `RetailVehicleRadio`. Initialize it from the vehicle data:
   canonical _cleanupSounds 0x3090e8). It runs the radio pair through
   `vehicle.radio().saveAndStopRadio` and the other statements through
   RetailVehicleHost. Do not also call `RetailVehicleRadio::cleanupSounds`:
-  that whole-function copy serves only the OG-151 `RadioPlayback` stand-in,
-  and calling both would run the teardown twice.
+  that would run the teardown twice.
 
 Every frame, call `audio.update(elapsedMs)` once instead of the pump-only
 `update()`. This is SoundManager::update: the slot pass, the radio pick and the
 voice pump. The radio advances only through this call.
-
-Today `vulkan.cpp` keeps its `RadioPlayback` calls:
-
-* `RadioPlayback(audio, catalog)` attaches the radio over
-  `retailApplicationRandomizer()`;
-* `start(station)` is `onCameraEnter` with that default;
-* `stop()` is `_cleanupSounds`;
-* `change(±1)` is `next`/`lastRadioStation`;
-* `update()` is `audio.update(0.0)`.
 
 OG-193: the canonical `RetailVehicle` owns its `RetailVehicleRadio` (`RetailVehicle::radio()`); its
 `savedStation` is the vehicle's +196 word and `defaultStation` its +0x128 (Load stores it). The world
@@ -493,19 +470,13 @@ host's `_cleanupSounds` (`RetailVehicle`'s port over the RetailVehicleHost inter
 through the K08 `saveAndStopRadio`, which runs `vehicle.radio().saveAndStopRadio(k12)`: the same
 0x309124 statements `RetailVehicleRadio::cleanupSounds` runs, over the `RetailVehicleRadioAudio` pair
 (SoundManager +0x34, `stopRadio`). `onCameraEnter` on that struct then replays the vehicle-owned word.
-`RadioPlayback`'s own `RetailVehicleRadio` (and so its separate `savedStation`) is the stand-in of the
-vulkan.cpp call sites; OG-151 retires it when the application binds the canonical vehicle's radio.
-`enabled` / `started` (flags344 bits 23 / 24) of the vehicle's struct are not yet written by the
-unported OnSpawn / enable.
 
-The integration should replace these calls with the binding above. It should
-also drop the `radio->stop()` before a priority loop: `beginCutscene` already
+No caller stops the radio before a priority loop: `beginCutscene` already
 stops the radio track, and the original keeps flag 1 set.
 
-### The radio in the retail session (OG-664)
+### The radio in the session (OG-664)
 
-Without a radio on its SoundManager, `--retail-session` ended four frames after the player entered any car:
-`Vehicle::onCameraEnter` 0x30a379 turned the radio on and the next track pick threw "The radio catalog is not attached
+A SoundManager without a radio throws at the first track pick after a car entry: "The radio catalog is not attached
 to the SoundManager."
 
 **Construction.** `SoundManager::getInstance` 0x2d40cd builds the SoundManager at its first use. The constructor
@@ -534,11 +505,10 @@ with an error, as the session's other required files do. A missing audio device 
 `AIManager::clean` deletes them, and the exit event of a seated player (raised in `GameObjectManager::Clear`) would then
 attach and call the deleted controllers. The original has the same order. Quitting through the in-game menu raises events
 first, so only a closed window or an error could reach it. `refresh` calls no receiver and plays nothing; it only moves
-the waiting entries into the lists, where `AIManager::clean` finds and detaches them. Open: an exception thrown by a
-receiver leaves the EventManager's dispatch depth above 0, and `refresh` then does nothing, so a game that ends on such
-an error in a car can still crash after the error.
+the waiting entries into the lists, where `AIManager::clean` finds and detaches them. An
+exception thrown by a receiver lowers the dispatch depth again (`RetailEventManager::raise`, test `retail_session_event_error`).
 
-**Smoke.** `--drive-radio-smoke-test --retail-session` (fresh `--save-dir`) continues from the shipped save, stands the
+**Smoke.** `--drive-radio-smoke-test` (fresh `--save-dir`) continues from the shipped save, stands the
 player beside the nearest empty car, and does the rest with touches on the HUD: enter, accelerate, brake, two swipes on
 the Radio, exit, pause and quit to the main menu. It checks the `updateCarInteraction` states, the distance and speed,
 the station and track after each swipe, the radio off and the station kept by the car after the exit, and the main menu.
@@ -570,10 +540,8 @@ functions. `RetailAudio::recreate` is unload's `clear` and `init`: the flags, th
 words start again, the volumes and the playing players stay, and Application +0x98 stays. `RetailAudio::muteOutput`
 silences the output of automated runs without touching a volume.
 
-`presentImages` owns the one RetailAudio (`applicationSound`). MenuRuntime borrows it, and through it the CityRender and
-every ApplicationWorld. Before, the menu, the CityRender and each ApplicationWorld had their own output: the menu's
-music never played, a menu sound ran on for the quarter of a second already queued, and a volume changed in the game did
-not reach the main menu.
+`presentImages` owns the one RetailAudio (`applicationSound`). MenuRuntime borrows it, and through it every
+ApplicationWorld.
 
 **Without the focus** (OG-724; STATE_MACHINE.md "Pause and resume"). `GLMediaPlayer.stopAllSounds` ends every player, and
 `playLowFpsMusic(29, true)` starts the music of the splash and the main menu again, from its beginning. In a game nothing
@@ -581,7 +549,7 @@ is started again: `resumeAllSounds` 0x352dc9 is not reached while a texture relo
 The radio picks its next track, the pause menu's end starts the ambient sound, and a speech or a loop that a cinematic
 had started stays silent, as in the original. The intro movie's sound stands still and goes on
 (`IntroMovie::pauseAudio`, `resumeAudio`). `RetailAudio::suspendOutput` and `continueOutput` let the players stand still
-and go on, and the time between is none of `isMediaPlaying`'s. Only the tests call them since CityRender went.
+and go on, and the time between is none of `isMediaPlaying`'s. Only the tests call them.
 
 `retail_audio_test` (`retail_audio_calls`) and `menu_sound_test` (`menu_sound_assets`) hold the calls and their order over a recording media
 backend. `menu_audio_output_test` (`menu_audio_output`) runs the same way (movie, splash, main menu, game, pause, main menu,
@@ -738,34 +706,6 @@ the K30 priority row, the K08 radio pair and the callbacks. Two oracle cases are
 `retail_world_session_assets` checks two things: that `session.sound()` views the application's
 RetailAudio, and that the K08 part's CarSounds callbacks are that RetailAudio's.
 
-### What OG-151 must do (vulkan.cpp, not changed here)
-
-* Pass `*CityRender::audio` (the one RetailAudio, created at startup with `attachRadio`) as
-  `RetailWorldSessionOwners::audio`. Build no second RetailAudio and no second K12 view.
-* Make the application's facades forward their K12 rows to `session.sound()`. That covers
-  RetailCharacterHost, RetailCharacterCombatHost, RetailRocketHost, RetailRocketObjectHost,
-  RetailVehicleHost (playSound, isSoundPlaying, stopSoundChannel, setSoundSourcePosition) and
-  RetailCameraHost::setListener. Give the K21 AI owner and the K17 NPC host a forward to
-  `session.sound()` for `RetailWorldAiSound` / `RetailNpcSoundPart`, as the tests do.
-* Retire the duplicates below.
-
-### Duplicates that remain (vulkan.cpp / city_view.cpp, OG-151)
-
-* `CityMissionHost` sound rows: soundStop, playPriorityAudio, playSound and unloadAllSounds, through
-  `cityMissionAudio`. They skip when there is no audio and swallow `runtime_error`. Replace them
-  with `RetailWorldSound`.
-* `CityPlayerCarHost::playSound / stopSound`. These have no +0x8c bracket, skip negative ids,
-  swallow `runtime_error`, and stop through `playScriptCue`. Replace them with `RetailWorldSound`.
-* `CityCameraHost::setListener`. It stores `CityCameraWorld::listenerPosition / LookAt / Up`, a
-  native-only copy of a call that the original drops (`setListenerPos` is `bx lr`).
-* `RadioPlayback`'s own `RetailVehicleRadio`. Its `savedStation` copies the canonical vehicle's +196,
-  and its `carSoundMode` copies RetailVehicleSoundFeed::mode, the vehicle's +0x1c0.
-  `RetailVehicleRadio::carSoundMode` is that duplicate word for the stand-in only.
-* `RetailAudio::updateV6Engine`'s own RetailCarSounds and RetailVehicleSoundFeed (`carSounds`,
-  `v6Feed`). These are the city driver's stand-in for the canonical vehicle's CarSounds (+428) and
-  feed. They are RetailAudio members, so removing them changes the vulkan.cpp call site. They stay
-  until the application drives canonical vehicles.
-
 ## Evidence and tests
 
 * `port/build/reviews/OG-129/og129_oracle.py` (unicorn, reference only) executes
@@ -800,11 +740,4 @@ RetailAudio, and that the K08 part's CarSounds callbacks are that RetailAudio's.
   port-only WaveOut capability. No SoundManager or CarSounds path uses them.
 * The ringer-mode check in `playSoundBig` (silent or vibrate means no sound)
   is not modelled.
-* `RetailAudio::update(double)` runs the slot pass. The city loop in
-  `vulkan.cpp` still calls `update()`, which only pumps voices. That is the same
-  on Android, where the slot pass never finds a slot.
-* The caller should move from `updateV6Engine` to
-  `initCarSounds(engine, gear)`, `RetailVehicleSoundFeed::update(enginePitchSpeed,
-  gear, ...)` and `endCutscene()` on the map event once that system is ported
-  (the `GSFailure` press calls it since OG-455). That change is in `vulkan.cpp`
-  and is not part of this task.
+* `RetailAudio::update(double)` runs the slot pass. On Android it never finds a slot, and here neither.

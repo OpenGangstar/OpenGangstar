@@ -1,8 +1,7 @@
 # Original actor movement and the native controller boundary
 
 OG-010, investigated against native baseline 4d849da and the pinned retail ARM
-reference. This is an implementation prerequisite, not a completed movement port.
-It refines the blocking-command dependencies in CINEMATIC_SCHEDULER.md.
+reference. This document records the source investigation; "In the game" below names the port. It refines the blocking-command dependencies in CINEMATIC_SCHEDULER.md.
 
 Original movement is driven by sampled animation-root displacement and a physics
 body. Script waits do not own its clock or determine when it has finished. A
@@ -206,36 +205,13 @@ matched helpers and the original NPC/AI update must drive path progression.
 They are not a guarantee that linear interpolation through every vertex preserves
 AI, collision, stop, target or loop behavior.
 
-## Reusable native facilities and unresolved dependencies
+## In the game
 
-| Existing native facility | Appropriate reuse | Limitation |
-| --- | --- | --- |
-| readClip, CityAnimationClip/Channel | Retail key/clip metadata and actor-node binding | Verify sampler and boundary semantics for the original integer-frame root evaluation |
-| sample/applyAnimationChannel and node transforms | Sampling/math building blocks | Quaternion/transform fidelity is not proven by the current rendering path |
-| CityTerrain ground/cliff indices and groundContact | Authored collision geometry and focused query fixtures | Not a replacement for original Box2D bodies, shape filters, contacts or destination adjustment |
-| CityPlayback player/actor poses | A destination for post-physics presentation state | Not the owner of original completion flags, per-actor animation phase or body state |
-| RetailScriptExecution/objectMotion hooks | Ordered commands and real completion queries | Must be bound to controller state; do not synthesize original flags from scene duration |
-| CityCinematicWalk, bindMotions and CityPlayback::walk | Existing approximate presentation and input behavior | Endpoint-average speed, linear travel, wall rejection/sliding and a held scene clock are not faithful root-motion/physics integration; OG-420: scripted walks do end inside the original 100 cm XY arrival radius (arriveCityCinematicWalk, MISSIONS.md OG-420) |
+The movement controller is ported: ACTOR_CONTROLLER.md, CHARACTER.md, PLAYER.md and NPC.md describe it, ACTOR_BODY.md
+and CONTACT_LISTENER.md the body and its contacts, HEIGHT_SEARCH.md and ACTOR_FLOOR.md the height,
+ACTOR_TARGET.md the destination adjustment.
 
-Native body construction, collision filters/contact behavior, destination
-adjustment through LevelObject::canGoToPoint, PhysicAttributes height selection,
-animation binding/interruption and the complete NPC AI update remain dependencies.
-Physics.h in the matching project is a partial ARM call/layout view, not a native
-x86-64 object definition. OG-011 investigates the original physics dependency;
-do not instantiate those ARM layout views or use empty base virtual methods as
-native physics implementations.
-
-The smallest defensible OG-008 implementation slice is the alive, on-foot,
-direct-player walk/run controller: typed destination/flag state, original clip
-selection/phase, sampled root velocity, and a real body backend advanced outside
-the VM. First validate its free-space movement and exact readiness edges against
-the original algorithm. Integrate the real collision/destination/height dependency
-before claiming a production-faithful controller. Other branches must remain
-explicitly unresolved; a no-op collision adapter is not completion. This slice
-does not require another cinematic timestamp scheduler or an immediate rewrite
-of every mission.
-
-## Acceptance and remaining proof
+## What a test of it must cover
 
 - Advance movement/root animation while a zero-duration dialogue holds the VM.
   The command clock may wait; the body clock must not freeze with it.
@@ -258,11 +234,3 @@ of every mission.
   arrival, and the ordinary destination-arrival continuation sets 0x4000.
   Test path/vehicle branches separately. Categories 2/3 retain the original
   GetSpeed() == 0 predicate; do not substitute body speed or an elapsed duration.
-
-This investigation inspected the recovered C++, original ARM function branches,
-ELF strings/vtables/constants, and the current native movement/sampling code. It
-decoded the 1/60, 250 ms, 100 cm, 0.001 and 0.0001 constants and checked clip-length
-semantics against the binary. No gameplay, runtime controller validation, new
-matching comparison, build, or code change was performed. Interruption branches,
-complete path/AI behavior, normalized-direction root motion, height/collision
-parity and player reset details need their own bounded implementations and tests.

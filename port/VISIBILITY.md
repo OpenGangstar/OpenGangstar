@@ -203,17 +203,15 @@ Unsupported cases throw instead of approximating:
 - subdivision that does not shrink (the original recurses forever);
 - a tree deeper than the query stack.
 
-## Production integration (OG-138)
+## The pass in a frame (OG-138)
 
-`vulkan.cpp` now draws the static city through this pass and the batch grid
-(BATCH_GRID.md). `CityStaticBatches` (world_static_batches) owns both. At load it builds
+The static city is drawn through this pass and the batch grid (BATCH_GRID.md). The world load builds
 `retailVisibilityCityWorld`, the compile stream, `RetailBatchGrid`,
 `RetailVisibilityOctTree(roots, 20)` and one `RetailCustomBillboard` for each
-`CustomBillboardSceneNode` root. Each presented frame then runs the original
-order:
+`CustomBillboardSceneNode` root. Each frame then runs the original order:
 
 1. **Camera.** `retailVisibilityFrustum` receives the CameraManager camera
-   node (OG-148, CAMERA.md "Production integration"):
+   node (OG-148, CAMERA.md "In the game"):
    - `node.position`, `node.target` and `node.up`;
    - the device aspect;
    - `node.fov`, `node.nearValue` and `node.farValue`: FOV 50 degrees and near
@@ -227,8 +225,7 @@ order:
    Only FPSCamera zoom (sniper and photo) changes the FOV.
 
    `cityCameraMatrix(node, aspect)` builds the Vulkan projection from the same
-   node fields. It does not use the per-shot SceneCamera values. The
-   city_assets parser still decodes and validates them, but nothing uses them.
+   node fields. It does not use the per-shot SceneCamera values.
 2. **`RetailVisibilityPass::update`** runs with the frustum box.
 3. **CustomBillboardSceneNode OnAnimate.** Every root whose host visibility is
    set gets `RetailCustomBillboard::onAnimate`.
@@ -236,8 +233,7 @@ order:
    increasing millisecond counter. Its registrations are drawn in order:
    - the opaque group's batches go to the solid list;
    - each transparent batch registration goes to the transparent list. It is
-     sorted with the other transparent nodes by `cityTransparentSurfaceBefore`,
-     using the grid node's origin position.
+     sorted with the other transparent nodes (SCENE_MANAGER.md) using the grid node's origin position.
 
    Each batch is one CitySurface:
    - its vertices are expanded at load from the quantized layout: float
@@ -246,13 +242,9 @@ order:
    - its per-frame u16 index list is written into a persistently mapped index
      buffer, one region per batch.
 
-   The surfaces `[0, districtSurfaceCount)` of the per-node district geometry
-   are never drawn. That includes the 408 nodes the original render() name
-   filter never draws.
+### What the pass feeds
 
-### What the pass feeds, and what it does not
-
-- **City billboards (corrected by OG-144).** BuildRootNodes moves the 801
+- **City billboards (OG-144).** BuildRootNodes moves the 801
   billboard roots to the scene root, and every root is hidden at compile time.
   ISceneNode+0x12c, which OnRegisterSceneNode tests, is the hierarchical
   visibility, so no node below a billboard root is compiled. The original
@@ -261,43 +253,16 @@ order:
   as renderables, and AddRenderables shows them. `onAnimate` turns the root
   toward the camera, and `CityStaticBatches` draws the mesh children with the
   recomputed absolute matrices.
-- **Dynamic objects.** No production object is yet a canonical LevelObject of
-  GameObjectManager list 0. The opening actors, vehicles, spawn meshes, vehicle
-  lights, particles and markers keep their existing city_view and vulkan.cpp
-  draw paths, unchanged. The pass runs with an empty object list.
-- **Not ported to production:** sun glow (`sunGlow + 4`, pushed as NULL), sky
-  box, player +20/+180 nodes, Lock billboard, explosion node, blood splash and
-  impacts. These have no production scene nodes, so the pass receives none.
-  The bullet manager is passed as an identity with type `unkn` and no children,
-  as in the OG-118 harness. Lights are the reconstructed world's lights. None of
-  these entries is drawn.
-- **Spawn points and Box2D.** `updateSpawnPoint` and
-  `create/destroyCollisionBodies` are no-ops in the production host.
-  `CitySpawnScheduler` keeps its point-in-box query, and the collision terrain
-  stays static. Feeding `query.spawns` and `created`/`destroyed` needs
-  interface changes in modules that other tasks own.
 - **drawAll list sorting (OG-144).** Both heapsorts are ported (BATCH_GRID.md,
-  "drawAll list sorts"). They apply only when sWindowWidth is above 800. OG-508:
-  sWindowWidth is the modelled surface width (retail_device_screen.h, 854), so
-  CityRender's drawAll and both paths' step-4 compile stream sort. The retail
-  session's runtime drawAll gate stays at 480 (HUD.md "OG-508: Device screen").
-  OPENGANGSTAR_OG508_LEGACY_480=1 (diagnostic) restores the unsorted 480 path.
+  "drawAll list sorts"). They apply only when sWindowWidth is above 800. It is the surface width
+  (retail_device_screen.h, 854), so the lists are sorted.
+  OPENGANGSTAR_OG508_LEGACY_480=1 (diagnostic) gives the unsorted 480 path.
 
-### Removed non-original features
+### What the original does not do
 
-- **Distant low-detail pass.** The `_low.bdae` scenes were appended as their own
-  surface range and drawn with a 9000..20000 "CLowResCitySceneManager"
-  projection, followed by a depth clear. The original never loads them:
+- **Distant low-detail pass.** The original never loads the `_low.bdae` scenes:
   `setLowResCity` 0x2d6d95 is a bare `bx lr`, and no WorldDescriptor consumer
-  reads `unknown12`. Deleted:
-  - `cityCameraMatrix`'s `distantCamera` output;
-  - `CityDrawData::lowDetailEndSurface`;
-  - `CityRender::lowDetailFirstSurface`, `lowDetailEndSurface` and
-    `distantDraws`;
-  - the smoke-test distant check.
-
-  The game_assets loader, owned elsewhere, still decodes
-  `CityDistrict::lowDetailScene`. No renderer code reads it.
+  reads `unknown12`.
 
   OG-517: `CLowResCitySceneManager` has no instance in the original, so the
   port has no model of it. Evidence (llvm-objdump --mcpu=arm1136jf-s of the
@@ -323,12 +288,9 @@ order:
   The reader `sWindowWidth > 800` at 0x2d8260..0x2d826e (GOT +0x35f8,
   `movs #0xc8; lsls #2`, `ble`) therefore never runs in the original. The port
   gives it no code (see retail_device_screen.h).
-- **lodmax and alternate-LOD culling.** These were `CityLodLimit`,
-  `CitySurface::lodLimit` and `lodAlternative`, the appended LOD levels 1+, and
-  the per-surface distance tests. AddXRef keeps level 0 and drops the
+- **lodmax and alternate-LOD culling.** AddXRef keeps level 0 and drops the
   LODSceneNode, so `computeLODLevel` never runs for city xrefs (see LOD above).
-  All of them are deleted. `readCityLodGroup` (bres_scene) and `usableLodModels`
-  (game_assets) remain as decoders.
+  `readCityLodGroup` (bres_scene) and `usableLodModels` (game_assets) are decoders only.
 
 ### Validation
 
@@ -363,11 +325,8 @@ order:
   - **Result.** The draw list is unchanged: 1 registration, 16 batch draws,
     3,132 indices, digest 0x51cf5fe1673f877f. The smoke test checks these
     words and that digest.
-- **Timing and framebuffer dumps.** `presentCity` records the CPU time up to
-  submission and the GPU render-pass time (timestamp queries), and the opening
-  smoke test prints both. `OPENGANGSTAR_FRAME_DUMP=<dir>|<presentCity indices>`
-  writes BMP dumps of those frames when the swapchain allows TRANSFER_SRC.
-  These are validation tools only; they do not change what is drawn.
+- **Framebuffer dumps.** `OPENGANGSTAR_FRAME_DUMP` writes BMP dumps of chosen frames. This is a
+  validation tool only; it does not change what is drawn.
 
 ## Production scene host (OG-200, HOST_INVENTORY.md K23)
 
@@ -434,18 +393,6 @@ order:
 built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESNT_ANY)` come from
 a call that `updateVisibility` never makes (it passes ESNT_UNKNOWN: the call at 0x2ddbfc). The host rejects
 that call instead of inventing a visibility flag for the BulletTraceManager.
-
-**Duplicate for OG-151.** `world_static_batches.cpp` `CityVisibilityHost` duplicates this host
-for the city viewer, and `vulkan.cpp` drives it through `CityStaticBatches`. It differs from the
-production host:
-
-- Its initial flags hide only `roots.billboardNodes`, which equals the step-4 state on the retail
-  city.
-- `updateSpawnPoint`, `destroyCollisionBodies` and `createCollisionBodies` are empty.
-- `dynamicScene` holds only the bullet manager and the lights.
-
-OG-200 does not edit `city_view.cpp` or `vulkan.cpp`. OG-151 should replace `CityVisibilityHost`
-with `RetailWorldVisibilityHost` over the world session.
 
 ## The object category (OG-670)
 

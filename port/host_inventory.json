@@ -213,8 +213,8 @@
    "undecided": 0
   },
   "throw_sites": {
-   "elsewhere: guard": 1345,
-   "elsewhere: undecided": 949,
+   "elsewhere: guard": 1354,
+   "elsewhere: undecided": 978,
    "elsewhere: unported": 2,
    "elsewhere: unreachable": 26,
    "host bodies: guard": 658,
@@ -222,7 +222,7 @@
    "host bodies: unreachable": 72
   },
   "evidence_marks": {
-   "guard": 325,
+   "guard": 327,
    "noop": 43,
    "unreachable": 83,
    "not-applicable": 1,
@@ -457,11 +457,11 @@
   "gate_seam_methods": 0,
   "gate_throws": 0,
   "session_throws": {
-   "guard": 1163,
-   "helper": 46,
+   "guard": 1172,
+   "helper": 47,
    "marked": 208,
    "overridden": 108,
-   "reviewed": 797
+   "reviewed": 825
   },
   "session_unbound_owners": [],
   "session_unfilled_hooks": [],
@@ -9944,7 +9944,7 @@
       "retail_hud.h:664 Frame::sniping",
       "retail_level_object_kinds.cpp:476 weaponType",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType",
       "world_host_controls_foot.cpp:80 WeaponManager::getCurrentWeapon",
@@ -20800,7 +20800,7 @@
       "retail_radio.h:8 ?",
       "retail_radio.h:121 RetailVehicleRadio::onCameraEnter",
       "retail_vehicle.h:792 Tuning::radio",
-      "session_smokes.cpp:1361 std::runtime_error",
+      "session_smokes.cpp:1401 std::runtime_error",
       "world_host_camera.cpp:88 vehicle",
       "world_host_camera.cpp:92 vehicle",
       "world_host_camera.h:22 ?"
@@ -22918,6 +22918,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_achievements.h:112 RetailAchievementState::recordPlayerDeath",
+      "session_achievement_smoke.cpp:23 Achievements",
       "world_host_achievements.h:12 ?",
       "world_host_achievements.h:48 ~RetailAchievementDeathSubject",
       "world_host_achievements.h:64 RetailWorldAchievements::recordDeath",
@@ -24291,7 +24292,7 @@
       "retail_hud.h:664 Frame::sniping",
       "retail_level_object_kinds.cpp:476 weaponType",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType",
       "world_host_controls_foot.cpp:80 WeaponManager::getCurrentWeapon",
@@ -35288,6 +35289,7 @@
      "source": "trailing",
      "native_citations": [
       "retail_achievements.h:112 RetailAchievementState::recordPlayerDeath",
+      "session_achievement_smoke.cpp:23 Achievements",
       "world_host_achievements.h:12 ?",
       "world_host_achievements.h:48 ~RetailAchievementDeathSubject",
       "world_host_achievements.h:64 RetailWorldAchievements::recordDeath",
@@ -42882,7 +42884,7 @@
       "retail_mission.cpp:1656 skipBlockingCommands",
       "retail_mission.h:329 RetailScriptWorldFields::?",
       "retail_mission.h:367 RetailScriptExecution::tick",
-      "session_smokes.cpp:1260 scriptManagerHost",
+      "session_smokes.cpp:1300 scriptManagerHost",
       "world_host_controls_ui.h:19 ?",
       "world_host_script_manager.cpp:165 scripts",
       "world_host_script_manager.cpp:428 RetailWorldScriptManagerHost::skipCutscene",
@@ -43554,7 +43556,7 @@
       "retail_rocket_object.cpp:90 weaponNodeFromUID",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
       "retail_weapon_manager.h:139 Nodes::weaponType",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType"
      ]
@@ -46747,8 +46749,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -48416,7 +48418,7 @@
        "result": "complete"
       },
       {
-       "at": "session_smokes.cpp:1456",
+       "at": "session_smokes.cpp:1496",
        "body": "SessionSmokes::sessionStateSmoke::Probe::onEvent",
        "result": "complete"
       },
@@ -48506,7 +48508,7 @@
      "kind": "real"
     },
     {
-     "at": "session_smokes.cpp:1456",
+     "at": "session_smokes.cpp:1496",
      "cls": "Probe",
      "kind": "real"
     },
@@ -50544,7 +50546,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -51532,7 +51534,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -53174,7 +53176,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -55877,7 +55879,7 @@
       "retail_player.h:474 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:368 RetailPlayerObject::respawn",
       "retail_player_object.h:308 RetailPlayerObject::?",
-      "session_smokes.cpp:868 std::runtime_error",
+      "session_smokes.cpp:896 std::runtime_error",
       "world_host_ai.h:217 RetailWorldAiOwners::?"
      ]
     }
@@ -56985,7 +56987,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -60414,7 +60416,7 @@
      "native_citations": [
       "retail_audio.cpp:1520 changeRadioStation",
       "retail_audio.h:426 RetailAudio::nextRadioStation",
-      "session_smokes.cpp:1530 centre",
+      "session_smokes.cpp:1570 centre",
       "world_host_controls_drive.h:24 ?",
       "world_host_controls_drive.h:100 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:117 RetailWorldHudControlBinding::?"
@@ -63898,7 +63900,7 @@
       "retail_hud.h:664 Frame::sniping",
       "retail_level_object_kinds.cpp:476 weaponType",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType",
       "world_host_controls_foot.cpp:80 WeaponManager::getCurrentWeapon",
@@ -65269,7 +65271,7 @@
       "retail_menu.h:14 ?",
       "retail_menu.h:875 RetailShopHost::retailShopTrigger",
       "retail_mission.h:130 RetailTravelHooks::void",
-      "session_smokes.cpp:2024 ?",
+      "session_smokes.cpp:2073 ?",
       "world_host_kinds.cpp:57 ShopView"
      ]
     }
@@ -66061,7 +66063,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "session_smokes.cpp:1563 menuManager",
+      "session_smokes.cpp:1603 menuManager",
       "world_host_kinds.cpp:208 RetailWorldKindsHost::setRepairCost",
       "world_host_kinds.h:45 ?"
      ]
@@ -66148,8 +66150,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -66237,8 +66239,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -66326,8 +66328,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -68920,7 +68922,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -72048,7 +72050,7 @@
      "source": "trailing",
      "native_citations": [
       "application_world.cpp:123 require",
-      "main.cpp:110 writeMissionStartSave",
+      "main.cpp:111 writeMissionStartSave",
       "menu_runtime_map.cpp:193 availableMissionScripts",
       "menu_runtime_map.h:140 RetailMenuInGameOwners::?",
       "retail_menu.h:535 RetailMenuHost::availableMissionScripts",
@@ -73294,7 +73296,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "session_smokes.cpp:1563 menuManager",
+      "session_smokes.cpp:1603 menuManager",
       "world_host_kinds.cpp:208 RetailWorldKindsHost::setRepairCost",
       "world_host_kinds.h:45 ?"
      ]
@@ -84172,8 +84174,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -96881,7 +96883,7 @@
       "retail_rocket_object.cpp:90 weaponNodeFromUID",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
       "retail_weapon_manager.h:139 Nodes::weaponType",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType"
      ]
@@ -102155,7 +102157,7 @@
       "retail_menu.h:14 ?",
       "retail_menu.h:875 RetailShopHost::retailShopTrigger",
       "retail_mission.h:130 RetailTravelHooks::void",
-      "session_smokes.cpp:2024 ?",
+      "session_smokes.cpp:2073 ?",
       "world_host_kinds.cpp:57 ShopView"
      ]
     }
@@ -111579,7 +111581,7 @@
       "retail_player.h:474 RetailPlayerDoorFeed::respawned",
       "retail_player_object.cpp:368 RetailPlayerObject::respawn",
       "retail_player_object.h:308 RetailPlayerObject::?",
-      "session_smokes.cpp:868 std::runtime_error",
+      "session_smokes.cpp:896 std::runtime_error",
       "world_host_ai.h:217 RetailWorldAiOwners::?"
      ]
     }
@@ -115696,6 +115698,7 @@
       "retail_batch_grid.cpp:254 ?",
       "retail_batch_grid.h:309 RetailTransparentEntry::?",
       "retail_scene_manager.cpp:344 ?",
+      "session_damage_smoke.cpp:71 ?",
       "world_host_boundary.cpp:404 renderVertexCount",
       "world_host_boundary.cpp:518 renderVertexCount",
       "world_host_boundary.cpp:1680 ?"
@@ -115711,6 +115714,7 @@
      "native_citations": [
       "retail_batch_grid.cpp:254 ?",
       "retail_scene_manager.cpp:344 ?",
+      "session_damage_smoke.cpp:71 ?",
       "world_host_boundary.cpp:404 renderVertexCount",
       "world_host_boundary.cpp:518 renderVertexCount",
       "world_host_boundary.cpp:1680 ?"
@@ -116046,7 +116050,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "session_frame_renderer.cpp:523 flushPendingBatch",
+      "session_frame_renderer.cpp:535 flushPendingBatch",
       "world_host_boundary.cpp:737 flush",
       "world_host_boundary.h:242 RetailVideoDriverOrientation::?",
       "world_host_boundary.h:267 ?",
@@ -125020,7 +125024,7 @@
       "retail_menu.h:14 ?",
       "retail_menu.h:875 RetailShopHost::retailShopTrigger",
       "retail_mission.h:130 RetailTravelHooks::void",
-      "session_smokes.cpp:2024 ?",
+      "session_smokes.cpp:2073 ?",
       "world_host_kinds.cpp:57 ShopView"
      ]
     }
@@ -127966,8 +127970,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -128817,7 +128821,7 @@
       "retail_menu.h:610 RetailMenuHost::noOwner",
       "retail_menu.h:805 RetailMenuHost::noOwner",
       "retail_weapon_manager.h:320 RetailWeaponManager::unlockWeapon",
-      "session_smokes.cpp:1847 reviveHost"
+      "session_smokes.cpp:1896 reviveHost"
      ]
     }
    ],
@@ -134714,7 +134718,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "main.cpp:159 writeSessionContinueFallbackSave",
+      "main.cpp:160 writeSessionContinueFallbackSave",
       "retail_achievements.h:55 RetailAchievementState::loadAndApply",
       "retail_mission.cpp:1488 loadAndApplySave",
       "retail_mission.h:423 Call::?",
@@ -134734,7 +134738,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "main.cpp:159 writeSessionContinueFallbackSave",
+      "main.cpp:160 writeSessionContinueFallbackSave",
       "retail_achievements.h:55 RetailAchievementState::loadAndApply",
       "retail_mission.cpp:1488 loadAndApplySave",
       "retail_mission.h:423 Call::?",
@@ -135150,7 +135154,7 @@
      "native_citations": [
       "retail_billboard.h:14 ?",
       "retail_billboard.h:200 RenderResult::render",
-      "session_frame_renderer.cpp:462 std::logic_error",
+      "session_frame_renderer.cpp:474 std::logic_error",
       "world_host_boundary.cpp:583 SunGlowRenderNode",
       "world_host_boundary.cpp:616 ?",
       "world_host_boundary.cpp:624 glow",
@@ -135222,7 +135226,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "main.cpp:161 writeSessionContinueFallbackSave",
+      "main.cpp:162 writeSessionContinueFallbackSave",
       "menu_runtime.cpp:218 save",
       "retail_achievements.h:73 RetailAchievementState::applyLoadGameFallback",
       "retail_mission.cpp:1365 CheckpointScriptManager",
@@ -137103,7 +137107,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -137895,8 +137899,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -137985,8 +137989,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -144391,7 +144395,7 @@
       "retail_loading_screen.h:11 ?",
       "retail_loading_screen.h:40 ?",
       "retail_state_machine.h:120 RetailGSLoading::draw",
-      "startup_loop.cpp:178 ?"
+      "startup_loop.cpp:179 ?"
      ]
     }
    ],
@@ -144716,7 +144720,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -145136,7 +145140,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -145538,7 +145542,7 @@
       "menu_runtime.cpp:363 clearTouches",
       "menu_runtime.cpp:993 std::logic_error",
       "retail_application.cpp:226 RetailApplicationGSMenus::clearTouchScreen",
-      "startup_loop.cpp:375 touchScreen",
+      "startup_loop.cpp:384 touchScreen",
       "win32_touch.h:117 Win32TouchInput::applicationResumed",
       "world_host_mission.cpp:217 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen"
@@ -145671,8 +145675,8 @@
      "native_citations": [
       "retail_state_machine.h:218 RetailGS3DStuff::resume",
       "retail_world_load.h:302 RetailWorldLoader::setLastTime",
-      "session_smokes.cpp:1687 lastTime",
-      "session_smokes.cpp:1703 ?"
+      "session_smokes.cpp:1736 lastTime",
+      "session_smokes.cpp:1752 ?"
      ]
     }
    ],
@@ -155998,9 +156002,9 @@
       "retail_vehicle.h:581 RetailVehicle::?",
       "retail_vehicle.h:591 RetailVehicle::grabSceneNode",
       "retail_vehicle.h:959 Tuning::onSpawn",
+      "session_damage_smoke.cpp:201 fail",
       "world_host_npc_vehicle.h:21 ?",
-      "world_host_vehicle_scene.cpp:275 ?",
-      "world_host_vehicle_scene.h:5 ?"
+      "world_host_vehicle_scene.cpp:275 ?"
      ]
     },
     {
@@ -164206,7 +164210,7 @@
       "retail_achievements.cpp:373 at",
       "retail_achievements.h:98 RetailAchievementState::recordWeapon",
       "retail_save.h:311 RetailSavedStateTarget::lockAllWeapons",
-      "session_smokes.cpp:955 weaponManager",
+      "session_smokes.cpp:983 weaponManager",
       "world_host_achievements.h:21 ?",
       "world_host_achievements.h:87 RetailWorldAchievements::recordWeapon"
      ]
@@ -172979,7 +172983,7 @@
        "result": "empty"
       },
       {
-       "at": "startup_loop.cpp:210",
+       "at": "startup_loop.cpp:211",
        "body": "presentImages::SessionFrameOwner::releaseTargets",
        "result": "empty"
       }
@@ -173001,7 +173005,7 @@
      "kind": "empty"
     },
     {
-     "at": "startup_loop.cpp:210",
+     "at": "startup_loop.cpp:211",
      "cls": "SessionFrameOwner",
      "kind": "empty"
     }
@@ -173035,7 +173039,7 @@
        "result": "complete"
       },
       {
-       "at": "startup_loop.cpp:211",
+       "at": "startup_loop.cpp:212",
        "body": "presentImages::SessionFrameOwner::buildTargets",
        "result": "complete"
       }
@@ -173057,7 +173061,7 @@
      "kind": "real"
     },
     {
-     "at": "startup_loop.cpp:211",
+     "at": "startup_loop.cpp:212",
      "cls": "SessionFrameOwner",
      "kind": "real"
     }
@@ -173095,7 +173099,7 @@
        "result": "complete"
       },
       {
-       "at": "startup_loop.cpp:215",
+       "at": "startup_loop.cpp:216",
        "body": "presentImages::SessionFrameOwner::releaseDevice",
        "result": "complete"
       }
@@ -173117,7 +173121,7 @@
      "kind": "real"
     },
     {
-     "at": "startup_loop.cpp:215",
+     "at": "startup_loop.cpp:216",
      "cls": "SessionFrameOwner",
      "kind": "real"
     }
@@ -173155,7 +173159,7 @@
        "result": "complete"
       },
       {
-       "at": "startup_loop.cpp:221",
+       "at": "startup_loop.cpp:222",
        "body": "presentImages::SessionFrameOwner::rebuildDevice",
        "result": "noop",
        "evidence": [
@@ -173185,7 +173189,7 @@
      "kind": "real"
     },
     {
-     "at": "startup_loop.cpp:221",
+     "at": "startup_loop.cpp:222",
      "cls": "SessionFrameOwner",
      "kind": "empty"
     }
@@ -174944,7 +174948,7 @@
      "native_citations": [
       "retail_audio.cpp:1520 changeRadioStation",
       "retail_audio.h:426 RetailAudio::nextRadioStation",
-      "session_smokes.cpp:1530 centre",
+      "session_smokes.cpp:1570 centre",
       "world_host_controls_drive.h:24 ?",
       "world_host_controls_drive.h:100 RetailWorldControlsDrive::nextRadioStation",
       "world_host_hud.h:117 RetailWorldHudControlBinding::?"
@@ -175221,7 +175225,7 @@
       "retail_mission.cpp:1656 skipBlockingCommands",
       "retail_mission.h:329 RetailScriptWorldFields::?",
       "retail_mission.h:367 RetailScriptExecution::tick",
-      "session_smokes.cpp:1260 scriptManagerHost",
+      "session_smokes.cpp:1300 scriptManagerHost",
       "world_host_controls_ui.h:19 ?",
       "world_host_script_manager.cpp:165 scripts",
       "world_host_script_manager.cpp:428 RetailWorldScriptManagerHost::skipCutscene",
@@ -176133,8 +176137,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -177002,7 +177006,7 @@
       "retail_mission.cpp:1656 skipBlockingCommands",
       "retail_mission.h:329 RetailScriptWorldFields::?",
       "retail_mission.h:367 RetailScriptExecution::tick",
-      "session_smokes.cpp:1260 scriptManagerHost",
+      "session_smokes.cpp:1300 scriptManagerHost",
       "world_host_controls_ui.h:19 ?",
       "world_host_script_manager.cpp:165 scripts",
       "world_host_script_manager.cpp:428 RetailWorldScriptManagerHost::skipCutscene",
@@ -182801,7 +182805,7 @@
       "retail_gs_menus.h:27 ?",
       "retail_state_machine.cpp:212 bound",
       "retail_state_machine.h:273 RetailApplicationStates::pushCarRentalMenu",
-      "session_smokes.cpp:2040 ?",
+      "session_smokes.cpp:2089 ?",
       "world_host_kinds.h:47 ?"
      ]
     }
@@ -189143,7 +189147,7 @@
       "retail_hud.h:664 Frame::sniping",
       "retail_level_object_kinds.cpp:476 weaponType",
       "retail_save.h:312 RetailSavedStateTarget::lockAllWeapons",
-      "session_smokes.cpp:956 weaponManager",
+      "session_smokes.cpp:984 weaponManager",
       "world_host_controls_foot.cpp:66 RetailWorldControlsFoot::playerWeaponType",
       "world_host_controls_foot.cpp:75 RetailWorldControlsFoot::currentWeaponType",
       "world_host_controls_foot.cpp:80 WeaponManager::getCurrentWeapon",
@@ -205857,8 +205861,8 @@
       "retail_gs_failure.h:240 RetailGSFailure::retailPushGSFailure",
       "retail_gs_menus.h:248 RetailGSFade::retailPushGSInGameMenu",
       "retail_state_machine.h:258 RetailGS3DStuff::?",
-      "session_smokes.cpp:1198 ?",
-      "session_smokes.cpp:2040 ?"
+      "session_smokes.cpp:1237 ?",
+      "session_smokes.cpp:2089 ?"
      ]
     }
    ],
@@ -213031,7 +213035,7 @@
   },
   "main.cpp": {
    "guard": 8,
-   "undecided": 26
+   "undecided": 27
   },
   "menu_raster.cpp": {
    "guard": 2
@@ -213450,17 +213454,29 @@
    "guard": 1,
    "undecided": 12
   },
+  "session_achievement_smoke.cpp": {
+   "guard": 3,
+   "undecided": 15
+  },
+  "session_damage_smoke.cpp": {
+   "guard": 4,
+   "undecided": 5
+  },
   "session_frame_renderer.cpp": {
    "guard": 24,
-   "undecided": 3
+   "undecided": 4
   },
   "session_script_checks.cpp": {
    "guard": 17,
    "undecided": 18
   },
   "session_smokes.cpp": {
-   "guard": 65,
-   "undecided": 41
+   "guard": 66,
+   "undecided": 47
+  },
+  "session_street.h": {
+   "guard": 1,
+   "undecided": 1
   },
   "session_ui_compare.cpp": {
    "undecided": 3
@@ -217114,7 +217130,7 @@
    "path": "session",
    "file": "session_frame_renderer.cpp",
    "function": "SessionFrameRenderer::prepare",
-   "hash": "d01a0528dc9f",
+   "hash": "e44fb5324938",
    "evidence": "OG-765",
    "anchors": "",
    "reason": "Checks that the records name each other as RetailWorldSessionBoundary recorded them. Nothing moves the batch grid node, a child of the root: attachBatchGrid makes it with the identity and OnAnimate multiplies that by the root's. setFog has one caller, load step 12."
@@ -217284,7 +217300,7 @@
    "path": "session",
    "file": "main.cpp",
    "function": "*",
-   "hash": "3dd82b750bc6",
+   "hash": "48ba6dd8e86f",
    "evidence": "OG-765; OG-760",
    "anchors": "",
    "reason": "Command line checks, smoke test set-up, and files or a window that cannot be opened at the start."
@@ -218094,7 +218110,7 @@
    "path": "session",
    "file": "session_frame_renderer.cpp",
    "function": "*",
-   "hash": "808b5440706e",
+   "hash": "ad5d502bed5b",
    "evidence": "OG-765",
    "anchors": "",
    "reason": "A check of an identity that the session recorded and of the pipeline that this file built, and the failed file of a picture dump, which only a switch for automated runs asks for."
@@ -218114,7 +218130,7 @@
    "path": "session",
    "file": "session_smokes.cpp",
    "function": "*",
-   "hash": "9ce6569dd85c",
+   "hash": "d15908f624e6",
    "evidence": "OG-765",
    "anchors": "",
    "reason": "Failures that an automated run reports. The code runs only with a smoke test or a soak switch."
@@ -218468,6 +218484,26 @@
    "evidence": "OG-762",
    "anchors": "",
    "reason": "A wrong value of the test variable OPENGANGSTAR_AUDIO_FAULTS, and two signals of a lost sound output (WaveDeviceError), which WaveOutputs::open and the sound code catch: the game goes on in silence."
+  },
+  {
+   "mark": "guard",
+   "path": "session",
+   "file": "session_achievement_smoke.cpp",
+   "function": "*",
+   "hash": "e56dc65dc50e",
+   "evidence": "OG-581",
+   "anchors": "",
+   "reason": "Failures that an automated run reports. The code runs only with --achievement-smoke-test."
+  },
+  {
+   "mark": "guard",
+   "path": "session",
+   "file": "session_damage_smoke.cpp",
+   "function": "*",
+   "hash": "89503e01a7f0",
+   "evidence": "OG-536",
+   "anchors": "",
+   "reason": "Failures that an automated run reports. The code runs only with --car-damage-smoke-test."
   }
  ]
 }

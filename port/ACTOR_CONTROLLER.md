@@ -2,9 +2,7 @@
 
 OG-008 ports the direct Player walk/run command and scripted-arrival slice using
 the native actor body, custom metadata, steering policy and sampled root-motion
-intent. It does not replace the launcher's city preview movement or claim a
-complete Player::Update. Production actor instance/catalog/scene bindings remain
-required; the interfaces below make those dependencies mandatory.
+intent. The complete Player update is `RetailPlayerObject::update` (PLAYER.md). The interfaces below name what this part needs from its owner.
 
 ## Original evidence
 
@@ -113,32 +111,12 @@ it does not execute the whole Player update. Scene turns, weapon operations,
 animation selection and target operations are explicit captured boundaries.
 These are independent behavioral fixtures, not a full native/original game run.
 
-## Remaining production prerequisites
+## In the game
 
-- Genuine loaded player actor instance and retained source-to-runtime root/skin
-  identity, absolute matrix, scene transform and raw bbox updates; source CityNode
-  indices alone are not live scene identities.
-- Original full animation catalog/interval/root binding and reload-before-commit
-  (OG-036); this controller owns only its three getSpecificAnimation requests.
-- Loaded height scene/factory/absolute-transform adapter (OG-035), real jump
-  surfaces and local terrain initialization at original call sites.
-- Complete Player Update gates and ordering, turn progression, switchAnim,
-  ordinary/jump height-Z update, quaternion/shadow/scene sync, target/combat and
-  input policy. applyAnimationStep does not silently consume switchAnim intent.
-- Live game contact host for actual NPC/vehicle/rocket/damage/path operations and
-  real vehicle collection for the shared world. Present actors cannot be hidden
-  behind empty hosts. NPC/vehicle/AI movement is not ported by this slice.
-- Bind native movement state to VM actorMove/StopObject with real command order
-  and independent actor advancement; replace compiled cinematic approximations
-  only after the above bindings are genuine.
+`RetailCharacter`, `RetailPlayerObject` and `RetailNpc` own the actors of the session and run the complete update order
+(CHARACTER.md, PLAYER.md, NPC.md).
 
-The launcher build/play actions remain available, but the existing preview walk
-code is not reclassified as this controller. No gameplay or mission progression
-was used to validate this work.
-
-OG081 expands the selection leaf to its complete original request domain.
+OG081: the selection leaf covers the complete original request domain.
 Release and Debug each compare10,896 actual original request/context/weapon
 combinations, including signed extremes, with exact results and context-memory/
-weapon access traces. Native dumps match byte-for-byte across configurations;
-all41 integration tests pass. This does not broaden the outer Player update
-or invent weapon, target or animation-scene hosts.
+weapon access traces. Native dumps match byte-for-byte across configurations.

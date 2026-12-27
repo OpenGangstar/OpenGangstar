@@ -153,8 +153,7 @@ collision 0x313385, explode 0x3130a1 and repair 0x30b9a5 (collision and repair
 windows executed; explode from matched source): an unequal `__aeabi_fcmpeq` result stores
 the runtime weight and arms byte88, so NaN always stores and -0 never replaces
 +0. Each caller's add, `> 1` clamp or zero value, front/back dot selection,
-health and texture effects belong to the unported Vehicle owner and are not
-implemented here.
+health and texture effects belong to `RetailVehicle` (VEHICLE.md).
 
 CarFactory must be the Scene's first composition, it rejects a different
 active factory and, once released, the Scene rejects every later composition:
@@ -220,7 +219,6 @@ bound-Pose transfer safeguards remain active.
 Default and CarFactory loaded software process composition are implemented
 here, including CarFactory skin-node bounds. The Vehicle damage
 arithmetic/controller, the CustomBillboardSceneNode, CGameFactory, general attached animator update, hardware
-batch deformation, GPU upload/draw and outer vehicle/actor scheduling are
-separate integration work. The caller must supply the genuine loaded handle
+batch deformation, GPU upload/draw and outer vehicle/actor scheduling are other components (DEFORMATION.md, VEHICLE.md, SCENE_MANAGER.md, WORLD_UPDATE.md). The caller must supply the genuine loaded handle
 and use the existing graph/pose/material owners; this module does not fabricate
 those systems or claim a complete vehicle controller.

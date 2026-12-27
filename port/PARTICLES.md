@@ -20,11 +20,8 @@ smoke/fire pool: vehicle smoke/fire and the weapon explosion are the same BRES p
 | `PSRandom` in `RetailParticleSystem::rand` | `PSRandom::Rand` 0x209bc9 (seed 123456789, reset by `init`) |
 | `retail_trail.*` `RetailTrail` | `Trail::Init` 0x348ef1 / `CreateMeshSceneNode` 0x348cfd (index pattern), `Update(v,v,bool)` 0x348ba5, `AddPoint` 0x348a61, `BuildPoint` 0x348735, `Update()` 0x3485f1, `ModifyLife` 0x348491, `SetSegmentWidth` 0x348489, `SetLastAddedPoint` 0x3484e5, `CleanUp` 0x3484f5 |
 | `RetailTrailManager` | `TrailMgr::Init` 0x349189, `AllocTrail` 0x349231, `FreeTrail` 0x349051, `Update` 0x3490f9, `SetSegmentWidth` 0x349121, `CleanUp` 0x349149 |
-| `city_particles.*` | city adapter only: `cityParticleWorld`, `cityParticleParameter`, `cityParticleBirthRate`, `cityParticles`. The old approximate `CityParticleSimulation`, `sampleCityDiffuseColor` and `cityParticleColor` are removed (OG-160). |
-| `retail_particle_effect.*` `RetailParticleEffect` | one particle scene (scene graph, constructScene animator, timeline) for CityRender, over the session's `RetailActorScene` and `RetailColladaAnimator` (OG-675) |
 | `cityParticleSystem` (`retail_particles.*`) DiffuseColorTrack hook | `CAnimationTrackEx::getValue(SAnimation const&, int, void*, int&, bool)` 0x28e5f9 (track vt+0x3c as `applyPColor` calls it): `sampleRetailColorTrack(track, timeMs, true, baseWord)` over `readCityColorAnimationTracks` (OG-160) |
-| `cityParticleParameter` / `cityParticleBirthRate` | CFloat track (`constructAnimation` 0x297495, vtable 0x4996c4) through `CAnimationTrack::applyValue(int, void*, bool)` 0x28dc6d (OG-160) |
-| city_view `poseCityParticles` | `RetailParticleSystem::renderData` over the ETS_VIEW matrix, expanded through its indices into 6 nonindexed vertices per particle (OG-160) |
+| The keys of `CityParticleParameter` (bres_particles.h), the birth rate among them | CFloat track (`constructAnimation` 0x297495, vtable 0x4996c4) through `CAnimationTrack::applyValue(int, void*, bool)` 0x28dc6d (OG-160) |
 
 Model order and RNG consumption follow the traced call order of the original `update`: all new
 particles' color offsets/lengths, then sizes, then positions (three draws each), then motion
@@ -56,9 +53,9 @@ Vehicle (`RetailVehicleHost`, retail_vehicle.* owner):
   `GS3DStuff::update`: `manager.update()` once per frame (after the vehicles step).
 * Status (OG-161): the vehicle side is native. `RetailVehicle` owns wheelTrails (`tireTrails()`) and
   runs the four items below itself over `RetailVehicleHost::trailManager()` (GS3DStuff::GetTrailMgr).
-  `retailLoadGs3dTrailManager` is the GS3DStuff::load init. Both production paths create the
-  manager and call `update()` after the vehicles each frame. The session draws the trails (OG-651,
-  SCENE_MANAGER.md "OG-651: the tire trails' nodes"); CityRender skips them (OG-654).
+  `retailLoadGs3dTrailManager` is the GS3DStuff::load init. The session creates the
+  manager, calls `update()` after the vehicles each frame and draws the trails (SCENE_MANAGER.md "OG-651: the
+  tire trails' nodes").
 * `updateTireTrail(vehicle, wheel, alpha, p)`: `auto*& t = trails[wheel]; if (!t) t = manager.allocTrail();
   if (!t) return; t->setColor(0, 0, 0, alpha); t->update(p, {0, 0, 1}, false);`
 * `stopTrails`: `t->stop()` on every present wheel trail. `freeTrails` (and `stopDriving` 0x3091c2):
@@ -77,9 +74,6 @@ Weapon effects (`RetailExplosionHost`, retail_weapon_effects.* owner):
   `onAnimate(sceneManagerTimeMs)`. `restartExplosionTimeline` only restarts the scene timeline;
   the particle clock is the scene-manager time.
 * Draw with `renderData(view, materialColor, vertices, indices)` (view = driver ETS_VIEW).
-* Status: CityRender's smoke, fire and explosion (`CityVehicleEffect` in vulkan.cpp) are
-  `RetailParticleEffect`s since OG-675. They no longer follow the hand-written steps above; see
-  "OG-675" below.
 
 Color (OG-160): `applyPColor` calls the DiffuseColorTrack's track object (SAnimation+0x1c, from
 `getAnimationTrackEx` 0x2949f9) at vt+0x3c = `CAnimationTrackEx::getValue` 0x28e5f9 with
@@ -90,13 +84,12 @@ to `hint`; the incoming hint and color are not read. `cityParticleSystem` theref
 `sampleRetailColorTrack(track, timeMs, true, track.baseWord)` on the scene's
 `__irrlicht_Diffuse_color` track and throws for a relocated base word (a heap address).
 
-Scene node (OG-231, ACTOR_SCENE.md): `RetailActorScene` now constructs the
+Scene node (OG-231, ACTOR_SCENE.md): `RetailActorScene` constructs the
 `collada::CParticleSystemSceneNode` of every SInstanceEmitter, with type `daep` and UID = SEmitter
 name. It is a `RetailActorParticleSystem` over `cityParticleSystem` and the prepareMaterial'd root
 library material. `RetailActorSceneNode::onAnimate` drives `update` with the node absolute as
 world matrix (OnAnimate 0x2a7189). `retailActorSceneDrawList(..., activeCameraView)` registers
-and draws it. The node's particle words and render vertices equal this port's (`cityParticleSystem`
-and `poseCityParticles`) for the same inputs:
+and draws it. The node's particle words and render vertices equal those of `cityParticleSystem` alone for the same inputs:
 
 * 4 force-free scenes x 90 frames;
 * 74,708 particle words;
@@ -112,7 +105,7 @@ parameters have no settings field and throw at construction (WORLD_LOAD.md "Fact
 and bound (CForceSceneNode, attach 0x2a7c31), but their application is unported, so animating
 those nodes throws.
 
-## One implementation in both city modes (OG-675)
+## The effects of the game (OG-675)
 
 The retail data has six emitters (all 359 `.bdae` files read), all box domains:
 
@@ -131,7 +124,7 @@ word: its property 25 track (vtable 0x49856c) writes the whole SColor, which is 
 the track's alpha in the top byte. `postLoadProcess` 0x2ae0a9 stores only SAnimation+0x1c and the sampler source
 pointers, so +0x20 still points at the next record, whose word is 4 (SKY.md). The fire's colour is therefore
 (4, 0, 0, alpha): the original's `applyValue` 0x28dc6d, executed over a target filled with 0xcc, leaves
-04 00 00 ff. The library's bright diffuse colour, which CityRender used, never reaches the screen.
+04 00 00 ff. The library's bright diffuse colour never reaches the screen.
 
 The review ran the original from the file's bytes to its GL calls (`port/build/reviews/OG-675/review/probe/e2e.py`):
 `constructScene` 0x297d8d with the game's factory, `SetMaterialType`, `jumpTo`, the root's `OnAnimate`, `render` 0x2ab179
@@ -154,23 +147,19 @@ red.
 frame. `CTimelineController::jumpTo` 0x2b292d clears +0x38 and +0x39, so the next frame advances by 0. The
 explosion plays once; `ExplosionAnimCallback` 0x32f611 hides its node at the end, with the remaining particles.
 
-**What CityRender did.** It applied only the BirthRate track, let smoke and fire loop, drew them with the
-library's diffuse colour and kept the explosion's last particles. `RetailParticleEffect` replaces all of that: it
-owns the session's own `RetailActorScene` and `RetailColladaAnimator` and only holds the timeline.
-
 **The dark squares.** `Vehicle::Update` puts the fire on type 25 when the wreck starts to fade. `fire.tga` is opaque
-and its background is dark, so every living fire particle becomes an opaque square: dark orange with the old
-colour, black with the original's. The original shows them only when the fade starts within the particles' last
+and its background is dark, so every living fire particle becomes an opaque black square. The original shows them only when the fade starts within the particles' last
 second. The fade's timer (+0x3c0) is not written by the Vehicle constructor 0x30a955 (executed over memory
 filled with 0xcc, it keeps 0xcccccccc). `Vehicle::repair` 0x30b9a5 and `OnDespawn` 0x310e75 store -5000. In a
 pool car's first life the original therefore fades from whatever its heap memory held; after its first despawn it
-waits 5 s, and the fire is gone by then. CityRender makes a new `RetailVehicle` for every spawn, and
-that starts at 0, so its wrecks always fade at once and show the squares.
+waits 5 s, and the fire is gone by then. Since OG-536 the port's timer starts at -5000 (VEHICLE.md "The wreck of a car that was
+never repaired"): every wreck lies for 5 s first, and the fire is gone by then.
 
-**Check.** `retail_particle_effect_test` compares smoke, fire, explosion and blood with values computed by the
-original's code (`tests/retail_particle_effect_original.inc`, written by
-`port/build/reviews/OG-675/review/probe/effect_gen.py`): 90 frames each of settings, particle words, material colour and
-12,740 drawn vertices, all but the colour and the count as hashes. It also requires that the session's own draw list gives the same vertices.
+How the type reaches the fire: the fade calls `GS3DStuff::SetMaterialType` (+16 scene, 25) at 0x3149e6 and SetAlpha at
+0x3149f4. `Vehicle::grabSceneNode` hangs smoke and fire under the car's smoke dummy (addChild at 0x3107c0 / 0x3107ce), and the
+recursion visits every child. In the vtable of `CParticleSystemSceneNode` (0x49da40) vt+0x94 is getMaterial 0x2a7c0d and
+vt+0x98 getMaterialCount 0x2a7c05. `ISceneNode::setMaterialType` 0x2729b8 writes SMaterial +4 and dirty |= 1, and `render`
+0x2ab179 binds that material at every draw (0x2ab22c..0x2ab236). SetAlpha 0x2df34c does not reach a 'daep' node.
 
 ## Evidence
 
@@ -225,8 +214,6 @@ oracle); the behavioural change is the integer time argument.
   by the original and are not compared.
 * `prepareMaterial`'s lookup of the diffuse animation by name is assumed to select the scene's
   only `__irrlicht_Diffuse_color` track (each retail particle scene has exactly one).
-* CityRender does not draw blood splashes (`p_blood_00`): city_view.cpp counts them. The session does.
-* CityRender does not draw the trails yet (OG-654). The session does (OG-651).
 
 OG-161: the OG-108/OG-109/OG-142 vehicle fixture now runs the original `TrailMgr` (Init, AllocTrail,
 Trail::Update, the +0x4c stop, FreeTrail, SetSegmentWidth, Update) inside the original vehicle

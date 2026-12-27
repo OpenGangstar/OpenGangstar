@@ -27,8 +27,7 @@ cursor. Its field order is native typed storage, never the ARM memory layout:
 
 Defaults come from actual PhysicInfo::Reset `0x319cd5`. Existing real height
 reset restores them through RetailHeightState{}. Explicit selected-triangle or
-scene initialization preserves the cursor, as original Init does. The existing
-GetHeightFrom future binding must copy only the original three +76/+78/+80
+scene initialization preserves the cursor, as original Init does. The GetHeightFrom binding copies only the original three +76/+78/+80
 fields; it must not silently copy +82/+84 merely because native storage groups
 them. Neither ordinary lane7 visit words nor height-query generations are
 modified by random-position selection.
@@ -84,9 +83,7 @@ The original external call at PLT `0x1c4664` resolves through `.rel.plt` to libc
 `lrand48`, not Irrlicht::Randomizer. `RetailRandomPositionSource::lrand48` is a
 mandatory genuine shared-source binding returning its nonnegative31-bit value.
 This component does not create a private per-NPC stream, choose a new seed,
-replace global consumption or claim that the full application RNG is bound.
-Its future world host must supply the shared seed/state and all other original
-consumers. Tests supply deterministic recorded import results while executing
+or replace global consumption. The session binds the shared stream (RANDOM48.md). Tests supply deterministic recorded import results while executing
 the full original search and helper bodies.
 
 Native errors explicitly reject an invalid mode, malformed/unmapped material

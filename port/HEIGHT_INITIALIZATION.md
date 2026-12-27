@@ -2,8 +2,7 @@
 
 OG030, baseline330d2de. The original scene and point helper boundaries are implemented
 in retail_height.h/.cpp, with isolated native and original-backed tests. The two
-overloads remain distinct; neither is a nearest-Z query. Complete production scene
-loading and actor initialization remain explicit host prerequisites.
+overloads remain distinct; neither is a nearest-Z query. SCENE_HEIGHT_BINDING.md describes the loaded scene they run over.
 
 ## Original entry points and wrapper boundary
 
@@ -116,11 +115,7 @@ recognized global heightmap node; subsequent helper info assignments do not grab
 individual selected nodes. Native borrowed records replace that ARM reference-count
 mechanism with an explicit owning-host lifetime requirement.
 
-CityScene retains source bytes, ordered parent relationships and local transform
-data. The current decoder does not expose the raw SMesh bbox or runtime node type.
-Those values must not be guessed from generic nodes. A typed scene adapter can
-require genuine supplied fields; a later decoded-scene binding remains explicit
-until loader/runtime-type and transform composition are proved.
+CityScene retains source bytes, ordered parent relationships and local transform data. The raw SMesh bbox and the runtime node type come from the scene binding (SCENE_HEIGHT_BINDING.md) and must not be guessed from generic nodes.
 
 ## Native API and read timing
 
@@ -209,14 +204,9 @@ Both Vulkan menu smoke tests exit0; they do not instantiate the new production
 scene bindings or establish gameplay parity. No manual missions or playthrough
 are used.
 
-## Remaining production boundaries
+## Inputs
 
-The host still must provide the actual loaded global heightmap identity, runtime
-node tags, raw bbox and absolute positions, and retain the decoded mesh/navigation
-and node storage. Generic CityScene local transforms are not silently promoted to
-the final loaded hierarchy. Dynamic mesh/topology replacement requires a new valid
+The host provides the loaded global heightmap identity, runtime
+node tags, raw bbox and absolute positions, and retains the decoded mesh/navigation
+and node storage (SCENE_HEIGHT_BINDING.md). Dynamic mesh/topology replacement requires a new valid
 context; only the documented live bbox/translation fields may change between calls.
-This slice does not port GS3DStuff scene construction, full Character initialization,
-scene ownership/reference counting, vehicle transfer or the actor/game-loop binding.
-The existing on-foot body, jump and terrain components remain independently tested
-prerequisites. Existing local-cliff capacity and original world bounds stay unchanged.

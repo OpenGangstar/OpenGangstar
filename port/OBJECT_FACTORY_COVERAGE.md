@@ -1,10 +1,8 @@
 # Original object factory coverage
 
-This records original factory dispatch and remaining native ownership work. It
-does not claim that native concrete object constructors or loading are complete.
-The complete indexed payloads are retained by `CityMetatypeCatalog`; existing
-typed asset decoding and bounded subsystem implementations are separate from a
-genuine game object with its full lifecycle.
+This records the original factory dispatch. `RetailGameObjectManager` ports it (GAME_OBJECT_MANAGER.md), and the
+session registers a creator for each class of the table below.
+The complete indexed payloads are retained by `CityMetatypeCatalog`.
 
 ## Original entry points
 
@@ -81,7 +79,7 @@ reader. Catalogue retention keeps all200 tail bytes and all invalid-slot bytes.
 No additional field meanings are inferred from the tails. The ordinary framed
 loader's explicit seek permits those original partial reads.
 
-## Validation boundaries and remaining implementation
+## Validation
 
 Root executed the actual ARM dispatch and typed stream readers for all193 active
 records, then all172 valid return-object metatype wrappers. Five synthetic
@@ -98,11 +96,3 @@ Ignored reproducible artifacts are in `port/build/reviews/OG-098`: `probe.py`,
 `dispatch-results.json`, symbol inventory and disassembly windows. Retail bytes,
 original binaries and reference execution dependencies are not native runtime
 dependencies and are not committed.
-
-Remaining work includes genuine canonical LevelObject state and lifecycle,
-ordered intrusive lists, actual concrete class construction and Load/WarmUp,
-scene pools, physics/contact teardown, all specialized behavior, and the real
-ordered world/VM/Player host. Existing native scalar weapon, actor scene,
-animation, deformation, target and asset components must compose into those
-same objects; they do not substitute for complete factories. There is no new
-production stub, callback-only factory or second entity registry in this change.

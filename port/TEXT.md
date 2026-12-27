@@ -150,16 +150,15 @@ and `switchPack` of the selected language, then `getString(id)`. There is no
 second id resolution and no fallback to english (the original has none; retail
 ships every sheet the port reads in all six languages).
 
-- `loadCityOpening` (`city_assets.cpp`) resolves the mission titles and
+- The Script VM resolves the mission titles and
   completion texts, the dialogue lines, the route objectives, the tutorial
   titles and texts (global sheet) and the failure title 0x304d and prompt
-  0x5001. The port's own sheet checks remain as validation: a dialogue line
-  must be on sheet 4 (ch2), an objective on sheet 4 or 6 (ch3), a tutorial
-  label on sheet 3 (global). The `ch2.character` table is no longer read: the
-  original Dialog command shows only `getString(textId)` in slot 2, so the
-  `speaker: ` prefix the port drew was its own.
+  0x5001 through the session's StringManager. A dialogue line
+  is on sheet 4 (ch2), an objective on sheet 4 or 6 (ch3), a tutorial
+  label on sheet 3 (global). The original Dialog command shows only `getString(textId)` in slot 2, without
+  the speaker's name.
 - `menu_runtime.cpp` labels the menu pages with menu-sheet ids (0x1000 | index).
-- `vulkan.cpp` resolves the skip button text 0x1028 and the shop title 0x1058.
+- The skip button text is 0x1028, the shop title 0x1058.
 
 So every text now carries the `loadPackSheet` transform. The dialogue (slot 2),
 mission title (slot 11) and objective (slot 9) texts reach MenuManager and the

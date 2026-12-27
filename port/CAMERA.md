@@ -5,8 +5,8 @@ renderer-independent component. `tests/retail_camera.cpp` replays fixtures from
 an execution of the original code and compares the results bit for bit.
 Since OG-148 the production camera is this component: one `RetailCameraManager`
 per loaded world drives rendering, visibility and the player movement basis
-(see "Production integration (OG-148)"). This file sets out the contract, how
-production meets it, and what remains unbound.
+(see "In the game"). This file sets out the contract, how
+production meets it, and the limitations.
 
 ## Original structure
 
@@ -36,7 +36,7 @@ production meets it, and what remains unbound.
 | CameraManager::processTouch | 0x332bf1 | `processTouch` |
 | CameraManager::processTouchRelease | 0x333095 | `processTouchRelease` (returns the decision; see below) |
 | CameraManager::getClickedTarget | 0x332cf5 | `retailCameraClickedTarget` |
-| CameraManager::tappedTarget | 0x332f95 | `cityCameraTap` + `CityPlayback::tappedTarget` (city_view, OG-449) |
+| CameraManager::tappedTarget | 0x332f95 | `ApplicationPlayInput::tappedTarget` (application_input.cpp) over `retailCameraClickedTarget` |
 | CSceneCollisionManager::getRayFromScreenCoordinates | 0x282681 | `retailVisibilityRayFromScreen` (retail_visibility, OG-449) |
 | aabbox3d::intersectsWithLine(line3d) and its (middle, vector, half) form | 0x27e441, 0x27e141 | `retailCameraBoxIntersectsLine` |
 | AnimatableType<vector3d<float>>::Update | 0x331df5 | `RetailCameraTransition::update` (all four modes) |
@@ -243,9 +243,6 @@ shake arithmetic makes the test fail at update #163.
 
 ## Integration contract
 
-These are the rules for replacing the production camera in `city_view` and
-`vulkan.cpp`.
-
 1. **Construction.** Create one `RetailCameraManager` per loaded world. Set
    `node.farValue = 9000` where GS3DStuff::load step 5 does. World load calls
    `enterMode(0, player, 0, 0)` (`RetailWorldLoadHost::cameraEnterPlayerMode`)
@@ -324,140 +321,70 @@ These are the rules for replacing the production camera in `city_view` and
    - mode 3 without a scene camera;
    - `goBehind` without an owner.
 
-   The port also requires `enterMode(4)` with a player, as the original does.
+The port also requires `enterMode(4)` with a player, as the original does.
 
-## Production integration (OG-148)
+## In the game
 
-`city_view` owns the production host and `vulkan.cpp` owns the frame and the
-callers.
+The application owns one `RetailCameraManager`. `RetailWorldSession` binds it to the world ("World camera host part
+(OG-202)", below), and `ApplicationPlayInput` (application_input.cpp) gives it the touches.
 
-- **Ownership.** `CityRender::camera` is one `CityCameraWorld` per loaded
-  world: the `RetailCameraManager`, the camera's `RetailRandom48`, the lock
-  target identities and the listener arguments. `CityPlayback` holds the two
-  original fields the cameras share with gameplay:
-  - `playerCameraOffset`, the Character camera offset. It starts at (0,1,0),
-    as `PlayerTest::ResetPlayerTest` sets it;
-  - `cameraShakeTimer`, `Explosion::s_cameraShakeTimer`.
-- **Load.** `loadCityCamera` runs when the world exists, before the load
-  frame is presented:
+- **Load.** Before the first frame:
   - `setFarValue(9000)`;
   - `enterMode(0, player, 0, 0)`;
-  - `setTouchScreenInputs(!inCinematic)`.
+  - the touch input is on outside a cinematic.
 
   The load frame precedes the first GS3DStuff::update, so it does not update
   the camera.
-- **Frame.** The game loop accumulates each frame's elapsed time. The frame's
-  `presentCity` then calls `stepCityCamera`, after the player, vehicle, door
-  feed and script updates of that frame. It applies, in order:
-  1. this frame's script camera commands;
-  2. PlayerTest::_SetTarget's camera switch;
-  3. `CameraManager::update(elapsed ms)`.
+- **Frame.** `CameraManager::update` runs in GS3DStuff::update after ScriptManager::update (rule 2).
 
-  Smoke-test fixtures that present without a loop frame update with 0 ms.
 - **Reading the camera.** Everything reads the node:
   - `cityCameraMatrix(node, aspect)` builds the Vulkan view-projection from
     `node.position`/`target`/`up` (with OnRegisterSceneNode's +0.5 X
     adjustment) and `node.fov`/`nearValue`/`farValue`;
   - `RetailVisibilityCamera` gets the same node fields;
-  - the transparent sort eye and the spawn query use the node too.
-- **`CityCameraHost` objects.**
-  - **Player:** `CityPlayback::player`, or the opening placement before the
-    player spawns.
-  - **Vehicle:** `CityPlayback::vehicle`.
-  - **Payphone pursuer:** a lock target.
-  - **Loco opponents:** lock targets, `lockTargetBase + i`.
+  - the transparent sort eye and the spawn points use the node too.
+- **Object queries.**
 
-  The host answers each call from production state:
   - `GetFront`/`GetRight` are the negated placement matrix columns 1 and 0,
     and the scene Z axis is column 2.
-  - Character +0x9c is the Bip01 world height above the floor in the
-    player's gameplay clip (run, punch or idle loop). The production keeps
-    Bip01 in the skeleton above a floor placement, so `GetPosition().Z` is
-    floor + that height.
-  - `PhysicAttributes::GetHeight` is `CityTerrain::groundContact` under the
-    point.
-  - `getVelDirec` is the sign of the production speed along the heading
-    above 0.00001 m/s.
-  - `GetSpeed` is `|speed| / 100 / 1000 * 3600` (km/h, as `GetSpeed`
-    0x307ba5 computes it from m/s).
+  - `GetSpeed` is `|speed| / 100 / 1000 * 3600` (km/h, `GetSpeed` 0x307ba5).
   - +0x50/+0x44 are GetRight/GetFront of the unrolled heading:
     `Vehicle::_setYaw` rotates (−1,0,0) and (0,−1,0) by the body yaw.
   - +0x3a4..+0x3b4 are `Structs::Vehicle` +164/+152/+100/+144/+140. Vehicle.cpp
     `Load` confirms this mapping (cameraMinDistance, cameraSideDistance,
     cameraPositionHeight, cameraLookHeight, cameraLookAhead).
-- **Callers.**
-  - The OG-140 PlayerTest car interaction (`CityPlayerCarHost`) now performs
-    its camera calls:
-    - `enterCar`: `enterMode(2, car, 0.1)` after the close-door clip;
-    - case 6: `goToSide(left)`;
-    - `_SetTarget(0, changeCamera)`: the mode-1 / flags240 rule;
-    - `exitCar(true)`: `enterMode(0, player, 0.3)`;
-    - case 9/16: `enterMode(0, player, 0, 1)`;
-    - `setTouchScreenInputs`.
+- **Callers.** The PlayerTest car interaction makes these camera calls:
+  - `enterCar`: `enterMode(2, car, 0.1)` after the close-door clip;
+  - case 6: `goToSide(left)`;
+  - `_SetTarget(0, changeCamera)`: the mode-1 / flags240 rule;
+  - `exitCar(true)`: `enterMode(0, player, 0.3)`;
+  - case 9/16: `enterMode(0, player, 0, 1)`;
+  - `setTouchScreenInputs`.
 
-    `CityPlayback::drive` no longer starts camera transitions.
-  - Checkpoint restore and the production mission re-staging sites
-    (`activatePostLcDrive`, `activateNextMissionVehicle`, the smoke fixture)
-    call `enterMode(0, player, 0, 0)`, the world-load camera. The script-30
-    departure that seats the player calls `enterMode(2, car, 0, 0)`.
-- **Script cameras.**
-  - The startup Script VM's `setSceneCamera` + `cameraEnterMode` arrive
-    through `RetailMissionHooks::selectCamera`. `CityStartupPlayback` queues
-    them, and the host applies them as CamSet:
-    - `setSceneCamera(SceneCamera::Load(position, look-at words))`;
-    - `enterMode(3, 0, ms/1000)`;
-    - `setTouchScreenInputs(false)`.
+- **Script cameras.** CamSet runs:
+  - `setSceneCamera(SceneCamera::Load(position, look-at words))`;
+  - `enterMode(3, 0, ms/1000)`;
+  - `setTouchScreenInputs(false)`.
 
-    A command without a scene is applied as CamDefault:
-    - `enterMode(2, car, 0.1)` for an occupied car, otherwise
-      `enterMode(0, player, ms/1000)`;
-    - `setTouchScreenInputs(true)`.
-  - The production cinematics that city_assets decodes are replayed by
-    `CityCameraTimeline`. Each `CityCameraMove` is replayed as CamSet of
-    `second` over `durationMs`; the authored `first` is ignored. The
-    timelines are:
-    - the opening track (`opening.cameras`/`followCameraMs`);
-    - the payphone cinematic;
-    - every mission cinematic (`cameras`/`followCameraMs`/
-      `followCameraTransitionMs`).
+  CamDefault runs:
+  - `enterMode(2, car, 0.1)` for an occupied car, otherwise
+    `enterMode(0, player, ms/1000)`;
+  - `setTouchScreenInputs(true)`.
 
-    The opening timeline skips the CamSets before `handoffMs`, which the
-    startup VM already executed.
-  - Some production cinematics end while a SceneCamera is still active,
-    because no decoded CamDefault exists for them: the payphone, and scenes
-    without `followCameraMs`. Those get CamDefault with 0 ms.
-- **Input.** The Windows camera input is a right-button drag or the right
-  stick, in 480x320 units summed per frame.
-  - A frame with movement is one `processTouch` with id 0 and that
-    displacement.
-  - The first still frame is `processTouchRelease`.
-  - Each tap is a zero-displacement touch, then a release at its time.
-  - The manager classifies tap, double tap and drag with its own thresholds.
+- **Input.** Every camera touch is a finger on the touch screen: the left mouse button, the right mouse button and the right
+  stick (CONTROLS.md "Keyboard and gamepad"). `CHudManager::update` hands the first unclaimed finger to
+  `processTouch`, and the manager classifies tap, double tap and drag with its own thresholds.
   - The double tap runs the original action:
     - in a car: Lock clear, and `enterMode(2, car, 0.3)` when
       `getVelDirec() == 0`;
-    - on foot: `PlayerTest::_SetTarget(0, true)`, which clears
-      `locoLockTarget` and the payphone lock and returns to follow per the
-      flags240 rule.
-  - The gamepad right-stick click performs the double-tap action.
-  - OG-449 / OG-454: the left button is the camera finger. It is a
-    `processTouch` with its point and displacement in each frame it is
-    down (its drag turns the camera), then the release (see "Tap
-    targeting (OG-449)" and "The camera finger (OG-454)").
-  - OG-454: every camera touch (left button, right button, right stick)
-    takes one shared sequence number. The closed-frame rule below drops the
-    right button's taps and drags too.
-- **Movement basis.** `CityPlayback::walk` takes `cityCameraMoveForward`:
+    - on foot: `PlayerTest::_SetTarget(0, true)`.
+  - The gamepad right-stick click is a double tap on the screen.
+- **Movement basis.** `PlayerTest::move` takes
   player − `CameraManager::getPosition()`, or target − player while the
-  player has a target, as in `PlayerTest::move`. It moves along that forward
-  and the screen right `cross(forward, +Z)`, the basis `cityCameraMatrix`
-  renders with.
+  player has a target. It moves along that forward
+  and the screen right `cross(forward, +Z)`, the basis of the rendered camera.
 
-  With a freshly initialized follow camera, that direction is the player's
-  front, so the OG-101 regression still holds unchanged: four headings and
-  four input directions all agree with the rendered right and forward axes.
-  `verifyGameplayMovementAxes` also checks that after a drag, right input
-  follows the rotated camera.
+  With a freshly initialized follow camera, that direction is the player's front.
 
 ### Tap targeting (OG-449)
 
@@ -507,41 +434,11 @@ The original, on foot (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
      `(farLeftUp + leftToRight·dx) + upToDown·dy`.
    - It is `retailVisibilityRayFromScreen` (retail_visibility.cpp).
 
-The port, on the default Play path:
+The port is `ApplicationPlayInput::tap`, `doubleTap` and `tappedTarget` (application_input.cpp). It walks object list 0 of the
+session's GameObjectManager with the live scene boxes, and builds the ray from the last drawn camera's frustum. A tap in the
+frame that ends the load hits nothing.
 
-- **Input.** `Win32TouchInput` reports the left-button touch outside a menu
-  in each frame it is down (`takeCameraTouchHold`: its point in 480 x 320
-  units and its displacement since the last frame), and when it is released
-  (`takeCameraTouchReleases`: the down and up times, the last point, and the
-  displacement from the first point).
-- **Frames.** `cityCameraFingerFrame` (city_view.cpp, OG-454) passes the held
-  touch to `processTouch` in each frame, with its point and displacement, so
-  the left drag turns the camera as the right one does. The release is
-  `processTouchRelease` in the next frame, and the manager classifies it as
-  drag, tap or double tap. There is no pre-filter in vulkan.cpp any more.
-- **Quick touches.** A touch that began and ended between two frames is one
-  `processTouch` at its down time with its displacement, then the release at
-  its up time. The device's CHudManager would never see such a touch
-  (TouchScreenBase::touchEnded 0x34c3c9 deactivates the slot at once). The
-  port keeps it so that a click shorter than a frame, and the harness tap,
-  still work.
-- **Closed frames.** A touch that began before a frame in which the camera took
-  no touch (a shop menu, a failure, a mission title, a cinematic, or a
-  GSBlockingTutorial caption, which is a pushed GameState) is dropped: GSGameplay's
-  CHudManager never passed it to `processTouch`. Each touch carries a sequence
-  number for this test (see "The camera finger (OG-454)").
-- **Tap.** `cityCameraTap` (city_view.cpp) runs the tap action:
-  - The ray comes from `CityPlayback::viewFrustum` (the frustum OG-447 binds
-    for `isVisibleOnScreen`).
-  - `CityPlayback::tappedTarget` builds the candidates: the same list-0
-    objects as `playerAttackableTarget`, each with the meleeSkinBox mesh box
-    (SKIN_BOUNDS.md: the skinned node's box has no node transform).
-  - A hit Loco becomes `locoLockTarget`. A hit payphone attacker sets
-    `payphoneTargetLocked`.
-  - A release clears the lock as the double tap does.
-  - `cityCameraTrackTarget` then enters the lock camera.
-- **Allies.** Script 27's allies (+4 0x240) cannot be tapped, as in the
-  original.
+Script 27's allies (+4 0x240) cannot be tapped, as in the original.
 
 ### The camera finger (OG-454)
 
@@ -582,146 +479,26 @@ The original (ARM, `llvm-objdump --mcpu=arm1136jf-s`):
   reaches the camera again. `processTouch` and `processTouchRelease` also
   return under `isInCinematic` (0x332c1a, 0x3330c6) without clearing +0x99,
   so the held touch's release is the first `processTouchRelease` after the
-  cinematic. (The port's script layer models this branch in
-  retail_mission.cpp, `skipButtonTouched` / `checkScreenPress`.)
+  cinematic.
 
-The port (`CityCameraFinger`, `cityCameraFingerFrameStart`,
-`cityCameraFingerFrame`):
+The port runs these original parts: the touch screen, `retailHudRouteTouches` and `RetailControlCameraReceiver`
+(CONTROLS.md). `tests/win32_input.cpp` checks the window input.
 
-- **Sequences.** `Win32TouchInput` numbers every camera touch with one
-  counter (`cameraTouchSequence`): the left button's touch, the right
-  button's touch, and the right stick from the moment it leaves its dead
-  zone. Each left release and hold, each right tap
-  (`CameraTap::sequence`) and the frame's drag (`cameraDragSequence`)
-  carry their touch's number.
-- **Frame start.** Each CityRender gameplay frame starts, before the shop and
-  repair early returns, by recording the last touch begun so far. If the last
-  frame was closed, every touch up to the one recorded before it is dropped.
-- **Open frames.** A frame is open only when the camera block runs outside a
-  cinematic and with no blocking caption. A cinematic frame is closed because
-  the original's cinematic frame clears the touch screen (above); the
-  touch that began on the skip button, which the original does not clear,
-  has no counterpart on this path (the cutscene skip is a key,
-  `takeCutsceneSkip`).
-- **Right button and stick.** A drag is one `processTouch` per frame. Its
-  release is the first open frame without one. A tap is a still touch and
-  its release at its time, with no point. Both are dropped when their touch
-  began before a closed frame, and a closed frame passes none.
-- **Left button.** The held touch is a `processTouch` in each open frame. Its
-  release in an open frame is `processTouchRelease`, and a tap runs
-  `cityCameraTap`. A release that comes in a closed frame waits for the next
-  open frame. A held touch that a closed frame dropped is released at the
-  first open frame, as the original's release after the clear; its later
-  moves and its release reach nothing.
-- **Approximation.** The displacement is the frame's sum of moves (480 x 320
-  units), not `getTouchDisplacement`'s last move delta, as for the right
-  button (OG-148).
-- **Tests.** `verifyCameraFinger` (tests/city_collision_lock.cpp) and
-  `verifyCameraTouchReleases` (tests/win32_input.cpp).
+### What a tap can hit
 
-### Deviations eliminated
+The original's non-primary pass (`getClickedTarget(ray,
+false)`, 0x33307a) takes any list-0 object with +4 bit 2, a scene node,
+`isDead` false and a skin mesh. `LevelObject::isDead` 0x2f74f5 returns
+true and `LevelObject::getSkinMesh` 0x2f74f9 returns NULL, so only
+Characters and Vehicles can be hit. `Vehicle::getSkinMesh` 0x307b19
+returns +0x144 (the skin, +324) and `Vehicle::isDead` 0x307b71 tests
+health (+0x398) ≤ 0. All 44 vehicle metatypes carry +4 0x244 (bit 2
+set), so on foot a tap on a car locks it.
 
-The ten production deviations recorded before OG-148 are now covered by the
-original code:
+`PlayerTest::initDriving` 0x301911 stores +312 (the car in
+proximity) into +368 just before `goBehind(+368)` (OG-174), so the object is the car being entered.
 
-1. **On-foot follow.** The pose comes from FollowCamera
-   init/update/resynchronisation.
-2. **Drag.** Rates are applied in radians, a frame applies its last
-   displacement, the pitch is limited to [45°, 80°], the vehicle camera only
-   yaws, and the camera offset is rewritten on drag and release frames.
-3. **Vehicle camera.** `GetSpeed`, the facing dots against +0x50/+0x44,
-   `getVelDirec` gating, `rotateXYBy` in degrees and the int settings come
-   from the original code. The `Vehicle::Load` mapping is now confirmed.
-4. **Transitions.** AnimatableType runs towards the frozen `init` pose. A 0 s
-   transition costs one frame, and `enter()` runs after the transition.
-5. **Re-entering follow.** `FollowCamera::init` runs on every `enterMode(0)`.
-6. **Shake.** The original formula is used. The timer advances by
-   `elapsed·−1000` and is held during transitions and on release frames. The
-   shake applies in every mode except scene.
-7. **FOV and up vector.** These are read from the node, so `setFOV` and
-   `updateUpVector` would take effect. No production caller changes them yet;
-   see below.
-8. **Lock and targeting.** LockCamera now runs for the production lock
-   targets. OG-449 binds on-foot tap targeting. FPS mode is still unbound;
-   see below.
-9. **Cinematic interpolation.** Shots interpolate from the current camera to
-   the SceneCamera only.
-10. **Double tap.** The tap rule is unsigned `≤ 499 ms`, and the original
-    actions apply in a car and on foot.
-
-### Remaining and unbound
-
-- **Tap targeting in a car, and taps on other objects.** OG-449 binds the
-  on-foot tap (below). OG-454 confirmed both items are still blocked:
-  - In a car (mode 2) the original calls `Lock::setTarget(hit)` (0x3331ea).
-    CityRender has no Lock: `RetailLockInstance` exists only in the
-    `--retail-session` world session (LOCK.md "Production duplicates"), so a
-    car tap targets nothing.
-  - The tap's candidates are the fight Characters, the payphone attacker and
-    the player. The original's non-primary pass (`getClickedTarget(ray,
-    false)`, 0x33307a) takes any list-0 object with +4 bit 2, a scene node,
-    `isDead` false and a skin mesh. `LevelObject::isDead` 0x2f74f5 returns
-    true and `LevelObject::getSkinMesh` 0x2f74f9 returns NULL, so only
-    Characters and Vehicles can be hit. `Vehicle::getSkinMesh` 0x307b19
-    returns +0x144 (the skin, +324) and `Vehicle::isDead` 0x307b71 tests
-    health (+0x398) ≤ 0. All 44 vehicle metatypes carry +4 0x244 (bit 2
-    set), so on foot a tap on a car would lock it.
-  - The port has no player target that is a Vehicle. `locoLockTarget` and
-    the payphone lock name fight Characters, the lock camera tracks only
-    those, and the punch on a Vehicle target is not ported. Ambient
-    pedestrians are not list-0 NPCs yet (OG-489). `playerAttackableTarget`
-    has the same gap.
-- **Right-button taps carry no point.** A right-button tap (the camera drag
-  button) still only feeds the tap and double-tap timing.
-- **Quick left touches (deviation, kept on purpose).** A left touch that
-  began and ended between two frames reaches the camera as one
-  `processTouch` and its release (see "Quick touches" above). The device
-  would never see it. Win32 can deliver a click's down and up in one message
-  batch, and the harness tap (S26) does, so dropping it would lose real
-  clicks.
-- **Displacement (approximation).** A frame's displacement is the sum of
-  its moves, not `getTouchDisplacement`'s last move delta (0x34c8c5), for
-  both buttons.
-- **FPSCamera (mode 4).** The production has no SniperControlHandler or
-  CControlManager sniping, so nothing enters mode 4. The FPS host calls throw
-  `std::logic_error` if reached.
-- **`updateUpVector`.** It has no production caller. CDrivingControlHandler's
-  tilt has no Windows input, and the ScriptManager call (0) has no host. The
-  up vector stays (0,0,1).
-- **`goBehind(+368)` (OG-174).** `PlayerTest::initDriving` 0x301911 stores +312 (the car in
-  proximity) into +368 just before the call, so the object is the car being entered.
-  `CityPlayerCarHost::cameraGoBehind` binds it through `cityCameraGoBehind` when the name is the
-  production player car (`CityCameraWorld::vehicle`). Any other name has no camera identity and
-  still throws "unbound host".
-- **Script VM camera calls outside the startup.** The mission-script
-  `RetailMissionHooks` used by `vulkan.cpp` bind no `selectCamera`, so a
-  mission script that executes CamSet/CamDefault, or the rewind camera reset
-  (bits 512/1024), fails as unbound. This is unchanged from before OG-148:
-  production mission cinematics are decoded timelines, not VM runs.
-
-  The VM's own `setTouchScreenInputs` writes `RetailMissionFields` in
-  retail_mission.cpp, which is not reachable here. The host applies the
-  CamSet/CamDefault touch switch itself.
-- **Commands city_assets does not decode.** city_assets keeps one CamDefault
-  per decoded scene, and none for the payphone.
-- **Other unbound callers.** GSFailure's `enterMode(2/0, 0)` and Vehicle's
-  disable path `enterMode(0, player, 0.3)` have no production caller. The
-  host applies the latter only when the car disappears while the vehicle
-  camera follows it.
-- **Approximations.**
-  - Root height is taken from the production gameplay clips, not the
-    original animation controller.
-  - The shake timer is set at the production explosion event in
-    `updateMission`, not in `drawExplosion`.
-  - OG-345: the camera borrows the application's one lrand48 stream
-    (`CityCameraWorld::random`, vulkan.cpp `gameRandom48`, seeded once at
-    Application::Init); an unbound camera throws on a shaken frame.
-  - city_assets clamps the minimum distance to [1, side]. A missing word 152
-    keeps the old 720/390/130/0/720 default.
-  - `Vehicle::onCameraEnter`, which starts the radio, is only counted:
-    production keeps its own radio start.
-- **No 3D listener.** `SoundManager::setListenerPos` is recorded in
-  `CityCameraWorld` only; production audio has no 3D listener.
+The original has no 3D listener: `SoundManager::setListenerPos` 0x352841 is `bx lr` (OG-199).
 
 ## World-load Player camera host (OG-173)
 
@@ -809,11 +586,8 @@ Since OG-173 it runs natively on the application `RetailCameraManager`:
     attributes return the slot to the living pool).
   - `enterPlayerMode` with attributes bound in another world's terrain context
     (no clean at that world's teardown) throws instead of reusing them.
-- **Managers without the attributes.** city_view's `CityCameraHost` answers
-  `followPhysicsHeight` from production terrain and binds no attributes; its
-  `RetailFollowCamera::init` holds the SetIsOnGround tail in `groundTailPending` instead of
-  running it (it stays pending there, since nothing binds); nothing reads the ground flags
-  there. The OG-126 fixtures (no attributes) are unchanged.
+- **Managers without the attributes.** A manager with nothing bound holds the SetIsOnGround tail of
+  `RetailFollowCamera::init` in `groundTailPending` instead of running it.
 
 Evidence. `port/build/reviews/OG-173/oracle/og173_oracle.py` (OG-118
 harness) runs the original `CameraManager::getInstance` 0x332539: the real
@@ -879,8 +653,7 @@ port/build/reviews/OG-743/review/arm/og751_oracle.py).
 ## World camera host part (OG-202)
 
 HOST_INVENTORY.md cluster K24: the 16 `RetailCameraHost` callees whose
-owners are world objects. Before OG-202 `RetailPlayerCameraHost` threw them.
-They now run in production through `RetailWorldCamera`
+owners are world objects. They run through `RetailWorldCamera`
 (port/world_host_camera.h/.cpp).
 
 - **No second camera.** `RetailWorldCamera` holds no camera state. It is a
@@ -967,27 +740,11 @@ Not executed on the original:
 - `followPhysicsHeight` for a non-Player Character;
 - `setListener` (no body to observe).
 
-### CityCameraHost duplicate (OG-151)
+## Camera placement at the start (OG-400)
 
-city_view.cpp's `CityCameraHost` still answers the
-same rows over the approximate playback. It is a duplicate for OG-151 to
-retire. It differs from the production part in these ways:
-
-- It clamps and converts the vehicle camera words (city_assets.cpp's
-  minimumSetback clamp).
-- It derives the velocity direction from the car speed, and the basis
-  vectors from the yaw.
-- It keeps its own listener and playback shake timer; lrand48 is the borrowed application stream (OG-345).
-- It counts `vehicleCameraEnters` instead of running the radio.
-- Its FPS rows throw "Unbound camera host".
-
-OG-202 does not edit city_view.cpp or vulkan.cpp.
-
-## Retail-session camera placement (OG-400)
-
-The `--retail-session` smoke camera at update 36, (-50752.6, -32711.9, 1002.01), about 60 km from the actors, is the
+The opening smoke's camera at update 36, (-50752.6, -32711.9, 1002.01), about 60 km from the actors, is the
 original's opening-cinematic camera. The test rigs' (0, 450, 150) is the follow camera on a Player that nothing has
-placed yet. No camera code changed.
+placed yet.
 
 - **Load step 11** (GS3DStuff.cpp `case 11`): `CameraManager::getInstance()->enterMode(0, playerTest, 0, 0)`.
   FollowCamera::init puts the eye 450 behind GetFront at owner.Z + 150. The Player is at the origin:
@@ -1014,9 +771,6 @@ placed yet. No camera code changed.
   (-43986.6, -32440.0, 1929.9), and the Player's skin is no longer culled. So (0, 0, 94.24) for the 400 pinned updates
   is the original's (traced natively with a temporary build, port/build/reviews/OG-405). See SCENE_MANAGER.md
   "OG-405".
-- **Independent check.** The switch-off opening path decodes the same cinematic from city_assets (`opening.cameras`).
-  Its opening smoke reports the camera words (-50659.3, -32697.4, 1003.46) looking at (-52308.4, -35741.4, 899.29).
-  That point lies on the same A-to-B pan, later in the track.
 - The actors the smoke camera culls (x > -3100: pooled pickups and an unplaced pthug) are far from the cinematic's
   city view, so culling them is the original's behaviour (SCENE_MANAGER.md, OG-396 review; OG-405 runs the original
   isCulled on the smoke's own rows).
@@ -1025,14 +779,13 @@ placed yet. No camera code changed.
   the camera active in `addCameraNode` (load step 5's addCameraSceneNode 0x218a45, setActiveCamera at 0x218a9a)
   rather than at construction.
 
-## Script scenes and the car exit in CityRender (OG-680)
+## Script scenes and the car exit (OG-680)
 
-**The scenes.** `cinematic_cameras_test --assets` decodes every script with the Script VM decoder and compares the
-CamSets of all CityRender scenes with it: 177 CamSets, in order, with their transitions, against positions and
-look-at words read from the SceneCamera records. It then runs the production timeline over every scene in 20 ms
-steps (27,527 frames). Every frame lies on the straight line between the two script cameras within 1 cm, with
-the CameraManager's own projection (50 degrees, 50 to 9000 cm). The scenes without a decoded CamDefault have
-none in their script, or one of 0 ms (script 17), which is what `stepCityCamera` uses.
+**The scenes.** `cinematic_cameras_test --assets` takes the
+CamSets of every script from the Script VM decoder, with their transitions, and the positions and
+look-at words from the SceneCamera records. It then runs `RetailCameraManager` over every scene. Every frame lies on the
+straight line between the two script cameras, with
+the CameraManager's own projection (50 degrees, 50 to 9000 cm).
 
 **Walls.** The original's cameras have no collision with walls: `FollowCamera` 0x333789 / 0x333ab1,
 `VehicleCamera` 0x33530d / 0x335849, `CameraManager::update` 0x332771 and `enterMode` 0x3322bd query nothing but
@@ -1046,27 +799,19 @@ them:
 
 The blurred wall of scripts 19 and 31 while the player gets into the car is the original's too.
 `PlayerTest::initDriving` 0x301911 calls `goBehind(car)`, which puts the camera 450 cm behind the player, away from
-the car. There a wall stands closer than that behind the place where the test harness puts him.
+the car. There a wall can stand closer than that.
 
-**The car exit** was the port's fault. `PlayerTest::stopDriving` 0x304701 puts the player in the seat
+**The car exit.** `PlayerTest::stopDriving` 0x304701 puts the player in the seat
 (`positionInVehicle` 0x2f4a79) and turns him to the car before `updateCarInteraction` case 6 calls
 `_SetTarget(0, true)`, which enters the follow camera over 0.3 s. `FollowCamera::init` fixes the transition's end from
-the player's position at that moment. CityRender's player pose stays where he got in until
-`CityPlayback::drive` starts the exit, later in the same frame. The camera therefore flew for 0.3 s towards the
-place where he had got in, through whatever stood between, and then jumped back. `cityCameraSeatedPlayer` now
-gives the camera host the seat, and during the exit clip the seat plus the clip's root motion. The seat equals
-`retailCharacterSeatPosition` (checked against the original) within 0.1 cm.
+the player's position at that moment. `retailStealOccupiedCar` (tests/world_session.cpp) checks it in the session.
 
 The jump-out (`updateCarInteraction` case 9) and the pull-out (case 14) leave the seat before their camera call, so
 the camera reads the player's pose there: the door dummy, or the seat. The jump-out enters the follow camera twice in one
 frame (`_SetTarget` and `exitCar`). The second entry starts where the first one ends, so the view cuts at once; that is
 the original's.
 
-Open: when the exit clip ends, the player's pose changes from the clip's end to the place 210 cm beside the car that
-`CityPlayback::drive` chose. That is a step of 27 to 66 cm in one frame, and the camera now takes it together with the
-player. In the original the player stays where the clip's root motion brought him.
-
-The spawn frustum follows the camera, so checkpoint 31's random streams changed with it (vulkan.cpp's pins).
+When the exit clip ends the player stays where the clip's root motion brought him.
 
 `cinematic_cameras_test --assets <root> --trace <file>...` runs the wall checks over recorded frames. The probe that
 records them is `port/build/reviews/OG-675/probe/og680-trace.patch`.
@@ -1108,6 +853,5 @@ for all eight objects. Position, front, camera offset, eye and target equal the 
   an original execution), the FPS HUD and control side effects, and
   `PhysicAttributes::GetHeight` are host calls. They were not executed.
 - The production integration (OG-148) runs this component unchanged; its
-  host answers are production state, not a live original game (see
-  "Remaining and unbound"). The opening smoke frame's static draw list was
+  host answers are production state, not a live original game. The opening smoke frame's static draw list was
   re-checked against the original batch-grid code (VISIBILITY.md).

@@ -53,7 +53,7 @@ The exact runtime root identity is exposed separately from its source model inde
 
 advance delegates the verified original root-clock/sampler primitive, using the actual decoded interval and bound root track. It returns the same sampled displacement, cache/rootHeight and visual-root-zero/body velocity intent consumed by the actor controller. Zero elapsed samples and updates the cache but does not write body velocity. There is no average displacement or extra actor translation applied here. The caller supplies the genuine absolute actor matrix; matrix translation is excluded by the verified primitive.
 
-This advance remains a ROOT prerequisite. Full animator channel application, skin deformation, intermediate pose/event side effects, final pose/root reset application and body/callback ordering are not proved by returning a root step. The actor controller must consume its exact live clock's result, perform WakeUp/body velocity and required actual-root translation work at the original boundaries, and provide real scene/pose operations. No full skin, renderer, Character::Update or production actor-instance adapter parity is claimed. Callback mutation of live selection state is supported as tested; callbacks must not throw, reenter or invalidate borrowed catalog/model/instance storage.
+The animator channels, the pose and the body are applied by the Character (CHARACTER.md, ANIMATION_POSE.md). Callback mutation of live selection state is supported as tested; callbacks must not throw, reenter or invalidate borrowed catalog/model/instance storage.
 
 ## Validation and limitations
 

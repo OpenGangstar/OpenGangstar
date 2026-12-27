@@ -118,8 +118,7 @@ This implements only supported default ordinary-shadow extraction and root
 attachment. It does not run complete Character::bindAnimation or install a
 complete animation/material/render host. Cameras, generic skinned or animator-
 bound subtree transfers, authored-node reparenting, the true OnUpdateTime pass,
-Timer conversion, full node-pool eviction and rendered-shadow submission remain
-separate prerequisites. Explicit caller-held pool references may reuse the same
+Timer conversion, full node-pool eviction and rendered-shadow submission are not part of this component (ACTOR_ANIMATION_HOST.md, SCENE_MANAGER.md, SCENE_POOL.md, ACTOR_SHADOW.md). Explicit caller-held pool references may reuse the same
 actor and shadow identities without keeping a dead actor alive via its shadow.
 
 Original source identity, focused original/native graph comparisons, real

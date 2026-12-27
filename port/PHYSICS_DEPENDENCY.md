@@ -5,9 +5,8 @@
 The native build now provides a complete Box2D 2.0.1 static library compiled for
 Windows x86-64. It builds all 31 engine translation units, including collision,
 broad phase, contacts, continuous collision, and every original upstream joint.
-Independent Release and Debug subsystem tests exercise the library. The game's
-production actor/vehicle simulation is not yet bound to this library, and full
-equivalence to Gameloft's engine build has not been established.
+Independent Release and Debug subsystem tests exercise the library. The actors, vehicles and rockets of the game
+run on it. Full equivalence to Gameloft's engine build has not been established (BOX2D_PARITY.md).
 
 The pinned source is the historical release from the original project's
 [Google Code archive](https://code.google.com/archive/p/box2d/). Its
@@ -51,7 +50,7 @@ configuration where relevant. Continuous collision also has an explicitly enable
 test so that the retail game's disabled setting does not hide broken or removed
 engine functionality.
 
-## Source comparison and remaining parity work
+## Source comparison
 
 An ignored research build compiled the 31 historical source files with the
 available original GCC 4.2.1 ARM Thumb/PIC toolchain, release assertions disabled,
@@ -126,7 +125,7 @@ the real native class definitions. Game-body user-data records require their own
 native adapter; an upstream opaque `void*` does not establish the full original
 game record layout.
 
-## Validation and next integration work
+## Validation
 
 Build and run the independent subsystem test with:
 
@@ -144,17 +143,5 @@ pointers, 800 simultaneous proxies, continuous collision against a thin wall, an
 a distance joint. The CCD polygon respects the original 0.04 m core-shrink
 constraint; assertions are not disabled to accept invalid test geometry.
 
-Validation on 2026-11-24 passed the full x64 Release build, all six Release
-CTests, the Debug physics test with assertions active, and the automated Vulkan
-opening smoke. Release and Debug physics test executables and the native game
-were verified as AMD64 PE32+ files. No compiler warnings were emitted by the new
-physics targets in either configuration. These checks validate the dependency
-and preserve existing startup behavior; they do not validate a production physics
-binding that has not been implemented.
-
-Still unresolved are original custom contact filtering/listener behavior, vertical
-collision extents and terrain interactions, native actor/body ownership, root
-motion to body velocity, the original fixed-step game-loop binding, and complete
-engine parity. Upstream default callbacks do not implement Gameloft's custom
-callbacks. Successful compilation, these subsystem tests, and static linking to
-the game target do not establish that the production game uses Box2D yet.
+BOX2D_PARITY.md compares the library with the original's code. The world, the filter, the listener and the fixed step of the
+game are in ACTOR_BODY.md, CONTACT_LISTENER.md and WORLD_UPDATE.md.

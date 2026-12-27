@@ -1,15 +1,11 @@
 # Original world-load driver (OG-136, OG-145, OG-155, OG-156)
 
-Status: **implemented** in `retail_world_load.h/.cpp`, with
-`tests/retail_world_load.cpp`. The native driver runs the original
-`GSLoading::update` / `GS3DStuff::load` step machine. It is checked against
-original ARM execution of the same step machine over the retail data, and it
-completes every step 0..13 there, including NPC::init on the 118 pooled NPCs
-(OG-145). Since OG-156 every `RetailGameObjectFactory` creator is canonical:
-no retail object of any kind is created by a capture or a derived-class
-creator (see "Remaining host methods" for what production still binds).
-`city_view.cpp` and `vulkan.cpp` are **not** changed. See "Production
-integration task specification".
+Status: **implemented and used by the game**. `retail_world_load.h/.cpp` runs the original
+`GSLoading::update` / `GS3DStuff::load` step machine, and `RetailWorldSession` (`world_session.h/.cpp`)
+binds its host methods to the native owners. The driver is checked against original ARM execution of
+the same step machine over the retail data (`tests/retail_world_load.cpp`), steps 0..13, including
+NPC::init on the 118 pooled NPCs. Every `RetailGameObjectFactory` creator is canonical: no retail
+object is made by a capture or a derived-class creator.
 
 | Original (Thumb) | Native |
 | --- | --- |
@@ -25,7 +21,7 @@ integration task specification".
 | `SceneNodeManager::setup` 0x32141d | `RetailScenePoolManager::setup` (step 0) |
 | `PhysicAttributes::InitWorld` 0x31a951 | `RetailPhysicAttributesWorld` + `initWorld` (step 6) |
 | `GameObjectManager::SpawnGameObject` 0x315a15 | `RetailGameObjectManager::spawnGameObject` |
-| `Vehicle::WarmUp` 0x30a1c9 | `RetailVehicle::warmUp` (new, see "Changes outside") |
+| `Vehicle::WarmUp` 0x30a1c9 | `RetailVehicle::warmUp`  |
 
 ## Step machine
 
@@ -60,9 +56,9 @@ percent, and then runs the step:
 With the 9 retail parts this is 3 + 18 + 10 load calls plus 3 counter
 updates: 34 updates, ending at 101 percent.
 
-Every unported callee is a required `RetailWorldLoadHost` or
-`RetailLoadingHost` method. Each method is named after its original call and
-has no default.
+A callee that the driver does not run itself is a required `RetailWorldLoadHost` or `RetailLoadingHost`
+method ("host" in the table). Each method is named after its original call and has no default. "Remaining
+host methods" lists the native owner of each.
 
 Checked domains (the original is unchecked):
 
@@ -140,7 +136,7 @@ wrapper.
   class**; `RetailCanonicalGameObjectFactory` is complete:
   * `createTransformation`: `RetailTransformation` (`Transformation(10)`
     0x3079ed, `Transformation::Load` 0x30785d) over the kinds world. Its
-    `GetRight` 0x307809 / `GetFront` 0x30794d no longer throw: they are
+    `GetRight` 0x307809 / `GetFront` 0x30794d are
     `quaternion::operator*(vector3d)` 0x251d99 (`retailVehicleRotate`) of the
     stored rotation and (-1, +0, +0) / (+0, -1, +0) (LEVEL_OBJECT.md,
     "OG-156").
@@ -151,8 +147,7 @@ wrapper.
     adds and warms. Load composes the OG-126 `RetailSceneCamera::load`.
   * `createRocket`: `RetailRocketObject` (`retail_rocket_object.h`; `Rocket(12)`
     0x32fd91, `Rocket::Load` 0x32fb19), ONE LevelObject owning the OG-143
-    `RetailRocket`. Its unported callees are the required
-    `RetailRocketObjectHost`; `RetailCanonicalCreatorOwners` gains `explosion`,
+    `RetailRocket`. The callees outside it are the required `RetailRocketObjectHost`; `RetailCanonicalCreatorOwners` gains `explosion`,
     `explosionHost` and `rocketHost`. Rocket(int) reads `PlayerTest::GetPlayer`,
     so a Rocket loaded without a Player is the original NULL owner
     dereference and throws. OG-665: the Rocket follows the lifetime of its
@@ -175,42 +170,6 @@ wrapper.
 
 The base LevelObject (tag 0 and every unknown tag) stays the GOM's own
 `RetailLevelObject` path from OG-116.
-
-## Changes outside this module (minimal)
-
-* `retail_game_object_manager.*`:
-  * `spawnGameObject`;
-  * `RetailVehicleRecord::encoded`, the record image copied through the
-    stream's own word reads after `Structs::Vehicle::Read`.
-* `retail_vehicle.*` (two overrides and one host method):
-  * `warmUp` is `Vehicle::WarmUp` 0x30a1c9: `LevelObject::WarmUp`, then
-    `SceneNodeManager::manage(s_nodePoolID[type], this, 19)` when pooled.
-    Without it, the base empty WarmUp would silently skip the pool
-    management that every retail level vehicle reaches.
-  * `setupSceneNode` is the pool setup that `manage` reaches. OG-136 forwarded
-    it to a host method; since OG-157 it is the native `Vehicle::setupSceneNode`
-    0x309a4d (see "OG-157").
-  * The only other implementer, `tests/retail_vehicle.cpp`'s Host, gets that
-    method and throws "not reached".
-* OG-136 changed none of `retail_npc.*`, `retail_character.*` or `retail_level_object.*`.
-  OG-145 changes `retail_character.*`, `retail_npc.cpp` and `retail_actor_animation*`
-  (see "Pooled NPC animation at step 10").
-  SpawnGameObject's name delete uses the existing `friend` access.
-* OG-155: `retail_level_object.h` gains the protected `releaseName()` (Item::Load's
-  `delete[] name`). `retail_mission_lifecycle.*` and `retail_menu.*` are unchanged;
-  `RetailCheckpoint`, `retailCheckpointLoad`, `retailShopUpdate` and
-  `retailShopTrigger` are composed as they are.
-* OG-156:
-  * `retail_weapon_effects.h`: `RetailRocket::load(values)`, one inline store.
-    Rocket(int) constructs the RetailRocket (its `loadExplosion`) before
-    Rocket::Load copies the six words, so the values can no longer be a
-    constructor argument only.
-  * `retail_level_object_kinds.*`: `RetailTransformation::getRight` /
-    `getFront` and the new `RetailSceneCameraObject`.
-  * new `retail_rocket_object.*` (one appended CMake block).
-  * `retail_camera.*`, `retail_spawn_point.*` and `retail_weapon_manager.*` are
-    unchanged; `RetailSceneCamera::load`, `RetailSpawnPointSystem::create` and
-    `retailCreateWeaponObject` are composed as they are.
 
 ## Pooled NPC animation at step 10 (OG-145)
 
@@ -266,8 +225,7 @@ observes:
 * Each Shop registers with the MiniMap (`registerForMapTracking(this, false)`,
   icons 45 / 49 / 51), and metatypes 31 / 33 take `s_numShopRental` /
   `s_numShopWeapon` ids.
-* At step 10, `itemValue88` is the canonical Item's `itemType` (before OG-155,
-  a configured 3 on every Item). Only the 52 badges register for map tracking,
+* At step 10, `itemValue88` is the canonical Item's `itemType` . Only the 52 badges register for map tracking,
   instead of all 92.
 
 ## Evidence (original execution)
@@ -341,7 +299,7 @@ Item words, the Path transform, count and every converted waypoint), the
 ordered `minimap` registrations and the class `statics`. The run wrote 41,060
 lines (`og155_original.trace`).
 
-Ignored and reproducible: `port/build/reviews/OG-145/`. `og145_world.py`
+**OG-145:** `port/build/reviews/OG-145/`. `og145_world.py`
 extends the copied OG-136 harness (`og136_world.py`, `og116_gom.py`,
 `og099_*.py`). It executes the original `GSLoading::update` in a loop until
 `switchState<GS3DStuff>`. Every step of the original `GS3DStuff::load` runs,
@@ -594,139 +552,54 @@ PlayerTest cases still match (880 projected lines): none of them reaches `_SetTa
 
 ### Limitations (OG-170)
 
-* `GS3DStuff::SetMaterialFiltering` and `SetCulling` stay host methods (texture-layer filter
-  bytes and `setAutomaticCulling` are not modelled by `RetailActorScene` / `RetailMaterialState`).
-* `bindBodyUserData` (Box2DUserInfo over `FindAMesh`) stays a host method.
-* No native Lock (billboard) or NPC::notifyTargeted owner exists; `targetWorld` names them.
 * CleanNode's removal of a `_PIVOT` leaf inside an actor scene throws (no retail world-load scene
   reaches it).
 * The oracle exercises only `_SetTarget(0, false)` (the ctor call); the replacement paths are
   checked natively against the disassembly (0x301298..0x301300) and the existing
   `setRetailPlayerTarget` tests.
 
-## Production integration task specification (OG-145; not done here)
+## Ownership
 
-city_view.cpp and vulkan.cpp belong to another worker. This section is the
-task to hand over. Its acceptance test is that a production build reaches
-`RetailLoadingState::update() == true` over the retail data, with no host
-method that throws or is stubbed.
+One `RetailWorldSession` holds the world. `ApplicationWorld` (application_world.h/.cpp) constructs it
+for each load, before the GSLoading state. The order of its members is in "Production world session
+(OG-186, cluster K01)". Two rules matter to every other part:
 
-### 1. Ownership
+1. The loader owns the GameObjectManager. The manager's objects borrow the metatype catalogue that the loader
+   keeps.
+2. `RetailActorAnimationGlobals` (the anim_ingame catalogue, the full library and `s_timelineController`) is
+   loaded once and outlives every Character and binding. `RetailCharacterGlobals::animation` points at it.
 
-One application-level `RetailWorldSession`, constructed before the GSLoading
-state. It holds the following, in declaration order (destroyed in reverse):
+### Frame loop
 
-1. the shared `RetailActorGraph`, the `RetailScenePoolManager` (with the
-   device timer) and the `RetailLevelObjectTables`;
-2. **`RetailActorAnimationGlobals` (anim_ingame catalogue, full library and
-   `s_timelineController`), loaded once from the resources. It must outlive
-   every Character and binding.** The session's `RetailCharacterGlobals`
-   points `animation` at it.
-3. `RetailPhysicAttributesWorld`, which replaces the current
-   city_view/test-built `b2World`s, and the `RetailContactFilter` and
-   `RetailContactListener` (retail_contacts) bound to it;
-4. the CGameFactory and CCarFactory implementations over the existing
-   CityAssets/DefaultFactory scene construction (`RetailLevelObjectFactory`);
-5. the canonical NPC/Character owners (`RetailCharacterGlobals`, a
-   `RetailCharacterHost`, the `RetailRandom48` stream, `RetailWeaponAmmo`,
-   `RetailNpcGlobals`, a `RetailNpcHost`) and the vehicle host;
-6. a `RetailCanonicalGameObjectFactory` (OG-156: complete, no subclass needed)
-   with the Weapon / explosion / Rocket owners, and, bound after step 2, the
-   `RetailSpawnPointSystem` (with the application's one
-   `RetailIrrlichtRandomizer` and the world `CityNavigation`) and the
-   `RetailWeaponGameObjects` over the manager.
-7. `RetailWorldLoader` and `RetailLoadingState`.
+While the game loads, each frame runs one `RetailLoadingState::update`, one step per GSLoading update as in
+the original. The splash is drawn with `percent()` (the original GSLoading::draw frame is `percent / 5 + 2`).
+An exception is a fatal load error; nothing catches and skips it.
 
-The manager is owned by the loader. Its objects borrow the catalogue that the
-loader keeps.
+### Rules of the bindings
 
-### 2. Frame loop (vulkan.cpp)
+* `realTime` is the integer millisecond clock that `RetailWorldUpdate` uses (WORLD_UPDATE.md).
+* `switchPlayerContext0` binds the Player's animation over the `char_pthug.bdae` actor (root `Bip01-node`).
+  Step 10 throws when no binding has retained `s_timelineController` before.
+* `RetailNpcHost::createWeapon(0)` is `WeaponManager::createWeapon(0)`: `createGameObjectFromMetatype(50)`
+  (Fists), hide its scene when it has one, `addGameObjectOfType(s_type[50])`, and return the
+  `RetailWeapon` of that object. Its `LevelObject::Load` performs the first-load `s_type[50]` write that
+  SetWeapon reads next. `weaponCategory` returns `s_type[weapon metatype]`.
+* `RetailNpcHost::initPhysic` is `Character::initPhysic`. During the load only NPCs with flags4 bit 0 or
+  0x80 reach it; the retail data has none.
 
-While loading, call `RetailLoadingState::update` once per frame (one step per
-GSLoading update, as in the original). Draw the existing loading splash with
-`percent()` (the original GSLoading::draw frame is `percent / 5 + 2`). When
-the call returns true, enter the existing gameplay state. Exceptions are
-fatal load errors. Do not catch and skip them.
+## Remaining host methods
 
-### 3. Host bindings, step by step
+These are the methods of `RetailWorldLoadHost` / `RetailLoadingHost`, or of a creator-owner host, that the load
+calls. Each name stands for its original callee.
 
-* Step 0/1: the performance-profile loader, the material renderer and the
-  device clock. `realTime` must be the same integer millisecond clock that
-  `RetailWorldUpdate` uses (WORLD_UPDATE.md).
-* Step 3 `loadCityVisual` and step 4 `buildCity`: the
-  `retailVisibilityCityWorld` / `RetailVisibilityOctTree` construction from
-  VISIBILITY.md, over the descriptor's `scenePath`. The renderer keeps the
-  CityAssets district scenes. `_low.bdae` (`unknown12`) is not loaded, as in
-  the original.
-* Step 5 `createAllSpawnInstances`: `createAllSpawnInstances()` of the
-  `RetailSpawnPointSystem` bound to the creators (OG-117, over
-  `createGameObjectFromMetatype`); it replaces `CitySpawnScheduler`. The test
-  host keeps it a landmark, like the oracle endpoint.
-* Step 6: `createNeighborTris` / `loadArrays` are the existing
-  `RetailHeightController` / navigation (`city_assets` CityNavigation)
-  construction. `contactListener` / `contactFilter` are the session's
-  retail_contacts objects.
-* Step 9: the Player construction, which must perform PlayerTest's
-  `objectType = 254` and `s_type[254] = 8` (OG-158: `retailWorldLoadCreatePlayer`, the real
-  constructor; `initWeaponManager` = `RetailWeaponManager::init`, `setWeaponManagerPlayer` =
-  `setPlayer(player)`, `switchPlayerContext0` = `player->switchContext(0, false)`, PLAYER.md). **`switchPlayerContext0` must
-  bind the Player through `RetailActorAnimationBinding` over a
-  `RetailActorAnimationHost(playerScene, graph, animationGlobals)` (the
-  `char_pthug.bdae` actor, root `Bip01-node`). That first binding retains
-  `s_timelineController`. Step 10 throws if it has not happened.**
-* Step 10 (the OG-145 boundary, now native):
-  * `RetailNpcHost::createWeapon(0)` is `WeaponManager::createWeapon(0)`:
-    `createGameObjectFromMetatype(50)` (Fists), hide its scene when it has
-    one, `addGameObjectOfType(s_type[50])`, and return the `RetailWeapon`
-    of that object. Its `LevelObject::Load` performs the first-load
-    `s_type[50]` write that SetWeapon reads next. `weaponCategory` returns
-    `s_type[weapon metatype]`.
-  * `RetailNpcHost::initPhysic` is `Character::initPhysic` (reached only by
-    NPCs with flags4 bit 0 or 0x80; none in retail).
-  * `RetailCharacterHost::inCinematic` is `ScriptManager::isInCinematic`.
-  * `itemValue88`, `registerForMapTracking`, `addWeapon` and `cleanNode` are
-    the Item field, the MiniMap, WeaponManager::addWeapon and
-    GS3DStuff::CleanNode (`retailCleanNode`, OG-170; the session binds it).
-* Steps 7, 8 and 11..13 go to their existing or future owners: sky box, sun
-  glow, ScriptManager (missions, `GameContinue`, `loadScript`),
-  `LevelObject::loadHighlights` (opens `./Highlights.array`, pools
-  `target_thug.bdae` / `target_car.bdae` with minimum 6),
-  `loadBloodObjects`, HUD/minimap, sound and controls.
-
-### 4. Remove duplicates after integration
-
-city_view's direct `CityDistrict::objects` decoding for vehicles, spawn
-points and scripts becomes reads of the manager's objects. The tests' private
-`b2World` constructions are replaced by `RetailPhysicAttributesWorld`. Any
-second anim_ingame catalogue or timeline in city_view is replaced by the
-session's `RetailActorAnimationGlobals`.
-
-### 5. Acceptance
-
-* A production run over the retail data ends `GSLoading` after 34 updates
-  at 101 percent.
-* After step 10, each of the 118 NPCs holds the state the comparison proves
-  (animation 36 or 42 with its original interval, Fists weapon), and the
-  category-4 count is 236.
-* `retail_world_load_assets` stays green. A production host trace recorded
-  in the same format matches the projection above.
-
-## Remaining host methods for production (OG-156; OG-151 / OG-159)
-
-No creator remains: every `RetailGameObjectFactory` method is implemented by
-`RetailCanonicalGameObjectFactory`. What a production world load still has to
-supply are host methods. They fall into two groups. Each name is the method of
-`RetailWorldLoadHost` / `RetailLoadingHost` (or of a creator-owner host) whose
-original callee it stands for.
-
-**A. The callee has a native port; production only binds it.**
+**A. The native component behind each host method.**
 
 | Host method | Native component to call |
 | --- | --- |
 | `createAllSpawnInstances` (step 5) | `RetailSpawnPointSystem::createAllSpawnInstances` (OG-117), the system bound to the creators |
 | `setCameraFarValue` (5) | `RetailCameraNode::farValue` of the application `RetailCameraManager` (OG-126) |
 | `contactListener`, `contactFilter` (6) | `retail_contacts` listener / filter |
-| `createNeighborTris`, `loadArrays` (6) | `RetailHeightController` construction, `CityNavigation` (city_assets) |
+| `createNeighborTris`, `loadArrays` (6) | `RetailHeightController` construction, `CityNavigation` (navigation_loader.h) |
 | `loadCityVisual` (3), `buildCity` (4) | `retailVisibilityCityWorld` / `RetailVisibilityOctTree` (VISIBILITY.md) |
 | `createSkyBox` (7), `createSunGlow` (8) | `retail_sky.h` sky box and `RetailSunGlow` (SKY.md) |
 | `initWeaponManager`, `setWeaponManagerPlayer` (9), `addWeapon` (10) | `RetailWeaponManager::init` / `setPlayer` / `addWeapon` (WEAPON.md) |
@@ -737,64 +610,28 @@ original callee it stands for.
 | `createTrailManager` (12) | `RetailTrailManager::init(4, 60, 0, 600, 25, 0.15)` (retail_trail.h) |
 | `createBulletManager` (12) | `RetailBulletTraceManager` (OG-143 state; its scene node is the renderer's) |
 | `setLoadingText` (GSLoading) | the menu runtime's `MenuManager::setText(8, ...)` (retail_menu.h) |
-| Vehicle / NPC / kinds host methods reached by Load (since OG-157 the scene / animator / texture boundaries of the native setupSceneNode, bindAnimation, loadExplosion and Init*Sounds; NPC `createWeapon` / `weaponCategory`; kinds `wantedLevel`, `minimap`, `setupItemSceneNode`) | as specified in VEHICLE.md / NPC.md ("OG-157"), LEVEL_OBJECT.md and "Host bindings" above; `createWeapon(0)` is `RetailWeaponManager::createWeapon` |
+| Vehicle / NPC / kinds host methods reached by Load (since OG-157 the scene / animator / texture boundaries of the native setupSceneNode, bindAnimation, loadExplosion and Init*Sounds; NPC `createWeapon` / `weaponCategory`; kinds `wantedLevel`, `minimap`, `setupItemSceneNode`) | as specified in VEHICLE.md / NPC.md ("OG-157"), LEVEL_OBJECT.md and "Rules of the bindings" above; `createWeapon(0)` is `RetailWeaponManager::createWeapon` |
 
-**B. The callee itself is not ported.**
+The rows of steps 0, 1, 6 and 9 are in "The K01 bindings", those of steps 7, 8 and 11..13 in "Session host
+(OG-159)" and "The K02 bindings".
 
-* Step 0: none. (`loadPerformanceProfile` is ported since OG-167: "Performance profile (OG-167)";
-  `addMaterialRenderer` is ported since OG-168, MATERIAL_RENDERERS.md.)
-* Step 1: `setDriverOption`, `realTime` (device timer), `setTargetFrameRate`
-  (Application +88).
-* Step 6: `allocateVisibilityArrays` (the five `newPointerArray` allocations).
-* Step 9: `createPlayer` (`PlayerTest(b2World*)`, OG-158),
-  `followPlayerOnMinimap` (`MiniMap::setFollowedObject`), `switchPlayerContext0`
-  (`PlayerTest::switchContext`, OG-158; the Player animation binding).
-* Step 10: `cleanNode` is `retailCleanNode` in the session (OG-170).
-* Steps 7, 8 and 11..13: **OG-159** `RetailSessionHost` (retail_session.h) owns
-  every method of these steps except the three below; see "Session host
-  (OG-159)". Still without a native owner (the session binds them to its
-  frontier host, unstubbed):
-  * `mainMenuGameContinue` (`Menus::MainMenu::GameContinue`: the MainMenu
-    +0x68 byte; no native MainMenu state);
-  * `setScriptPlayer` (`ScriptManager::s_playerTest = GS3DStuff::playerTest`:
-    a store of the OG-158 Player pointer into an unported ScriptManager
-    static);
-  * `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`):
-    native since OG-173, `RetailSessionHost::cameraEnterPlayerMode` runs
-    `RetailCameraManager::enterMode` with `RetailPlayerCameraHost` over
-    `GS3DStuff::playerTest` (CAMERA.md "OG-173"). It needs the Player's step-9
-    context scene (`switchPlayerContext0` must run the real
-    `RetailPlayerObject::switchContext`).
-* GSLoading: `clearTouchScreen` (`TouchScreenBase::clear`), `enterGame`
-  (`switchState<GS3DStuff>`).
-* The new OG-156 owner hosts are not reached by the retail world load (no
-  level file holds a Weapon or a Rocket, and SpawnPoint::Load calls no host):
-  `RetailRocketObjectHost` (`PlayerTest::GetPlayer`, `new PhysicAttributes`,
-  the gun-dummy attach, `SetPhysicInfo`, and the flight scene / physics /
-  sound callees), `RetailExplosionHost`, `RetailWeaponHost` and
-  `RetailSpawnPointHost`. They are needed once gameplay runs.
+The retail level files hold no Weapon and no Rocket, and SpawnPoint::Load calls no host. The load therefore
+does not reach `RetailRocketObjectHost`, `RetailExplosionHost`, `RetailWeaponHost` for a level object, or
+`RetailSpawnPointHost` before step 5's CreateAllSpawnInstances. The game reaches them later.
 
-## Limitations (not claimed)
+## Limitations of the comparison
 
-* Unported callees are host methods. Their own behaviour (scene build, sky,
-  player, scripts, highlights, sound, WeaponManager) is not ported or
-  claimed. Only their call order and the configured effects stated above
-  are compared.
-* The Player's `bindAnimation` is not executed in the oracle. Its
-  `s_timelineController` effect is configured from original getter output
-  (OG-082). Natively only the timeline statements of the binding run, over a
-  fixture actor; the Player actor binding is unported.
-* `WeaponManager::createWeapon` is an endpoint on both sides. The real
-  Fists `Weapon` ctor/Load is not executed. Its returned fields are the
-  decoded Fists record values.
-* Since OG-157 `Vehicle::setupSceneNode`, the Vehicle Load sound/explosion tail
-  and the NPC pool-255 tail are native (see "OG-157" for what stays a host call). The derived Load *fields* of Vehicle (OG-108)
-  and NPC (OG-112) are covered by those tasks' fixtures. Here they run
-  natively, and their object, list, pool and host-call effects are compared.
-* Only the NPC::init words listed in the projection are compared. +196
-  (lastHitVehicle) is a native weak pointer that is reset, not dumped.
-* No production caller constructs the loader yet (see the specification
-  above).
+* The oracle compares the driver, the objects and the lists. A callee that is an endpoint on both sides
+  (scene build, sky, sound and others) is compared here by call order and by the configured effects stated
+  above; its own document says how its behaviour was checked.
+* The Player's `bindAnimation` is not executed in this oracle. Its `s_timelineController` effect is configured
+  from original getter output (OG-082).
+* `WeaponManager::createWeapon` is an endpoint on both sides. The real Fists `Weapon` ctor/Load is not
+  executed. Its returned fields are the decoded Fists record values.
+* The derived Load *fields* of Vehicle (OG-108) and NPC (OG-112) are covered by those tasks' fixtures. Here
+  their object, list, pool and host-call effects are compared.
+* Only the NPC::init words listed in the projection are compared. +196 (lastHitVehicle) is a native weak
+  pointer that is reset, not dumped.
 * OG-156: no retail level object is a Rocket or a Weapon, so `createRocket`
   and `createWeapon` are not compared with original execution here. Weapon
   Load is the WEAPON.md-verified `retailCreateWeaponObject`; `Rocket::Load`'s
@@ -813,8 +650,7 @@ original callee it stands for.
 
 `Vehicle::setupSceneNode` 0x309a4d, `NPC::setupSceneNode` 0x2fd8bd, the NPC
 pool-255 Load tail, `Vehicle::loadExplosion` 0x309045 and the CarSounds Init
-binding are native (VEHICLE.md and NPC.md, "OG-157"). Only the vehicle/NPC
-creator hooks of this module are unchanged; the test hosts changed.
+binding are native (VEHICLE.md and NPC.md, "OG-157").
 
 ### Original execution
 
@@ -916,23 +752,18 @@ bindAnimation) and the pooled Vehicle setup. It also covers the NULL
   scan above. CarFactory composition and retail scene content are not exercised
   here.
 * `constructAnimator` (the Collada animator database), `getTimelineCtrl`,
-  `getTexture` and the root record stay host methods on both sides. They are
-  compared by call and argument only. Since OG-169, `constructAnimator`,
-  `getTimelineCtrl` and the root record have native owners for a production host
-  (see "OG-169"); the rig keeps its recording host.
-* `grabSceneNode` (Vehicle 0x310499, NPC 0x2fd949), which copies the parameter
-  words into the object, is unported.
+  `getTexture` and the root record are host methods of the test rig on both sides. They are
+  compared by call and argument only. The session's owners are in "OG-169".
 
 ## Session host (OG-159)
 
 `retail_session.h/.cpp` adds `RetailSessionHost`, a `RetailWorldLoadHost` that
-runs steps 7, 8 and 11..13 on the ported owners. Since OG-167 it also owns step 0's
-`loadPerformanceProfile`, and since OG-168 step 0's `addMaterialRenderer`. Every other host method is
-bound to its `frontier` host (steps 0..6, 9 and 10, including OG-158's Player
-bindings, which the session does not reimplement). The callees inside the
-owned steps that belong to the renderer or to unported owners are the required
-`RetailSessionBoundary` methods. No host method is stubbed or throws.
-`retail_world_resources.h/.cpp` ports the two loaders that had no native owner.
+runs steps 7, 8 and 11..13 on the ported owners, and step 0's `loadPerformanceProfile` and
+`addMaterialRenderer`. Every other host method (steps 1..6, 9 and 10) goes to its `frontier` host, which in
+the game is the K01 part of `RetailWorldSession`. The callees inside the owned steps that belong to
+the renderer or to other owners are the required `RetailSessionBoundary` methods, in the game
+`RetailWorldSessionBoundary`. `retail_world_resources.h/.cpp` holds the ports of `loadHighlights` and
+`loadBloodObjects`.
 
 | Step | Original | Session owner |
 | ---: | --- | --- |
@@ -953,24 +784,21 @@ owned steps that belong to the renderer or to unported owners are the required
 | 13 | `CControlManager::init` / `isLocked` / `unlock` | `RetailControlManager` (constructed with the session: CControlManager's application-start ctor) |
 | 13 | `MenuManager::getPlaylist` 0x2e3ef1 | `Widgets::Volumes::s_playlist` (.data -2); `initIPod` / `useIPodRadio` / `setPlaylist` are the Android `bx lr` bodies |
 
-### Host methods that still have no owner
+### Step 11 owners
 
-* `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`) has an
-  owner since OG-173: the session's `RetailPlayerCameraHost` (CAMERA.md
-  "OG-173"). The session test rig's Player has no context scene (its
-  `switchPlayerContext0` runs only the binding's timeline statements), so there the
-  native enterMode stops at `LevelObject::GetPosition`'s scene read, and the rig
-  checks exactly that; `retail_player_camera_test` runs it over a Player with its
-  context scene against original execution. OG-151 moved `mainMenuGameContinue`
-  (`Menus::MainMenu::GameContinue`, the MainMenu +0x68 byte, now
-  `RetailMainMenuState`) and `setScriptPlayer` (`ScriptManager::s_playerTest`)
-  into the session.
-* Boundary calls without a port: (OG-171: `ScriptManager::loadGame` and `resetGame` are
-  ported and run in the session; their world callees are `RetailSessionBoundary::scriptGameWorld`
-  and `missionHost`), `SoundManager::_getSoundData`, and
-  the renderer statements (textures, scene insertion, trail mesh nodes, bullet
-  impact scenes, fog, orientation) plus the WantedLevelManager's HUD / menu /
-  Player / achievement callees.
+* `mainMenuGameContinue` is `RetailMainMenuState::gameContinue` (`RetailSessionOwners::mainMenu`), the
+  `Menus::MainMenu` +0x68 byte. `GameContinue` 0x2e738d is `ldrb r0, [r0, #0x68]`. The ctor 0x2e7dd0 stores 0.
+  `Notify` 0x2ea478 stores 1 only when `GetPressedButton` is 0 (Continue), just before it starts the load.
+  New Game (button 1) leaves the byte unchanged, and nothing clears it.
+* `setScriptPlayer` is `ScriptManager::s_playerTest = GS3DStuff::playerTest`: a pointer store from
+  `RetailSessionOwners::playerTest`, the slot that step 9's `retailWorldLoadCreatePlayer` fills, visible as
+  `RetailSessionHost::scriptPlayer()`.
+* `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`) runs through
+  `RetailPlayerCameraHost` (CAMERA.md "OG-173") and needs the Player's step-9 context scene. The Player of
+  `retail_session_test` has no such scene, so there enterMode stops at `LevelObject::GetPosition`'s scene
+  read, and the test checks exactly that. `retail_player_camera_test` runs it over a Player with his context
+  scene against original execution.
+* `ScriptManager::loadGame` and `resetGame` run in the session ("OG-171" below).
 
 ### Original execution
 
@@ -1054,23 +882,18 @@ colour, one script opcode and one EventManager group id) each fail at their line
   objects in the oracle; their state is compared by argument only (SKY.md has
   the OG-132 billboard comparison). The glow's four `setMaterialFlag` calls are
   compared as landmarks, not by argument.
-* `loadGame` / `resetGame` (until OG-171, below), the SoundManager pools, the trail mesh nodes and
-  the bullet impact scenes are endpoints on both sides.
-* The WantedLevelManager receiver rejects events (their producers carrying the
-  EvPlayer / EvNPC fields are not ported); none is raised during the load.
-* The session's `RetailControlManager` needs the Win32 `TouchScreenBase`. Since OG-151,
-  `retail_session.cpp` is part of the `opengangstar_session` library, which gangstar-wch links;
-  see "Production integration (OG-151)". No production caller constructs the session yet.
+* The SoundManager pools, the trail mesh nodes and the bullet impact scenes are endpoints on both sides.
+* The test's WantedLevelManager receiver rejects events; none is raised during the load.
+* The session's `RetailControlManager` needs the Win32 `TouchScreenBase`, so `retail_session.cpp` is part of the
+  `opengangstar_session` library.
 
 ## Performance profile (OG-167)
 
 `retail_performance_profile.h/.cpp` ports step 0's `GS3DStuff::loadPerformanceProfile`
 0x2db549 (with `Structs::PhonePerformanceProfile::Read` 0x2db525) and the selector
-`GS3DStuff::setPerformanceType` 0x2dbde5. `RetailSessionHost` owns step 0's
-`loadPerformanceProfile` (no longer a frontier call) and keeps the GS3DStuff statics
+`GS3DStuff::setPerformanceType` 0x2dbde5. `RetailSessionHost` owns step 0's `loadPerformanceProfile` and keeps the GS3DStuff statics
 `s_perfConfig` (0x4b69e0) and `s_phonePerformanceProfile` (0x4b69e4) as a
-`RetailPerformanceProfileState`. Step 12's `setFog` reads its +4 word; the boundary method
-`performanceProfileWord4` is removed.
+`RetailPerformanceProfileState`. Step 12's `setFog` reads its +4 word.
 
 Original behaviour (disassembly):
 
@@ -1130,172 +953,41 @@ Evidence:
   +4 word, the fog start) each fail at their line. `retail_world_load_assets` (the test host
   without the session) is unchanged.
 
-Limitations: the native profile has no `delete[]` accounting (the oracle's delete count is
-checked only as the NULL-suffix branch). Production still does not construct the session
-(OG-151 blockers), so the opening smoke is unchanged.
+Limitation: the native profile has no `delete[]` accounting (the oracle's delete count is
+checked only as the NULL-suffix branch).
 
 ## Production integration (OG-151)
 
-### Done
+The game runs this load. `ApplicationWorld` constructs `RetailWorldSession` with the application's owners
+(audio, HUD, menu, camera, touch screen, video driver state, random streams, clock). The main menu's New Game or
+Continue calls `enterLoading()`, and each frame calls `update(ms)`: first the GSLoading steps, then
+`GS3DStuff::update`. No host method of the load is a stub.
 
-* **Win32 TouchScreenBase.** `opengangstar_session` (CMakeLists.txt) is one static library of
-  `retail_controls.cpp`, `win32_touch.cpp`, the original `input/TouchScreenBase.cpp` and
-  `retail_session.cpp`. gangstar-wch, `retail_controls_test` and `retail_session_test` link it
-  instead of each compiling its own copy. Production therefore builds `retail_session.cpp`.
-  `retail_controls.cpp` and `retail_session.cpp` keep `/fp:strict` (with `/bigobj /we4302 /we4311
-  /we4312` for the session, as its test had). The touch sources are compiled as the game
-  compiled them, so the tests now check the game's object code for them.
-* **Two of the three frontier methods have their owner in the session:**
-  * `mainMenuGameContinue` is `RetailMainMenuState::gameContinue` (`RetailSessionOwners::mainMenu`),
-    the `Menus::MainMenu` +0x68 byte. From the disassembly: `GameContinue` 0x2e738d is
-    `ldrb r0, [r0, #0x68]`. The ctor 0x2e7dd0 stores 0. `Notify` 0x2ea478 stores 1 only when
-    `GetPressedButton` is 0 (Continue), just before it starts the load. New Game (button 1)
-    leaves the byte unchanged, and nothing clears it. The session rig configures the og159 value
-    (0, New Game). The decorator writes the three landmarks that the frontier wrote before.
-  * `setScriptPlayer` is `ScriptManager::s_playerTest = GS3DStuff::playerTest`. It is a pointer
-    store from `RetailSessionOwners::playerTest`, the slot that step 9's
-    `retailWorldLoadCreatePlayer` fills, and it is visible as `RetailSessionHost::scriptPlayer()`.
-    The retail session run requires it to be the step-9 Player after step 11.
-  * Both comparisons are unchanged: `retail_session_assets` still matches all 30,950 lines and
-    the 41 tail landmarks.
+`opengangstar_session` (CMakeLists.txt) is one static library with the session, `retail_controls.cpp`,
+`win32_touch.cpp` and the original `input/TouchScreenBase.cpp`. The game and the tests link the same object code.
+`retail_controls.cpp` and `retail_session.cpp` are compiled with `/fp:strict`.
 
-### Not done: precise blockers (OG-267 inventory, base 5e260dd)
+Tests: `retail_world_session_assets` loads the retail data and runs the first updates of the game over
+production owners and some test answers. The `retail_session_*` tests start the real program, load the world and
+play recorded inputs (STATUS.md).
 
-The acceptance of the production integration ("a production build reaches
-`RetailLoadingState::update() == true` over the retail data with no stubbed or throwing host
-method", then runs `GS3DStuff::update`) is still not met. OG-267 re-took the inventory on 5e260dd from
-the code (every `throw` in `world_host_*.cpp`, `world_session.cpp`, `retail_session.cpp`,
-`retail_state_machine.cpp`, `retail_gs_*.cpp`, `menu_runtime.cpp` and the `retail_*.cpp` strict
-stops), from the OG-184 inventory scripts re-run on 5e260dd, and from a `retail_world_session_assets`
-run. The full per-method list, the vulkan.cpp / city_view duplicates and the proposed queue slices are
-in `port/build/reviews/OG-267/notes.md`.
-
-**Former rows of this table.** Every row of the OG-151 table is resolved on main: step 0
-`addMaterialRenderer` (OG-168); step 5 `constructAnimator` / `animatorTimeline` / `rootRecord` /
-`setupItemSceneNode` (OG-169); step 9 `targetWorld` (OG-187) and `switchPlayerContext0` (OG-190, with
-the production K04 context part: SetMaterialFiltering 0x2dc4a9, SetCulling 0x2dc079, Box2DUserInfo
-rebind); step 11 `scriptGameWorld` / `missionHost` (OG-192 K28, OG-217 K30, composed by OG-239) and
-`cameraEnterPlayerMode` (OG-173, OG-202 K24). The application state machine (OG-249) and
-`GS3DStuff::update` 0x2e078d (OG-250) are ported in the session.
-
-**Where the session stops now.** `retail_world_session_assets` completes GSLoading steps 0..13 over the
-retail data (34 updates; 9 city parts, 4,903 OctTreeAABB roots, 715 compiled batches, 80 scene pools,
-92 Items, 10 context-0 weapons), switches to GS3DStuff at step 17 (OG-249), and stops in the first
-`GS3DStuff::update`: `SpawnPoint::UpdateSpawnCenters` 0x307101 -> K22 `playerVehicle` ->
-`PlayerTest::getVehicle` 0x301231 -> `ScriptManager::isInCinematic` 0x33d04d, the borrowed K07
-`RetailPlayerScriptPart` (OG-205, in progress). The other-cluster methods the load reaches are rig
-answers in the test and must be production in OG-151: K42 `RetailMenuHost::string` / `findText` (the
-production `MenuRuntime` answers them), K17 `RetailNpcHost::animationScene` / `removeAI` /
-`createWeapon` / `weaponCategory` and `RetailCharacterHost::inCinematic` (the production
-`RetailWorldNpcHost`, OG-194, is not yet composed into the session).
-
-#### A. Session construction: borrowed owners with no production implementation
-
-`RetailWorldSessionOwners` cannot be filled in production while these interfaces have no production
-class (the test passes strict or rig hosts):
-
-| Owner / interface | Cluster | Production state | Covered by |
-| --- | --- | --- | --- |
-| `RetailVehicleHost` facade (90 rows) | K08 | no production facade class; the test's `RigVehicleHost` forwards 80 rows to the session's K08 / K09 / K10 / K12 / K13 / K45 parts; the other 10 are the K09 strict rows (table C) | new: production facade in the session |
-| `RetailNpcHost` / `RetailCharacterHost`, `RetailWorldAiCharacterCallees` | K17 | `RetailWorldNpcHost` (OG-194) exists, not composed; no `RetailWorldAiCharacterCallees` adapter | new: session composition II |
-| `RetailNpcSeatPart`, `RetailNpcScriptPart` (K17 parts) | K20, K29 | no adapter class | session composition II (after OG-259) |
-| `RetailNpcCombatHost`, `RetailNpcCombatBindingHost` | K19 | not on main | OG-207 (in review) |
-| `RetailSpawnSeatVehicles`, `RetailWorldAiSeats` | K20 | `RetailWorldNpcVehicles` (OG-208), not composed | session composition II |
-| `RetailPlayerVehiclePart` | K06 | `RetailWorldPlayerVehicle` (OG-204), not composed | session composition II; its strict rows: OG-252 |
-| `RetailPlayerScriptPart` | K07 | none | OG-205 (in progress) |
-| `RetailPlayerCombatSource` | K05 | none (the Player's Character combat context) | new |
-| `RetailPlayerRespawn` | K04 | none (`PlayerTest::Respawn` 0x3049e5 unported) | new |
-| `RetailVehicleSceneTextureFiltering` | K04 | none (node-level `GS3DStuff::SetMaterialFiltering` 0x2dc4a9) | new |
-| `RetailControlHost` (+ `RetailControlUiPart`) | K25 / K26 / K44 | `RetailWorldControlHost` exists; K44 part not on main | OG-215 (in progress), then composition II |
-| `RetailWorldContactParts`, `RetailWorldVisibilityParts` | K05 / K17 / K20, K15 / K18 | none | new |
-| `RetailWorldAiSight` (`LevelObject::canSeeLevelObject` 0x317381) | K10 / K21 | none: `PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 is unported | new |
-| `RetailWorldMissionTargets` | K33 | OG-280b: the session's `RetailWorldSessionMissionTargets` (GetGameObjectByName 0x315069 on s_gom; vt+0x30 / vt+0x54 / Vehicle +0x1a5 / vt+0x68 reads over the K33 / K34 parts) | done (OG-280b) |
-| `RetailSaveSource` | K41 | `RetailWorldSave` (OG-228), composed by the session since OG-254 (`saveSource()`, the K30 host's and the K05 frame's) | done (OG-254) |
-| `RetailRewardHost`, `RetailReviveHost`, `RetailMissionManagerHost`, `RetailScriptManagerHost` | K31, K29 | composed by the session since OG-254 in the OG-259 order (`RetailWorldScriptManagerSetupObjects`, `RetailWorldRewardHost` / `RetailWorldReviveHost` / `RetailWorldMissionManagerHost`, then `RetailWorldScriptManagerHost` with the K31 Revive slot); new owners `RetailWorldSessionMissionOwners::hudSprite` / `setDialogArrow` (MenuRuntime::setDialogArrow); vulkan.cpp `CityRewardHost` / `CityReviveHost` / `CityMissionHost` remain duplicates | GSFailure / GSBustedMenu: OG-266 |
-| `RetailWorldWantedTutorial` | K38 / K42 | OG-280b: the session's `RetailWorldSessionTutorial`: `MenuManager::setTutorialIds` 0x2e3e8d (RetailMenuManager +0x48 / +0x4c); `pushState<GSBlockingTutorial>` 0x3391f1 throws (GSBlockingTutorial unported) | GSBlockingTutorial: new |
-| `RetailScriptHost` (182 rows) | K33 facade | OG-280b: the session composes `RetailWorldScriptHost` (OG-270 / OG-292) over its K33..K38 parts (K37 bound through `RetailScriptFlowFacadeWorld`); `RetailWorldSession::updateScripts` binds it to the Script VM for each ScriptManager::update | done (OG-280b) |
-| `RetailSideMissionHost` (66 rows) | K39 / K40 | not on main | OG-226 (verified), OG-227 (in progress) |
-| `RetailLoadingScreen`, `RetailWorldAi`, `StateMachine`, `RetailHud`, `RetailMenuManager` host | application | vulkan.cpp builds none of them for a session (it has its own startup `StateMachine`, vulkan.cpp:6473) | new: vulkan.cpp construction |
-
-#### B. `GS3DStuff::update` 0x2e078d, in original order
-
-| Call (address) | Native state | Covered by |
-| --- | --- | --- |
-| `Vehicle::initializeDriver` 0x30a8bd (s_vehicle set) | native (OG-272, OG-649; STATE_MACHINE.md "OG-649") | - |
-| `SceneNodeManager::update`, real time, `getCamera` | native | - |
-| `SpawnPoint::UpdateSpawnCenters` 0x307101 | stops at K07 `isInCinematic` | OG-205 |
-| GOM list-1 and list-0 `vt+0x6c Update` | native objects; NPC update reaches K19 (OG-207) and the K18 `castRay` stop (table C) | OG-207, new |
-| `GS3DStuff::checkForDespawn` 0x2dd0c1 | throws, world_session.cpp:506; its `NPC::OnDespawn` 0x2fee69 / `NPC::disable` 0x2fec29 throw (retail_npc.cpp:272-273) | new |
-| `PlayerTest::Update` 0x304ec9 | K05 part; strict at `Vehicle::isDoorClear` 0x30a731 (world_host_player_frame.cpp:206) and the K25 attack rows | OG-252 + new |
-| physics leaf, `stopPlayerBody`, `updateSceneNode` | native (OG-196, OG-250) | - |
-| `Vehicle::UpdatePhysic` 0x30c035 per eligible Vehicle | native K45 / K09; K09 door / texture rows strict (table C) | OG-252 + new |
-| `GS3DStuff::checkVehicleProximity` 0x2dc715 | throws, world_session.cpp:559 | new |
-| `GS3DStuff::checkPickableProximity` 0x2deba1 | throws, world_session.cpp:563 | new |
-| `ScriptManager::update` 0x33f511 | routed (OG-254): `RetailSessionHost::updateScripts`, RetailScriptManager::update over the K29 host (K31 Revive slot, K30 Mission); OG-280b: the Script VM runs on the session's K33 facade; over the retail world script 94's opcode 17 (startup cinematic start 0x33b460) runs the K29 `ScriptManager::setState` 0x33f1ed (OG-327: `RetailWorldScriptManagerHost::setManagerState`, State4 over the session's HUD, skip button, Player, CameraManager, CControlManager, WantedLevelManager and `GS3DStuff::forceDespawn(int)` 0x2dc395; the State1 / State4 last-used Vehicle relocation 0x33f2c0..0x33f48e throws) and the update completes | OG-327 |
-| `CameraManager::update` | native (K24, OG-202) | - |
-| `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; OG-278: the session's receiver is `RetailWantedEventReceiver` (retail_session.h), which runs `RetailWantedLevelManager::onEvent` 0x343141 with `retailWantedEventFields` of the producers' `RetailAiEvent` (EvPlayer 22 +8, EvNPCVehicle 19 +8, EvNPC 16 +8 and the +12 NPC's +428); default ids read no payload | — |
-| `TrailMgr::Update` 0x3490f9 | native | - |
-| `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); the `CreateStaticBodies` 0x2ddf79 CollisionBodyDefs are the session's `RetailGs3dCollisionBodies` (OG-279); over the retail world it stops at a CollisionBodyDef whose transform node composed a not-updated ancestor matrix (world_host_gs3d.cpp, VISIBILITY.md "OG-279"); OG-279b models the transform history and the pass completes (OG-327: the world session's first GS3DStuff::update completes through it, after ScriptManager::update). OG-327 + OG-335 (stepped device clock): in the retail session test's next direct row-16 pass a SpawnPoint timer has expired in the device-clock elapsed, and `SpawnPoint::spawn` 0x3067d5 first reuses a Vehicle that `ScriptManager::setState`'s `GS3DStuff::forceDespawn(int)` put in the spawn pool. OG-339: `GameObjectManager::despawn` 0x316579 runs a Vehicle's vt+0x1c `Vehicle::OnDespawn` 0x310e75 / vt+0x78 `Vehicle::disable` 0x310fa9 (`RetailVehicle::onDespawn` / `disable` over the session's `RetailVehicleDisableHost` bound at creation, OG-336; the pooled scene goes back to its pool), and spawn's vt+0x18 is `Vehicle::OnSpawn` 0x30bbbd (`RetailVehicle::onSpawn`: the pooled scene is grabbed again, Vehicle::init's CreateBody, ResetBodyPosition, the shadow, _resetLights). The Vehicle's PhysicAttributes is the one LevelObject +24 word, so AIManager::addAI's GetNextRandomPos reads it. The pass completes; it spawns exactly one Vehicle (one type-3 SpawnPoint expires, pooled metatype 113) and no Character, as the original: `SpawnPoint::spawn` 0x3067d5 calls no `GameObjectManager::spawnNPCInVehicle` 0x316330, `Vehicle::init` (vt+0x7c in OnSpawn) calls only `CreateBody`, and `AIManager::addAI(Vehicle)` 0x340305 only builds a VehicleController, or a CopVehicleController sent EvWantedLevelChanged 23 (its `spawnNPCInVehicle` branch 0x341bf8 needs EvNPCVehicle 19 with type 23 for its Vehicle, which `Vehicle::_processAIFlags` (0x3120fe, from Vehicle::Update) raises, not this pass). OG-375: the test counts the objects the pass newly spawned in GameObjectManager lists 0, 1 and 2 (a spawnNPCInVehicle driver stays hidden in list 2); the lists' one earlier spawned object is the OG-209 test's `spawnNPCInVehicle(48)` driver, moved from list 2 to list 0 by the OG-349 test step's `Character::show` 0x2f4659 (f19463b), which the OG-339 review's "1 Vehicle / 1 Character" count included | OG-339, OG-375 |
-| `EventManager::attach(4)` | native | - |
-| `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | native (OG-347): `RetailLockInstance::render` (LOCK.md "render") | - |
-
-#### C. Other strict stops that gameplay reaches
-
-| Original | Site | Covered by |
-| --- | --- | --- |
-| `Vehicle::immobilize` 0x30a231, `mobilize` 0x30a3e5, `openDoor` 0x313a7d, `openDoorFromInside` 0x3139f9 | world_host_player_vehicle.cpp:130-154 | OG-252 |
-| `Vehicle::isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, `mobilize`, wheel ground height (`NPC::UpdateCarPosIfUnderWheel` 0x2fe785), LevelObject +4 bit 0x80 | world_host_npc_vehicle.cpp:91-198 | OG-252 |
-| Vehicle +904, `isDoorOpened` 0x307e59, +1004/+1005, `closeDoor` 0x30a58d, repair texture layer, non-pooled `Vehicle::Load` 0x30ff41 block / tail / shadow, `notifyHitNPCofDespawn` 0x30a311 | world_host_vehicle_physics.cpp:330-376 | OG-252 (doors), new (texture layer, non-pooled load, hit records) |
-| `LevelObject::CastRay` 0x3179d5; `switchCombatAnimation` 0x2f5542 Player clear | world_host_npc_combat.cpp:167, 196 | new |
-| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1 (the no-door exit is native: OG-253 GetRandomDestination, `PhysicAttributes::Init` 0x3200f9 over the K09 RetailWorldVehiclePhysics / RetailHeightController::init, OG-197; oracle-checked on the exit fixture, OG-283b) | world_host_controls_foot.cpp:149-154 | OG-276 (snipe / photo / acquireTarget, world_host_player_attack.cpp) |
-| CHudManager ToggleButton +0x68 / Radio +0x6c; `Vehicle::shoot` 0x310909 | world_host_controls_drive.cpp:37, 44, 80 | OG-276 (Vehicle::shoot); new |
-| `CHudManager::sniping` 0x323abd; `Weapon::photo` 0x330ecd Background byte | world_session.cpp:838; world_host_weapon.cpp:200 | new |
-| `Vehicle::enable` 0x30bb65 (ported by OG-329; OG-336: the RetailVehicle vt+0x74 override) and `disable` 0x310fa9 (ported by OG-308; OG-336: the vt+0x78 override over the RetailVehicleDisableHost RetailCanonicalGameObjectFactory::createVehicle binds); `LevelObject::showHighlight` 0x316d09 (icon >= 0) | world_host_script_objects.cpp:120, 128, 140; retail_level_object.cpp:74; world_host_targets.cpp:91 | new |
-| `Character::goToVehicle` 0x2f2ed9 / `getOutOfVehicle` 0x2f4ead on the Player | world_host_script_npcs.cpp:118, 126 | OG-276 (goToVehicle; getOutOfVehicle on foot); new (positionInVehicle 0x2f4a79) |
-| `MissionConditionSetUsUpTheBomb` 0x337bc9 | world_host_script_flow.cpp:419 | OG-265 |
-| `MenuManager::getState` 0x2e4229, `CHudManager::blink` 0x323705 (`CHudManager::showSpyGauge` 0x323841 and the SpyGauge's `Gauge::setPercentage` 0x327f91 are native: OG-652, HUD.md) | world_host_script_ui.cpp | new |
-| HUD steering / throttle words, ScriptManager +0x4e, orientation statics, `MenuManager::preloadGlyphs` 0x2e5e4d | world_host_save.cpp:161-234 | OG-254 (+0x4e); new |
-| MenuFX state stack and MenuManager widgets | menu_runtime.cpp:203-310 | new |
-| `pushState<GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu / GSCarRentalMenu>` | retail_state_machine.cpp:194-212 | new |
-| `StateMachine::pushState<GSBustedMenu>`, GSFailure binding | vulkan.cpp CityReviveHost:3386 | OG-266 |
-
-Data-dependent stops that the retail load does not reach (kept as documented strict stops):
-`setOption(0x80, false)` (world_session.cpp:45), the CCarFactory `constructNode` (world_session.cpp:109),
-`decodePreloadSound` (world_host_boundary.cpp:282), a particle emitter in a Player context scene
-(world_host_player_context.cpp:94), `applyDamage` / `getHealth` of a LevelObject class without a body
-(world_host_explosion.cpp:134, 155), a second `Rocket::launch` (world_host_rocket.cpp:179).
-
-#### D. Duplicates production must retire
-
-vulkan.cpp does not include `world_session.h`. Its parallel owners are listed with file:line in
-`port/build/reviews/OG-267/notes.md` ("Duplicates"): `CityWantedHost` (3079), `CityMissionHost` (3184),
-`CityRewardHost` (3318), `CityReviveHost` (3339), `CityCheckpointHost` (3402), `CityPlayerCarHost`
-(3827, with empty bodies for controls, collisions and doors), the `missionUnboundCalls` counters (944),
-the per-mission `RetailScriptExecution` fields of `CityRender`, the HUD fields drawn without
-`RetailHud`, `CityStaticBatches`, sky, sun glow and fog, `batchClock` (841), and in city_view /
-city_assets the district object decoding (city_assets.cpp:2610-2612), `CitySpawnPool` /
-`CitySpawnScheduler` (city_view.cpp:921-990), `CityVisibilityHost` (3341) and `CityCameraHost` (3741).
-These go only after the session drives production (notes.md, proposed slices).
+Some stops remain for inputs that the retail data does not produce. They throw and name the original call:
+`setOption(0x80, false)` and the CCarFactory `constructNode` (world_session.cpp), `decodePreloadSound`
+(world_host_boundary.cpp), a particle emitter in a Player context scene (world_host_player_context.cpp).
 
 ## RetailActorScene renderer path (OG-172)
 
-| Production piece | Original | Native owner | State |
-| --- | --- | --- | --- |
-| Drawing canonical NPC / vehicle / Player scenes | `CSceneManager::collectAllNodes` 0x219535 and `OnRegisterSceneNode` 0x219ac5, `CColladaMeshSceneNode::OnRegisterSceneNode` 0x2a2a09, `CColladaMeshSceneNode::render` 0x2a2f5d, `irr::collada::CSkinnedMeshSceneNode::render` 0x2b26c9, `CCustomSceneManager::drawAll` 0x2d87a9, material renderers by registry id (OG-168) | `retailActorSceneDrawList` (retail_actor_scene_draw.h) into vulkan.cpp `CityRender::retailActors` through the existing city material pipelines | **ported, not switched**. The draw inputs equal city_view's for both Players and all 21 vehicle models (ACTOR_RENDERING.md "Equivalence evidence"). Production adds no scene until a production world host owns the actors (this section's blockers). city_view draws every current actor. |
+| Original | Native owner |
+| --- | --- |
+| `CSceneManager::collectAllNodes` 0x219535 and `OnRegisterSceneNode` 0x219ac5, `CColladaMeshSceneNode::OnRegisterSceneNode` 0x2a2a09, `CColladaMeshSceneNode::render` 0x2a2f5d, `irr::collada::CSkinnedMeshSceneNode::render` 0x2b26c9, `CCustomSceneManager::drawAll` 0x2d87a9, material renderers by registry id (OG-168) | The session's `RetailSceneManager` lists the nodes (SCENE_MANAGER.md) and `SessionFrameRenderer` draws them (ACTOR_RENDERING.md) |
 
-The production host must do three things for each canonical actor it owns. First, append
-`{scene, deformation pipeline, driver registry}` to `CityRender::retailActors`. Second, remove
-that actor's city_view surfaces. Third, perform the owner writes that the city path performs
-itself: the shadow's first-child `setRenderingLayer(1)` (Character via
-`RetailActorGraph::registerShadow`, Vehicle `setupSceneNode`), animation and damage weights.
-Camera culling (`GS3DStuff::SetCulling`, step 9) is not applied by the actor path. Back-face culling is a material flag
-(ACTOR_RENDERING.md).
+The shadow's first child has rendering layer 1: `Character::loadShadow` and Vehicle `setupSceneNode` write it.
+Back-face culling is a material flag (ACTOR_RENDERING.md).
 
 ## Collada animator, root record and Item glow setup (OG-169)
 
-`retail_collada_animator.h/.cpp` and two additions to `retail_scene_pool.h/.cpp` port the three
-step-5 rows of the table above. A production world host binds them as follows; no method is
-stubbed and nothing throws for the retail data.
+`retail_collada_animator.h/.cpp` and two additions to `retail_scene_pool.h/.cpp` hold the
+step-5 callees below. The session binds them as follows.
 
 | Host method | Original | Native owner |
 | --- | --- | --- |
@@ -1306,14 +998,14 @@ stubbed and nothing throws for the retail data.
 
 ### What is ported
 
-* **One CSceneNodeAnimator core, one reader (revision 2).** `RetailColladaAnimator` is the only
+* **One CSceneNodeAnimator core, one reader.** `RetailColladaAnimator` is the only
   native `irr::collada::CSceneNodeAnimator`. Both users run on it: the DefaultFactory explode and
   door animators use `RetailColladaAnimator::create`, and Character's `./anim_ingame.bdae` plain
   animator is `RetailActorPose`, now derived from it. `RetailActorPose` keeps only Character's
   composition: the weak scene owner and its lifetime checks, the `Bip01-node` root motion,
   `evaluate`, and `apply`, which is the detached `time % length` path Character uses after it
   clears the timeline. Its tracks, length, bind, unbind and apply loop are the shared ones. Both
-  animators consume the one `readCityAnimationLibrary` (city_assets.cpp), which now carries the
+  animators consume the one `readCityAnimationLibrary` (bres_animation.cpp), which carries the
   whole library that `constructAnimator() const` reads:
   * every SAnimation, through the class that `constructAnimation` 0x297495 picks from the SChannel
     property (jump table 0x40eed8): 1 CPosition, 4 PositionZ, 5 CQuaternion, 10 scale (the
@@ -1326,12 +1018,7 @@ stubbed and nothing throws for the retail data.
   * a rejection of a non-NULL events track (root+24) and of an animated frame-list image
     (SImage+12 == 1).
 
-  The clipped readers (`readAnimationChannel` users) are unchanged and never see `visibility`.
-  `animation_library_test` changes in three places:
-  * its root fixture grows to 60 bytes, so the image words +52/+56 are inside it;
-  * its "unsupported property" rejection uses property 2, because the 999 it used before is an
-    original NULL class and is now skipped;
-  * it adds NULL-skip, visibility, clip, events and image checks.
+  The clipped readers (`readAnimationChannel` users) never see `visibility`.
 
   Non-finite keys are rejected in one place, `BresReader::scalar`, as before, and
   `validateLibraryTrack` rejects them too. The original copies key words unchecked, so this is a
@@ -1474,10 +1161,8 @@ The synthetic run checks the following:
   the native `RetailActorScene` over the loaded resource; the `CustomBillboardSceneNode`
   OnAnimate / render remain the existing `RetailCustomBillboard` port and run only when an owner
   animates the billboard.
-* The world-load comparison rigs (`retail_world_load_test`, `retail_session_test`) are unchanged:
-  their og157/og159 oracles record these callees as endpoints, so the rigs keep their recording
-  hosts. No production RetailVehicleHost / RetailLevelObjectKindsHost exists yet; the rows above
-  are the bindings it uses.
+* The world-load comparison rigs (`retail_world_load_test`, `retail_session_test`) keep recording hosts for
+  these callees, because their oracles record them as endpoints.
 
 ## Factory animator tail (OG-235)
 
@@ -1498,7 +1183,7 @@ CGameBillboardFactory all inherit `CColladaFactory::createAnimator` 0x29d395 (vt
 | `RetailActorSceneNode::firstAnimator()` | `*getAnimators().begin()`: throws on an empty list (the no-size-test callers read the sentinel) |
 | `retailFirstAnimatorTimeline(node)` | its `getTimelineCtrl` (vt+0x44): the `RetailColladaAnimator`'s timeline, NULL when detached |
 
-`RetailLock` no longer has its own copy of the tail: its `setLength(1000)` reads the root through
+`RetailLock` has no copy of the tail: its `setLength(1000)` reads the root through
 `animatorCount()` and `retailFirstAnimatorTimeline` (LOCK.md).
 
 With the retail data (`retail_collada_scene_tail_assets`): `sfx_lock.bdae` carries one animator,
@@ -1529,12 +1214,9 @@ property N"). No retail resource carries them. `car_light_0x`'s alpha track copi
 load address plus 0x150, the native ones the address of the same record in the library's retained
 BRES image (`CityAnimationLibrary::image`).
 
-Every other CGameFactory resource (LevelObject::Load 0x317216 and the SceneNodeManager pools) now
-carries its animator as in the original: the `checkpoint_*` models (properties 4, 5, 10), the
+Every other CGameFactory resource (LevelObject::Load 0x317216 and the SceneNodeManager pools) carries its animator as in the original: the `checkpoint_*` models (properties 4, 5, 10), the
 pickups (`money`, `health_crate`, `armor_vest`, `badge`, `gun_*`: 5; `gun_camera` 1 and 5),
-`blood_puddle` (10), `target_car` / `target_thug` (4, 5) and `cop_lights` (20). K14
-`RetailWorldWeaponHost::constructSecondary` no longer runs the tail itself (one animator), and
-`firstTimeline` reads the list as Weapon::Load does (an empty list is no timeline). The K08 / K09
+`blood_puddle` (10), `target_car` / `target_thug` (4, 5) and `cop_lights` (20). K14 `RetailWorldWeaponHost::firstTimeline` reads the list as Weapon::Load does (an empty list is no timeline). The K08 / K09
 vehicle rows `timeline` / `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` read the
 pooled `repairGlass` (p_smoke_00) / `repairLight` (p_fire_00) roots' first animator
 (VEHICLE.md).
@@ -1550,16 +1232,9 @@ scratch key.
 The relocated `car_light_0x` red / green / blue bytes reach no pixel, in the original or natively:
 these materials keep word0 bit 0 (vertex colour control), so the 0x298f4d / 0x299079 colour-material
 update and `RetailMaterialState::usesVertexColors` select the authored primary colour stream, and
-city.frag takes the vertex colour, not SMaterial +0x54 (city_collision's retail light check, vulkan.cpp
-"OG-132"). Their value is as nondeterministic natively as on the device (a heap address).
+city.frag takes the vertex colour, not SMaterial +0x54. Their value is as nondeterministic natively as on the device (a heap address).
 
-New stop in `retail_world_session_assets` (OG-246): steps 0..8 complete. At step 9,
-`initWeaponManager` creates context 0's weapons 0..6 (the Fists and six guns, each `Weapon::Load`
-reading its CGameFactory root's animator), then stops at weapon 7 (metatype 123), whose
-`LevelObject::Load` calls `CColladaDatabase::constructNode("./gun_rpg.bdae", "gun_rpg-node",
-factory)` 0x2971c9: the construction of one SNode subtree has no native owner (K01,
-`RetailColladaSceneFactory::constructNode`; ported by OG-247 below). K17 `showBloodPuddle` over the retail
-`./blood_puddle.bdae` pool now completes (setLoop(false), setPosition(0, 0, -13)); a pooled scene
+The RPG's record names one SNode of its scene; see "CColladaDatabase::constructNode (OG-247)". A pooled scene
 without an animator reads the empty list's NULL head (`world_host_npc_assets`).
 
 Original execution: `port/build/reviews/OG-235/og235_construct_scene.py` runs 0x297ddc / 0x297d8d /
@@ -1573,7 +1248,7 @@ A missing resource returns NULL in the original and throws natively (the pools r
 
 ## ScriptManager::loadGame / resetGame in the session (OG-171)
 
-`RetailSessionHost::loadScript` now ends with the session's own `loadGame(!continuing)`:
+`RetailSessionHost::loadScript` ends with the session's own `loadGame(!continuing)`:
 `retailScriptManagerLoadGame` (SCRIPT_VM.md "resetGame and loadGame") over a
 `RetailScriptGameManager` made of the session's ScriptManager (`RetailScriptExecution::reset`
 runs the Script loop, `findScript` is `id < +8`, `completeScript` is `unlock(id, context)`, +0x5c
@@ -1581,8 +1256,7 @@ is `scriptUnknown92`), its Mission (`ScriptManager::missionIdle`: `Mission::idle
 `boundary.missionHost()` when +0x3c is set) and its WantedLevelManager (`getInstance()->+8`,
 `_processWantedLevel` over the session's wanted host). `RetailSessionHost::resetGame(flag, id)`
 is public for other callers (only id -1, the value both original callers pass, or an id inside
-the loaded scripts is accepted). `RetailSessionBoundary::loadGame(bool)` is gone; its
-replacements `scriptGameWorld()` and `missionHost()` are required.
+the loaded scripts is accepted). The boundary's `scriptGameWorld()` and `missionHost()` are required.
 
 `RetailScriptExecution::reset` does not return the loop's +0x5c count, so the session counts the
 loop's increments from the same `peekCommand(0)` reads (one per opcode-4 script, only when the
@@ -1596,7 +1270,7 @@ run; everything they reach outside the allowed code is an existing recording end
 `deep` lines (`Character::setAnimation`, the `SaveGame` ctor / dtor, `Mission::idle`'s two
 `MenuManager::setText` and `Message::clearMessage`, `getMaxHealth`, `setCash`, `switchWeapon`,
 `lockAllWeapons`, `resetNumMissionStat`, and one `MenuManager::getInstance` per Script of the
-loop), and the `x159 11 loadGame 1` observation is no longer written. The retail list 0 holds no
+loop), and the `x159 11 loadGame 1` observation is not written. The retail list 0 holds no
 category 6 or 13 object at step 11. No state line changes: after `resetGame(false, -1)` the 106
 scripts, +0x5c and the WantedLevelManager words equal what loadScript left.
 
@@ -1614,19 +1288,16 @@ resetGame / loadGame each fail `retail_script_game` (`OG-171/negatives_script_ga
 +0x1fc[context] on the real Player (the original stores); the endpoints record nothing. In this
 configuration the step-9 `PlayerTest::switchContext` is an endpoint, so the context word is still the
 ctor's -1 and resetGame's armor store lands on +0x1f8 (the `weaponSwitchLocked` word); the rig does
-the same. With a real `switchContext(Context0)` it is +0x1fc[0]. A production
-`RetailScriptGameWorld::setPlayerActiveContextArmor` must keep that indexing.
+the same. With a real `switchContext(Context0)` it is +0x1fc[0]. `RetailScriptGameWorld::setPlayerActiveContextArmor` keeps that indexing.
 
-Limitations: a Continue load (`loadGame(false)`, `SaveGame::LoadAndApply` over a save) is not
+Limitation: a Continue load (`loadGame(false)`, `SaveGame::LoadAndApply` over a save) is not
 part of the world-load comparison (the og159 configuration is a New Game);
-`tests/retail_script_game.cpp` covers it against the original over the shipped save. vulkan.cpp
-still does not construct the session, so production has no `RetailScriptGameWorld`.
+`tests/retail_script_game.cpp` covers it against the original over the shipped save, and the
+`retail_session_continue` test loads a save in the real program.
 
 ## Production world session (OG-186, cluster K01)
 
-`world_session.h/.cpp` (library `opengangstar_session`) adds `RetailWorldSession`, the
-application-level session of "Production integration task specification" above. It is not yet
-constructed by vulkan.cpp (OG-151 does that). The session owns, in declaration order:
+`world_session.h/.cpp` (library `opengangstar_session`) holds `RetailWorldSession`. The session owns, in declaration order:
 
 1. the `RetailActorGraph`, the `RetailScenePoolManager` over `RetailDeviceTimer` (the device clock),
    the `RetailLevelObjectTables`, and the `RetailActorAnimationGlobals` (anim_ingame), which
@@ -1659,11 +1330,6 @@ step 9 and it lives as long as the world. `RetailDeviceTimer` counts from its ow
 whereas os::Timer::getRealTime 0x1e0910 is gettimeofday wall-clock milliseconds as a u32: only
 differences of the values are comparable.
 
-OG-151 consolidation targets (parallel owners of the same state in the application): city_view.cpp
-`CityStaticBatches` (`retailBatchCityStream(city, world, windowWidth)`, city_view.cpp:3400) is the
-step-4 build; city_view.cpp:3965 `world.manager.node.farValue = 9000.0f` is step 5's
-`setCameraFarValue`; vulkan.cpp:831 `batchClock` is a second steady_clock next to `RetailDeviceTimer`.
-
 ### The K01 bindings
 
 | Step | Host method | Native owner |
@@ -1671,12 +1337,12 @@ step-4 build; city_view.cpp:3965 `world.manager.node.farValue = 9000.0f` is step
 | 1, 7 | `setDriverOption` | the application `RetailVideoDriverOptions::setOption` (also step 7's setOption(16, false) and setOption(16, true) at 0x2e001e, which RetailSessionHost::createSkyBox sends through the frontier; the word is 0x92 after step 7), ported from CCommonGLDriver::setOption 0x2c5a51 and CNullDriver::setOption 0x2bf775 (value: a nonzero low nibble clears bits 0..3, then `|= option`; otherwise `&= ~option`). The CNullDriver ctor 0x2c19a5 stores 0x12 at +0x100 (0x2c1a86); the CCommonGLDriver ctors do not touch it. The GL branch for `(option & 0x80) && !value` (vt+0x1d8, +0x544) throws; the load passes (128, true), (16, false), (16, true). |
 | 1 | `realTime` | `RetailDeviceTimer::getRealTime` (the scene pools' clock: steady_clock ms since the timer's epoch, u32) |
 | 1 | `setTargetFrameRate` | the application's Application +0x58 word |
-| 3 | `loadCityVisual` | the next part of `loadCityAssets` (city_assets: cityparts.array, each WorldDescriptor, its scene and xref libraries); the descriptor's flags / objects / scene / additional path must be that part's |
+| 3 | `loadCityVisual` | the next part of `loadCityAssets` (game_assets.h: cityparts.array, each WorldDescriptor, its scene and xref libraries); the descriptor's flags / objects / scene / additional path must be that part's |
 | 4 | `buildCity` | `retailVisibilityCityWorld`, `retailBatchCityStream(city, world, windowWidth)` + `RetailBatchGrid`, `RetailVisibilityOctTree(roots, 20)` |
 | 5 | `createAllSpawnInstances` | `RetailSpawnPointSystem::createAllSpawnInstances` 0x3065e5 |
 | 5 | `setCameraFarValue` | `RetailCameraManager::node.farValue` of the application camera |
 | 6 | `createNeighborTris` | `loadCityScene` of `santa_monica_heightmap.bdae`; its one mesh is the global heightmap |
-| 6 | `loadArrays` | `loadCityNavigation` (city_assets' `nav_mesh_arrays.bin` reader, exposed by OG-186), the session's MATERIAL_TYPE_* table (all eight words), `RetailHeightTerrain(mesh, navigation)` |
+| 6 | `loadArrays` | `loadCityNavigation` (navigation_loader.h, the `nav_mesh_arrays.bin` reader), the session's MATERIAL_TYPE_* table (all eight words), `RetailHeightTerrain(mesh, navigation)` |
 | 6 | `contactListener`, `contactFilter` | the session's `RetailContactListener` / `RetailContactFilter` |
 | 6 | `allocateVisibilityArrays` | `RetailVisibilityPass` (its five arrays) over the step-4 tree |
 | 9 | `createPlayer` | `RetailWeaponManager` (Application +0x50 in the original; see the lifetime deviations), then `retailWorldLoadCreatePlayer` (OG-158) |
@@ -1698,13 +1364,9 @@ Native details found while binding:
   0x16e4 ROAD, 0x970 SIDEWALK, 0x21a8 PARK, 0x118c BUILDING_BASE, 0x3bc4 INTERSECTION, 0x2058 CLIFF,
   0x1380 WATER, 0x1cdc DEATH_WATER). The retail `nav_mesh_arrays.bin` gives road 1, sidewalk 0, park
   5, building 2, intersection 4, cliff 3, water 6, deathWater 7; the .data / .bss image is 0..7. Every
-  consumer reads the statics at its call site. The former native constants (Character / NPC /
-  Player buffer words, `RetailVehiclePhysicAttributes::materialCliff` / `materialWater`, the
-  vehicle's `materialDeathWater`, `RetailSideMission::sidewalk`) are replaced by ONE runtime table,
-  `RetailPhysicMaterialTypes` (retail_physic_material_types.h), owned by the session and filled by
-  `loadArrays`. Character, NPC and Player globals and every canonical Vehicle (through
-  `RetailCanonicalCreatorOwners::materialTypes`) are bound to it by the session; the application's
-  `RetailSideMissionManager::bindMaterialTypes` is OG-151's to call. An unbound consumer (the existing
+  consumer reads the statics at its call site. The port has ONE runtime table, `RetailPhysicMaterialTypes` (retail_physic_material_types.h), owned by the
+  session and filled by `loadArrays`. Character, NPC and Player globals and every canonical Vehicle (through
+  `RetailCanonicalCreatorOwners::materialTypes`) are bound to it by the session. An unbound consumer (the existing
   fixtures, all of which run before LoadArrays) reads the immutable .data image.
   `retail_random_position.cpp` already reads `CityNavigation::materialBuffers[1]` (the file word).
 * GSLoading::update passes its sprintf stack buffer (0x2e2c44) to MenuManager::setText, which keeps
@@ -1712,72 +1374,37 @@ Native details found while binding:
 * `loadCityAssets` also decodes each part's `_low.bdae`, which the original never loads; nothing
   reads it.
 
-### Blockers (they throw, naming the original)
+### Limits
 
-* `RetailLoadingHost::enterGame`: StateMachine::switchState<GS3DStuff> 0x2e2be9 = `new GS3DStuff`
-  (0x2dc6d9) and StateMachine::_switchState 0x2d6649, which runs GSLoading::dtor 0x2e2c99
-  (MenuManager::setText(7, -1) / setText(8, NULL), a static byte = 1, TouchScreenBase clear /
-  enable) and GS3DStuff::ctor 0x2dbef9 (SoundManager::playEx of PlayerTest::getAmbientSound, K12;
-  CHudManager::show, K11; TouchScreenBase::clear). The application state machine is OG-151's.
-* `RetailLevelObjectFactory::constructNode` (CCarFactory only): CColladaDatabase::constructNode
-  0x2971c9 with the car factory would need the CarFactory composition of a partial scene; no caller
-  passes it. The CGameFactory construction is ported (OG-247, "CColladaDatabase::constructNode").
-* CGameFactory / CCarFactory `constructScene` passes `RetailActorNodeFactory::gameFactory` /
-  `carFactory` (OG-231): emitter, force, light and `billboard` SNodes construct; their unported
-  runtime parts (PForce application, CLightSceneNode) throw when animated or drawn (ACTOR_SCENE.md).
-  The retail load then stops in step 5 at the strict K22 `RetailSpawnPointHost::releaseName`.
-  OG-201: the session composes the production K22 host (`RetailWorldSpawnHost`, SPAWN_POINT.md
-  "OG-201"); CreateAllSpawnInstances releases the names and now stops at the first non-Character
-  pool object's vt+0x80 clean, the K09 dependency `Vehicle::clean` 0x310dcd.
-* The ContactFilter's jump-surface branch calls the SetCurrentJumpShape 0x31ccf1 handler (not reached during the
-  load). Every PhysicAttributes that can enter a ramp owns a `RetailJumpController`: Vehicles since OG-274, Characters
-  and Rockets since OG-644 (see "Characters and Rockets on Jump surfaces").
+* `RetailLevelObjectFactory::constructNode` with the car factory throws: CColladaDatabase::constructNode
+  0x2971c9 with that factory would need the CarFactory composition of a partial scene, and no caller
+  passes it.
+* Emitter, force, light and `billboard` SNodes construct. The runtime parts PForce application and
+  CLightSceneNode are not ported and throw when animated or drawn (ACTOR_SCENE.md); no retail run reaches them.
+* The ContactFilter's jump-surface branch is in "Characters and Rockets on Jump surfaces".
 
 ### Evidence (`retail_world_session`, `retail_world_session_assets`)
 
 `tests/world_session.cpp`. Without assets: the driver option word against the disassembly above, the
-device clock, the factory contract and the blockers. With assets, `RetailWorldSession` is built over
-the retail data with test-only hosts for every other cluster: `tests/world_session_strict_hosts.h`
-(generated by `port/tools/gen_world_session_strict_hosts.py` from the interface headers and host_inventory.json)
-records every reach and throws, and a few rig answers (the values tests/retail_world_load.cpp gives:
-the menu finds no txtLoading field, the vehicle / NPC scene operations over the session's own
-factories, Fists for NPC::init, the Player's StepNineHost answers, the Boundary's step-7 texture /
-sun / sky statements) let the load continue. Result:
+device clock and the factory contract. With assets, `RetailWorldSession` loads the retail data with production
+owners and a few test answers (`tests/world_session_strict_hosts.h`, generated by
+`port/tools/gen_world_session_strict_hosts.py`, records every other reach and throws). GSLoading completes in 34
+updates: 9 city parts, 4,903 OctTreeAABB roots, 2,193 tree nodes, 715 compiled batches, driver options 0x92,
+Application +0x58 = 100, MATERIAL_TYPE_* = 1 0 5 2 4 3 6 7. Step 10 reads 91 Items and registers the 52 of
+itemType 3 on the MiniMap. The session then switches to GS3DStuff.
 
-* GSLoading runs 22 updates: steps 0..4 complete (9 city parts, 4,903 OctTreeAABB roots, 2,193
-  tree nodes, 715 compiled batches; driver options 0x92, Application +0x58 = 100), at 81 percent.
-* The first other-cluster method reached is K42 `RetailMenuHost::findText` (GSLoading's
-  MenuManager::setText, before step 0); then, in step 5, K27 `setupItemSceneNode` / `wantedLevel`,
-  K17 `animationScene`, K08 `constructAnimator`, `animatorTimeline`, `carSoundCallbacks`,
-  `sceneOperations`, `rootRecord`, `texture`, `gameFactory`.
-* The load stops in step 5 at the CGameFactory particle-scene blocker: `./p_smoke_00.bdae` (SNode
-  `IrrPCloud01-node`), the first vehicle's smoke pool in Vehicle::setupSceneNode.
-* Called directly afterwards on the partly loaded world: `setCameraFarValue`, `createNeighborTris`,
-  `loadArrays` (MATERIAL_TYPE_* = 1 0 5 2 4 3 6 7), `contactListener` / `contactFilter`,
-  `allocateVisibilityArrays` complete; step 7 (`RetailSessionHost::createSkyBox`) completes and
-  leaves the driver option word at 0x92;
-  `createPlayer` (the real PlayerTest) completes; `initWeaponManager` stops at K13
-  `RetailWeaponHost::recordWeapon`; `setWeaponManagerPlayer` and `followPlayerOnMinimap` complete;
-  `switchPlayerContext0` stopped at K04 `RetailPlayerObjectHost::freezeRunningScripts` (since OG-190 it runs the production Player host and stops at K32 `RetailWantedHost::meterResetTimer` through the production K02 boundary, below); step 10 over the
-  loaded objects reads 91 Items and registers the 52 of itemType 3 on the MiniMap; `enterGame` throws
-  its blocker.
-
-The world-load and session oracles (`retail_world_load_assets`, `retail_session_assets`) are
-unchanged: neither uses RetailWorldSession.
+The world-load and session oracles (`retail_world_load_assets`, `retail_session_assets`) do not use
+RetailWorldSession.
 
 ## Production session boundary (OG-191, cluster K02)
 
-`world_host_boundary.h/.cpp` (library `opengangstar_session`) adds `RetailWorldSessionBoundary`, the
+`world_host_boundary.h/.cpp` (library `opengangstar_session`) holds `RetailWorldSessionBoundary`, the
 production `RetailSessionBoundary` and the BulletTraceManager's `RetailBulletTraceHost`.
 RetailWorldSession builds it before its RetailSessionHost and passes it as `RetailSessionOwners::boundary`.
 
-Composition in world_session.*:
-
-* `RetailWorldSessionOwners::boundary` is gone. In its place are the application video-driver state
-  `driver` (`RetailVideoDriverState`) and the boundary's other-cluster callees: `scriptGameWorld`
-  (K28), `missionHost` (K30) and `wantedWorld` (K32).
-* The session member is `boundaryHost`, declared after the loading host and before the session host,
-  so it outlives the session host. The accessor is `RetailWorldSession::boundary()`.
+The boundary is declared after the loading host and before the session host, so it outlives the session host.
+The accessor is `RetailWorldSession::boundary()`. Its other callees are `scriptGameWorld` (K28), `missionHost`
+(K30) and `wantedWorld` (K32), all owned by the session.
 
 The boundary borrows the files, the driver state, the application camera and lrand48 stream, the
 session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `CityAssets` slot, the
@@ -1795,8 +1422,8 @@ session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `Ci
 | `createTrailMesh` | `retailTrailCreateMeshSceneNode`: Trail::CreateMeshSceneNode 0x348cfd. It makes a root child named "TrailMesh" with material type 25 and flags 256 off, 128 on, 16 off, 2 off. EAC_OFF; setVisible(false) is the trail's own state. Texture: getTexture("./trail.tga"). |
 | `applyFog` | `RetailVideoDriverFog::setFog`: CCommonGLDriver::setFog 0x2c54d1, which runs CNullDriver::setFog 0x2bf7a5 (fields +0x104..+0x116). The GL calls follow. Linear: GL_LINEAR, start, end. Otherwise GL_EXP and density. Then the GL_FOG_HINT (pixel fog: NICEST, else FASTEST) and GL_FOG_COLOR, bytes 0..3 of the SColor times 0x3b808081. |
 | `applyOrientation` | `RetailVideoDriverOrientation`: setOrientation3D 0x2c4625 (vt+0x1a4, +0x4c0) and setOrthoOrientation 0x2c460d (vt+0x19c, +0x4bc). Both are plain stores. |
-| `scriptGameWorld`, `missionHost`, `wantedWorld` | the constructor dependencies (K28, K30, K32). |
-| `decodePreloadSound` | blocker: SoundManager::_getSoundData 0x352f4d needs CSoundDataPool / CSoundDecoderMSWAV (unported). No retail Res.array entry has 0x100000, so allocBuffers never calls it (AUDIO.md). |
+| `scriptGameWorld`, `missionHost`, `wantedWorld` | the session's K28, K30 and K32 parts. |
+| `decodePreloadSound` | throws: SoundManager::_getSoundData 0x352f4d needs CSoundDataPool / CSoundDecoderMSWAV (unported). No retail Res.array entry has 0x100000, so allocBuffers never calls it (AUDIO.md). |
 | `createBulletImpacts` | BulletTraceManager() 0x2f0f89. Its material `retailBulletTraceMaterial`: flags 2 / 256 off, type 13, flags 512 / 1024 off. Then eight `constructScene("./beretta_flash.bdae", true, &DefaultFactory)` 0x297e45 scenes. The GOT slot 0x4b4988 is DefaultFactory 0x4b6460, not CGameFactory. constructScene(bool) 0x297d8d adds constructAnimator() const to the scene root. Each scene gets setVisible(false) and goes to `RetailActorGraph::attachActor`. |
 | `bulletTraceHost` | `BulletHost`. lrand48 is the application `RetailRandom48`. The impact statements go to the scene root nodes. impactRestartTimeline (0x2f07de) takes the first animator's timeline: setLoop(false), jumpTo(+0x10 startTime), then the callback `retailWepaonAnimCallback` (WepaonAnimCallback 0x330301: setVisible(false)) with the root as data. The list has no empty test; an empty list throws. The camera is CameraManager's node; it is parentless, so its absolute translation is its position. setMaterial / setTransform / drawVertexPrimitiveList become a `RetailBulletTraceDraw` for the renderer (`takeBulletTraceDraws`). |
 | `attachBulletManager` | a root child. |
@@ -1804,12 +1431,11 @@ session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `Ci
 ### Ported for K02
 
 * **CPositionX / CPositionY.** `./beretta_flash.bdae`'s one animation animates
-  `beretta_flash-node` translation X (SChannel property 2). Before OG-191 the library reader threw
-  "Unsupported full animation track". constructAnimation 0x297495 cases 2 / 3 are
+  `beretta_flash-node` translation X (SChannel property 2). constructAnimation 0x297495 cases 2 / 3 are
   animation_track::CPositionX / CPositionY (vtables 0x497600 / 0x4977b0). Their slots match
   CPositionZ's except getKeyBasedValue (0x2922d5 / 0x292319) and the Ex interpolation
-  (0x28f54d / 0x28f5b9: v0 + t * (v1 - v0)), and those write lane +0 / +4 instead of +8. The changes:
-  * `CityAnimationTransform::translationX / translationY` (city_assets.h), library tracks only;
+  (0x28f54d / 0x28f5b9: v0 + t * (v1 - v0)), and those write lane +0 / +4 instead of +8. In the port:
+  * `CityAnimationTransform::translationX / translationY` (bres_scene.h), library tracks only;
   * `readCityAnimationLibrary`;
   * `components` / `applyRetailAnimationChannel` (retail_animation.cpp);
   * `RetailColladaAnimator` onBind / applyAt (retail_collada_animator.cpp).
@@ -1822,45 +1448,27 @@ session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `Ci
   (`tests/world_host_boundary_oracle.inc`, generator `port/build/reviews/OG-191/fog_oracle.py`).
   Also checked: the texture-manager contract (cache, NULL, rejection), the
   depth-first sun search, the root / camera child statements, the trail nodes, the orientation
-  stores, the bullet material and the blockers. The retail fog colour SColor(255, 255, 218, 160)
+  stores, the bullet material and the stops. The retail fog colour SColor(255, 255, 218, 160)
   reaches GL as (0.627, 0.855, 1, 1): GL reads byte 0 as red.
 * **With assets** (`world_host_boundary_assets`):
   * backgroundTex.tga is 512x512, and sun_dummy-node is at (-70649, -88895.8, 7196.5);
   * ./trail.tga loads;
   * the eight beretta_flash scenes have 4 nodes and 1 animator each;
   * a BulletTraceManager frame ends with WepaonAnimCallback hiding impact 0 when its timeline ends.
-* **`retail_world_session_assets`.** GSLoading still stops in step 5, at the strict K22
-  `RetailSpawnPointHost::releaseName` (OG-231). Called directly on the partial world, these K02 steps complete on the production
-  boundary:
-  * steps 7 / 8 (sky over backgroundTex.tga / add-sun.tga, glow over add-glow.tga);
-  * step 12 (bullet manager with 8 impacts, 4 trail meshes, fog, orientation);
-  * a bullet frame;
-  * step 13's allocBuffers.
 
-  Step 11's loadScript runs on the boundary's playerContext and stops at its K28 dependency
-  `RetailScriptGameWorld::playerSetAnimation`.
+The renderer reads the session's own objects: `RetailSessionHost::skyBox()` / `sunGlow()`,
+`RetailWorldSessionBoundary::skyBoxNode()` / `sunGlowNode()` / `trailMeshes()` / `bulletImpacts()` /
+`takeBulletTraceDraws()`, and the driver state's textures and fog.
 
-OG-151: vulkan.cpp `CityRender::sky` / `skyTextureState` / `sunGlow` / `sunAnchor` (prepareCitySky,
-updateCitySky) duplicate the session's `RetailSkyBox` / `RetailSunGlow` and this boundary's nodes.
-The renderer should read the following and delete its own copies:
-
-* `RetailSessionHost::skyBox()` / `sunGlow()`;
-* `RetailWorldSessionBoundary::skyBoxNode()` / `sunGlowNode()` / `trailMeshes()` / `bulletImpacts()` /
-  `takeBulletTraceDraws()`;
-* the driver state's textures (`RetailVideoDriverTextures::texture(identity)` gives the name and
-  decoded image) and fog.
-
-`RetailVideoDriverTextures` is the session's model of the one CTextureManager. vulkan.cpp
-`CityRender::textures` (filled through city_assets `loadCityBresTexture`, the
-updateExternalResources path) is a second, uncached texture path over the same files; both map a
-decode failure to getTexture's NULL (OG-535). OG-151 merges the two into the driver's texture manager.
+`RetailVideoDriverTextures` is the session's model of the one CTextureManager; a decode failure is getTexture's
+NULL (OG-535).
 The session's SMaterial texture words (the ITexture pointers drawAll's sorts compare) have one owner,
 `RetailTextureIdentities` (OG-535, HUD.md "OG-535"). It numbers names in the process's texture load order
-(`cityTextureLoads`), which since OG-582 reports the city's BRES loads in the original's GS3DStuff::load step 3 order:
+(`cityTextureLoads`), which reports the city's BRES loads in the original's GS3DStuff::load step 3 order:
 each part's image table, then its libraries, then the props_alpha requests, and never the `_low` scenes
-(TEXTURES.md "OG-582"). Two diagnostic switches, unset in every normal run, restore earlier texture numbering:
+(TEXTURES.md "OG-582"). Two diagnostic switches, unset in every normal run, give another texture numbering:
 
-* `OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1` (`cityOg582DecodeOrderTextureLoads`, city_assets.h): the port's
+* `OPENGANGSTAR_OG582_DECODE_ORDER_TEXTURE_LOADS=1` (`cityOg582DecodeOrderTextureLoads`): the port's
   decode order for the city's texture loads, each district's scene then its low-detail scene, then every library
   (the OG-535 order, 47 city names instead of 45).
 * `OPENGANGSTAR_OG535_FIRST_SORT_IDENTITIES=1` (`retailOg535FirstSortIdentities`, retail_batch_grid.h): OG-515's
@@ -1905,22 +1513,15 @@ native owner is the video driver's `RetailVideoDriverTextures::Texture` (OG-191,
 the K04 part keeps them by texture name (`textureFilter`). The draw path does not read them: they give a loaded
 texture no other state (OG-758, TEXTURES.md "Texture parameters").
 
-Evidence: `world_host_player_assets` runs the session to step 9 with rig answers for the other
-clusters and checks the real switchContext 0 -> 1 -> 0: the original callee order, the constructed
-scenes, culling 2 on all 34 nodes of each Player scene, the stored filter values, the rebound body user
-data (FindAMesh `pthug-mesh-skin` / `pthug_jail-mesh-skin`), the sky texture and colors, the city /
-prison Map. Context1 stops at `CHudManager::switchWeapon(0)`: WeaponManager::init stopped at the K01
-`constructNode` blocker (`gun_rpg-node`) before the Context1 weapon list; the remaining Context1
-bodies are called on the part directly. `retail_world_session_assets` (strict parts): `createPlayer`
-completes with no other-cluster reach (Lock::getInstance and the target camera are production), and
-`switchPlayerContext0` now stops at K32 `RetailWantedHost::meterResetTimer` (the K02 boundary is
-production since OG-191; its wanted world is the K32 dependency).
+Evidence: `world_host_player_assets` loads the session and checks the real switchContext 0 -> 1 -> 0:
+the original callee order, the constructed scenes, culling 2 on all 34 nodes of each Player scene, the stored
+filter values, the rebound body user data (FindAMesh `pthug-mesh-skin` / `pthug_jail-mesh-skin`), the sky
+texture and colors, the city / prison Map, and the HUD state (setWeaponAnim 15, Ammo +0x38 = the current
+weapon, showCash bit 15, RetroEffect) on the application RetailHud.
 
 ## Production composition (OG-239)
 
-`RetailWorldSession` now owns one instance of each finished production part of the other clusters and
-feeds it to every part that takes it. Before OG-239 the session borrowed these parts (or rig instances
-of them) through `RetailWorldSessionOwners`.
+`RetailWorldSession` owns one instance of each part below and feeds it to every part that takes it.
 
 | Cluster | Session member / accessor | Built over | Fed to |
 | --- | --- | --- | --- |
@@ -1933,86 +1534,27 @@ of them) through `RetailWorldSessionOwners`.
 | K22 (OG-201) | `RetailWorldSpawnHost` / `spawnHost()` | (unchanged) | `RetailSpawnPointSystem` |
 | K28 (OG-192) | `RetailWorldScriptGame` / `scriptGame()` | a bound `RetailWorldSessionScriptGameOwners`, `files` (the save directory), the HUD MiniMap, `failureCutscenes`, `playerWeapons` (K14), `playerRespawn` (K04) | the K02 boundary's `scriptGameWorld()` |
 
-### RetailWorldSessionOwners
-
-Removed: `targets`, `highlights` (K03), `minimap`, `map`, `playerParts` (with its K11 `hud`),
-`achievements` (K13), `spawnDependencies` (K09 / K20 / K21), `scriptGameWorld` (K28).
-
-Added: `hud`, `hudInCutscene`, `hudControls` (the application's CHudManager), `failureCutscenes`
-(GSFailure::s_bCutscene*), `spawnAi` (K21), `spawnSeats` (K20), `vehicleAttributes` (K45),
-`playerFrame` / `playerVehicle` / `playerScript` / `playerSound` (K05 / K06 / K07 / K12, the former
-`playerParts` without its HUD part), `playerWeapons` (K14) and `playerRespawn` (K04 Respawn). `files`
-is a `ResourceFileSystem` (SaveGame::GetDefaultFilename reads its save directory).
-
-What the owners still carry: the application owners, the facades whose other methods are unported
-(K08 vehicle, K14 weapon / weapon manager, K15 explosion, K16 rocket, K17 character / NPC, K23 contact,
-K25 control, K27 kinds, the weapon reload sound) and the unported dependencies of the session's parts
-(K05 / K06 / K07 / K12 Player parts and combat view, K14 Player weapons, K20, K21, K30, K32, K45, K04
-Respawn, the jump-shape handler). Each is a constructor dependency; nothing is defaulted.
+`RetailWorldSessionOwners` carries only the application's owners. Each is a constructor dependency; nothing is
+defaulted.
 
 ### Order and lifetimes
 
 * The K13 state reads the loader's `s_bGameLoaded` word, so it is built after (and declared after) the
   `RetailWorldLoader`. The K28 world is built before the K02 boundary, which is built before the session
   host and the loader. K28 therefore resolves AchievementManager per call:
-  `RetailScriptGameOwners::achievements()` (production: `RetailWorldSession::achievements()`), and
-  `RetailScriptGameWorldOwners::achievements` is gone.
+  `RetailScriptGameOwners::achievements()` (in the game `RetailWorldSession::achievements()`).
 * The HUD is built in the constructor, before the step-9 Player host borrows its K04 adapter. Its
-  vehicle-metatype read (CDrivingHud::show) resolves the Player host at the read (a new
-  `RetailWorldHudSessionPlayer` constructor that takes the host lookup).
+  vehicle-metatype read (CDrivingHud::show) resolves the Player host at the read .
 * The K03 parts and the K09 part are built over `lock()` and before the K22 host / loader that borrow them.
-* Native deviation (as before): the WeaponManager dies with the session; the application RetailHud's
+* Native deviation: the WeaponManager dies with the session; the application RetailHud's
   Ammo +0x38 keeps the last weapon `switchWeapon` stored, so the HUD must not draw a dead world's weapon.
 
-### Header adjustments of the composed parts
-
-* `world_host_script_game.h/.cpp`: `RetailScriptGameOwners::achievements()` (pure),
-  `RetailWorldSessionScriptGameOwners::achievements()`, `RetailScriptGameWorldOwners::achievements`
-  removed (the K28 bodies read `o.world.achievements()`).
-* `world_host_hud.h/.cpp`: `RetailWorldHudSessionPlayer(player, std::function<RetailPlayerHost &()>)`;
-  the reference constructor wraps it.
-
-### Evidence (`retail_world_session_assets`, `world_host_player_assets`)
-
-The world-session rig (tests/world_session.cpp) has no rig host for a method with a production body:
-the K08 / K14 / K15 / K17 / K27 facades forward their K03 / K09 / K11 / K13 rows to the session's parts
-(section "production rows of the facades"); the K03, K22 and K28 interfaces are no longer rig objects;
-the application CHudManager is a real `RetailHud` over huds.bsprite and the save directory is a fresh
-temporary one. The remaining rig answers are the K08 scene / texture / sound rows, the K17 NPC scene and
-Fists weapon, K17 `inCinematic`, K27 `minimap` / `wantedLevel` / `setupItemSceneNode` (no production
-facade), K42 `findText` and the null media backend (application seams).
-
-* GSLoading: 22 updates, steps 0..4 complete, 81 percent; the load stops in step 5's
-  CreateAllSpawnInstances at the first pool Vehicle's `Vehicle::clean` (the session's K09) at its first
-  statement, the K21 `AIManager::getInstance` 0x2dbae9.
-* Direct calls in original order: steps 5..8 complete; `createPlayer` completes; `createBulletManager`,
-  `createTrailManager`, `setFog`, `setOrientation`, `loadMissions`, `allocSoundBuffers` complete;
-  `loadScript` runs the production K28 `loadGame` (the Player's setAnimation("move_idle"), LoadAndApply
-  of the empty save directory) and stops at resetGame's first statement, `ScriptManager::missionIdle`
-  (Mission::idle), at K30 `RetailMissionHost::setText`; `initWeaponManager` passes Weapon::Load's
-  AchievementManager row (K13, the session's) and stops at K14 `RetailWeaponHost::constructFlash`;
-  `setWeaponManagerPlayer`, `followPlayerOnMinimap` complete; `switchPlayerContext0` passes
-  resetWantedLevel on the session's K32 `RetailWorldWantedHost` (the application WantedMeter +80 / +76 = 0)
-  and CHudManager::switchWeapon(0) on the session's K11 HUD, and stops at WeaponManager::swapWeapon's K14
-  `RetailWeaponManagerHost::characterSceneNode`; step 10 registers 52 itemType-3 Items on the HUD MiniMap; the
-  K28 world statements of resetGame after missionIdle run on the session's script game until
-  `PlayerTest::switchWeapon(true)` reaches K14 `RetailWeaponManagerHost::characterSceneNode`, and the
-  statements after it (context armor, the statics, lockAllWeapons, resetNumMissionStat) complete;
-  `enterGame` throws its blocker.
-* `world_host_player_assets`: switchContext 0 -> 1 -> 0 with the production CHudManager: the callee
-  order loses the former K11 rig answers, and the HUD state (setWeaponAnim 15, Ammo +0x38 = the current
-  weapon, showCash bit 15, RetroEffect) is checked on the application RetailHud.
-
-Where it stops for OG-151: GSLoading (step 5, K21 AIManager), and the direct calls at K30
-(Mission::idle), K14 (constructFlash, characterSceneNode) and the enterGame blocker.
-K32 (OG-219) is composed by the session too: `RetailWorldWantedHost` over the session's K11 HUD and K13
-achievements (built last, after the K13 state that reads the loader's word) is the boundary's
-`wantedWorld` through a per-call forwarder; the session borrows only its K38 / K42 tutorial owners
-(`RetailWorldSessionOwners::wantedTutorial`).
+* K32 (OG-219): `RetailWorldWantedHost` over the session's K11 HUD and K13 achievements is built last, after the
+  K13 state that reads the loader's word. It is the boundary's `wantedWorld` through a per-call forwarder.
 
 ### K14 hosts (OG-210)
 
-`RetailWorldSession` also composes the K14 hosts (world_host_weapon.h, WEAPON.md "OG-210"):
+`RetailWorldSession` also owns the K14 hosts (world_host_weapon.h, WEAPON.md "OG-210"):
 `RetailWorldWeaponHost` / `weaponHost()`, `RetailWorldWeaponManagerHost` / `weaponManagerHost()` and
 `RetailWorldPlayerWeaponHost` / `playerWeaponHost()`.
 
@@ -2025,47 +1567,14 @@ achievements (built last, after the K13 state that reads the loader's word) is t
   K28 script game.
 * The hosts are built before the creators and released after the loader's manager and the
   WeaponManager.
-* `RetailWorldSessionOwners` loses `weaponHost`, `weaponManagerHost` and `playerWeapons`, and gains
-  `weaponSound` (K12).
-
-New stops in `retail_world_session_assets` and `world_host_player_assets`:
-
-* `initWeaponManager` creates context 0's Fists. It then stops in the Beretta's Weapon::Load at
-  `ISceneNode::addChild 0x273479` of the muzzle flash under `flash_dummy_gun-node`. That is a nested
-  scene edge, which `RetailActorGraph` does not model. (Superseded by OG-244 below.)
-* `switchPlayerContext0` completes. The Fists' swapWeapon resolves and empties the Player scene's
-  childless hand nodes.
-* K28 resetGame's `PlayerTest::switchWeapon(true)` completes, through Character::switchWeapon
-  0x2f28ed on the Player (goToIdle), and so do the statements after it.
-* `world_host_weapon_assets` also shows the K01 gap. The native CGameFactory scene has no
-  `constructScene(bool)` 0x297d8d animator, so `./gun_camera.bdae`'s Weapon::Load stops at its
-  `getAnimators` blocker.
 
 ### Nested scene edges (OG-244)
 
-`RetailActorGraph` now models nested scene edges (SCENE_GRAPH.md). These are
+`RetailActorGraph` models nested scene edges (SCENE_GRAPH.md). These are
 `ISceneNode::addChild` 0x273479 / `removeChild` 0x2731f5 / `removeAll` 0x273b4d / `remove`
 0x2728fd under any node. The edge's grab is held on the child, and transforms, visibility and
 OnAnimate follow the parent chain. The K14 `RetailWorldWeaponHost` and the K17 blood puddle use
 them.
-
-New stop in `retail_world_session_assets`:
-
-* Steps 0..8 still complete.
-* At step 9, `initWeaponManager` creates context 0's Fists. In the Beretta's `Weapon::Load`, it
-  constructs `./beretta_flash.bdae`, sets its flags, shows the gun, adds the flash under
-  `flash_dummy_gun-node` (the nested edge), drops the construction reference and hides the flash.
-* `Weapon::Load` then stops at `ISceneNode::getAnimators 0x272915 on the scene
-  './gun_beretta.bdae'`. The original `CColladaDatabase::constructScene(name, CGameFactory)`
-  0x297ddd adds the resource's animator to the gun scene's root through `constructScene(bool)`
-  0x297d8d. The native CGameFactory construction (`RetailColladaSceneFactory::constructScene`)
-  does not. This is cluster K01's (CGameFactory), not a scene-graph gap.
-* The other direct step-9 rows are unchanged: `switchPlayerContext0`, K28 resetGame's
-  switchWeapon, `loadScript` (K30) and `enterGame` (StateMachine).
-* In `world_host_weapon_assets`, every retail gun's `Weapon::Load` passes its nested flash edge and
-  stops at the same K01 `getAnimators`. The RPG still stops earlier, at `constructNode` 0x2971c9.
-  The three `WeaponManager::swapWeapon` traces complete, through `setWeapon`'s `removeAll` and the
-  gun's addChild under `r_h_weapon-node`.
 
 ### CColladaDatabase::constructNode (OG-247)
 
@@ -2110,25 +1619,14 @@ reference, no animator and no absolute update. `og247_weapon_oracle.py` (the OG-
 RPG's Load rows) regenerated `tests/world_host_weapon_original.inc`: the RPG's `Weapon::Load` (flash
 dummy present, flash animator, no gun animator) matches its 10 original calls.
 
-New stop in `retail_world_session_assets` (OG-247): steps 0..13 complete. Step 9's `initWeaponManager`
-makes all ten context-0 weapons (the RPG over its constructNode root) and the Context1 list;
-`switchPlayerContext0`, step 10 (Character init, 52 MiniMap registrations), step 11 (loadMissions,
-loadScript, highlights, blood objects, setScriptPlayer, cameraEnterPlayerMode), step 12 and step 13
-run with rig answers for the other clusters. GSLoading then counts 14..16 and, at 17,
-`RetailLoadingHost::enterGame` stops at `StateMachine::switchState<GS3DStuff> 0x2e2be9: the
-application state machine (_switchState 0x2d6649: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9,
-GS3DStuff::ctor 0x2dbef9) has no native owner.` `world_host_player_assets`: switchContext(1) now
-completes (CHudManager::switchWeapon(0) over the Context1 weapon list).
-
 ### Application state machine (OG-249)
 
 GSLoading and GS3DStuff are states of the application `StateMachine` (STATE_MACHINE.md). The decompiled
 ai/StateMachine.cpp is compiled once, in `opengangstar_session`; the application owns the instance
 (Application +0x40) and lends it as `RetailWorldSessionOwners::stateMachine`, with GSLoading's
 application screen as `RetailWorldSessionOwners::loadingScreen` (`m_background`, `./splash.bsprite`, and
-GSLoading::draw's three PaintFrame calls). `RetailWorldSessionOwners::kindsMenus` is gone: the K27 host's
-shop menus push onto the same machine through `RetailApplicationStates` (each GS*Menu is unported and
-throws naming its constructor).
+GSLoading::draw's three PaintFrame calls). The K27 host's shop menus push onto the same machine through
+`RetailApplicationStates`.
 
 | Session API | Original |
 | --- | --- |
@@ -2137,7 +1635,7 @@ throws naming its constructor).
 | `RetailLoadingHost::enterGame` | `switchState<GS3DStuff>` 0x2e2be9: `RetailGS3DStuff` (GS3DStuff() 0x2dc6d9), GSLoading::dtor 0x2e2c99, ~GSLoading, GS3DStuff::ctor 0x2dbef9 over the session's owners |
 | `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states, then GS3DStuff::tearDown 0x2df419's AIManager::getInstance / clean (0x2df424 / 0x2df426), GameObjectManager::Clear (0x2df432) and SpawnPoint::ClearAllSpawnInstances (0x2df4d4) before `delete playerTest` (OG-372); OG-380: every tearDown step in its order ("GS3DStuff::tearDown order") |
 
-OG-372: a session that was never loaded tears down too, as Quit's tearDown does whatever the load reached:
+A session that was never loaded tears down too, as Quit's tearDown does whatever the load reached:
 the AIManager is built there if nothing built it (its attaches and the four detaches of clean stay within
 the 200-entry pending queues), Clear skips a NULL s_gom (0x314fae..0x314fb2, 0x314fce), and
 ClearAllSpawnInstances finds an empty pool. The K21 owner resolves Application +0x38 per call (AI.md), so a
@@ -2160,11 +1658,11 @@ call, and where `~RetailWorldSession` runs it:
 | 0x2df432 | GameObjectManager::Clear 0x314fa0 (s_gom) | explicit, the loader manager's `clearLists()` |
 | 0x2df436 / 0x2df43a | SceneNodeManager::getInstance / tearDown 0x3221ad | explicit, `scenePools->tearDown()` (OG-384). Each pool Node owns its scene's construction reference (Node D2 0x3215f1: remove, drop), as in the original. Only spawned, listed objects hold a pooled scene or highlight (LevelObject::disable 0x316e81, Character::OnDespawn 0x2f2a0d, Vehicle::OnDespawn 0x310f3a drop it), so Clear has deleted every holder; the s_spawnPool instances, playerTest and the WeaponManager's weapons (Load-constructed scenes) hold none, and a later SceneNodeManager::drop returns false (0x3219e6 bounds the id). GameObjectManager::Clear frees only the listed objects (GameObjectList::Clear deletes each, then `delete this`); the original has no GameObjectManager-owned object in no list. The native manager's objects in no list (rig states: an interrupted step-5 spawn) die with it, and its destructor aborts on one that still holds a pooled scene |
 | 0x2df43e / 0x2df442 | ScriptManager::getInstance / tearDown 0x33fda9 (frees only) | member destruction: the K29 host's skip button, AnimObjects, ASprites; the session host's raceObject / missionObject / scriptExecution |
-| 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session; OG-385: vulkan.cpp's quit sequence releases the MenuRuntime after the session ("Application::Quit owner") |
+| 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session; OG-385: the quit sequence of startup_loop.cpp releases the MenuRuntime after the session ("Application::Quit owner") |
 | 0x2df44e..0x2df484 | lightsNodes: each `remove()` (vt+0x78), free the array | member destruction: `visibility` (light ids, no scene nodes) |
 | 0x2df486..0x2df49a | freeGameData(root) 0x2dbfe5 (CollisionBodyDef game data) | member destruction: `collisionBodiesPart` |
 | 0x2df49e..0x2df4b4 | sunNode->drop() | member destruction: the step-4 sun CityNode (cityScenePart / cityAssets) |
-| 0x2df4b6 / 0x2df4ba | CameraManager::getInstance / clean 0x332011 | explicit and unconditional, `sessionHost->unloadCamera()` (OG-380; before, only while FollowCamera +0x24 was bound, after the Player) |
+| 0x2df4b6 / 0x2df4ba | CameraManager::getInstance / clean 0x332011 | explicit and unconditional, `sessionHost->unloadCamera()` (OG-380) |
 | 0x2df4be | PhysicAttributes::Clean 0x31e0c9 (heightmap arrays, s_heightmap->drop) | member destruction: worldNavigation, heightTerrain, heightmap |
 | 0x2df4c2 | Character::cleanTimelineController 0x2f14c1 | explicit, `animationGlobals->clearSharedTimeline()` (OG-380) |
 | 0x2df4c6 | Lock::clean 0x2fd055 | explicit, `lockInstance->clean()` (OG-380) |
@@ -2180,8 +1678,8 @@ call, and where `~RetailWorldSession` runs it:
 The test `retailNeverLoadedTeardown` (tests/world_session.cpp) pins the unconditional CameraManager::clean: the
 application CameraManager is back in its ctor state after a never-loaded session is destroyed.
 
-OG-384: the order of the camera clean, Lock::clean and the trail manager has no consequence the original makes
-observable, so no test pins it (OG-380 review mutations M1, M2, M6):
+The order of the camera clean, Lock::clean and the trail manager has no consequence the original makes
+observable, so no test pins it:
 - CameraManager::clean 0x332011 before `delete playerTest`: the camera D2s (FollowCamera 0x3332c1: its +0x24
   PhysicAttributes; Lock/Vehicle/FPS cameras: Camera D2 only) never read the Player, and PlayerTest D2 0x3015e5 only
   cleans its physics and removes its context nodes from the root; neither reaches the other.
@@ -2192,46 +1690,29 @@ observable, so no test pins it (OG-380 review mutations M1, M2, M6):
   dying later would reach FreeTrail 0x349054 `ldr r0, [r0, #0xc]` on the NULL s_TrailMgr; natively the NULL
   manager throws and ~RetailVehicle reports it with retailTeardownAbort.
 
-tests/world_host_npc.cpp (OG-384) keeps the loaded world listed: its GameObjectManager::Clear check unlinks the world's
+tests/world_host_npc.cpp keeps the loaded world listed: its GameObjectManager::Clear check unlinks the world's
 objects and links them back, and the NPCs it creates as a spawn does are listed before the teardown. The session's
 Clear then deletes the world's Vehicles while playerTest lives (cleanupSounds stops nothing), so the teardown makes no
 stopBig call; with ClearAllSpawnInstances after `delete playerTest` (M3) a pooled NULL-driver Vehicle would stop 123 /
 106.
 
-OG-380: tests/world_host_npc.cpp, world_host_player.cpp, world_host_side_mission_session.cpp and
-retail_script_manager_draw.cpp destroy their sessions and applications. The main retail-run session of
-tests/world_session.cpp stayed leaked (OG-385 destroys it, below): popState reaches GSBustedMenu::dtor 0x2e0f91 and GSBlockingTutorial::dtor
-0x2e0cd1 (vt+0xc, before the vt+4 D0s 0x2e127d / 0x2e0edd, whose D2s 0x2e12a9 / 0x2e0f09 only store vtables), which
-call MenuManager::showTexts 0x2e4161 (RenderFX::SetVisible("Texts", true) on MenuManager +0xbc, 0x2e4162..0x2e4172)
-and ScriptManager::resume 0x33cffd (strb 0 at +0x4c). The original's +0xbc is the MyMenuFX MenuManager::setup
-0x2e574d builds at Application::Init, so the original always has it. The production MenuFX is MenuRuntime's
-(newmenu.swf), which a test can build (tests/world_host_menu.cpp), but that run's session takes the rig's
-RigMenuHost RetailMenuManager as owners.menu from construction, and its K29 / K31 ScriptManager is a local of
-retailFailureStates, unbound before it returns. Binding the MenuRuntime MenuManager changes every K42 row of the
-run and the hideTexts stops retailFailureStates pins; that is a rig change of its own (follow-up).
+#### Application::Quit owner (OG-385)
 
-#### The retail-run session destroyed; Application::Quit owner (OG-385)
+tests/world_session.cpp's application MenuManager is the one of the game: `MenuRuntime` over newmenu.swf, with its
+TouchScreenBase / StateMachine, the application SoundManager and the session's GSLoading::s_bGameLoaded word.
+popState reaches GSBustedMenu::dtor 0x2e0f91 and GSBlockingTutorial::dtor 0x2e0cd1 (vt+0xc, before the vt+4 D0s
+0x2e127d / 0x2e0edd, whose D2s 0x2e12a9 / 0x2e0f09 only store vtables), which call MenuManager::showTexts 0x2e4161
+(RenderFX::SetVisible("Texts", true) on MenuManager +0xbc, 0x2e4162..0x2e4172) and ScriptManager::resume 0x33cffd
+(strb 0 at +0x4c). The original's +0xbc is the MyMenuFX MenuManager::setup 0x2e574d builds at Application::Init, so
+the original always has it.
 
-tests/world_session.cpp's application MenuManager is the production one: `MenuRuntime` over newmenu.swf (the
-Application rig builds it from the retail data, binds its TouchScreenBase / StateMachine and the application
-SoundManager, `enterGame()`, and the main session's GSLoading::s_bGameLoaded word, as vulkan.cpp's ApplicationWorld
-does). The K42 `RigMenuHost` rig answers are gone, and the expectations follow what the original does with a MenuFX:
-
-| Check | Before (rig MenuFX) | OG-385 (production MenuFX) |
-| --- | --- | --- |
-| first other-cluster reach of the load | GSLoading::ctor's setText(7, 0x5000) StringManager::getString (K42 rig) | none before GS3DStuff::ctor's playBig (step 16), the only reach of the load |
-| step 11 loadScript | 2 K42 findText (Mission::idle's setText(10 / 9, -1)) | no other-cluster reach; slots 10 / 9 hidden |
-| s_failure block (K31 enterFailure) | stops at setText(2, -1) (no txtCutsceneDialog); the test pushes GSFailure | runs to its last statement, pushState<GSFailure>; hideDialogArrow on the MenuRuntime |
-| GSBustedMenu::ctor | stops at hideTexts 0x2e4185 | hideTexts ("Texts" hidden), the CopBribe dialog, then push("CopBribe") stops at Menus::Confirm::GotFocus 0x2e8899 (Menus:: overrides not ported); OG-388: completes (below) |
-| GSBlockingTutorial::ctor | stops at hideTexts | clear, pause, CHudManager::lock, then popAll(false) pops CopBribe and stops at Menus::Dialog::LostFocus 0x2e92b1; OG-388: completes (below) |
-
-OG-388 ports the overrides those two stops named, and every MenuFX callee the two ctors then reach, in
-menu_runtime_fx.cpp over the existing RetailMenuFX / RetailRenderFX owners: Menus::Confirm::GotFocus 0x2e8899
+The MenuFX callees of the two failure menus' ctors are native in menu_runtime_fx.cpp over the
+RetailMenuFX / RetailRenderFX owners: Menus::Confirm::GotFocus 0x2e8899
 (Menus::Dialog::GotFocus 0x2e8879, MenuManager::clearFocus 0x2e44ed), Menus::Dialog::LostFocus 0x2e92b1,
 Menus::Confirm::Notify 0x2e7591 (reached from LostFocus' SetListener(NULL) with message 0),
 Widgets::Confirm / Widgets::ConfirmPayment::UpdateLocalization 0x2edec1 / 0x2edfbd (MenuManager::push's
 UpdateLocalization), and Menus::BlockingTutorial::GotFocus 0x2e9229 / LostFocus 0x2e94b9 / Notify 0x2ea3b9 with
-Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5. retailFailureStates now pins both ctors without a stop:
+Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5. retailFailureStates pins both ctors:
 
 | After | MenuFX stack | Fields |
 | --- | --- | --- |
@@ -2244,19 +1725,16 @@ over its fake RenderFX.
 
 The GSBlockingTutorial push runs Widgets::Tutorial::UpdateLocalization 0x2ef6f5 over the MenuManager tutorial ids, so retailFailureStates sets them first as every original push does (Script::execute's blocking ShowTutorial 0x339dbc, _processWantedLevel 0x342e05's (0x3080, 0x3081)); with the ctor's -1 pair the original StringManager::getString 0x34bb5d indexes past its sheets. A NULL getString stops only where the original reads it: RenderFX::SetText 0x3eebd0 on a found edit text (tu_string 0x2e41f1 strlen()s it); a missing field skips it, and Widgets::ConfirmPayment's sprintf formats it as bionic's "(null)". Widgets::Confirm's "%s.<part>" paths past its 0x80-byte buffer and Widgets::ConfirmPayment's message past its 0x400-byte buffer stop (the original overruns the stack guard).
 
-The K29 / K31 ScriptManager binding (`FailureScriptManager`) is the application's singleton: retailFailureStates
-returns it and it stays bound (also after the unbound-ScriptManager check, which restores it) until the session is
-gone. `retailRunTeardown` then deletes the session: Application::Quit's popState loop pops GSFailure,
+`retailRunTeardown` deletes the session: Application::Quit's popState loop pops GSFailure,
 GSBlockingTutorial (dtor 0x2e0cd1), GSBustedMenu (dtor 0x2e0f91) and GS3DStuff; afterwards ScriptManager +0x4c is 0
 (resume), "Texts" is visible (showTexts), the HUD is shown and unlocked. The application is deleted next, before the
 second application of retailLoadedTeardown builds its MenuRuntime. That construction is the first GameSWF player after
-the last one died, which faulted (SIGSEGV / heap corruption 0xc0000374, Release and Debug) in the fetched GameSWF:
+the last one died, which faults (SIGSEGV / heap corruption 0xc0000374) in the unpatched GameSWF:
 `~player` at `s_player_count == 0` deletes the builtin method maps without clearing their pointers (the next
 `standard_method_map_init` added into a freed map) and empties the tag loader table while
-`ensure_loaders_registered`'s `s_registered` stays set. cmake/GameSWF.cmake patches both (OG-385 review); the test
-order pins it.
+`ensure_loaders_registered`'s `s_registered` stays set. cmake/GameSWF.cmake patches both; the test order pins it.
 
-Application::Quit 0x2d4cd0 owner (vulkan.cpp `quitApplication`, after the Win32 message loop; the retail-session
+Application::Quit 0x2d4cd0 owner (startup_loop.cpp `quitApplication`, after the Win32 message loop; the
 opening smoke also runs it after its recorded frames, "Retail session quit: ..."), in Quit's order:
 
 | Original | Native |
@@ -2264,80 +1742,55 @@ opening smoke also runs it after its recorded frames, "Retail session quit: ..."
 | 0x2d4cda isGameLoaded, SaveGame::SampleAndSave unless Mission state 4 (0x2d4dfc..0x2d4e26) | OG-739: `RetailApplication::saveOnQuit`, when the window is closed (after `Application::Pause`, as on Android) or Windows ends the session |
 | 0x2d4ce6 stopSoundThread 0x2d4440, 0x2d4cf4 UnRegisterForUpdate(SoundManager) | OG-679: `RetailAudio::stopSoundThread` on the application's RetailAudio; its update is a call of ApplicationWorld::update |
 | 0x2d4cfe AchievementManager::clear 0x345e54 | documented gap: RetailAchievementState is the session's, released with it |
-| 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession); the legacy CityRender is released here |
+| 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession) |
 | tearDown 0x2df44a MenuManager::tearDown 0x2e6148 | `RetailApplication::bindMenu(nullptr)`, then the MenuRuntime's destructor (after the session's remaining steps, which natively run with the MenuRuntime alive) |
 | tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; OG-407: its +0 `texture` holds the driver texture the switch-on Map::setMap loaded, and Map::clean's removeTexture(+0) is not modelled: the texture ends with the application driver), then `stopAll` (appDeinit's nativeStopAllSounds) on the application's RetailAudio, which ends with presentImages' locals (OG-679) |
 | 0x2d4d20.. the Application owners, Vehicle::UnRegisterCarSoundsCallbacks, the device, FileManager::Destroy | presentImages' remaining locals as it returns |
 
-The MenuRuntime is now declared before the ApplicationWorld that borrows it, so an exception out of presentImages
-also destroys the world first (before, ~ApplicationWorld reached a destroyed MenuRuntime).
+The MenuRuntime is declared before the ApplicationWorld that borrows it, so an exception out of presentImages
+also destroys the world first.
 
-`RetailWorldSession::update()` became `update(double ms)`: callers call `enterLoading()` once first.
+Callers of `RetailWorldSession::update(double ms)` call `enterLoading()` once first.
 GSLoading's +4 / +8 words stay in the session's `RetailLoadingState` (documented deviation, they outlive
 the 12-byte state).
 
-New stop in `retail_world_session_assets` (OG-249): steps 0..13 complete as before; the first
-other-cluster method is now GSLoading::ctor's `MenuManager::setText(7, 0x5000)` (K42
-`RetailMenuHost::string`, StringManager::getString, rig answer). At 17 the update switches to GS3DStuff
-(returns true): `s_bGameLoaded` = 1, GSLoading is deleted, GS3DStuff::ctor plays the Player's ambient
-sound (looping, the K12 part's bracketed playEx down to the rig media backend's `playBig`), shows the
-HUD and clears the touch screen; the application machine's top is GS3DStuff (not drawable: +0x15 = 0).
-The next update runs `GS3DStuff::update 0x2e078d` (OG-250, STATE_MACHINE.md): s_vehicle NULL,
-SceneNodeManager::update, the clock and CameraManager::getCamera run; SpawnPoint::UpdateSpawnCenters
-0x307101 asks the K22 spawn host's `playerVehicle`, PlayerTest::getVehicle 0x301231 asks
-ScriptManager::isInCinematic 0x33d04d (OG-205: the session's K07 RetailWorldPlayerScript), and the stop
-is the GameObjectManager pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1. GS3DStuff::draw (Lock::render 0x2fd291) was also
-unported (native since OG-347).
+At 17 the update switches to GS3DStuff (returns true): `s_bGameLoaded` = 1, GSLoading is deleted,
+GS3DStuff::ctor plays the Player's ambient sound (looping), shows the HUD and clears the touch screen; the
+application machine's top is GS3DStuff (not drawable: +0x15 = 0). The next update runs
+`GS3DStuff::update 0x2e078d` (STATE_MACHINE.md).
 
-## CityRender's Vehicle::Load scene block (OG-610)
+## Doors of a non-pooled Vehicle::Load (OG-610)
 
-`CityVehiclePhysics::loadScene` (city_vehicle_physics.cpp) is the CityRender stand-in for Vehicle::Load 0x30ff41's
-non-pooled scene block (0x31016a..0x310394). The world session's host runs the whole block
-(`RetailVehicle::loadUnpooledScene`, OG-273).
+Vehicle::Load 0x30ff41 stores the door nodes in its non-pooled scene block (0x31016a..0x310394,
+`RetailVehicle::loadUnpooledScene`):
 
-OG-610 adds the door statements to the stand-in. `v.loadDoorNodes(scene)` (OG-606) now runs at their Load position:
-after the door animators, before +324.
 - 0x3101de `getSceneNodeFromUID("dummy_door_front_left-node")`, `str` +316 at 0x3101e8.
 - 0x3101ee `getSceneNodeFromUID("dummy_door_front_right-node")`, `str` +320 at 0x3101f8.
 - A missing dummy stores NULL. There is no NULL test in the original.
 
-The +316 / +320 words are now the one source of the doors:
-- `retailDrivingDoorNode` (world_host_controls_drive.h) returns the word. Its UID lookup fallback is gone.
-- `CityVehiclePhysics::seatFrame` (Character::positionInVehicle's door) reads the word. Its UID lookup fallback is
-  gone.
+`retailDrivingDoorNode` (world_host_controls_drive.h) and every other reader of a door read these two words.
 
-No output moved. Before OG-610 both readers fell back to `root.findUid` of the same UID on the same scene (+16), so
-they returned the same node the word now holds. No other reader of +316 / +320 reaches a CityRender car:
-- the default path's `Vehicle::isDoorClear` hosts (city_view.cpp, vulkan.cpp) are proximity only and do not call
-  `RetailVehicle::isDoorClear`;
-- the K20 NPC door rows (`RetailWorldNpcVehicle::leftDoor` / `rightDoor`), the K04 player frame door, the NPC
-  combat binding, the player script's positionInVehicle and the player vehicle's moveToDoor / nearestDoor
-  (world_host_player_script.cpp, world_host_player_vehicle.cpp) read world-session Vehicles, whose Load is
-  `loadUnpooledScene` or the pool grab.
+### The rest of the scene block
 
-### Tracked gaps: the block statements the stand-in still skips
+`Vehicle::Load` runs these statements too for a car whose scene is not from a pool. String literals resolve through the GOT base
+0x4b0048 (0x30ff4c `ldr r2, =0x1a00f0`, `add r11, pc` at 0x30ff54).
 
-Addresses are from `llvm-objdump --triple=thumbv6 --mcpu=arm1136jf-s` of libsanangeles.so (sha256 b322b642...6ea8a).
-String literals resolve through the GOT base 0x4b0048 (0x30ff4c `ldr r2, =0x1a00f0`, `add r11, pc` at 0x30ff54).
+| Statement | ARM | Effect |
+| --- | --- | --- |
+| +908 rootRecord | 0x310164..0x310178 | ((+16 - 0x64) +0x28) +8, stored at +908 (the CarFactory morph) |
+| +760 / +764 door animators | 0x310188 / 0x310196 constructAnimator(+768 / +772), str 0x310190 / 0x31019e; addAnimator (+16 vt+0x7c) 0x3101a8 / 0x3101c4; drop 0x3101ba / 0x3101d4 | the door open / close animators on the scene root |
+| +328 interior-node | 0x31020e, str 0x310216 | interior node for toggleInterior |
+| +408 / +412 textures | 0x310224 / 0x310238 (getVideoDriver vt+0x54 getTexture "./car_texture.tga" / "./car_texture_damage.tga"), str 0x31022c / 0x31023e | repair / damage textures |
+| +416 repairMaterial | 0x310244 getSceneNodeFromUID("car_body-mesh-morpher-skin"), str 0x31024e | the skin again, as the repair material node |
+| +672 shadow block | 0x310254 "shadow-node", str 0x310258; getChildren 0x31025a and vt+0xec setRenderingLayer(1) 0x31026e; SetColor 0x310282 / 0x310296 / 0x3102aa / 0x3102be; SetMaterialFlag 0x3102ca / 0x3102d6 / 0x3102e0 | the shadow node and its layer, colours and flags |
+| the tail | enableSkinning(false) 0x31039a, enableBackfaceCulling(true) 0x3103a2, toggleInterior(false) 0x3103aa, getSceneManager vt+0x24 0x3103b6, getRootSceneNode vt+0x94 0x3103be, addChild(+672) vt+0x6c 0x3103c6 | scene state and the shadow under the scene root |
 
-| Statement | ARM | Original effect | CityRender today |
-| --- | --- | --- | --- |
-| +908 rootRecord | 0x310164..0x310178 | ((+16 - 0x64) +0x28) +8, stored at +908 (the CarFactory morph) | not stored (+908 stays NULL); `rootRecord` is unreachable in this host |
-| +760 / +764 door animators | 0x310188 / 0x310196 constructAnimator(+768 / +772), str 0x310190 / 0x31019e; addAnimator (+16 vt+0x7c) 0x3101a8 / 0x3101c4; drop 0x3101ba / 0x3101d4 | the door open / close animators on the scene root | not built (both words stay NULL) |
-| +328 interior-node | 0x31020e, str 0x310216 | interior node for toggleInterior | not stored |
-| +408 / +412 textures | 0x310224 / 0x310238 (getVideoDriver vt+0x54 getTexture "./car_texture.tga" / "./car_texture_damage.tga"), str 0x31022c / 0x31023e | repair / damage textures | not loaded (`texture` is unreachable in this host) |
-| +416 repairMaterial | 0x310244 getSceneNodeFromUID("car_body-mesh-morpher-skin"), str 0x31024e | the skin again, as the repair material node | not stored |
-| +672 shadow block | 0x310254 "shadow-node", str 0x310258; getChildren 0x31025a and vt+0xec setRenderingLayer(1) 0x31026e; SetColor 0x310282 / 0x310296 / 0x3102aa / 0x3102be; SetMaterialFlag 0x3102ca / 0x3102d6 / 0x3102e0 | the shadow node and its layer, colours and flags | not stored; `setVisible(shadow)` returns and `hasNode` answers false |
-| finishLoadScene tail | enableSkinning(false) 0x31039a, enableBackfaceCulling(true) 0x3103a2, toggleInterior(false) 0x3103aa, getSceneManager vt+0x24 0x3103b6, getRootSceneNode vt+0x94 0x3103be, addChild(+672) vt+0x6c 0x3103c6 | scene state and the shadow under the scene root | `finishLoadScene` is empty (its comment: the car draws from its actor, vehicleTransform). |
++324 is stored at 0x310208 (from 0x3101fe), +676..+688 at 0x3102ea..0x310380 and +692 at 0x31038e (from 0x310386). The CreateBody of
+flags4 bit 0 is at 0x310390..0x310394 and 0x31046e.
 
-The stand-in already runs +316 / +320 (OG-610), +324 (0x3101fe, str 0x310208), +676..+688 (0x3102ea..0x310376,
-str through 0x310380) and +692 (0x310386, str 0x31038e). The flags4 bit 0 CreateBody (0x310390..0x310394,
-0x31046e) is RetailVehicle::load's.
+## Character::CheckDestination (OG-612, OG-615)
 
-## The player's b2Body and Character::CheckDestination on CityCharacterBody (OG-612)
-
-Addresses are from `llvm-objdump -d --mcpu=arm1136jf-s --triple=thumbv6-none-eabi` of libsanangeles.so; dumps in
-`port/build/reviews/OG-612/arm/`.
+Addresses are from `llvm-objdump -d --mcpu=arm1136jf-s --triple=thumbv6-none-eabi` of libsanangeles.so.
 
 PlayerTest::Update calls `Character::CheckDestination` 0x2f2135 at 0x304f5a with `r0 = PlayerTest + 4` (the
 Character sub-object), outside a cinematic or with flags240 0x1000 (0x304f46..0x304f56); the cinematic branch
@@ -2353,61 +1806,39 @@ canGoToPoint 0x317fb5 is one LevelObject body. It reads the object's s_type thro
 category 3 margin 1.5 m, 5 or 8 margin 0.5 m, else 0), GetPosition (vt+0x30, read at each use), the PhysicAttributes
 index through +0x18 ->[0] (0x31821a..0x31821e, for a category-0 shape's group test only) and compares each shape's
 Box2DUserInfo owner with `this` (0x318246..0x318252). A Character, the player included (s_type 8), takes the same body
-as a Vehicle. The native body is `retailCanGoToPoint` (retail_steering, OG-017), already shared by
-`RetailCharacter::checkDestination`, `RetailVehicle::checkDestination` and the actor controller; no second copy.
+as a Vehicle. The native body is `retailCanGoToPoint` (retail_steering).
 
-OG-612 adds:
-- `retailCheckDestination` (retail_steering): CheckDestination 0x2f2135 over that body (zeroed outputs, the reachable
-  / adjusted selection).
-- `CityCharacterBody::collisionBody()`: the Character's b2Body (PlayerTest +184 for the player), NULL once the world
-  went. It replaces OG-602's owner search in `CityPlayback::playerDoorClear` (follow-up, city_view.cpp).
-- `CityCharacterBody::checkDestination(position, destination, adjusted)`: the body's owner as the LevelObject (its
-  category, the identity the filter skips), `position` = GetPosition (its Z stored as the owner's positionZCm, as
-  RetailVehicle's steering actor does), the PhysicAttributes index = the shape group - 1. A body with group 0 has no
-  PhysicAttributes index bound yet and throws (port-side guard: retail initPhysic always allocates PhysicAttributes,
-  0x2f45ea..0x2f45fa, and its group is the index + 1 for the player and NPCs alike, 0x2f4580..0x2f458a; a NULL +0x18
-  would fault at 0x31821c on the first category-0 shape).
-
-CityRender does not call `checkDestination` yet: `feedCityPlayerDoorAnimation` (vulkan.cpp) still stores
-adjustedDestination = destination in both branches (OG-602 deviation 1). The call-site wiring is a follow-up for the
-vulkan.cpp / city_view.cpp owner (`port/build/reviews/OG-612/notes.md`). No output moved.
-
-## OG-615 shared: one body for Character::CheckDestination
-
-`RetailCharacter::checkDestination` (retail_character.cpp) and `RetailDirectPlayerController::checkDestination`
-(retail_actor_controller.cpp) now call `retailCheckDestination` (retail_steering, OG-612) instead of each carrying a
-copy of Character::CheckDestination 0x2f2135. With `CityCharacterBody::checkDestination` that is one body for 0x2f2135.
+`retailCheckDestination` (retail_steering) is the one body of CheckDestination 0x2f2135: the zeroed outputs and the
+reachable / adjusted selection over `retailCanGoToPoint`. `RetailCharacter::checkDestination`
+(retail_character.cpp) and `RetailDirectPlayerController::checkDestination` (retail_actor_controller.cpp) call it.
 `RetailVehicle::checkDestination` keeps its own: Vehicle::CheckDestination 0x309429 is a separate ARM function.
 
 GetPosition's Z: CheckDestination itself stores nothing before the call (0x2f2136..0x2f2150: zeroed temporaries,
 r1 = this+0x5c, `bl 0x317fb4`). canGoToPoint 0x317fb5 calls GetPosition (vt+0x30) itself and uses its Z as the start
 height: `destination.z - GetPosition.z` for the direction it normalizes (0x3180c8..0x3180d0, normalize 0x3180f0) and
 `(destination.z - GetPosition.z) * fraction + GetPosition.z` for the hit output (0x318406..0x31846e). The native query
-reads that Z from the owner's `positionZCm`, so both callers now store GetPosition's Z there first, as RetailVehicle's
-steering actor and CityCharacterBody already do. Before, they left `positionZCm` stale, and the query started at the
-wrong height. The live contact filter does not read `positionZCm` (it calls the owner's live GetPosition), so the store
+reads that Z from the owner's `positionZCm`, so every caller stores GetPosition's Z there first. The live contact filter does not read `positionZCm` (it calls the owner's live GetPosition), so the store
 has no other effect.
 
 Tests: `destinationHeight` (tests/retail_actor_controller.cpp) and `checkDestinationUsesGetPositionZ`
 (tests/retail_character.cpp) put a wall 500..600 cm high in the Character's own PhysicAttributes group. From
 GetPosition Z 550 the wall blocks, and adjusted is canGoToPoint's adjusted output. From Z 0 the segment passes under
-the wall, so the destination is reachable. Dropping either Z store fails its test. No runtime output moved: all
-run220.sh smokes match the a7cf11f references apart from frame timing lines.
+the wall, so the destination is reachable. Dropping either Z store fails its test.
 
-## OG-614 shared: Character::updateAnimation has one body
+## Character::updateAnimation (OG-614)
 
-Character::updateAnimation(float) 0x2f3489 now has one body, `retailCharacterUpdateAnimation(RetailCharacterAnimationHost &,
+Character::updateAnimation(float) 0x2f3489 has one body, `retailCharacterUpdateAnimation(RetailCharacterAnimationHost &,
 float)` in retail_character.cpp. `RetailCharacterAnimationHost` (retail_character.h) names the Character words the
 function reads and writes: the clock, AnimationInfo +168 (bound or not), the bound root's translation channel, the +164
 animator, +180 (the body is present or not), sceneNode +16's absolute transformation (read only on the velocity path),
 the body's WakeUp and linear velocity, +156, and the root's setPosition.
 
-The world session's copy in world_host_npc.cpp is now only a host. `retailCharacterUpdateAnimation(RetailCharacter &,
+The world session's part in world_host_npc.cpp is only a host. `retailCharacterUpdateAnimation(RetailCharacter &,
 RetailActorAnimationBinding &, float, RetailAnimationPoseEvaluator *, b2Body *)` checks that the binding drives the
-Character's clock. Then `RetailCharacterBoundAnimation` runs the shared body. Both callers, RetailWorldNpcHost::updateAnimation
-and RetailWorldPlayerFrame::updateAnimation, are unchanged. The clock arithmetic and the velocity arithmetic stay in
+Character's clock. Then `RetailCharacterBoundAnimation` runs the shared body. Its callers are RetailWorldNpcHost::updateAnimation
+and RetailWorldPlayerFrame::updateAnimation. The clock arithmetic and the velocity arithmetic stay in
 advanceRetailAnimation (ROOT_MOTION.md, which the 560-case ARM oracle covers). The shared body adds the steps around it.
-Every step was checked against `llvm-objdump --mcpu=arm1136jf-s` (port/build/reviews/OG-614/arm/):
+Every step was checked against `llvm-objdump --mcpu=arm1136jf-s`:
 
 - 0x2f349a: +168 is NULL, so it returns true and reads nothing else.
 - 0x2f34a6: the animation is -1, so it returns true.
@@ -2418,8 +1849,7 @@ Every step was checked against `llvm-objdump --mcpu=arm1136jf-s` (port/build/rev
 - +156 is set to the root's Z (0x2f3678).
 - root->setPosition(0, 0, 0) (0x2f368a).
 
-The +150 directional branch (0x2f374c) reads the stored direction at +56 / +60. Nothing in the port owns that
-direction, so advanceRetailAnimation still rejects the branch.
+The +150 directional branch (0x2f374c) reads the stored direction at +56 / +60 (OG-618, below).
 
 Tests:
 
@@ -2432,29 +1862,21 @@ Tests:
   - Four cases off the path (no body, +149 clear, elapsed 0, rate 0) never read the scene node and write no velocity.
   - The NULL scene node on the path is a dereference.
   - A nonlooping clip's last frame samples end - 1.
-  - +150 is rejected.
   - Mutation check: with an unconditional WakeUp, the test fails.
 - `orientTowards` (tests/world_host_player_frame.cpp) also runs retailPlayerOrientTurn on each of its 9 ARM oracle
-  cases. The rotation and the return value match the original bit for bit. This is the OG-602 review F5.
-
-CityRender does not call the shared body yet. Its player still moves with the OG-602 / OG-608 stand-ins. The wiring is
-listed in port/build/reviews/OG-614/notes.md.
+  cases. The rotation and the return value match the original bit for bit.
 
 ## OG-618: the +150 directional branch of Character::updateAnimation
 
 Character::updateAnimation 0x2f3489 jumps to 0x2f374c when byte +150 is set. That branch reads the stored direction,
-the words at Character +0x38 / +0x3c (+56 / +60). Before OG-618 nothing in the port owned those words, so the shared
-body threw there. Every writer and reader was found with `llvm-objdump --mcpu=arm1136jf-s` on libsanangeles.so (listings
-in port/build/reviews/OG-618/arm/).
+the words at Character +0x38 / +0x3c (+56 / +60). Every writer and reader was found with `llvm-objdump --mcpu=arm1136jf-s` on libsanangeles.so.
 
-The words are `RetailCharacter::facing` (+0x38 / +0x3c / +0x40), one owner for every Character. RetailPlayerObject
-used to hold its own copy; that copy is gone, and every existing Player writer now writes the Character's word.
+The words are `RetailCharacter::facing` (+0x38 / +0x3c / +0x40), one owner for every Character, the Player included.
 
 Writers of +0x38 / +0x3c:
 
 - Character(int) 0x2f3231 stores 0.0f into +0x38, +0x3c and +0x40 (0x2f3250, 0x2f3294, 0x2f3296).
-- PlayerTest, through its Character base at PlayerTest +4 (so PlayerTest +0x3c..+0x44). All of these were already
-  ported:
+- PlayerTest, through its Character base at PlayerTest +4 (so PlayerTest +0x3c..+0x44).
   - ResetPlayerTest 0x3013d4, switchContext 0x301b9a, orientTowards 0x302308 and moveTo(Vehicle) 0x302508: GetFront.
   - move 0x30298a / 0x3029be / 0x302e38 / 0x302f08: the move direction built from GetFront and GetRight.
   - updateCarInteraction 0x30440a / 0x304526: -GetRight of the car.
@@ -2470,9 +1892,9 @@ animation -1 at 0x2f1e98. The callers that pass true:
 - The Character vehicle bodies (retail_character_vehicle.cpp) when the door is on the left, or the driver is the
   Player: the door, enter, eject, throw and exit clips.
 
-The shared body (retailCharacterUpdateAnimation) now runs the branch. RetailCharacterAnimationHost has a new method,
-`animationStoredDirection`, and RetailCharacterBoundAnimation answers it from `character.facing`. The arithmetic is
-advanceRetailAnimation's, now given the direction:
+The shared body (retailCharacterUpdateAnimation) runs the branch.
+RetailCharacterBoundAnimation answers `RetailCharacterAnimationHost::animationStoredDirection` from
+`character.facing`. The arithmetic is advanceRetailAnimation's, given the direction:
 
 - 0x2f374c..0x2f3782: length = (float)sqrt((double)((dX * dX + dY * dY) + dZ * dZ)).
 - 0x2f3788..0x2f37a0: vx = (length * +0x38) * (1.0f / (elapsed * 0.0001f)).
@@ -2498,30 +1920,13 @@ Tests:
   `facing`.
 - Mutation check: swapping X and Y in `animationStoredDirection` makes world_host_npc_assets fail.
 
-No current runtime path reaches the branch. A probe build printed every RetailCharacter::setAnimation with
-`directional` set, and every arrival at the branch. Across all run226 smokes and the 18-case matrix it printed nothing.
-On-foot `move` in the world session needs held movement keys, which no automated run sends. The left-door vehicle clips
-are not played by any world-session Character in these runs. CityRender has its own player host
-(port/build/reviews/OG-614/notes.md). Once it implements RetailCharacterAnimationHost, it must answer
-`animationStoredDirection` from the player's facing (playerFacing in city_view.h).
+The Player reaches the branch when he walks: held movement keys give the on-foot `move` clips.
 
-## OG-625: Player animation comments, one orientTowards body
+## PlayerTest::orientTowards (OG-625)
 
-Stale comments. retail_player_object.h still described Character::updateAnimation 0x2f3489 as unported. Since OG-614 it
-is ported, with one body: `retailCharacterUpdateAnimation(RetailCharacterAnimationHost &, float)` in
-retail_character.h. RetailPlayerObjectHost::updateAnimation now says who runs it:
-
-- The world session: RetailWorldPlayerFrame::updateAnimation calls world_host_npc.h's
-  `retailCharacterUpdateAnimation(RetailCharacter &, ...)`, the RetailCharacterBoundAnimation host.
-- CityRender: CityPlayerAnimationHost.
-
-world_host_player_frame.h and .cpp now name the same host. No other comment in these files called 0x2f3489 unported.
-
-One body for PlayerTest::orientTowards 0x302241. Before this change, production `retailPlayerOrientTowards`
-(world_host_player_frame.cpp) kept its own copy of the turn arithmetic. That arithmetic is the dot product, the angle
-and the aligned test. It now calls `retailPlayerOrientTurn` (retail_player.cpp), the body CityRender already used.
-llvm-objdump --mcpu=arm1136jf-s shows both copies come from the same original function
-(port/build/reviews/OG-625/arm/):
+PlayerTest::orientTowards 0x302241 has one body. `retailPlayerOrientTowards` (world_host_player_frame.cpp) does the
+reads and stores, and `retailPlayerOrientTurn` (retail_player.cpp) the turn arithmetic: the dot product, the angle and
+the aligned test. The original's steps:
 
 - 0x302262: GetRight (vt+0x38 of the Character at PlayerTest +4).
 - 0x30226e: vector3d::normalize.
@@ -2533,20 +1938,13 @@ llvm-objdump --mcpu=arm1136jf-s shows both copies come from the same original fu
   Character +0x38).
 - 0x302312..0x302338: the return value, dot < 0.01f && dot > -0.01f.
 
-The calls around the shared arithmetic did not change, in the same order: the scene-node NULL dereference, getRotation
-and setRotation, the facing store, and the return.
-
 Tests: world_host_player_frame_test still matches all 9 orientTowards oracle cases bit for bit, both through the
 production `orientTowards` and through `retailPlayerOrientTurn` directly. Mutation check: changing 700.0f to 701.0f
-in `retailPlayerOrientTurn` makes the production oracle check fail (port/build/reviews/OG-625/logs/mutation-run.log).
-Runtime output does not change: every run228 smoke matches the OG-614c reference logs, ignoring frame timing lines.
+in `retailPlayerOrientTurn` makes the oracle check fail.
 
-## OG-641: car / Character contacts belong to RetailWorldContactHost, not CharacterBodyHost
+## Contacts between cars and Characters (OG-641)
 
-host_inventory lists the 17 methods of `CityCharacterBody::CharacterBodyHost` (city_vehicle_physics.h) as `adapter`
-(before OG-641: `unbound`). The session does not lack them. The interface is a port-side adapter for CityRender, whose Characters are playback
-words and not RetailCharacter objects. The session must not bind it: it would be a second route to calls that the
-session's own objects already answer.
+Car and Character contacts belong to `RetailWorldContactHost`: the objects of the session answer them.
 
 What the original does:
 
@@ -2564,7 +1962,7 @@ What the session does:
 - `GameStateHost::stepWorld` steps that world in every GS3DStuff::update.
 - `RetailWorldContactHost` (OG-200, OG-274) finds the object of an identity and calls the object.
 
-| CharacterBodyHost | Original call | Session (RetailWorldContactHost) |
+| Read or call | Original call | Session (RetailWorldContactHost) |
 | --- | --- | --- |
 | `front`, `right` | vt+0x3c 0x320a54 / 0x320b00, vt+0x38 0x320aaa / 0x320b4e | `front`, `right`: getFront / getRight |
 | `dying`, `dead` | Character::isDying through the GOT 0x3209f0, vt+0x54 0x320a00 | `dying`, `dead`: isDying / isDead |
@@ -2598,20 +1996,20 @@ The ContactFilter compares the Vehicle's skin node box. That box follows the car
 the node transforms, so the test does that pass after each step.
 
 A Character or Rocket that enters a Jump surface goes through `RetailWorldContactHost::setCurrentJumpShape`
-(SetCurrentJumpShape 0x31ccf1). This is ContactFilter code and none of the 17 methods; OG-644 ported it (next section).
+(SetCurrentJumpShape 0x31ccf1). This is ContactFilter code (next section).
 
 ## Characters and Rockets on Jump surfaces (OG-644)
 
 ContactFilter::ShouldCollide 0x31dc7d hands a Jump surface to SetCurrentJumpShape 0x31ccf1 of the entering owner's
 PhysicAttributes and refuses the contact. It does so when the entering body's velocity along the surface body's second
-axis is positive. A Character or a Rocket that did this used to throw. Now each PhysicAttributes has its jump state
-(+0x34..+0x74), one `RetailJumpController` per owner. Its functions are the ones Vehicles already used: no body is copied.
+axis is positive. Each PhysicAttributes has its jump state
+(+0x34..+0x74), one `RetailJumpController` per owner.
 
 | PhysicAttributes | Owner of the `RetailJumpController` | Height query |
 | --- | --- | --- |
 | Player, NPC (Character::initPhysic, PlayerTest(b2World*)) | `RetailActorPhysics` | PlayerTest::Update 0x3053bc, NPC::Update 0x2ffe0d |
 | Rocket (Rocket::Load) | `RetailWorldRocketPhysics` | Rocket::Update 0x32fde9 |
-| Vehicle | `RetailWorldVehicleAttributes` (OG-274) | unchanged |
+| Vehicle | `RetailWorldVehicleAttributes` (OG-274) | Vehicle::UpdatePhysic 0x30e290 |
 
 `RetailWorldContactHost::setCurrentJumpShape` picks the controller. A NULL Character PhysicAttributes still throws, as
 does a Vehicle that the K45 host did not build.
@@ -2645,18 +2043,3 @@ method. It checks:
 - that leaving the ramp keeps the shape, and that a query 1600 cm away clears it;
 - that entering against the ramp's direction stores nothing;
 - that the Rocket explodes on the ramp's surface, above the ground.
-
-CityRender: `CityCharacterBody::bindJump` names the jump state of a Character's PhysicAttributes and `composeHeight`
-composes it with CityRender's own ground height. Until a body is bound, entering a Jump surface still throws there,
-because a stored ramp that no height query reads would leave the Character under it.
-
-CityRender binds every Character body: the player's to the jump state of his PhysicAttributes, an NPC's or a
-pedestrian's to the one initPhysic made, which ends with the body as in the original. `Entry::readBack` and
-`updatePlayerFloor` compose the ramp, and `CityPlayerPose::ramp` keeps the ordinary ground's height under it for the
-ground search, which looks 80 cm down. Test: `retailDoorJumpRamps` (tests/city_collision_assets.cpp, asset run).
-
-CityRender limits:
-
-- The ordinary height of an NPC is `CityTerrain::groundContact`, not its own PhysicInfo.
-- The jump-out clips 7 / 8 without a body (`cityPlayerJumpOutRootMotion`: `OPENGANGSTAR_OG614_LEGACY_ROOT_MOTION=1` or a
-  Player model without a node) place the pose on the ordinary ground, also over a ramp.

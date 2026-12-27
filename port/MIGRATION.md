@@ -1,6 +1,7 @@
 # PC audit and x86-64 migration
 
-Completed on 2026-11-24 against OpenGangstar baseline bb3b826.
+This is the record of the change to 64 bits on 2026-11-24, against the baseline bb3b826. Its test counts and results are of
+that day. STATUS.md describes the present state.
 
 ## Audit scope and decisions
 
@@ -69,18 +70,9 @@ comparison. The x64 build was configured in a fresh directory and rebuilt with
   Existing local submodule edits remain present. All 83 ARM tooling tests pass.
   A new complete ARM byte-matching build was not performed.
 
-## Remaining limitations
+## Asset audit
 
-The supplied retail asset set still fails the comprehensive asset audit.
 The x86 baseline and x64 audit outputs are identical. All 359 BRES scenes,
 98 listed images, 274 indexed sounds, 79 text/metadata tables, and 14 constant
 tables decode. The audit reports 111 distinct unavailable referenced texture
-paths and 560 of 730 resolved BRES image references. These existing coverage
-gaps remain documented in STATUS.md.
-
-The game port remains incomplete. Mission and subsystem limitations in
-STATUS.md continue to apply, including remaining mission implementations,
-approximate targeting and collision behavior, passenger handling, and
-unsupported rendering behavior. This migration proves native x64 execution
-and preservation of the exercised behavior, with validation through automated
-checks and short smoke runs.
+paths and 560 of 730 resolved BRES image references (MISSING_ASSETS.md).

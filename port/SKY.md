@@ -221,43 +221,33 @@ negative control reported exactly 1.
 
 ## Production use
 
-- **Sky:**
-  - `prepareCitySky` reads the anchor, builds the node and the step-7 matrix, and reserves 46
-    vertices and 84 indices.
-  - Each frame, `updateCitySky` runs `RetailSkyBox::render` with the frame's camera eye and
+- **Sky:** it is drawn by the scene manager's `drawAll`, pass 2 (SCENE_MANAGER.md), and `SessionFrameRenderer`
+  turns the recorded vertex draw into Vulkan.
+  - Step 7 of the world load reads the anchor and builds the node and its matrix.
+  - Each frame, `RetailSkyBox::render` runs with the frame's camera eye and
     target. The CameraManager camera has no parent and keeps its identity rotation, so its
     absolute matrix is the translation of the eye.
   - The vertices are transformed by the returned world matrix on the CPU.
-  - The sky draws first in the render pass. Its pipeline uses depth test LEQUAL, no depth
+  - Its pipeline uses depth test LEQUAL, no depth
     write, back-face culling, no blending and shader mode 28 (GL_DECAL over the vertex color).
 - **Sun glow:** posed with `retailCameraChildAbsolute` and `RetailIrrBillboard::render`, then
-  drawn additive (SRC_ALPHA, ONE) with no depth test or culling. It joins the transparent list
-  last, with its node origin and layer -1.
+  drawn additive (SRC_ALPHA, ONE) with no depth test or culling (SCENE_MANAGER.md).
 - **Car lights:**
   - Each light effect's alpha track sets the current-color alpha byte of the light surfaces'
     material state through `setAlpha`.
   - These materials have word0 bit0 set, so the original `setupArrays` selects their primary
     stream (`usesVertexColors`, MATERIAL_STATE.md). The animated color never reaches the
     primary color.
-  - The stream alpha is therefore no longer multiplied by the animated opacity.
 
 ## Limits
 
-- **Draw order:** `CCustomSceneManager::drawAll` 0x2d87a9 was not executed. That the sky pass
-  (pass 2) draws before the solid list follows Irrlicht's pass order. The glow's position in
-  the transparent list is approximate.
 - **Blend state:** the blend state left before the sky draw is not modelled. The custom
   renderer sets none, so it is taken as disabled.
-- **Sampler (OG-758, resolved):** the sky texture fields +0x26/+0x27 are its wrap modes. The value 1 that the
+- **Sampler (OG-758):** the sky texture fields +0x26/+0x27 are its wrap modes. The value 1 that the
   constructor writes is GL_CLAMP_TO_EDGE, and the session samples backgroundTex.tga so (TEXTURES.md, "Texture
-  parameters"). It shows where two sides of the box meet. The former city game still repeats it.
-- **Context1:** no production PlayerTest switches context, so `setSkyColor` and the NULL
-  texture are not wired into vulkan.cpp. Shader mode 28 supports the disabled stage.
-- **Particles:** resolved by OG-160. The former `sampleCityDiffuseColor` path differed from
-  the original track bytes on all five particle colour tracks (for example `p_smoke` at
-  1,516 of 3,334 integer milliseconds). `retail_particles` now feeds the particle
-  DiffuseColorTrack through `sampleRetailColorTrack`, matching the original
-  `CAnimationTrackEx::getValue` 0x28e5f9 consumer (see PARTICLES.md).
+  parameters"). It shows where two sides of the box meet.
+- **Context 1 (the prison):** `PlayerTest::switchContext` changes the sky's texture and colour. The session does it
+  in `RetailWorldPlayerContext::updateContextSky`. Shader mode 28 supports the disabled stage.
 - **Car-light RGB:** the RGB of the car-light current color is address-dependent and is not
   reproduced. Only the alpha byte is applied.
 - **Rasterization:** GPU rasterization and the CPU sky transform are not claimed bit-identical

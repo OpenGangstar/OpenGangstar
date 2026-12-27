@@ -19,8 +19,7 @@ Original `_GetTarget` at `0x300db9` simply loads that field.
 
 A returned null pointer means an actual known null target. Unimplemented lookup,
 an expired nonnull entity identity, and missing position binding must raise an
-error. They must not become a fabricated no-target result. The concrete game
-entity owner and canonical producers remain required integration work.
+error. They must not become a fabricated no-target result. The entity owner is `RetailCharacterTarget` (CHARACTER_TARGET.md).
 
 A nonnull result is a lease on the selected entity's position endpoint. It must
 keep the entity and its current virtual position binding valid during the query.
@@ -61,7 +60,7 @@ work; the existing linear-velocity clearing still occurs. These wrappers do not
 step the world, sample animation, run a late scene frame, refilter bodies, cancel
 destinations or add a second floor/height query.
 
-## Checked lifetime adaptations and remaining producers
+## Checked lifetime adaptations
 
 The original target field and both original setters use borrowed pointers.
 This leaf uses an explicit query lease instead of reproducing unsafe dangling
@@ -74,11 +73,8 @@ No rollback of side effects already performed by a provider/getter is promised.
 Inherited `Character::SetTarget` at `0x2f147d` is a raw store. The richer
 `PlayerTest::_SetTarget` at `0x301261` also performs NPC notifications, camera,
 combat-idle and Lock operations; it is not interchangeable with that virtual
-setter. Acquisition, same-target remove/readd notifications, disable-before-pool
-release, and current-target changes during those callbacks still need genuine
-entity/manager ownership. `onTargetCancelled` at `0x301569` does not clear the
-common target field. This component makes no full target-manager or gameplay
-integration claim.
+setter (PLAYER.md, LOCK.md). `onTargetCancelled` at `0x301569` does not clear the
+common target field.
 
 ## Validation
 

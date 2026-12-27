@@ -53,7 +53,7 @@ If the caller does not request attribute4, original setupArrays preserves the
 actual current color instead. This API requires the requested-color domain and
 does not invent an absent-request fallback. Secondary vertex colors are separate.
 
-## Validation and remaining integration
+## Validation
 
 Root executed the actual original constructor, setFlag, SetColor, SetAlpha and
 setupArrays against the independently emitted native input/output corpus in both
@@ -70,10 +70,4 @@ prove scene recursion, an original graphics device, or hardware pixel parity.
 The native focused test is `retail_material_test`; `--oracle-dump` emits its
 original-comparison corpus. No retail data is embedded in the test.
 
-The existing city/actor renderer has not yet been switched to this state. Its
-primary stream ordering, prepared constants and unsupported normal-lighting
-approximation remain explicitly pending OG059's rendering correction. Genuine
-per-instance material ownership, all-material flag recursion and material0 color
-recursion must be integrated into the retained scene host before that host is
-complete. This change supplies their shared scalar implementation, not empty
-host callbacks or a declaration that the game port is complete.
+The batch grid (BATCH_GRID.md) and the actors (ACTOR_MATERIAL.md, ACTOR_RENDERING.md) draw with this state.

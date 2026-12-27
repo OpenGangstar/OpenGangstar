@@ -28,9 +28,7 @@ separate because its behavior is different; no false consolidation is applied.
 `retailSceneTransformBoxEx` implements that one authoritative ordinary-node
 operation. Nonfinite addressed inputs reject explicitly; unused homogeneous
 entries are not read. Containers and mesh nodes use it through their actual
-getter. The global CSceneManager-specific local box, custom node kinds, LOD,
-camera/culling and full physics/renderer host integration remain separate
-domains. No child aggregation or guessed global-manager box is substituted.
+getter. The global CSceneManager-specific local box, custom node kinds and culling are in SCENE_MANAGER.md and VISIBILITY.md.
 
 Validation executes original local/transformed getters, transformBoxEx and
 factory/TRS/cache/frame methods for both supplied Player models: nine phases
@@ -39,4 +37,4 @@ cover shear, negative scale, fractional rounding, signed zeros, inverted authore
 corners and ignored homogeneous NaNs. All19,026 state/component words match in
 Release and Debug. The original reference retains reviewed zero-buffer geometry
 isolation; it does not claim complete original material/driver construction or
-GPU parity. Existing skin/pose/global-ownership regressions remain required.
+GPU parity.

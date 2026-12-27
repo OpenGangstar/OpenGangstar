@@ -1,8 +1,7 @@
 # Original authored jump-surface producer
 
 OG029 against verified native baseline330d2de. This reconstruction starts from
-original source/assembly/ELF and raw supplied BRES data. Existing approximate
-CityTerrain.jumpRamps are not evidence, inputs or fallbacks for this producer.
+original source/assembly/ELF and raw supplied BRES data.
 
 ## Original functions and data
 
@@ -240,15 +239,4 @@ range rejection. Twenty-three synthetic supplied-input producer cases and fiftee
 retail cases have zero original-producer differences; the separate nonidentity
 child-context cases (nonidentity and adversarial signed-zero) also match exactly. Release/Debug matrix/definition float-bit
 dumps are identical. Both configurations pass ordinary terrain retail validation
-and automated Vulkan startup/opening smoke checks. The existing retail audit keeps
-exit1 with the same111 missing referenced paths as the preceding OG025 audit,
-98/98 decoded images and zero opened-image decode failures. This new producer is
-not yet bound into production visibility or the actor controller: startup smoke
-therefore validates continued native application operation, not runtime execution
-of this component. All tested executables are PE AMD64(0x8664).
-
-Exact build/test/oracle results and remaining production bindings accompany the final
-ignored OG-029-report.md submission. Original static Plane bodies, mutable scene
-helper removal, octree visibility-query scheduling, full factory branches and actor/
-scene integration remain separate work; this catalog implements no empty substitute
-for them and makes no gameplay-completion claim.
+and automated Vulkan startup/opening smoke checks. VISIBILITY.md "Production scene host" describes how the session creates and destroys the bodies.

@@ -18,8 +18,7 @@ can be even. Native BRES fields remain fixed 32-bit offsets and indices.
 
 Let `P` be the primary color entering texturing, `T0` and `T1` the two texture
 samples, and `S0` the stage-zero result. Each fixed-function stage clamps its
-result to [0,1]. These equations describe the texture operation, not a claim
-that the existing native primary-lighting approximation is complete.
+result to [0,1]. These equations describe the texture operation,  not the primary color ("Original primary-color selection" below).
 
 | Mode | Stage zero | Stage one RGB | Stage one alpha | Framebuffer operation |
 | --- | --- | --- | --- | --- |
@@ -81,8 +80,7 @@ points are recorded, while setTexture and basic states are explicitly stubbed
 after inspecting their bodies. Fresh 12/17 preserve TEXTURE/PREVIOUS;
 3 -> 12 -> 17 and an unchanged-type reset preserve PREVIOUS/PREVIOUS.
 The native typed state record preserves that distinction and persist
-through ordinary one-stage draws and frame boundaries. Native CityRender is
-recreated on session reset, so the record belongs to its Vulkan context, whose
+through ordinary one-stage draws and frame boundaries. The record belongs to the Vulkan context, whose
 lifetime corresponds to the original driver. Offscreen verification must save
 and restore that context state so diagnostic draws do not alter game behavior. Other unsupported
 renderers that might change this state are outside this bounded contract.
@@ -114,8 +112,7 @@ through `CMatrix4::mult34`, `0x00272c0d`; `setTransform`, `0x002c7689`,
 stores matrices with a 68-byte stride and the recovered enum is view=0,
 world=1, projection=2. `GS3DStuff::load` explicitly sets driver orientation
 0 at `0x002e0438`; `SetCurrentOrientation`, `0x002dc289`, can subsequently
-change it. The existing native lighting normal is inverse-transpose and
-normalized, so it is unsuitable as the reflection coordinate input.
+change it. The reflection coordinate input is therefore the raw normal, not a normalized inverse-transpose one.
 
 `CColladaMeshBuffer` construction at `0x002a17b1` binds buffer byte 16's UV
 stream into stage-zero descriptor fields +0x80/+0x84 and buffer byte 19's
@@ -187,13 +184,12 @@ contract. Mode 17 must enter the existing node-based transparent queue and
 inherit default option64=false's disabled transparent depth writes. The
 original depth predicate and native ordering limitations are recorded in
 MATERIAL_MODES.md. No centroid sorting or mode-dependent alpha multiplier
-is justified. Full original lighting, animated material transforms, and
-original address-dependent exact material tie ordering remain existing gaps.
+is justified. The original lights nothing here ("Original primary-color selection" below). Animated material transforms are not ported. The order of equal materials is in HUD.md "OG-535".
 
 The native implementation supplies indexed material resources, authored UV1,
 raw model-linear reflection normals, camera view axes, two sampled texture
 stages, persistent typed alpha state on Vulkan, and the mode-17 screen-blend
-pipeline. The existing primary lighting approximation is preserved. The
+pipeline.  The
 original missing/non-float-normal path logs and skips the generated-UV
 override; native rendering therefore retains authored UV1 in that case.
 New two-stage modes reject missing required authored UV streams instead of
@@ -205,8 +201,7 @@ rotation controller is claimed.
 
 ## Native implementation
 
-The implementation changes city_assets, city_view, Vulkan, the city shaders,
-the image decoder metadata, and their existing tests. Original fixed32-bit
+Original fixed32-bit
 BRES layouts remain offsets and indices; native structures contain native
 strings/vectors and have no ARM pointer-size dependency.
 
@@ -223,7 +218,7 @@ contains camera64, material32, and two view-normal rows32. It stays within
 Vulkan's guaranteed minimum and is visible to both shader stages.
 
 Inherited alpha state advances at actual draw emission after transparent
-sorting. It is stored on Vulkan rather than CityRender and survives command
+sorting. It is stored in the Vulkan context and survives command
 buffers, frames, and native session resets. Offscreen diagnostics save and
 restore it. New stage bindings distinguish absent or failed image loads from
 neutral fallback storage; a disabled texture stage passes its incoming color.
@@ -266,6 +261,10 @@ to glColor4ub. Public material flag4 changes word0 mask1; internal flags40
 mask4 is color-material tracking and does not independently select a stream.
 All supported built-in material paths request primary attribute4.
 
+The original never draws with the second colour stream that 51 meshes have:
+CColladaMeshBuffer's constructor 0x2a17b0 does not bind it, and setupArrays
+0x2c72fc does not read it (OG-764). The port reads it and does not use it.
+
 `CityMaterial` now retains the verified seven-field `RetailMaterialState`
 instead of a separate diffuse word. Preparation preserves the original current
 color, ambient, emissive, specular, flags, vertex-color control and dirty88:
@@ -297,7 +296,7 @@ Resolved world surfaces retain the prepared scalar state and actual primary
 stream presence. The production fragment constants choose that state's literal
 current RGBA OR the authored stream using `usesVertexColors`; they do not
 multiply both. The world shader no longer invents normal-based brightness.
-The existing explicit native brightness setting remains an application option.
+The scene is drawn at brightness 1 (SCENE_MANAGER.md).
 Independent UI/particle primary producers retain their established constants,
 alpha and descriptor paths. Reflection UV generation still uses the original
 raw normal path; removing primary lighting does not remove texgen normals.
@@ -315,7 +314,7 @@ shared mutable actor-material identity must eventually operate on the genuine
 scene owner; this change adds no model-name override or synthetic hierarchy.
 The scalar mutation leaves remain authoritative in MATERIAL_STATE.md.
 
-## Validation and remaining work
+## Validation and limits
 
 Original executable probes cover fresh/reflection/lightmap/unset/reset alpha
 state, indexed resource fixup, all four simple-sphere orientation signs,
@@ -358,11 +357,7 @@ Reflection reuses the current native posed skin normal, removes its existing
 inverse-transpose world step, and applies the original raw model-linear step;
 the original skin-normal deformation algorithm and post-skin component type
 have not been validated by this material work. Existing quaternion/node and
-camera transform implementations are preserved; a separate original scene
-factory/rotation investigation is still in progress. The synthetic tests do
-not establish complete original skinning or scene-transform parity. Opaque
-emission retains existing native grouping; complete original opaque pass
-ordering was not reconstructed here. The inherited-state implementation is
+camera transform implementations are preserved. SCENE_MANAGER.md describes the order of the draws. The inherited-state implementation is
 verified for the actual emitted draw order, not a claim that every original
 scene produces the same order.
 
@@ -374,13 +369,8 @@ An original simple-sphere helper execution independently checked all four
 orientation signs with an identity matrix, a nonunit normal, and nonzero
 matrix translation.
 
-Final verification: complete x64 Release and Debug builds and 36/36 CTests
-passed in both configurations. Supplied retail geometry/door/material fixtures
-passed in both, and 48 actual GPU RGBA readbacks plus automated opening smoke
-passed in both. The full asset audit exits 1 in both configurations because the
-supplied archive still lacks 111 distinct texture references; primary bindings
-remain 4,058/4,216 and district bindings 2,908/2,910. All 98 supplied images still
-decode. No manual gameplay, original ARM edits, commits, or pushes were used.
+The supplied archive lacks 111 distinct texture references; primary bindings
+are 4,058/4,216 and district bindings 2,908/2,910. All 98 supplied images decode (MISSING_ASSETS.md).
 
 ## Animated materials (OG-132)
 

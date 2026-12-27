@@ -2,9 +2,7 @@
 
 OG047 ports the original quaternion interpolation and typed translation, Z-only
 translation, rotation and scale channel operations. It reuses the existing decoded
-channels, clip catalogue, root sampler and animation clock. The native renderer and
-preview sampling path are unchanged. This is an animation prerequisite for a real
-owning actor scene, not a complete skin renderer or production animator host.
+channels, clip catalogue, root sampler and animation clock. ACTOR_POSE.md applies the samples to a live actor scene, SKINNING.md the skin.
 
 ## Source contracts
 
@@ -128,7 +126,7 @@ may already be stored; rootHeight/final root setter can remain uncommitted. Call
 must not resume after an exception under an assumed rollback. Native tests preserve
 these partial-state semantics without pretending that original ARM callbacks throw.
 
-## Verification and remaining work
+## Verification
 
 Release and Debug builds pass the existing clock, selection, binding, actor control,
 scene, heading and jump tests, plus the new pose target. Direct original execution
@@ -146,10 +144,5 @@ loop, scene ownership or renderer execution is established by those modeled call
 All emulator tools, logs and retail bytes remain ignored research artifacts; native
 build/runtime has no ARM or Python dependency.
 
-Mutable actor nodes, target ownership/invalidation, bound animator retention,
-full skin matrix/vertex processing, visibility dispatch and production actor host
-integration remain separate work. OG045's earlier phrase "visible mesh" is qualified:
 FindAMesh0x002dc175 does not filter visibility/options; it tests tags, Plane/Jump UID
-exclusions and ordered traversal. The skin multiplication helper also remains
-separate from shared affine scene multiplication until its literal source contract
-is independently verified. This patch changes neither path.
+exclusions and ordered traversal.

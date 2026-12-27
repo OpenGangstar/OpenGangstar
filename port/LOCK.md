@@ -145,15 +145,6 @@ caches the transparent pass of type 14 (`TRANSPARENT_ALPHA_CHANNEL`). `retail_lo
 targeted billboard through `retailActorSceneDrawList`: one type-14 surface in the transparent list.
 `RetailLock` keeps no type record.
 
-**Production duplicates (OG-151 consolidation target).** vulkan.cpp keeps its own lock-on state:
-`CityRender::payphoneLockTarget` / `payphoneLockMarker` / `payphoneTargetLocked` (toggled with the
-payphone fight, the marker drawn by presentCity), city_view `CityPlayback::locoLockTarget` (OG-447: both are
-taken by the punch press through PlayerTest::getAttackableTarget 0x303315 and released by the lock button, as
-PlayerTest::attack / toggleLock; COMBAT.md "The player's lock and punch (OG-447)"; OG-449: also taken and released
-by the left-click camera tap, CAMERA.md "Tap targeting (OG-449)"), and
-`CityCameraWorld::lockTargetBase` / `lockTargets`. All of them become `RetailLockInstance` and its
-billboard when OG-151 composes the session.
-
 ## K03 host methods
 
 | Host method | Production implementation | Original |
@@ -244,10 +235,6 @@ session's graph runs its OnAnimate 0x2f800d, which turns it to the CameraManager
 origin of the city and were never seen. `RetailLockInstance::setBillboardCamera` gives the camera; a visible billboard without
 one throws, and so does one whose parent's scene is gone.
 
-## Not ported
-
-* **Material type:** see "Material type" above.
-
 ## Validation
 
 `port/build/og187/og187_lock.py` (reference only) runs the original ARM code under unicorn and writes
@@ -291,6 +278,6 @@ the OG-139 billboard helpers, drop, the factory destructor, the node `setVisible
   (`sfx_lock.bdae`) targeting a native Character over `badge_glow.bdae`: the getHealth / getMaxHealth /
   getRealTime reads in order, the cleared target, the billboard mesh's material0 colour, the billboard
   visibility and +0 after. It also checks the base LevelObject's 0 / 0 and that an expired target throws.
-* **The session draw frame (OG-347):** `world_session_test` runs Application::_Draw's StateMachine::draw on
+* **The session draw frame (OG-347):** `retail_world_session_test` runs Application::_Draw's StateMachine::draw on
   GS3DStuff after its first update: Lock::render returns at step 9's NULL target, and with the list-0
   pickable Item (getHealth 0) as the target it clears the target and hides the billboard.

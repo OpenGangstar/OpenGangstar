@@ -235,7 +235,7 @@ absolute transforms. Applying actor absolute a second time would be wrong.
 This module returns streams and state; a renderer integration must preserve
 that existing original draw-transform contract itself.
 
-## Implemented domain and remaining integration
+## Implemented domain
 
 The supported retained actor paths are ordinary source to real DefaultFactory
 skin and ordinary source to morph to skin. Standalone ordinary source and morph
@@ -256,9 +256,7 @@ resources rather than inventing loaded storage.
 Actual runtime material ownership remains separate from the arithmetic owner.
 The actor source aliases its genuine embedded buffer states from the verified
 actor resource owner. Standalone sources require caller-supplied existing
-states. Neither path substitutes node/root-library prepared CMaterial. No
-vehicle gate/weight producer, automatic OnAnimate scheduler, hardware batch,
-GL driver or Vulkan deformation draw is claimed here.
+states. Neither path substitutes node/root-library prepared CMaterial. VEHICLE.md describes the producer of the vehicle weights, ACTOR_RENDERING.md the drawing.
 
 ## Original evidence and validation
 

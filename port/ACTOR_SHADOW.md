@@ -53,19 +53,11 @@ AEABI arithmetic and selected system math imports. Material/driver resource
 loading and original Android libm bit-equivalence are not claimed. All test
 resources come from the user's supplied assets; none are embedded in the repo.
 
-## Ownership and integration still required
+## Ownership
 
 Original bindAnimation reparents the same authored shadow container out of the
 actor graph into the global scene root using addChild, preserving local TRS,
 reference ownership and cached matrices. Only its first generated mesh child
 receives layer1. Pooled shadows remain globally retained across despawn;
 unpooled destruction removes them before base teardown. Their visibility is
-independent from the former actor parent.
-
-The retained native actor owner does not yet implement that global-root
-reparent/lifetime operation. Supplying a node to this projection leaf does not
-claim to implement it. The caller must also port actual floor production,
-body/actor update order, global late frame dispatch, per-instance materials and
-textured-plane render submission before the production actor shadow host is
-complete. This change owns no duplicate frame clock, physics world, material
-host or fabricated shadow registry. No manual gameplay is used.
+independent from the former actor parent. `RetailActorGraph` owns them natively (ACTOR_SCENE.md, CHARACTER.md).

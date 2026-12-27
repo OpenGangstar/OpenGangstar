@@ -35,6 +35,18 @@ folder…** to select extracted game data. The launcher extracts ZIP assets for
 the current session and remembers the selected path. See the
 [Windows build requirements](port/README.md) and [port status](port/STATUS.md).
 
+What to know before you play on Windows:
+
+- **Build tools.** The first build needs Git, CMake 3.24 or newer, Visual Studio with the C++ desktop workload, and the
+  Vulkan SDK headers with `glslc`. CMake downloads pinned libraries, so it needs the internet.
+- **Computer.** 64-bit Windows on x86-64, a graphics driver with 64-bit Vulkan, and Windows Media Foundation for the intro.
+- **Game data.** The repository holds no game data. Supply your own from the Android release, as a ZIP or an extracted folder. Only
+  one release was tried (see [port status](port/STATUS.md)).
+- **Intro.** It can be skipped after 7 seconds: press Enter twice, or click the picture and then the button at the bottom.
+- **Saves.** They are in `%LOCALAPPDATA%\OpenGangstar\Saves`. Your game data is not changed.
+- **After an update**, the launcher says when the program is older than its source. **Build for Windows** updates it.
+- **Not proven.** Nobody has played the game through on Windows. A real gamepad was not tried.
+
 ### Android
 
 For **Android**, use

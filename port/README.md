@@ -1,6 +1,6 @@
 # West Coast Hustle on x86-64 Windows
 
-The [migration report](MIGRATION.md) records the x86-64 audit and validation.
+The [migration report](MIGRATION.md) is the record of the change to 64 bits.
 
 The Win32 target builds a native executable from port code and portable C++
 from the West Coast Hustle submodule. The executable checks the game data
@@ -9,8 +9,8 @@ native Win32 window using a Vulkan swapchain. After the intro's first 7 seconds,
 its skip button at the bottom and a click on the button ends the intro. Enter, Space or the gamepad's A do both.
 Click the splash to play the
 retail fade into the menu artwork. The primary button clips respond to the
-mouse. New Game and Continue then play the game. See the [port checklist](STATUS.md) for coverage across the original
-code and assets.
+mouse. New Game and Continue then play the game. [STATUS.md](STATUS.md) says what works, how it was checked and
+what is open.
 
 Install Git, CMake 3.24 or newer, Visual Studio with the Desktop development
 with C++ workload, and the Vulkan SDK headers and `glslc`. Running the executable requires a GPU
@@ -61,8 +61,7 @@ and touch sources in the build directory.
 CMake downloads and verifies pinned zlib, GameSWF, libogg, libvorbis, and
 historical Box2D 2.0.1
 source archives on the first build. The Win32 build uses static libraries.
-The [physics dependency report](PHYSICS_DEPENDENCY.md) records the engine tests
-and the production actor/body integration that remains pending.
+The [physics dependency report](PHYSICS_DEPENDENCY.md) records the engine tests.
 
 To inspect a texture from the HTC asset set, append
 `--texture 00906_exp.tga`. These files contain DDS images with ATC explicit
@@ -101,9 +100,8 @@ The Android JNI bridge calls `appInit` and `appRun`. The recovered startup
 path creates an Irrlicht device, then calls `Application::InitWin32` to set up
 the resource filesystem, touch input, and accelerometer before calling
 `Application::Init`. The frame path ticks Irrlicht's timer before calling
-`Application::Update`. The Windows port can replace the JNI bridge, but it
-still needs those application methods and an Irrlicht graphics implementation
-that routes drawing to Vulkan.
+`Application::Update`. The Windows port replaces the JNI bridge and the graphics driver;
+[WORLD_LOAD.md](WORLD_LOAD.md) and [SCENE_MANAGER.md](SCENE_MANAGER.md) describe the native counterparts.
 
 The startup logo uses frame zero from the original sprite atlas at the position
 specified by `Application::LogoDraw`. The port uploads the atlas to a Vulkan
@@ -136,48 +134,12 @@ The SWF's HTML text fields can resolve the GROBOLDpro face from the retail
 `font02.ttf` resource when it is present. With `menu.english` present, the main
 buttons use the original English labels. Continue is disabled while there is no save. Windows rasterizes the glyphs, and Vulkan draws them.
 
-New Game follows the asset references in `cityparts.array` and each
-`WorldDescriptor`. The current Windows loader keeps the object maps and
-decodes the position and index streams in the full- and low-detail BRES scenes.
-It reads the visual scene hierarchy, node transforms, and geometry references.
-With the supplied data it loads nine districts and thirteen scenes with
-151 district meshes and resolves the building and prop references from
-174 external geometry libraries. The city renderer transforms each mesh using
-its scene node hierarchy and draws its indexed triangles with a Vulkan depth
-attachment. It resolves diffuse materials through the BRES effect and image
-tables, decodes packed UV coordinates, and samples the retail textures.
-Alpha-tested surfaces retain their cutouts.
+New Game loads the world in the original's steps ([WORLD_LOAD.md](WORLD_LOAD.md)) and runs the original scripts
+([SCRIPT_VM.md](SCRIPT_VM.md)). [CONTROLS.md](CONTROLS.md), "Keyboard and gamepad", has the whole table of keys: WASD or the arrow
+keys walk and steer, E enters and leaves a car, F attacks, Q locks a target, Tab changes the weapon, R turns the radio on and
+off, and `[` and `]` change its station.
 
-The first entry in `ScriptChapterStartup.array` selects the opening script in
-`allscripts.gmap`. The port reads its `CamSet`, `Wait`, and fade commands, then
-follows `UnlockScript` into the next script. Camera records come from
-`santa_monica_gameplay.gmap`. The view interpolates between their positions and
-targets and applies the retail fade durations. The linked script's `Enable`
-and `MoveTo` commands place Juan, Pedro, and the Lincoln at their retail map
-markers. The renderer follows each model's skin or morph controller back to
-its bind-pose mesh. The opening conversation's `SetAnim2` commands play
-gestures and idle loops on Juan and Pedro using `anim_ingame.bdae`. Both
-actors use the retail idle loop from the moment they enter the scene.
-The port blends the retail joint transforms on the CPU and sends the
-skinned vertex ranges to Vulkan. When the selected chapter table is installed,
-the `Dialog` commands display its subtitle text at the bottom of the scene.
-Click inside the window to dismiss each opening subtitle and continue.
-Actor animations keep playing while the script waits for the click.
-After the conversation, retail subscript 84 fades out, hides Juan, resets
-Pedro to idle, and fades into a third-person view. Use WASD or the arrow
-keys to walk. The camera follows Pedro at a fixed angle, and movement
-follows the retail Santa Monica height mesh at the speed of the retail
-`move_walk` cycle. Walk into the retail checkpoint marker to complete the
-movement tutorial. Approach the Lincoln and press E to enter. Use W/S to
-accelerate, brake, or reverse, and A/D to steer. The arrow keys also work.
-Right-drag to rotate or tilt the camera on foot or in a vehicle.
-Double right-click while stopped to recenter the vehicle camera.
-Use `[` and `]` to change radio stations. Slow down and press E to exit.
-An XInput controller can use the left stick for movement and steering,
-right and left triggers to accelerate and brake or reverse, A to enter
-or exit a vehicle, B to skip a cutscene, and D-pad left or right to change
-radio stations. Use the right stick to orbit the camera. Click it to
-recenter the camera while stopped in a vehicle. The main menu and its
+The main menu and its
 Options, Language and confirmation screens are the original touch menus:
 click their buttons with the mouse, or use the arrow keys and Enter, or the
 D-pad or left stick and A. The original has no key focus for its menus (on
@@ -189,15 +151,6 @@ the Android Back key and the Applications key and Start the Android Menu key
 in game too: Menu or Back pauses, Back leaves a pause submenu, and Back on
 the pause map asks to quit (MENUS.md "Android Back and Menu keys"). There
 Enter, Space or A also closes a caption or continues a dialog.
-F or Y attacks and fires, Q or X locks a target, Tab or RB
-changes the weapon, and R or D-pad up turns the car radio on and off. With the
-sniper rifle or the camera, F or Y opens the sight, WASD turns it, Q and E
-zoom, and X or LB leaves it. CONTROLS.md "Keyboard and gamepad" has the whole
-table.
-After leaving the parking lot, follow the on-screen
-arrow to the retail payphone checkpoint. Reaching it clears the marker.
-Movement checks for walls using steep triangles from the retail level
-geometry. The opening script can play and stop its retail Vorbis cues.
 
 The Windows resource filesystem implements the recovered `FileSystemBase`
 and `IFileStream` interfaces. Startup reads the version header and textures

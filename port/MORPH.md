@@ -147,15 +147,11 @@ match 371,304 component bits against the actual original functions, including
 unchanged values outside each range. All 21 controllers and 61,464 processed
 vertices are covered. Both configurations' full retail audits are identical
 to the prior baseline (359 BRES, 98 images and the same 111 missing texture paths).
-Automated menu/opening Vulkan smoke checks also pass. The game does not yet
-call this CPU leaf through a real morph driver/owner; these smoke checks prove
-the existing game path remains usable, not production morph integration.
+ACTOR_DEFORMATION.md describes the owner that runs this leaf.
 
-The current-stream/runtime-state extension passes all 44 CTests in Release and
-Debug. All legacy 48 synthetic and 126 supplied-controller original arithmetic
+For the current-stream/runtime-state extension all 48 synthetic and 126 supplied-controller original arithmetic
 comparisons remain exact. Additional process-owner comparisons cover 16 actual
 original current-target/shared-array phases per configuration, including runtime
 entry0 seeded99 before each execution, and native current-target owners consume
 mutated streams from all21 supplied morph controllers. Canonical state sharing
-and survival across process destruction are separately tested; no production
-vehicle factory or weight producer is inferred from those fixture results.
+and survival across process destruction are separately tested. VEHICLE.md describes the producer of the weights.

@@ -142,12 +142,7 @@ search index) are in the fork since OG-131 (GAMESWF.md). OG-150 runs the menu on
 ## Production (OG-150)
 
 `menu_runtime` is the RenderFX host (`RetailRenderFXHost`) and MenuManager's text host
-(`RetailMenuHost`) over the patched fork. The approximations it had before are deleted: the AS
-`onRollOver`/`onRollOut`/`onPress`/`onRelease`/`onReleaseOutside` members that `bindButton`
-installed (with "focus_in"/"focus_out"/"selected"/"released" frames held on STOP and a
-`_retailReleased` member), the button-label member `_retailLabel`, `takeRelease`, the GameSWF
-`notify_mouse_state` press/advance(0) dispatch, and `navigate`'s synthetic pointer at a button
-centre.
+(`RetailMenuHost`) over the patched fork.
 
 - **Touch.** `pointer` is MenuManager::update's cursor 0: pressed at the touch position while held;
   on release it keeps its last position, unpressed, for one more `RenderFX::UpdateCursor`. Mouse
@@ -163,9 +158,9 @@ centre.
   the root state (MenuManager::getDepth > 1) it posts a touch at btnBack (20, 313), which `navigate`
   presses and the next `advance` releases. At the root (Menus::MainMenu) ProcessKeyEvent type 4
   runs Menus::MainMenu::SetPause 0x2e7395, whose Update calls nativeNotifyPause 0x2d1835 (the Android
-  activity goes to the background). Windows has no such activity, so the root back key is not posted;
-  `RetailMenuHost::notifyPause` keeps its throw. OG-479: the retail session runs the back key through
-  Application::appKeyPressed / appKeyReleased instead ("Android Back and Menu keys (OG-479)" below): the
+  activity goes to the background). Windows has no such activity, so the root back key does nothing;
+  `RetailMenuHost::notifyPause` keeps its throw. The back key goes through
+  Application::appKeyPressed / appKeyReleased ("Android Back and Menu keys (OG-479)" below): the
   touch is pressed with the key and released with it.
 - **Update.** `advance` is `RenderFX::Update`: the movie advances, then a click whose "released"
   (touch) or "clicked" (key; retail has no such label) animation has stopped is sent as event 2.
@@ -181,29 +176,24 @@ centre.
   Menus::OptionLanguage::GotFocus 0x2e8c15, Widgets::MainMenu OnEvent 0x2ef9fd / UpdateLocalization
   0x2ed389, Widgets::Language Show 0x2ed6a1 / OnEvent 0x2efc31 / UpdateLocalization 0x2ed615,
   MenuManager::updateLocalization 0x2e56b1). The host endpoints they reach:
-  - `saveGameExists` (FileStream::Exist of SaveGame::GetDefaultFilename): the Windows checkpoint
-    (OpenGangstar.sav), which the port's Continue resumes (SAVES.md).
+  - `saveGameExists` (FileStream::Exist of SaveGame::GetDefaultFilename): `Gangstar2.sav` in the save directory (SAVES.md).
   - `switchToLoading` (StateMachine::switchState<GSLoading> 0x2e7479) and `quitApplication`
-    (Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5): requests vulkan.cpp's loop takes
+    (Application::Quit 0x2d4cd0 / nativeExit 0x2d18c5): requests that the loop of startup_loop.cpp takes
     (`takeContinueRequest` / `takeNewGameRequest`, split by Menus::MainMenu +0x68 GameContinue, and
     `takeExitRequest`).
   - `currentPack` / `loadPack` / `switchPack`: the application's StringManager (Application +0x44),
-    which the runtime borrows. vulkan.cpp reads the game's language from its current pack.
+    which the runtime borrows. The application reads the game's language from its current pack.
   - `sampleAndSavePreferences`: the application's Preferences (RetailApplication::preferences), the
     only Gangstar2.preferences writer. Its CHudManager is the application's RetailHud, its
     ScriptManager +0x4e the application's word and its SoundManager the menu's (SAVES.md).
   - `notifyPause` (nativeNotifyPause 0x2d1835) and `missionState` keep their throws: an Android JNI call,
     and a ScriptManager the main menu does not have. `openBrowser` (nativeOpenBrowser 0x2d1869, btnMore)
-    goes to the bound browser owner (`MenuRuntime::bindBrowser`), as launchTwitter does (OG-705: before,
-    "More Games!" ended the program); without one it throws.
-  Unported paths throw at their original: Menus::InfoAchievements (btnInfo), OptionControls,
-  OptionGameSettings.
+    goes to the bound browser owner (`MenuRuntime::bindBrowser`), as launchTwitter does; without one it throws.
 - **Listener.** `OnEvent` / `CanHandleEvent` are MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275
   (the state handler of the event character) on the main menu and in game. Unhandled events reach
   the AS callbacks through `InvokeASCallback` 0x3eefad (the member function called with no
   arguments in the sprite's environment, or its parent sprite's).
-- **In game.** The runtime moves into `CityRender::menu` (or stays the ApplicationWorld's);
-  `enterGame` is GSMainMenu::dtor 0x2e2fc9's `popAll(true)` and `stopSoundThread` (AUDIO.md, "Main menu, game and
+- **In game.** The `ApplicationWorld` uses the same runtime; `enterGame` is GSMainMenu::dtor 0x2e2fc9's `popAll(true)` and `stopSoundThread` (AUDIO.md, "Main menu, game and
   quit"). The slot-2, slot-9 and slot-11 requests
   reach `RetailMenuManager::setText` (HUD.md).
 - **Labels.** Each widget's UpdateLocalization sets its texts through `RenderFX::SetText` with
@@ -216,25 +206,12 @@ SFX btnMute (Widgets::Volumes::OnEvent's save into the smoke's fresh save direct
 btnMenu2 (OptionLanguage), btnRight / btnOk and btnLeft / btnOk (the pack switch and back), the back
 key (the btnBack touch) and btnMain1 (New Game).
 
-OG-398 retired the port's main-menu pages (main, options, sound, language, confirm exit), the volume
-sliders and the language stand-in, with their own preferences writer.
-
-**Shop.** `retailShopTrigger` / `retailShopUpdate` are not wired. Their player inputs are now
-identified: PlayerTest +0xf0 is the Character flags (`RetailPlayer::flags240`, bit 0x400
-`inVehicleFlag`) and player+4 vt+0xbc is `Character::getVehicle` (retail_character.h). What is
-missing for a genuine production flow:
-
-- Shop level objects. Production loads no `Shop` from the level's CheckpointShop records
-  (`createShop` exists only behind the game-object host), so there is no radius, id or position.
-- `Checkpoint::Update` 0x2f76f1 (the Shop's base update) and `PlayerTest::setClosestShop` / +0x140.
-- The states the trigger pushes: GSCarRentalMenu, GSWeaponShopMenu and GSCarRepairMenu (MenuFX
-  states and widgets, not ported), and `MenuManager::setRepairCost`'s consumer.
-- A live `RetailPlayer` / Character for the player in the city loop: the city uses `CityPlayback`,
-  and its repair-shop and weapon-shop flows are opening-mission code outside this task.
+**Shop.** The world's Shop level objects run `Shop::trigger` and `Shop::Update` and push GSWeaponShopMenu,
+GSCarRentalMenu and GSCarRepairMenu ("Shop menus (OG-483)" below).
 
 ## In-game menu (OG-478)
 
-The retail session (`--retail-session`, ApplicationWorld) pauses through the original path:
+The game (`ApplicationWorld`) pauses through the original path:
 
 - The pause button is the HUD MiniMap: a VirtualButton of EvVButton::ButtonType 7. MiniMap's vtable
   0x4ac4b8 keeps VirtualButton::processTouch 0x32c729 (vt+0x28) and processTouchRelease 0x32c68d
@@ -269,20 +246,16 @@ The retail session (`--retail-session`, ApplicationWorld) pauses through the ori
   and MenuManager +0x4..+0x40). MenuManager::MenuManager 0x2e477c's minZoom 0.5f and zoomSpeed 0.01f
   are the RetailMenuMap defaults.
 
-Not covered:
-- The CityRender start (the default) has no GSInGameMenu. Its world is CityPlayback, not a
-  StateMachine with GS3DStuff, the HUD pause button raises no EvVirtualButton there (CityRender runs
-  no CHudManager::update routing pass), and there is no application StateMachine to push the state
-  on. A CityRender pause would be a new mechanism with no original to port.
+Notes:
 - The quit's order difference: the ended world's RetailAudio is destroyed after GSMainMenu::ctor
   (SAVES.md).
-- OG-478 review: ApplicationWorld's destructor stops the process if it runs inside the world's own
+- ApplicationWorld's destructor stops the process if it runs inside the world's own
   update(). The quit to the main menu runs inside that update, so presentImages keeps the world in
   retiredWorld until update() has returned.
 
 ## Pause submenus (OG-479)
 
-Every IGMenu button of the Map now reaches a ported state (menu_runtime_fx.cpp; the decompilation's
+Every IGMenu button of the Map reaches a ported state (menu_runtime_fx.cpp; the decompilation's
 MenuState.cpp / MenuWidget.cpp bodies, checked against llvm-objdump):
 
 - **Button 0 (0x102d): Menus::ServiceMissions.** Services::GotFocus 0x2e8d19 (buttons 0x103d / 0x1039 /
@@ -318,11 +291,9 @@ MenuState.cpp / MenuWidget.cpp bodies, checked against llvm-objdump):
 The preference writes go through the application's Preferences (MenuRuntime::bindPreferences /
 bindPreferenceTarget) into the ResourceFileSystem save directory only (`Gangstar2.preferences`).
 
-`--pause-resume-smoke-test --retail-session` opens each of them through Win32 left-button touches
+`--pause-resume-smoke-test` opens each of them through Win32 left-button touches
 (btnMenu0, btnMenu2, btnMenu1 then btnMenu1 and btnMenu3) and comes back with btnBack, checks that the world
 stays frozen and that OptionGameSettings saved the preferences into the fresh save directory.
-
-Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
 
 ## Pause and info submenus (OG-481)
 
@@ -330,8 +301,7 @@ Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
   `retailWorldMenuStartMissionScript` (world_host_script_flow.cpp) runs ScriptManager::startMissionScript's
   PlayerTest::teleportTo 0x304895 (`retailScriptTeleportPlayer`), GSInGameMenu::skipFadeIn and
   ScriptManager::missionSkipFadeOut over the session's K33 script host; ScriptManager::finishReviveAnims
-  0x33d0f1 goes to RetailWorldMissionManagerHost::finishReviveAnims. `--mission-start-smoke-test
-  --retail-session` writes a save through the port's save writer (an available mission script), presses
+  0x33d0f1 goes to RetailWorldMissionManagerHost::finishReviveAnims. `--mission-start-smoke-test` writes a save through the port's save writer (an available mission script), presses
   btnMenu0 and btnStartMission through Win32 touches and checks the world runs the started script.
   The save is a spliced test state (the shipped save with its running scripts replaced by 18 and 19, which
   play reaches only after scripts 17 and 31 end); it is written only into the smoke's fresh --save-dir.
@@ -360,7 +330,7 @@ Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
   an unknown movie throws). The pause smoke waits for UpdateAchievements, UpdateStatistics and UpdateAbout.
 - **Cheat pages.** The OptionGameSettings cheat rows (PlayerTest +0x17e, WeaponManager::unlimitedAmmo /
   unlockAllWeapons / lockAllWeapons, isRichAsCroesus, ScriptManager::reachRunningCommand /
-  rewindRunningScripts, resetGame) are bound to the world owners (vulkan.cpp ApplicationWorld).
+  rewindRunningScripts, resetGame) are bound to the world owners (`ApplicationWorld`, application_world.cpp).
   No smoke reaches them (MenuManager +0x19b needs the cheat sequence); tests/menu_runtime_fx.cpp drives every
   cheat page to its owner with +0x19b set directly. s_gameSettings has no id 5, so reachRunningCommand(3) has no page.
 - **Jump To (OG-692).** The chapter page is ScriptManager::resetGame(false, script) 0x33ed95 with the scripts 94, 32,
@@ -380,14 +350,13 @@ Not covered (OG-481 and OG-483 below close the rest of the OG-479 list).
 - **Twitter.** launchTwitter 0x2d2715's nativeOpenBrowser 0x2d1869 opens the 0x413498 redirect through
   ShellExecuteW on an explicit click only (MenuRuntime::bindBrowser); smokes and tests bind no browser, and
   an unbound launch throws RetailMenuError.
-- **Application::Update.** vulkan.cpp's updateWorld draws the top state only when Update neither switched
+- **Application::Update.** The frame loop draws the top state only when Update neither switched
   nor pushed/popped the StateMachine (the original's draw after a state change is the new state's next frame).
 
 The pause smoke also opens ServiceCorruption (cash 5000, level 2: btnCorrupt leaves level 1, cash 3500, both
 restored), InfoStatistics, InfoHelp and InfoAbout through Win32 touches and comes back with btnBack.
 
 Not covered:
-- The shops (OG-483 below).
 - A listed stat of format 2 (sprintf "%i%" with an undefined trailing conversion) throws; the shipped
   catalogue lists none.
 - The cheat pages appear only with MenuManager +0x19b (the cheat sequence); no smoke reaches them.
@@ -436,14 +405,12 @@ The weapon shop and the car rental, from the pause menu's Services page and in t
   pushes InGameWeaponShop / InGameCarRental. Their Hide is MenuState::Hide plus StateMachine::popState 0x2d63f9, so
   btnBack (or the rental's popTo, which finds no Map and pops every state) pops the GS state and its dtor resumes
   the world.
-- **The world owners** (RetailMenuInGameOwners::World rows bound in vulkan.cpp): weaponLimitedTo, playerContext,
+- **The world owners** (RetailMenuInGameOwners::World rows bound in application_world.cpp): weaponLimitedTo, playerContext,
   playerArmor / setPlayerArmor (RetailPlayer contextArmor), playerHealth / playerMaxHealth / setPlayerHealth,
   unlockAndSwitchWeapon, rentVehicle, popApplicationState. Without a world they throw naming the row.
 - **DemoBuy is unreachable.** Only GSUpsell::GSUpsell 0x2e3b05 and its dtors (0x2e3bc0, 0x2e3be4) read the GSUpsell
   vtable; nothing calls the ctor, no pushState / switchState<GSUpsell> exists and MenuManager::setup registers no
   "DemoBuy" state. Its overrides stay unported (they would throw).
-- **CityRender.** OG-717: its weapon shop and its repair question are Menus::InGameWeaponShop, Menus::Confirm and
-  Menus::CarRepair under the shared GSWeaponShopMenu and GSCarRepairMenu (vulkan.cpp `CityGSMenusHost`).
 
 The pause smoke opens ServiceWeaponShop with btnMenu1 (cash 10000), buys the beretta (btnItem2, Confirm btnYes:
 weapon 1 unlocked, ammo up, cash -250), opens ServiceCarRental with btnMenu2 and rents the first CarRentals car
@@ -473,7 +440,7 @@ menu state (no save, no quit) the menu builds a fresh one over the retail catalo
 
 ## Android Back and Menu keys (OG-479)
 
-The retail session maps Windows keys to the Android hardware keys of wrapper.cpp appOnKeyDown / appOnKeyUp:
+The game maps Windows keys to the Android hardware keys of wrapper.cpp appOnKeyDown / appOnKeyUp:
 
 | Windows | Android | Original |
 | --- | --- | --- |
@@ -497,8 +464,7 @@ ProcessKeyEvent 0x2d40fd's touches, which go through the same left-button path a
 - GSWeaponShopMenu (23) / GSUpsell (22): Back is btnBack. Kind 19 drops a release, bIsInCutscene drops
   both, and a repeated press is dropped until the release.
 
-With these keys on, Esc and gamepad B no longer set `MenuNavigation::back` or the cutscene skip in the
-retail session; the CityRender start keeps its bindings. The pause smoke presses Esc in InfoAchievements
+The pause smoke presses Esc in InfoAchievements
 (type 1), the Applications key under GS3DStuff (type 2: GSInGameMenu) and Esc at the Map (type 3: the quit
 Confirm, answered with btnNo).
 
@@ -554,15 +520,13 @@ MainMenu. The order matters: `preloadGlyphs` empties every edit text, so it must
   background, and it has no minimize button (`WS_CAPTION | WS_SYSMENU`). A lost device, a lost surface and an out-of-date
   swapchain are recovered (VULKAN_RECOVERY.md). On `WM_KILLFOCUS`, win32_touch.cpp releases the
   held keys, gamepad and touches.
-- In the retail session the game therefore comes back in the pause menu when the minimap was up. A page, a shop's question
+- The game therefore comes back in the pause menu when the minimap was up. A page, a shop's question
   or the quit question over the pause menu's Map is closed (`popTo("Map", false, true)`); every other menu stays.
 
 ## The pictures before the world
 
 OG-755. The logo, the intro movie, the splash, the loading screen and the main menu are drawn at the size of the window's
 client area, through the same list and renderer as the running world (HUD.md "The 2D layers on the graphics device").
-Before, they were painted at 569 x 320 (the splash and the menu at the stage's 480 x 320) and enlarged with GL_NEAREST's
-counterpart, so every texel showed as a block.
 
 - **The logo** is `Application::LogoDraw` 0x2d4a6c's white clear and the sprite's modules through draw2DImage 0x2c5a91, with
   the device screen's projection on the whole surface (`drawStartupLogo`).
@@ -571,20 +535,18 @@ counterpart, so every texel showed as a block.
   column of the window blend with the texels beside the stage's part of it, as in the original. The hide
   timeline's fade is the outgoing bitmap with its alpha times `opacity / 256` over the background.
 - **The menu** is the movie as in the game (`MenuRuntime::record`): shapes, masks and glyphs at the window's resolution.
-- **The intro movie** keeps its shape on black, as before, and is filtered linearly. The original plays it with Android's
-  media player, outside its own code.
+- **The intro movie** keeps its shape on black and is filtered linearly. The original plays it with Android's
+  media player, outside its own code. After 7 seconds a click shows a skip button, and a click on it ends the movie. Enter,
+  Space or the gamepad's A do the same (STATE_MACHINE.md "The input before the menu").
 
-The stage is stretched over the whole window as the original stretches it over its surface. The touch positions did not
-change: they never depended on the picture's size.
+The stage is stretched over the whole window as the original stretches it over its surface. The touch positions never depended on the picture's size.
 
 ## Limitations
 
 - `MenuFX` itself is an endpoint: the state objects, `GetCurrentState`, `GetState`, the
   `MenuState`/`Widgets::*::OnEvent` listeners and the state vtables. In production, menu_runtime
   implements `InvokeASCallback` and `RenderFX::SetText`; `RenderFX::Find` is the original's (OG-285 above).
-- The pause, busted, failure and map menus exist here only through the stack, texts and map code
-  above. Their widget `OnEvent` handlers and `GS*Menu` states are not ported. OG-388 (menu_runtime_fx.cpp): the
-  Confirm / CarRepair / CopBribe dialog states (Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus
+- The dialog states (menu_runtime_fx.cpp). The Confirm / CarRepair / CopBribe dialog states (Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus
   0x2e92b1, Menus::Confirm::Notify 0x2e7591), Menus::BlockingTutorial (GotFocus 0x2e9229, LostFocus 0x2e94b9,
   Notify 0x2ea3b9), MenuManager::clearFocus 0x2e44ed (+0xc5) and the Widgets::Confirm / ConfirmPayment /
   BlockingTutorial UpdateLocalization (0x2edec1 / 0x2edfbd / 0x2ef8c5) are ported. OG-392: Widgets::Dialog::OnEvent
@@ -603,16 +565,6 @@ change: they never depended on the picture's size.
   newmenu.swf: push("CopBribe", false) shows the priced dialog in the in-game overlay (drawTexts), and a btnYes or
   btnNo tap through the application TouchScreenBase and MenuManager::update 0x2e4e7d reaches Widgets::Dialog::OnEvent
   0x2ee061 and Menus::Confirm::Notify 0x2e7591, then GSBustedMenu::update pays or refuses.
-- OG-596: CityRender runs the same Menus::CopBribe. vulkan.cpp's `CityBustedMenuHost` derives from
-  `RetailGSBustedMenuMenuManagerHost` over the in-game MenuRuntime (`CityRender::menu`), whose MenuManager::update owners
-  (the application TouchScreenBase, the StateMachine timestamp) are bound at the hand-off. `cityCopBribeMenuFrame` runs
-  MenuManager::update after GSBustedMenu::update (Application::_Update's order) and rasterises the in-game MenuFX into
-  the menu text layer, while GSBustedMenu is up and then until widget 0x1c's hide animation ended. No
-  MenuRuntime::advance runs in game: MenuManager::update's own MenuFX::Update (0x2e501e) is the frame's, as on the
-  ApplicationWorld. CityRender runs MenuManager::update in those frames and under its shop menus (OG-717) only; elsewhere its Texts layer is still
-  rasterised on a text change (syncCityMenuTexts). MenuManager::push's sound plays on CityRender's SoundManager. Enter /
-  Esc and gamepad A / B post a tap on btnYes / btnNo (a labelled Windows adaptation, WANTED.md "OG-532").
-  `OPENGANGSTAR_OG562_RASTER_BRIBE=1` keeps the OG-532 raster stand-in.
 - OG-395: the options volume screen. Menus::OptionVolumes::GotFocus 0x2e8cc1 (MenuState::GotFocus, then
   Menus::Options::GotFocus 0x2e8ac9: the IGMenu buttons 0x1011 / 0x100d / 0x1000 / 0x1017, "Show4", BlackBox state
   0; widget 7 Volumes listens to the state, IGMenu button 0 active), LostFocus 0x2e8c95 (Menus::Options::GotFocus, then widget
@@ -627,11 +579,8 @@ change: they never depended on the picture's size.
   The Android SoundManager callees (the iPod stubs, getPlaylistCount -1, isLowFpsMusicPlaying false) are
   RetailMenuHost virtuals that MenuRuntime routes to its SoundManager. Preferences::SampleAndSave's one production
   owner is RetailApplication::preferences (RetailWorldPreferences over the application's StringManager, SoundManager,
-  MenuManager, ScriptManager +0x4e and CHudManager): vulkan.cpp binds it with MenuRuntime::bindPreferences next to
-  each bindMenu and unbinds it in quitApplication; MenuRuntime writes the file with sampleAndSaveRetailPreferences
-  into the save directory. The application's ScriptManager and CHudManager are the world session's, so on the main
-  menu (no session bound) the save tail throws naming the unbound owner. OG-478: the retail session's
-  in-game menu reaches OptionVolumes through Menus::Map::Notify 0x2e794e;
+  MenuManager, ScriptManager +0x4e and CHudManager): startup_loop.cpp binds it with MenuRuntime::bindPreferences; MenuRuntime writes the file with sampleAndSaveRetailPreferences
+  into the save directory. The in-game menu reaches OptionVolumes through Menus::Map::Notify 0x2e794e;
   tests/world_host_menu.cpp reaches the screen with MenuManager::push("OptionVolumes") on MenuRuntime.
 - `updateWidgetVisibility` and the tutorial check read widget slots that the original dereferences
   without a null check. The port throws `RetailMenuError` where the original would crash: fewer

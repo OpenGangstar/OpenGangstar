@@ -90,8 +90,7 @@ requirements; violations are not swallowed or converted to empty completion.
 `destroy` must perform genuine teardown at that call. Merely dropping a shared
 handle while an active target lease defers physical destruction is insufficient.
 The real owner must preflight/reject unsafe active-lease destruction BEFORE list
-mutation. This remains a concrete full-manager integration requirement; the
-list module adds no competing alive cache, observer registry or fake invalidation.
+mutation. The list module adds no competing alive cache, observer registry or fake invalidation.
 Its tests use canonical uniquely owned objects and actual Box2D teardown, not
 a claim that the eventual shared target/entity destruction boundary is closed.
 
@@ -119,8 +118,7 @@ the actual replacement, its real SetName endpoint runs, then Add selects0.
 The category is read again by removal after metatype lookup; no stale category
 cache is introduced. Other categories do not query death. A NULL replacement
 raises a checked error after prior source-ordered effects, without fabricating
-an entity or rolling back. Real creation/pooling and canonical setter behavior
-remain required owner implementations.
+an entity or rolling back. Creation, pooling and the setters belong to the objects' owners (GAME_OBJECT_MANAGER.md, SCENE_POOL.md).
 
 ## Evidence and validation
 

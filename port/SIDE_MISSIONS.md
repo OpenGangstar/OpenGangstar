@@ -257,8 +257,7 @@ BL to `SideMissionManager::init`, `update`, `start`, `draw` or `clean`. Their ad
 only in `.dynsym` and `.symtab`: no GOT entry, vtable or table holds them. The only callers of
 `SideMissionManager` code are `GSSideMissionMenu::update` (`stop`, `confirm`), and that state is
 pushed only by `SideMissionManager::start`. In retail, taxi, ambulance and delivery missions
-therefore never start. Matching retail means leaving `RetailSideMissionManager` unwired: no
-city-view or session caller is added (vulkan.cpp is untouched). A build that enables the
+therefore never start. The port matches that: nothing calls `RetailSideMissionManager`. A build that enables the
 feature would call the following, in the in-game state:
 
 - `manager.init` once after the world load (the constructors read the loaded level
@@ -270,9 +269,8 @@ feature would call the following, in the in-game state:
 
 ### OG-529: the radio button +128 press
 
-OG-525 review D assumed that pressing the driving HUD's radio button (CHudManager +0x80) starts the side-mission
-offer through `SideMissionManager::start`. The original code says otherwise (`llvm-objdump --mcpu=arm1136jf-s`,
-port/build/reviews/OG-529/arm/):
+Pressing the driving HUD's radio button (CHudManager +0x80) does not start the side-mission
+offer. The original code (`llvm-objdump --mcpu=arm1136jf-s`):
 
 | Address | What it does |
 | --- | --- |
@@ -296,7 +294,7 @@ changes no state besides the button's own VirtualButton flag 2 and `wasInRegionL
 never runs, the button always shows animation 42. It is drawn for the taxi (153), ambulance (5) and delivery (39)
 metatypes (`CDrivingHud::show` bit 4), but nothing happens when it is pressed.
 
-The port already matches this. `RetailDrivingControlHandler::onEvent` (retail_controls.cpp) has no case for
+The port matches this. `RetailDrivingControlHandler::onEvent` (retail_controls.cpp) has no case for
 `RetailButtonType::radio` (11), so the event falls out of its button switch after the guards, and
 `RetailSideMissionManager::start` keeps no caller. `radioButtonPress` (tests/world_host_side_mission_ui.cpp)
 runs the chain on production code: the manager is brought to step 2 by its own update (sound 116,
@@ -307,15 +305,8 @@ Released), a slide off the button (Pressed, Held, Canceled) and an idle frame. I
 that the handler made only its guard calls (every other RetailControlHost row throws). It also checks that the
 manager stays in step 2, no GSSideMissionMenu is pushed, no sound or HUD call is made and animation 43 is kept.
 
-CityRender (vulkan.cpp, not changed here) still leaves +0x80 out of its routing pass, so a touch on the drawn
-button reaches the camera instead of the button. The original consumes that touch and raises the dropped events.
-port/build/reviews/OG-529/notes.md describes the wiring.
-
 `MissionConditionDriveWell` is live in retail: Script opcode 72 has 3 commands in the retail
-scripts (script 2 record 71, script 45 records 101 and 174). OG-166 binds it into the Mission
-condition slots. Before OG-166 the raw opcode-72 command reached `RetailMissionConditions::apply`,
-which has no type 72: with a lifecycle Mission bound that threw `RetailMissionError`, without one
-it was reported unbound.
+scripts (script 2 record 71, script 45 records 101 and 174). OG-166 binds it into the Mission condition slots.
 
 ### OG-166: the DriveWell slot kind
 
@@ -341,17 +332,16 @@ it was reported unbound.
    `RetailMissionConditions::clear` also destroys every remaining entry, which covers
    opcode 68 without a Mission and `update()`'s clear-on-failure.
 5. `drawCondition` reaches `MissionConditionDriveWell::draw` 0x336dc1, which is empty. The gauge
-   is drawn by the HUD (OG-264): production draws the bound `CityRender::hud`'s
-   `SpyGauge::draw2d` 0x32b961 (cursor at `fillRight`); the slot presents nothing.
+   is drawn by the HUD (OG-264): the HUD's `SpyGauge::draw2d` 0x32b961 (cursor at `fillRight`); the slot presents nothing.
 
-`RetailSideMissionHost` maps onto existing components as follows.
+A build that enables the manager would bind `RetailSideMissionHost` as follows.
 
 **Script VM and mission**
 
 | Host method | Binding |
 | --- | --- |
 | `freezeRunningScripts` / `unlockFrozenScripts` | `RetailScriptVm::freezeRunningScripts(std::nullopt, RetailScriptVm::anyContext)` / `unlockFrozenScripts()` on the production VM. `RetailScriptExecution` exposes only `unlockFrozenScripts(playerContext)` today |
-| `pauseScripts` / `resumeScripts` | ScriptManager pause/resume (unported) |
+| `pauseScripts` / `resumeScripts` | ScriptManager pause/resume |
 | `missionState` | `RetailMission::getState()` |
 
 **Minimap and checkpoints**
@@ -374,7 +364,7 @@ it was reported unbound.
 | `createGameObject` | `RetailGameObjectManager::createGameObjectFromMetatype` |
 | `removeAndDestroy` / `removeObject` / `addObject` | `RetailGameObjectManagerLists::removeAndDestroy` / `remove` / `add` |
 | `objectFlags` / `setObjectFlags` | LevelObject +4 flags |
-| `randomDestination`, `spawnNpc` | `PhysicAttributes::GetRandomDestination` 0x31aa5d and `GameObjectManager::spawnNPC(int, int, vector3d, u16, u16)` 0x316385. Neither is ported: both stay required host methods |
+| `randomDestination`, `spawnNpc` | `PhysicAttributes::GetRandomDestination` 0x31aa5d and `GameObjectManager::spawnNPC(int, int, vector3d, u16, u16)` 0x316385. Neither is bound: both stay required host methods |
 
 **Vehicle, NPC and AI**
 
@@ -416,7 +406,7 @@ it was reported unbound.
 | `useDriveWellBackground` / `useSpyBackground` | `SpyGauge::fillFrame` of the bound gauge (`hud().driveWellBackground`); production draws that fill frame (OG-264) |
 | `log` | `printf` of `retailDriveWellLog` to stdout, or `RetailMissionHooks::driveWellLog` when set |
 
-### OG-175: the production Vehicle
+### OG-175: the DriveWell Vehicle
 
 Vehicle +511 bit 2 (mask 2) in the original (`llvm-objdump --mcpu=arm1136jf-s`, every `0x1ff`
 literal load of the binary):
@@ -438,23 +428,13 @@ opcode 72 0x33a76c passes `PlayerTest::GetPlayer()->getVehicle()` (vt+0x1c, 0x33
 the ctor 0x337151, and opcode 86 stores the same vehicle as its source.
 
 The port keeps one adapter owner, `RetailWorldDriveWellVehicles<RetailVehicle>`
-(world_host_wanted.h), for both production Script VM paths:
-
-- CityRender path: `bindRetailScriptWorld` (vulkan.cpp) binds `RetailTravelHooks::driveWellVehicle`
-  at every script site to `CityRender::driveWellVehicles` over `cityScriptRetailVehicle`
-  (city_view.h). That is the CityPlayback car's RetailVehicle (`CityVehiclePose::physics`), named by
-  the opening vehicle actor. `RetailMissionScriptHost` (retail_mission.cpp) reads opcode 72's
-  Vehicle and opcode 86's `getHealth`, +511 load/store, +506..509 and +648 through it. OG-175 review:
-  `speed` (the virtual `LevelObject::GetSpeed`, vt+0x58) of such a name is `Vehicle::GetSpeed` 0x307ba5
-  (`_ZTV7Vehicle` slot; opcode 86 0x33c346, evaluate 0x336e4c): `RetailVehicle::getSpeedKmh`. Other
-  objects still use `objectMotion`.
-- Session path: `RetailScriptFlowFacadeWorld::driveWellVehicle` calls `of()` on the same class over
-  the LevelObject's RetailVehicle. The facade no longer keeps an adapter map of its own.
+(world_host_wanted.h). `RetailScriptFlowFacadeWorld::driveWellVehicle` calls `of()` on it over the LevelObject's
+RetailVehicle. `speed` (the virtual `LevelObject::GetSpeed`, vt+0x58) of a car is `Vehicle::GetSpeed` 0x307ba5
+(`_ZTV7Vehicle` slot; opcode 86 0x33c346, evaluate 0x336e4c): `RetailVehicle::getSpeedKmh`.
 
 Tests: `retail_vehicle_test` replays every scripted collision of the og109 oracle rows and checks
 bit 2 and the adapter's reads and store on the genuine RetailVehicle. `retail_mission_production_test`
-runs opcode 86 through the production host (`testDriveBadVehicle`). `city_collision_vehicles` runs a
-MissionConditionDriveWell over the CityPlayback car's RetailVehicle (`verifyScriptRetailVehicle`).
+runs opcode 86 through the production host (`testDriveBadVehicle`).
 
 ### OG-472: the DriveWell Vehicle's lifetime
 
@@ -473,72 +453,47 @@ The original never frees the Vehicle a `MissionConditionDriveWell` holds while t
 | 0x2de94c / 0x2de958 (`GS3DStuff::unload`) | the only Vehicle deletion besides teardown: `ScriptManager::unload` 0x33fcb0 deletes the Mission (+0x3c) and Race (+0x44) before `GameObjectManager::Clear` 0x314fa0 deletes every object (`GameObjectList::Clear` 0x314bb8, vt+0x10); `GS3DStuff::tearDown` 0x2df418 clears the objects first, with no update after |
 
 So the condition goes on reading a disabled, repaired Vehicle that is no longer updated, until the
-Mission clears it. The port destroys its RetailVehicle wherever it drops a car
-(`playback.vehicle.reset()` at hummerRemovalReady, activatePostLcDrive, activateNextMissionVehicle and
-the cinematic closings, a replaced CityVehiclePose, a traffic body). The port now keeps the original's
-behaviour without the dangling reference:
+Mission clears it. The port does the same without a dangling reference:
 
 - `RetailWorldDriveWellVehicles::release(vehicle, despawned)` (world_host_wanted.h) freezes the car's
   adapter (`RetailDriveWellVehicleOf::freeze`, retail_mission.h): it copies the health, +511, GetSpeed,
   +506..+509 and +648 the condition reads, and from then on reads them and stores evaluate's
   `+511 &= ~2` there. `despawned` applies `Vehicle::repair`'s health. The adapter stays alive with its
   owner, so the slot's reference stays valid, and a later Vehicle at the same address gets a new one.
-- Every RetailVehicle the CityRender vehicle world destroys is released first:
-  `~CityVehiclePhysics` calls `CityVehicleWorld::setVehicleReleased`'s observer before anything of the
-  Vehicle goes. `bindRetailScriptWorld` binds it at every script site (`cityBindVehicleReleased`,
-  `retailDriveWellReleaseObserver`, which holds `CityRender::driveWellVehicles` weakly).
-- hummerRemovalReady (`checkForDespawn`'s despawn) releases the car with `despawned` before the reset.
 - A RetailVehicle owned by a `std::shared_ptr` (RetailLevelObject's `enable_shared_from_this`) is
   tracked: a read after it was destroyed without `release` throws `logic_error` (no silent read of freed
   memory). `of()` retires such a dead adapter, so a new Vehicle at the same address gets a fresh one.
-- OG-475 / OG-486: the session path does not release. The quit to the main menu's `GS3DStuff::unload` runs
+- The session does not release (OG-486). The quit to the main menu's `GS3DStuff::unload` runs
   `ScriptManager::unload` 0x33fcb0 before `GameObjectManager::Clear` (`RetailWorldSession::beginUnload`), so the
   Mission and its conditions are gone before any car; `GS3DStuff::tearDown`'s Clear (Application::Quit) frees a held
   car with nothing reading the condition again. Any other destroy of a Vehicle a live DriveWell condition holds is
   refused before it happens (`RetailGameObjectManager::setDestroyGuard`, bound to
   `RetailWorldSession::levelObjectDestroyGuard`: `std::logic_error`), and a read of a destroyed car throws (OG-472).
-  OG-475's release on every manager D2 is gone (VEHICLE.md "OG-486"). A session despawn keeps the RetailVehicle
+  A despawn keeps the RetailVehicle
   (`retailGameObjectDespawn`: `disable` or `Remove`), so its adapter reads the live, repaired car.
-- OG-475: no CityRender removal site corresponds to an original despawn under a condition: the retail opcode-72
-  scripts are 2 and 45, which CityRender never runs. The only original despawn of a held car is script 2's released
-  limo (206 `Release(aLimo_00)` before 212 MissionOver; VEHICLE.md "OG-475"), on the session path.
-
-Deviation: the frozen copy does not follow a later re-`Enable` of the same level car. The port builds a
-new RetailVehicle for it (a new adapter); the original would reuse the disabled object, so a condition
-still holding it would see the car again. Every port site that rebuilds a car the condition could hold
-(activatePostLcDrive, activateNextMissionVehicle) clears the Mission conditions first, so no retail
-flow reaches this.
+- The only original despawn of a held car is script 2's released
+  limo (206 `Release(aLimo_00)` before 212 MissionOver; VEHICLE.md "OG-475"). The retail opcode-72
+  scripts are 2 and 45.
 
 Tests: `world_host_wanted_test` (`driveWellRelease`, heap fixtures whose every read checks that the
-object is alive), `city_collision_vehicles` (`verifyScriptRetailVehicle` resets the CityPlayback car
-under a live slot; `verifyUnreleasedDriveWellVehicle` checks the throw).
+object is alive).
 
 ## Limitations
 
 - In retail the side-mission manager has no caller. It is ported and proven against the
-  original code, but not wired, matching retail. The production binding above is written but
-  not instantiated.
-- OG-175: every production Script VM site binds `RetailTravelHooks::driveWellVehicle` (see
-  "OG-175: the production Vehicle" above). A name without a RetailVehicle is still reported as
+  original code, but not wired, matching retail.
+- A name without a RetailVehicle is reported as
   `unbound host: MissionConditionDriveWell(Vehicle*) 0x00337151: <name> is not a RetailVehicle`
   (a site without `wanted` reports `unbound host: WantedLevelManager +8 ...`). It never becomes a
   RetailMissionError, and no slot is taken.
-- The spy-gauge background has no production owner (see the table above). The +511 store is `RetailVehicle::setStopFlags` (OG-219).
-- OG-175: in the CityRender path nothing sets +511 bit 2 yet. `Vehicle::collision` sets it only for a
-  contact with a type-5 (NPC) or type-8 (player) body, and the CityVehicleWorld holds no character
-  bodies (VEHICLE.md). The pedestrian penalty is reachable once pedestrians are bodies of that world.
-  OG-472 records what those bodies need (VEHICLE.md, "OG-472: character bodies"); OG-475 adds why they cannot
-  follow the CityPlayback pose (Character::updatePosition 0x2f42cd, the player's mass 0.01; VEHICLE.md "OG-475").
 - The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
   gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
   cases have one condition kind only.
 - `PhysicAttributes::GetRandomDestination`, `GameObjectManager::spawnNPC`,
   `ScriptManager::pause/resume`, the menu `Confirm` dialog and the CHudManager message boxes are
-  unported callees. They stay required host methods.
+  not bound to this host. They stay required host methods.
 - The oracle's world doubles model only what these functions read. A wrong double would
   diverge in both runs and go unnoticed. No double has the retail `GetRandomDestination`
   behaviour: destinations come from a fixture queue.
 - `sprintf` of the unused begin/pickUp timer strings has no observable effect and is not
   reproduced. The distance computed for it is, so the `GetPosition` calls match.
-- ORIGINAL_COVERAGE.md still lists these classes as `unported`, because that file is outside
-  this task's writable set.

@@ -1,8 +1,8 @@
 # Application state machine (OG-249)
 
 The original game runs every screen as a state of one `StateMachine` (ai/StateMachine.cpp). This
-document records how the native port owns it, the semantics verified from the disassembly, the
-GSLoading and GS3DStuff states, and the plan of OG-151 for the application's switch to them.
+document records how the native port owns it, the semantics verified from the disassembly, and the
+GSLoading and GS3DStuff states.
 
 Files: `port/retail_state_machine.h/.cpp`, `port/world_session.h/.cpp` (the session's use),
 `port/tests/retail_state_machine.cpp`, `port/tests/retail_state_machine_original.inc`,
@@ -127,23 +127,22 @@ The session answers `RetailGS3DStuffHost` over its existing owners: scene pools,
 lastTime, the camera, the K22 spawn system, the GameObjectManager lists, the level tables, the K45
 eligible vehicles, the session's pickables, PlayerTest, the physics world with the session's
 `RetailWorldStepState`, the trail manager and the session EventManager. `GS3DStuff::s_vehicle` is the
-session's `doorVehicle()` (the Player's K06 part forwards to it). Unported callees throw naming symbol
-and address (`Vehicle::initializeDriver` 0x30a8bd is complete, see "OG-649"): `GS3DStuff::checkForDespawn` 0x2dd0c1,
-`checkVehicleProximity` 0x2dc715 and `checkPickableProximity` 0x2deba1. OG-254 routes the other three:
+session's `doorVehicle()` (the Player's K06 part forwards to it). `Vehicle::initializeDriver` 0x30a8bd is in
+"OG-649" below. `GS3DStuff::checkForDespawn` 0x2dd0c1, `checkVehicleProximity` 0x2dc715 and
+`checkPickableProximity` 0x2deba1 are in world_host_gs3d.cpp. The last three (OG-254):
 `ScriptManager::update` 0x33f511 is `RetailSessionHost::updateScripts` (RetailScriptManager::update over the
 session's Script VM and the K29 `RetailWorldScriptManagerHost`, whose Revive slot is the K31
 `RetailWorldMissionManagerHost`), `WantedLevelManager::update` 0x342fc9 is `RetailSessionHost::updateWantedLevel`
 (over the boundary's K32 wanted world) and `GS3DStuff::updateVisibility` 0x2dd7e1 is
 `RetailWorldSession::updateVisibility` (`RetailVisibilityPass::update` over the K23 `visibilityHost()` with the
 CameraManager node's view-frustum box at the screen aspect; documented deviation: computed at the read, not at
-the camera's last `OnRegisterSceneNode`, since the session has no draw).
+the camera's last `OnRegisterSceneNode`.
 
 ## pushState<GS*Menu>
 
 `RetailApplicationStates` (owned by the session over the application machine) is where every
-`pushState<GS*Menu>` goes. The menu state classes are unported, so each push throws
-`std::logic_error` at `T()`, naming the push, the constructor and the state callbacks; nothing is
-allocated or pushed and the stack is unchanged.
+`pushState<GS*Menu>` goes. The states are in retail_gs_menus.h (OG-285b). Without a bound `RetailGSMenusHost` a push
+throws `std::logic_error` before `T()`; nothing is allocated or pushed and the stack is unchanged.
 
 | Push | Address | Constructor | State callbacks (ctor / update / dtor) |
 | --- | --- | --- | --- |
@@ -218,49 +217,20 @@ The machine owns the states; each state's destructor clears the session's pointe
 push) leaves the new state unowned and the session deletes it; an exception of the new state's ctor
 leaves it pushed and owned by the machine.
 
-## Next stop (`retail_world_session_assets`)
+## From the load into the game
 
-Steps 0..13 complete; GSLoading counts 14..16; at 17 `enterGame` runs `switchState<GS3DStuff>`:
+After steps 0..13 GSLoading counts 14..16; at 17 `enterGame` runs `switchState<GS3DStuff>`:
 GS3DStuff(), GSLoading::dtor (setText 7 / 8, s_bGameLoaded = 1, TouchScreenBase clear / enable),
 ~GSLoading, GS3DStuff::ctor (the Player's looping ambient sound through the K12 part to the media
 backend's `playBig`, CHudManager::show, TouchScreenBase::clear). The update returns true. The next
-`StateMachine::update` runs `GS3DStuff::update 0x2e078d` (OG-250): s_vehicle is NULL,
-SceneNodeManager::update, the clock and getCamera run; `SpawnPoint::UpdateSpawnCenters` 0x307101 asks
-the K22 spawn host's `playerVehicle`, which calls `PlayerTest::getVehicle` 0x301231, which asks
-`ScriptManager::isInCinematic` 0x33d04d through the session's K07 part (OG-205:
-RetailWorldPlayerScript, the session host's +0x10). The Player has no vehicle, UpdateSpawnCenters completes and
-the stop is the GameObjectManager list-0 pass's `GS3DStuff::checkForDespawn(LevelObject*)` 0x2dd0c1 (no native
-owner). Door vehicle, s_vehicles, s_pickables and the world step state are still empty / zero.
+`StateMachine::update` runs `GS3DStuff::update` 0x2e078d (OG-250). In that first one s_vehicle is NULL, and
+`SpawnPoint::UpdateSpawnCenters` 0x307101 asks the K22 spawn host's `playerVehicle`, which calls
+`PlayerTest::getVehicle` 0x301231, which asks `ScriptManager::isInCinematic` 0x33d04d.
 
 `GS3DStuff::draw` is native since OG-347 (`Lock::render` 0x2fd291, `RetailLock::render`).
 
-## OG-151: what vulkan.cpp had to switch to
-
-This was the plan. It is done (OG-284 to OG-288 below), and vulkan.cpp is gone since OG-746: startup_loop.cpp drives the
-application's machine and application_world.cpp holds the owners.
-
-vulkan.cpp (read only for OG-249) still drove its own local `StateMachine machine` with
-`StartupFrame` states and never entered the session's states. To switch:
-
-1. Own one `StateMachine` as the application's (the Application +0x40 object) and pass it as
-   `RetailWorldSessionOwners::stateMachine`; drive the startup / menu frames on that same machine
-   instead of a local one.
-2. Provide a `RetailLoadingScreen` (`RetailWorldSessionOwners::loadingScreen`): `createBackground` with
-   `retailLoadLoadingBackground(files)`, and `beginDraw` / `paintFrame` / `endDraw` as the Vulkan
-   sprite pass (frames 0, 1 and the progress frame, 2..22 over the retail percent, at (0, 0)).
-3. At `MainMenu::GameStart` call `session.enterLoading()` (switchState<GSLoading>) instead of the
-   current direct load.
-4. Per frame: `session.update(ms)` (Application::_Update's `stateMachine->update`), then
-   `MenuManager::update`; draw with `StateMachine::draw` / `draw2d` (Application::_Draw), skipping the
-   draw on the frame whose update switched states (`update` returns true).
-5. Route the pause menu (K25) to `session.applicationStates().pushInGameMenu()` and the busted flow to
-   the same machine (`pushState<GSBustedMenu>`: OG-256 state, OG-351 MenuManager calls).
-6. At shutdown destroy the session before the machine (the session pops its states, as
-   `Application::Quit`), then the machine.
-7. Loading pause / resume: `GSLoading::LoadingPaused` 0x2e2bb4 deletes `m_background` and
-   `LoadingResumed` 0x2e2b70 recreates it and calls setText 7. OG-284a ports both as
-   `RetailApplicationLoadingScreen::loadingPaused` / `loadingResumed`; call them when vulkan.cpp routes
-   application pause / resume into the session.
+`GSLoading::LoadingPaused` 0x2e2bb4 deletes `m_background`; `LoadingResumed` 0x2e2b70 makes it again and calls setText 7
+(`RetailApplicationLoadingScreen::loadingPaused` / `loadingResumed`).
 
 ### OG-284a: the production loading screen
 
@@ -273,10 +243,6 @@ vt+0x28 / vt+0x2c), the three `PaintFrame` calls as `RetailHudCommand` paint com
 `Image`.
 `retail_loading_screen_assets` compares 13 draws (11 percents, two with ASprite +0x21 set, which offsets
 each module by (165, -80)) with the original execution (`retail_loading_screen_original.inc`, 563 rows).
-Remaining for the renderer feed (OG-286 / OG-288): vulkan.cpp constructs one
-`RetailApplicationLoadingScreen` over its FileSystemBase, passes it as
-`RetailWorldSessionOwners::loadingScreen`, and presents `rasterize`'s image (or the draw list) on the
-frames `StateMachine::draw` runs GSLoading.
 
 ### OG-284b: the application owns the loading screen and ASprite's statics
 
@@ -519,9 +485,7 @@ and the SoundManager / PlayerTest getters.
 
 ## OG-284: the production world session
 
-startup_loop.cpp constructs the application's `RetailWorldSession` at the MainMenu Continue / New Game load start. Until OG-746 a
-second game, CityRender, stood beside it and `--retail-session` or `OPENGANGSTAR_RETAIL_SESSION=1` chose the session. The
-option is still accepted and does nothing; the variable is not read.
+startup_loop.cpp constructs the application's `RetailWorldSession` when Continue or New Game starts the load.
 
 `ApplicationWorld` (application_world.h) holds, in Application::Init 0x2d5591 order, the owners
 `RetailApplication` does not hold yet: the CNullDriver option word, Application +0x58 (Init 0x2d56f0 stores 60), the
@@ -551,19 +515,13 @@ Application::Init point, 0x2d56ea `srand48(device->getTimer()->getRealTime())`, 
 `retailApplicationRandomizer()`. Building an ApplicationWorld does not reseed.
 Per frame (`updateWorld`): Application::_Update 0x2d4a00 with the int milliseconds (fraction carried), i.e.
 the IUpdatables Init registered (OG-288: CHudManager's components, EventManager::update 0x3549e1, CHudManager::update
-0x324399; later IUpdatables such as SoundManager are not composed), then `RetailWorldSession::update`, then
+0x324399; the SoundManager's update is a call in `ApplicationWorld::update`, OG-664), then `RetailWorldSession::update`, then
 MenuManager::update 0x2e4e7d; then `drawState` (OG-288: the composed Application::_Draw) unless the top state changed. Application::Update 0x2d5168 compares the top state pointer;
-the decompiled StateMachine keeps its stack private, so only the session's GSLoading -> GS3DStuff switch skips the
-draw (a GS* menu push / pop still draws on its change frame: documented gap). Shutdown: the session is destroyed
+the port compares `retailStateMachineTop` (OG-481), so a GS* menu push or pop skips the draw of its change frame too, as
+the session's GSLoading -> GS3DStuff switch does. _Draw itself returns early unless `StateMachine::isDrawable`
+(0x2d4ff2). On such frames the original also skips the walk of the scene's nodes. Shutdown: the session is destroyed
 (popping its states, while the application's ScriptManager binding is still bound for the GS* menu dtors), then the
 application binding is cleared, before the menu runtime and the application.
-
-The opening smoke as it was first (`--opening-smoke-test`, fresh save directory: New Game): GSLoading steps
-0..13 complete over the retail data, steps 14..16 count, update 34 switches to GS3DStuff. Stops, recorded strictly:
-* `_Draw`, update 1: `ASprite::PaintModule 0x349e15` setTransform(1, s_global_transform) under Init's (-0.375,
-  -0.375) translation is not rasterised (GL_LINEAR draw2DImage 0x2c5a91; OG-337).
-* `_Update`, update 35 (the first GS3DStuff::update; the smoke runs _Update only after the draw stop):
-  `ScriptManager::setState 0x33f1ed` has no native owner (OG-327).
 
 ## OG-288: the application HUD and menu routing
 
@@ -572,7 +530,7 @@ AccelerometerWin32 (not composed: `Win32TouchInput` is polled by the caller), th
 (regUpdatableComponents 0x32399c, called from the CHudManager ctor 0x3253c4 inside Init: `RetailHud::update` over
 `ApplicationWorld::hudFrame`, its MenuManager::setText calls applied with `MenuRuntime::setText`), the EventManager
 (0x2d56c0), CHudManager (0x2d56c8: `RetailWorldHud::update`, CHudManager::update 0x324399), and later the SoundManager
-(startSoundThread from GS3DStuff::load 0x2deb18; not composed, OG-290). Then stateMachine->update, then
+(startSoundThread from GS3DStuff::load 0x2deb18; OG-664). Then stateMachine->update, then
 MenuManager::update 0x2e4e7d (`RetailMenuManager::update`). Correction: MenuManager::update's only caller is _Update
 0x2d4a42; GS3DStuff::update 0x2e078d does not call it. `RetailHud::bindInput` (`RetailWorldHudInput`) and the Reward
 were already bound by the session ctor.
@@ -587,7 +545,7 @@ LevelObjects (id = the object, `retailMinimapObjectId`; category = getSpawnType,
 Application::_Draw 0x2d4fe1 (verified) is composed in `drawState`: `StateMachine::isDrawable`, the black clear, the
 scene manager's update(-123456.0f, false) (vt+0xc8 at 0x2d5054, CCustomSceneManager::update 0x2d7179; unconditional;
 OG-358: `RetailWorldSessionBoundary::updateScene` over the session's virtual timer, SCENE_MANAGER.md "update"), the
-scene manager's drawAll when Application +0x68 is set (throws: not composed, OG-343), the scene drawables (the
+scene manager's drawAll when Application +0x68 is set (SCENE_MANAGER.md "drawAll on the session"), the scene drawables (the
 StateMachine IDrawable registered by Init: `StateMachine::draw`; GSLoading's list is rasterised), beginScene2D, the HUD
 drawables (`RetailHud::draw(frame, spriteGlobals)`; PaintFrame through `retailSpritePaintFrameImages` and
 `retailDriverDraw2DImage` over `./huds.bmp`; tinted, clipped, Map and rectangle paints: HUD.md OG-666; the RetroEffect +132
@@ -614,31 +572,10 @@ resumeAllSounds 0x352dc9 and the +0x8c-bracketed playEx 0x352b69 (GSInGameMenu::
 [sm, #0x8c]`; `playEx(id, NULL, loop, 1.0f, 0, true, 1.0f, NULL)`; `strb 0, [sm, #0x8c]`) on `RetailAudio`, and
 CameraManager::setTouchScreenInputs 0x331de5 (+0x98) on `RetailCameraManager`. The three are bound together (a
 partial binding throws `std::invalid_argument`); unbound, each row throws `std::logic_error` naming the callee and
-`bindWorldOwners`. OG-290 moves the owners into RetailApplication.
+`bindWorldOwners`.
 
-Switch-on opening smoke after OG-288 (with OG-337): `_Update` runs 400 updates without a stop (GS3DStuff at update 34;
-the HUD updatables run in every GS3DStuff frame). `_Draw` stops at update 1 (GSLoading) right after the clear, at
-the scene manager update 0x2d5054 (`Application::_Draw 0x2d4fe1: ISceneManager::update ... is not composed on the
-application path.`; GSLoading draws completed 0). Behind it, with that layer composed, the next stop is after the HUD
-layer and StateMachine::draw2d, was `ScriptManager::draw 0x33fe71`, which OG-354 ports (the ScriptManager is not paused during the load). _Update's tail after
-MenuManager::update (0x2d4a46..0x2d4a62: getVideoDriver, getSceneManager, then scene manager vt+0x120
-CSceneManager::getParameters with the result unused) has no effect and is not composed.
-
-OG-358: the scene manager update is composed (SCENE_MANAGER.md "update"). The switch-on smoke's `_Draw` now passes it at
-update 1 (GSLoading step 1: the root walk is RetailActorGraph's root), completes the GSLoading draw (draws completed 1)
-and stops at `ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, Mission::draw, skip button, Revive) is
-not ported.` `_Update` still runs 400 updates without a stop (GS3DStuff at update 34). Behind ScriptManager::draw, the
-scene update itself stops strictly from GS3DStuff::load step 3 on (the city node; tests/world_session.cpp).
-
-OG-366 (with OG-354 ScriptManager::draw on the base): the root walk runs over the root's one Children list
-(SCENE_MANAGER.md "The root's Children"). The switch-on smoke completes 3 GSLoading draws, then `_Draw` stops in the
-scene update at the city node's OnAnimate (`ISceneNode::OnAnimate 0x273335 on GS3DStuff::loadCityPart 0x2df1f5's city
-node ...`); `_Update` still runs 400 updates without a stop (GS3DStuff at update 34).
-
-OG-343: `_Draw`'s `scene->update` / `drawAll` are not called on the switch-on path. The scene manager's
-render lists have a native owner (`RetailSceneManager`, SCENE_MANAGER.md) and the BulletTraceManager
-routes through it, but the root walk, the camera's OnRegisterSceneNode 0x256fbd and the 3D frame are
-not yet owned (SCENE_MANAGER.md "Switch-on path: what is drawn").
+_Update's tail after MenuManager::update (0x2d4a46..0x2d4a62: getVideoDriver, getSceneManager, then scene manager
+vt+0x120 CSceneManager::getParameters with the result unused) has no effect and is not composed.
 
 ## OG-649: Vehicle::initializeDriver of an occupied car
 
