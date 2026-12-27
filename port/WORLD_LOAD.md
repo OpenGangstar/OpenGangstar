@@ -1902,12 +1902,12 @@ What PlayerTest::switchContext 0x301a75 reaches, with its native body:
 The node culling word is `RetailActorSceneNode::automaticCulling` (+0x120; unset until a store, the
 construction value is not modelled). The ITexture filter words belong to the texture object, whose
 native owner is the video driver's `RetailVideoDriverTextures::Texture` (OG-191, world_host_boundary.h);
-until that owner carries them (queued), the K04 part keeps them by texture name (`textureFilter`)
-for the draw path (OG-172) to read.
+the K04 part keeps them by texture name (`textureFilter`). The draw path does not read them: they give a loaded
+texture no other state (OG-758, TEXTURES.md "Texture parameters").
 
 Evidence: `world_host_player_assets` runs the session to step 9 with rig answers for the other
 clusters and checks the real switchContext 0 -> 1 -> 0: the original callee order, the constructed
-scenes, culling 2 on all 34 nodes of each Player scene, trilinear filtering, the rebound body user
+scenes, culling 2 on all 34 nodes of each Player scene, the stored filter values, the rebound body user
 data (FindAMesh `pthug-mesh-skin` / `pthug_jail-mesh-skin`), the sky texture and colors, the city /
 prison Map. Context1 stops at `CHudManager::switchWeapon(0)`: WeaponManager::init stopped at the K01
 `constructNode` blocker (`gun_rpg-node`) before the Context1 weapon list; the remaining Context1

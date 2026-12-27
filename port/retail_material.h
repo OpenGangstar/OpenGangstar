@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <tuple>
 
 // Native mutable scalar state, not the original pointer-containing SMaterial
 // layout. Texture ownership/matrices and prepared source decoding are separate.
@@ -37,3 +38,23 @@ private:
 };
 
 std::array<float, 4> retailMaterialRgba(std::uint32_t originalColor);
+
+// OG-758: the four ITexture bytes that CCommonGLTexture::updateParameters 0x2ce9dd sends with glTexParameteri. The LOD bias
+// (+0x2c) is stored too, but no code sends it, and the game asks for no anisotropic filtering.
+struct RetailTextureParameters {
+    std::uint8_t minFilter = 1, magFilter = 1; // +0x24, +0x25
+    std::uint8_t wrapS = 0, wrapT = 0;         // +0x26, +0x27
+    bool operator<(const RetailTextureParameters& other) const
+    {
+        return std::tie(minFilter, magFilter, wrapS, wrapT) < std::tie(other.minFilter, other.magFilter, other.wrapS, other.wrapT);
+    }
+};
+// The GL values of the tables 0x412f6c (filters) and 0x412f84 (wrap modes). An index outside them throws.
+std::uint32_t retailTextureFilter(std::uint8_t value);
+std::uint32_t retailTextureWrap(std::uint8_t value);
+// What loading leaves on a 3D texture. Every texture file of the 3D scene is a compressed (DDS) file with one mip level:
+// GL_LINEAR both ways (constructor 0x2cf51d). Two other kinds do not exist in the game's data and throw:
+// - more levels: the original asks for GL_LINEAR_MIPMAP_NEAREST but uploads level 0 alone (loadATCTexture 0x2ce4c5), an
+//   incomplete texture;
+// - other formats (BMP, PNG, a real TGA): the original lets the driver make mipmaps and uses GL_LINEAR_MIPMAP_NEAREST.
+RetailTextureParameters retailLoadedTextureParameters(std::uint32_t levels, bool compressedFile);

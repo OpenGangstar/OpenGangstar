@@ -300,7 +300,8 @@ their own pipelines. The state is a part of every SMaterial comparison (`SMateri
 from the draw before, and no original code turns the winding of a mirrored node.
 
 The 3D digest of the session's smokes contains the render states each draw's pipeline was created with
-(`CityMaterialPipelines::pipelineStates`): culling and front face, depth test, mask and function, and blending.
+(`CityMaterialPipelines::pipelineStates`): culling and front face, depth test, mask and function, and blending. It also contains
+the states of the samplers of its two textures (`samplerStates`, OG-758; TEXTURES.md, "Texture parameters").
 
 A culled face must be turned the right way first. The glow of an Item (`gloweffects.tga`) is one quad of a
 `CustomBillboardSceneNode`, whose OnAnimate 0x2f800d turns its front to the camera. The session did not run that OnAnimate, and

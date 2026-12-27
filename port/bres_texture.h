@@ -40,6 +40,7 @@ struct CityBresTexture {
     std::array<std::string, 2> attempts;
     std::array<std::string, 2> errors; // Decoder message per attempt that opened but failed.
     std::string path;                  // Attempt that decoded; empty otherwise.
+    bool compressedFile = false;       // That file starts with "DDS" (loadTextureFromFile 0x2b7d31's compressed path).
     bool stageEnabled() const { return status == CityBresTextureStatus::loaded; }
 };
 

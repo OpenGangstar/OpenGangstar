@@ -83,12 +83,17 @@ CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bre
     result.attempts = opened.attempts;
     for (auto attempt = opened.attempt; opened.file;) {
         try {
+            std::array<std::uint8_t, 3> magic{};
+            result.compressedFile = opened.file->read(magic.data(), magic.size()) == magic.size() &&
+                                    magic == std::array<std::uint8_t, 3>{'D', 'D', 'S'};
+            opened.file->seek(0);
             result.image = readTexture(*opened.file, keepBitmapAlpha);
             result.status = CityBresTextureStatus::loaded;
             result.path = result.attempts[attempt];
             return result;
         } catch (const std::exception& error) {
             result.status = CityBresTextureStatus::decodeFailed;
+            result.compressedFile = false;
             result.errors[attempt] = error.what();
         }
         // getTexture returns null for a decode failure as for a missing file, so

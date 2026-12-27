@@ -125,9 +125,28 @@ void pipelineVariants()
     }
 }
 
+// OG-758: the glTexParameteri values the original sends (port/build/reviews/OG-758/arm/og758_sampler.py runs its own code).
+void textureParameters()
+{
+    const auto parameters = retailLoadedTextureParameters(1, true);
+    require(retailTextureFilter(parameters.minFilter) == 0x2601 && retailTextureFilter(parameters.magFilter) == 0x2601,
+            "A loaded texture is filtered with GL_LINEAR both ways, without mipmaps");
+    require(retailTextureWrap(parameters.wrapS) == 0x2901 && retailTextureWrap(parameters.wrapT) == 0x2901,
+            "A loaded texture repeats");
+    const std::uint32_t filters[]{0x2600, 0x2601, 0x2700, 0x2701, 0x2702, 0x2703}, wraps[]{0x2901, 0x812f, 0x812f, 0x812f, 0x2901};
+    for (std::uint8_t i = 0; i < 6; ++i) require(retailTextureFilter(i) == filters[i], "The filter table 0x412f6c");
+    for (std::uint8_t i = 0; i < 5; ++i) require(retailTextureWrap(i) == wraps[i], "The wrap table 0x412f84 (1: the sky's GL_CLAMP_TO_EDGE)");
+    const auto throws = [](auto call) { try { call(); } catch (const std::logic_error&) { return true; } return false; };
+    require(throws([] { retailTextureFilter(6); }) && throws([] { retailTextureWrap(5); }), "Indices outside the tables");
+    require(throws([] { retailLoadedTextureParameters(9, true); }) && throws([] { retailLoadedTextureParameters(0, true); }),
+            "A file with mip levels, which the original uploads incompletely, is refused");
+    require(throws([] { retailLoadedTextureParameters(1, false); }), "A BMP, PNG or TGA file, which gets mipmaps in the original, is refused");
+}
+
 int main(int argc, char** argv)
 {
     try {
+        textureParameters();
         fixtures();
         culling();
         pipelineVariants();

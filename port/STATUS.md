@@ -942,18 +942,17 @@ python port/asset_inventory.py C:\path\to\gangstar-wch-data.zip
   composite channels through the original sprite lookup order. Synthetic
   fixtures verify alpha, channel order, section offsets, and row overrun
   rejection. The supplied ZIP contains no PSD files.
-- [x] Apply the original city texture LOD bias of -3 in Vulkan, bounded by
-  the active device limit. Textures shared with other scene surfaces retain
-  the district sampler, matching the original texture-object update. The
-  retail ZIP has single-level textures, so the smoke verifies sampler setup
-  and descriptor use. Mip selection on multi-level assets remains unverified.
+- [x] Filter and wrap 3D textures as the original does (OG-758, TEXTURES.md
+  "Texture parameters"): GL_LINEAR without mipmaps, GL_REPEAT, and
+  GL_CLAMP_TO_EDGE for the sky. The original stores a LOD bias of -3 for city
+  textures but never sends it to OpenGL, so the port no longer applies one.
 - [ ] Validate texture coverage across the other retail asset sets.
   The supplied archive's 22 BMPs, 74 single-level DDS/ATCA textures, and two
   PNGs all decode. The native decoder handles ATC RGB, ATCA explicit alpha,
-  and ATCI interpolated alpha. Vulkan uploads the authored mip levels for city
-  textures. Offline fixtures check block stride, both ATCI alpha endpoint orders,
+  and ATCI interpolated alpha. The retail textures have one level. A 3D
+  texture with more, or one that is not a DDS file, is refused (OG-758). Offline fixtures check block stride, both ATCI alpha endpoint orders,
   odd dimensions, level order, and truncation. ATC RGB and ATCI are verified
-  with synthetic fixtures. Multi-level GPU output remains unverified.
+  with synthetic fixtures.
   The original renderer also has a TGA loader. The native texture reader
   decodes raw and run-length encoded TGA pixels, including indexed and
   grayscale images. Synthetic fixtures cover both origin axes, alpha, an

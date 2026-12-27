@@ -238,21 +238,25 @@ void checkDecodeFailureIn(const std::filesystem::path& root)
     };
     const auto good = loadCityBresTexture(assets, "models/house.bdae", "good.tga", true);
     require(good.status == CityBresTextureStatus::loaded && good.stageEnabled() && good.path == "models/good.tga" &&
-            good.image.bgra == std::vector<uint32_t>{0x40302010} && good.errors[0].empty(),
+            good.image.bgra == std::vector<uint32_t>{0x40302010} && good.errors[0].empty() && !good.compressedFile,
             "A decodable BRES-directory texture did not load.");
+    // OG-758: the 3D scene needs to know a compressed file from the others.
+    const auto compressed = loadCityBresTexture(assets, "models/house.bdae", "compressed.tga", true);
+    require(compressed.stageEnabled() && compressed.compressedFile && compressed.image.mipLevels.empty(),
+            "A DDS file under a .tga name was not reported as compressed.");
 
     // getTexture logs "Could not load texture" (0x2b8758) and returns null; the stage is
     // then disabled by setTexture(null) at 0x2c6ecc. Loading does not abort.
     const auto corrupt = loadCityBresTexture(assets, "models/house.bdae", "corrupt.tga", true);
     require(corrupt.status == CityBresTextureStatus::decodeFailed && !corrupt.stageEnabled() && neutral(corrupt) &&
-            corrupt.errors[0].find("Expected ATC") != std::string::npos && corrupt.errors[1].empty(),
+            corrupt.errors[0].find("Expected ATC") != std::string::npos && corrupt.errors[1].empty() && !corrupt.compressedFile,
             "A corrupt texture was not reported as a decode failure with a disabled stage.");
 
     // A null texture from the BRES-directory attempt, decode failure included, still
     // reaches the plain-name driver->getTexture call (0x2add2a).
     const auto fallback = loadCityBresTexture(assets, "models/house.bdae", "fallback.tga", true);
     require(fallback.status == CityBresTextureStatus::loaded && fallback.path == "fallback.tga" &&
-            !fallback.errors[0].empty() && fallback.errors[1].empty(),
+            !fallback.errors[0].empty() && fallback.errors[1].empty() && !fallback.compressedFile,
             "A decode failure did not fall through to the plain-name attempt.");
 
     // Root BRES: both attempts open the same corrupt file and both fail, one log each.
@@ -279,6 +283,7 @@ void checkDecodeFailure()
     const auto& root = scratch.path;
     const auto corrupt = bytesText(ddsHeader("DDS ", "DXT1"));
     writeFile(root / "models" / "good.tga", tga1x1());
+    writeFile(root / "models" / "compressed.tga", bytesText(ddsHeader("DDS ", "ATC ")));
     writeFile(root / "models" / "corrupt.tga", corrupt);
     writeFile(root / "models" / "fallback.tga", corrupt);
     writeFile(root / "fallback.tga", tga1x1());

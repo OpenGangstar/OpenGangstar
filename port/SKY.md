@@ -248,8 +248,9 @@ negative control reported exactly 1.
   the transparent list is approximate.
 - **Blend state:** the blend state left before the sky draw is not modelled. The custom
   renderer sets none, so it is taken as disabled.
-- **Sampler:** the meaning of the sky texture fields +0x26/+0x27 (likely wrap or clamp) is not
-  established, so the native sampler is unchanged.
+- **Sampler (OG-758, resolved):** the sky texture fields +0x26/+0x27 are its wrap modes. The value 1 that the
+  constructor writes is GL_CLAMP_TO_EDGE, and the session samples backgroundTex.tga so (TEXTURES.md, "Texture
+  parameters"). It shows where two sides of the box meet. The former city game still repeats it.
 - **Context1:** no production PlayerTest switches context, so `setSkyColor` and the NULL
   texture are not wired into vulkan.cpp. Shader mode 28 supports the disabled stage.
 - **Particles:** resolved by OG-160. The former `sampleCityDiffuseColor` path differed from

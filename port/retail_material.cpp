@@ -1,6 +1,7 @@
 #include "retail_material.h"
 
 #include <stdexcept>
+#include <string>
 
 void RetailMaterialState::refreshColorMaterial()
 {
@@ -58,6 +59,31 @@ std::array<float, 4> retailMaterialRgba(std::uint32_t color)
 {
     return {float(color & 255) / 255, float((color >> 8) & 255) / 255,
             float((color >> 16) & 255) / 255, float(color >> 24) / 255};
+}
+
+std::uint32_t retailTextureFilter(std::uint8_t value)
+{
+    constexpr std::array<std::uint32_t, 6> filters{0x2600, 0x2601, 0x2700, 0x2701, 0x2702, 0x2703};
+    if (value >= filters.size()) throw std::out_of_range("CCommonGLTexture::updateParameters 0x2ce9dd: no such texture filter.");
+    return filters[value];
+}
+
+std::uint32_t retailTextureWrap(std::uint8_t value)
+{
+    constexpr std::array<std::uint32_t, 5> wraps{0x2901, 0x812f, 0x812f, 0x812f, 0x2901};
+    if (value >= wraps.size()) throw std::out_of_range("CCommonGLTexture::updateParameters 0x2ce9dd: no such wrap mode.");
+    return wraps[value];
+}
+
+RetailTextureParameters retailLoadedTextureParameters(std::uint32_t levels, bool compressedFile)
+{
+    if (!compressedFile)
+        throw std::logic_error("CCommonGLTexture 0x2cfbbd: a 3D texture that is not a DDS file. The original draws it with mipmaps made "
+                               "by the driver, which is not supported.");
+    if (levels != 1)
+        throw std::logic_error("CCommonGLTexture 0x2cf51d: a texture file with " + std::to_string(levels) +
+                               " mip levels, which the original uploads incompletely, is not supported.");
+    return {};
 }
 
 bool RetailMaterialState::cullsBackFaces() const

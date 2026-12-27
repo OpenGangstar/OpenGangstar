@@ -786,13 +786,18 @@ struct CityMaterialPipelines {
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
     VkDeviceMemory depthMemory = VK_NULL_HANDLE;
     VkImageView depthView = VK_NULL_HANDLE;
+    // OG-758: one sampler for each set of ITexture parameters (cityTextureSampler). `sampler` is a loaded texture's own.
+    std::map<RetailTextureParameters, VkSampler> samplers;
     VkSampler sampler = VK_NULL_HANDLE;
-    VkSampler districtSampler = VK_NULL_HANDLE;
+    // What each sampler was created with: filters, mip mode, wrap modes, LOD bias and limit, anisotropy; and the samplers of
+    // the two textures of each descriptor. The session's 3D digest contains both.
+    std::map<VkSampler, std::array<float, 8>> samplerStates;
+    std::map<VkDescriptorSet, std::array<VkSampler, 2>> descriptorSamplers;
     VkDescriptorSetLayout textureLayout = VK_NULL_HANDLE;
     VkDescriptorPool texturePool = VK_NULL_HANDLE;
     std::map<std::string, CityTexture> textures;
-    // The texture names GS3DStuff::loadCityPart biases (the district sampler).
-    std::set<std::string> districtTextures;
+    // OG-758: the textures whose parameters the game changed after loading them. The session has one: the sky's.
+    std::map<std::string, RetailTextureParameters> textureParameters;
     struct Binding { VkDescriptorSet descriptor = VK_NULL_HANDLE; VkDeviceSize offset = 0; };
     std::map<CityTextureBinding, Binding> materialBindings;
     VkBuffer uvBuffer = VK_NULL_HANDLE;
@@ -859,14 +864,16 @@ void releaseCityMaterialTextures(CityMaterialPipelines& city)
     if (city.uvMemory) VK_CALL(vkFreeMemory)(vk.device, city.uvMemory, nullptr);
     if (city.texturePool) VK_CALL(vkDestroyDescriptorPool)(vk.device, city.texturePool, nullptr);
     if (city.textureLayout) VK_CALL(vkDestroyDescriptorSetLayout)(vk.device, city.textureLayout, nullptr);
-    if (city.sampler) VK_CALL(vkDestroySampler)(vk.device, city.sampler, nullptr);
-    if (city.districtSampler) VK_CALL(vkDestroySampler)(vk.device, city.districtSampler, nullptr);
+    for (const auto& entry : city.samplers) VK_CALL(vkDestroySampler)(vk.device, entry.second, nullptr);
+    city.samplers.clear();
+    city.samplerStates.clear();
+    city.descriptorSamplers.clear();
     for (auto& entry : city.textures) releaseCityTexture(vk, entry.second);
     city.uvBuffer = VK_NULL_HANDLE;
     city.uvMemory = VK_NULL_HANDLE;
     city.texturePool = VK_NULL_HANDLE;
     city.textureLayout = VK_NULL_HANDLE;
-    city.sampler = city.districtSampler = VK_NULL_HANDLE;
+    city.sampler = VK_NULL_HANDLE;
 }
 
 CityMaterialPipelines::~CityMaterialPipelines()
@@ -2308,6 +2315,7 @@ void allocateCityTextureDescriptor(CityMaterialPipelines& city, CityTexture& tex
 void writeCityTextureDescriptor(CityMaterialPipelines& city, const CityTexture& texture, VkSampler sampler)
 {
     auto& vk = city.context;
+    city.descriptorSamplers[texture.descriptor] = {sampler, sampler};
     const VkDescriptorImageInfo image{sampler, texture.view,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorBufferInfo matrix{city.uvBuffer, 0, sizeof(CityUvConstants)};
@@ -2953,8 +2961,46 @@ void reserveCityMaterial(CityMaterialPipelines& city, const CitySurface& surface
         city.materialBindings.try_emplace(cityTextureBinding(surface));
 }
 
+// OG-758: the sampler of a texture's ITexture parameters (retail_material.h; TEXTURES.md "Texture parameters").
+VkSampler cityTextureSampler(CityMaterialPipelines& city, const RetailTextureParameters& parameters)
+{
+    auto& vk = city.context;
+    const auto found = city.samplers.find(parameters);
+    if (found != city.samplers.end()) return found->second;
+    const auto filter = [](uint8_t value) {
+        switch (retailTextureFilter(value)) {
+        case 0x2600: return VK_FILTER_NEAREST;
+        case 0x2601: return VK_FILTER_LINEAR;
+        default: throw std::logic_error("A mipmap filter on a 3D texture: no texture of the game has mip levels.");
+        }
+    };
+    const auto wrap = [](uint8_t value) {
+        return retailTextureWrap(value) == 0x2901 ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    };
+    VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    info.minFilter = filter(parameters.minFilter);
+    info.magFilter = filter(parameters.magFilter);
+    // GL_NEAREST / GL_LINEAR minification reads level 0 only: the Vulkan equivalent is a nearest mip mode and maxLod 0.25.
+    info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.maxLod = 0.25f;
+    info.addressModeU = info.addressModeW = wrap(parameters.wrapS);
+    info.addressModeV = wrap(parameters.wrapT);
+    VkSampler sampler = VK_NULL_HANDLE;
+    check(VK_CALL(vkCreateSampler)(vk.device, &info, nullptr, &sampler), "vkCreateSampler");
+    city.samplers.emplace(parameters, sampler);
+    city.samplerStates[sampler] = {float(info.minFilter), float(info.magFilter), float(info.mipmapMode), float(info.addressModeU),
+                                   float(info.addressModeV), info.mipLodBias, info.maxLod, float(info.anisotropyEnable)};
+    return sampler;
+}
+
+VkSampler cityTextureSampler(CityMaterialPipelines& city, const std::string& name)
+{
+    const auto changed = city.textureParameters.find(name);
+    return changed == city.textureParameters.end() ? city.sampler : cityTextureSampler(city, changed->second);
+}
+
 // OG-286b: one material texture by name: decoded from its owning BRES (the empty name is the neutral texel),
-// uploaded and given its descriptor (the district sampler for a districtTextures name).
+// uploaded and given its descriptor (OG-758: with the sampler of its parameters).
 void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets, const std::string& path,
                              CityTexture& texture)
 {
@@ -2968,6 +3014,8 @@ void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets
         auto loaded = loadCityBresTexture(assets, owners.empty() ? std::string_view{} : owners.front(), path, true);
         pixels = std::move(loaded.image);
         enabled = loaded.stageEnabled();
+        // OG-758: throws for a file that has or gets mipmaps in the original.
+        if (enabled) retailLoadedTextureParameters(static_cast<uint32_t>(1 + pixels.mipLevels.size()), loaded.compressedFile);
         // The neutral texel lets the shader use the material's diffuse color, the
         // disabled stage of original setTexture(null) at 0x2c6ecc.
         // Original getTexture logs each decode failure at ELL_ERROR (0x2b8758).
@@ -2982,8 +3030,7 @@ void loadCityMaterialTexture(CityMaterialPipelines& city, FileSystemBase& assets
         }
     }
     uploadCityTexture(vk, texture, pixels);
-    allocateCityTextureDescriptor(city, texture, city.texturePool,
-                                  city.districtTextures.count(path) ? city.districtSampler : city.sampler);
+    allocateCityTextureDescriptor(city, texture, city.texturePool, cityTextureSampler(city, path));
     texture.enabled = enabled;
 }
 
@@ -3000,12 +3047,12 @@ void writeCityMaterialBinding(CityMaterialPipelines& city, const CityTextureBind
     descriptor.pSetLayouts = &city.textureLayout;
     check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &binding.descriptor), "vkAllocateDescriptorSets (material)");
     const auto& first = std::get<0>(key);
-    const auto& second = std::get<1>(key);
+    const auto& second = std::get<1>(key).empty() ? first : std::get<1>(key);
+    const std::array<VkSampler, 2> samplers{cityTextureSampler(city, first), cityTextureSampler(city, second)};
+    city.descriptorSamplers[binding.descriptor] = samplers;
     const VkDescriptorImageInfo images[]{
-        {city.districtTextures.count(first) ? city.districtSampler : city.sampler, city.textures.at(first).view,
-         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {city.districtTextures.count(second) ? city.districtSampler : city.sampler, city.textures.at(second.empty() ? first : second).view,
-         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        {samplers[0], city.textures.at(first).view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {samplers[1], city.textures.at(second).view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     const VkDescriptorBufferInfo matrix{matrices, binding.offset, sizeof(CityUvConstants)};
     VkWriteDescriptorSet writes[3]{};
     for (uint32_t i = 0; i < 3; ++i) {
@@ -3080,18 +3127,7 @@ void prepareCityMaterialTextures(CityMaterialPipelines& city, FileSystemBase& as
     city.texturePool = createCityTexturePool(vk, static_cast<uint32_t>(city.textures.size() +
                                                                         city.materialBindings.size() + extraSets));
 
-    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
-    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    sampler.maxLod = VK_LOD_CLAMP_NONE;
-    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.sampler), "vkCreateSampler");
-    VkPhysicalDeviceProperties properties{};
-    VK_CALL(vkGetPhysicalDeviceProperties)(vk.gpu, &properties);
-    // GS3DStuff::loadCityPart sets the bias on each bound texture object.
-    sampler.mipLodBias = -std::min(3.f, properties.limits.maxSamplerLodBias);
-    check(VK_CALL(vkCreateSampler)(vk.device, &sampler, nullptr, &city.districtSampler),
-          "vkCreateSampler (district)");
+    city.sampler = cityTextureSampler(city, retailLoadedTextureParameters(1, true));
     for (auto& [path, texture] : city.textures) loadCityMaterialTexture(city, assets, path, texture);
     for (auto& [key, binding] : city.materialBindings) writeCityMaterialBinding(city, key, binding, city.uvBuffer);
 }
@@ -3634,15 +3670,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              (cityOg532NoArrest() || !cityOg562RasterBribe() ? 0 : 1) /* OG-532: the CopBribe dialog */ +
                                              hudMessageSteps.size() + spyGaugeImages.size() + hitWarningImages.size() + weaponHudImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
-    const auto districtTexture = [&](const CitySurface& surface) {
-        if (!surface.texture.empty()) city.districtTextures.insert(surface.texture);
-        for (const auto& second : surface.additionalTextures)
-            if (!second.empty()) city.districtTextures.insert(second);
-    };
-    for (size_t i = 0; i < draw.districtSurfaceCount; ++i) districtTexture(draw.surfaces[i]);
-    if (city.staticBatches)
-        for (size_t i = city.staticBatches->firstSurface(); i < city.staticBatches->endSurface(); ++i)
-            districtTexture(draw.surfaces[i]);
     // OG-286b: the material textures, their descriptors and the texture-matrix buffer (the shared owner).
     prepareCityMaterialTextures(city, assets, extraSets);
     if (minimap) createCityMinimapSampler(city);
@@ -21011,15 +21038,14 @@ SessionFrameRenderer::SessionFrameRenderer(Vulkan& context, FileSystemBase& file
                                "compileBatch 0x2d94c5 (the session's batch grid, stream and octree).");
     // The compiled batches' vertices and surfaces and the billboard mesh ranges (CityStaticBatches::build).
     batches = std::make_unique<CityStaticBatches>(*city, *world, *stream, *grid, *tree, draw);
-    // GS3DStuff::loadCityPart's texture bias covers the city parts' textures: the compiled batches and the billboard
-    // meshes (the switch-off frame's district textures).
-    for (size_t i = batches->firstSurface(); i < batches->endSurface(); ++i) {
-        const auto& surface = draw.surfaces[i];
-        if (!surface.texture.empty()) districtTextures.insert(surface.texture);
-        for (const auto& second : surface.additionalTextures)
-            if (!second.empty()) districtTextures.insert(second);
-        reserveCityMaterial(*this, surface);
-    }
+    for (size_t i = batches->firstSurface(); i < batches->endSurface(); ++i) reserveCityMaterial(*this, draw.surfaces[i]);
+    // OG-758: the CustomSkyBoxSceneNode constructor 0x2f96e9 changed the wrap modes of the sky's texture.
+    // It runs in load step 7, before the setFog checked above.
+    const auto* sky = boundary.driver().textures.texture(session.host().skyBoxTexture());
+    if (!sky) throw std::logic_error("CCustomSceneManager::drawAll 0x2d87a9's draws without the sky's texture (GS3DStuff::load step 7).");
+    auto& skyParameters = textureParameters[sky->name];
+    skyParameters.wrapS = session.host().skyTextureState().parameter38;
+    skyParameters.wrapT = session.host().skyTextureState().parameter39;
     // Room for the textures only a driver record names (the sky box's and the sun glow's, ensured at first use; OG-286c:
     // the actor materials' textures and texture-matrix bindings and the bullet trace's NULL texture). The actor
     // materials a session draws are open-ended (every actor scene it loads), so reserveDriverSet adds a pool of
@@ -21607,9 +21633,11 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
     }
 
     for (const auto& command : commands) {
-        // The command: its pipeline's states, viewport depth range, camera rows, fragment constants and index range.
+        // The command: its pipeline's and samplers' states, viewport depth range, camera rows, fragment constants and index range.
         const auto& state = pipelineStates.at(command.pipeline);
         sessionFrameDigest(digest, state.data(), sizeof state);
+        for (const auto sampler : descriptorSamplers.at(command.descriptor)) // OG-758
+            sessionFrameDigest(digest, samplerStates.at(sampler).data(), sizeof(std::array<float, 8>));
         sessionFrameDigest(digest, &command.zNear, sizeof command.zNear);
         sessionFrameDigest(digest, &command.zFar, sizeof command.zFar);
         sessionFrameDigest(digest, cameras[command.camera].data(), sizeof(CityCameraMatrix));
@@ -29325,9 +29353,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return legacy480 ? legacy : unsorted480 ? og508 : sorted;
                 };
                 const uint64_t expectedSessionFrame37 =
-                    pin(0x49b8eced79a3d86bull, 0x8a8c35ddf13d9aa2ull, 0xdfbe956fbf255d2aull);
+                    pin(0x109964b9a8b0e26bull, 0x3ec3ae3942740b22ull, 0x89baeaa01777872aull);
                 const uint64_t expectedLastSessionFrame =
-                    pin(0xcd83bb489b0cedb3ull, 0x0e28725cba28c1ebull, 0xd8910304f9f2800full);
+                    pin(0x9b90eb437619d133ull, 0x10b09937e72340ebull, 0xb14d4d0a1323990full);
                 constexpr size_t expectedSessionFrames = 369;
                 std::cout << "Retail session 3D frames: " << sessionFrames << ", update 37 digest 0x" << std::hex
                           << sessionFrame37.value_or(0) << ", update "
@@ -29340,7 +29368,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-405: the first natural actor frame is update 481's (no actor draw in updates 401 to 480): 5 actor
                 // mesh draws, no skin draw.
                 const uint64_t expectedNaturalActorFrame =
-                    pin(0xbd302dccd89471d6ull, 0xb6084c1e9276c4ebull, 0x250457261dc3fc41ull);
+                    pin(0xd5fb6e8d1038d956ull, 0x3dd5f07403b298ebull, 0x53dcd41949853841ull);
                 const int32_t expectedNaturalActorUpdate = legacy480 ? 481 : 485; // OG-508
                 if (!naturalActorFrame || naturalActorFrame->first != expectedNaturalActorUpdate ||
                     naturalActorFrame->second.actorMeshDraws != 5 || naturalActorFrame->second.actorSkinDraws ||
@@ -29357,7 +29385,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-508: on the device screen's wider frustum the SpawnPoint car's body is in view at update 597, with 5
                 // actor mesh draws.
                 const uint64_t expectedNaturalSkinFrame =
-                    pin(0x684db2709e1d98cbull, 0x323cb2d84ad22bf0ull, 0x04ade49335c35d80ull);
+                    pin(0xf791145775232acbull, 0xdfcdb32f18dade70ull, 0x1e08530b9a084980ull);
                 const int32_t expectedNaturalSkinUpdate = legacy480 ? 665 : 597;
                 const size_t expectedNaturalSkinMeshDraws = legacy480 ? 10 : 5;
                 if (!naturalSkinFrame || naturalSkinFrame->first != expectedNaturalSkinUpdate ||
@@ -29379,10 +29407,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     return retailOg535FirstSortIdentities() ? firstSort : loadOrder;
                 };
                 const std::array<PlayerFrame, 2> expectedPlayerFrames{
-                    {{685, 4, 2, pin(0xa422663814d282e3ull, 0xe3c66091096b959full,
-                                     og535(0x8c71872ff55119d2ull, 0x91483c2af5ecc3deull))},
-                     {686, 11, 2, pin(0xaa45d65415559ca7ull, 0x6499735a0a14ef4bull,
-                                      og535(0x07090e9770bb9b25ull, 0x8d96dd0fd2e40e6bull))}}};
+                    {{685, 4, 2, pin(0x8f4db23eb01bff63ull, 0xf48149df1c46641full,
+                                     og535(0xbb9f7e8d1d0c4ad2ull, 0x155f14b6dde9575eull))},
+                     {686, 11, 2, pin(0x2ffb734b5d9ebf27ull, 0x13dd2bde9b2ea6cbull,
+                                      og535(0x47dd3fec48d69625ull, 0x38d7e961ed687bebull))}}};
                 for (const auto& expected : expectedPlayerFrames) {
                     const auto found = playerFrames.find(expected.update);
                     if (found == playerFrames.end() || found->second.actorMeshDraws != expected.actorMeshDraws ||

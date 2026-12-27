@@ -490,7 +490,7 @@ regenerated construction digest and 38 frame digests.
   SMaterial tie-break. Otherwise it keeps registration order.
 
 The per-node district surfaces that the batch replaces are no longer drawn.
-They still feed collision, terrain walls and the district sampler set.
+They still feed collision and terrain walls.
 
 ## Session feed (OG-286)
 

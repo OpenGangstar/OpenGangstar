@@ -122,3 +122,58 @@ The port keeps the load order for the whole process, and this is right as it is:
   and where the new textures land beside those four is the allocator's choice. No data says that it changes.
 
 The functions that OG-598 had prepared for a release were never called, and OG-743 removed them.
+
+# Texture parameters (OG-758)
+
+How the original filters and wraps a 3D texture, and what the session does. Listings and the emulator run of the original
+code: port/build/reviews/OG-758/arm.
+
+An ITexture keeps its parameters in bytes: +0x24 minification filter, +0x25 magnification filter, +0x26 and +0x27 wrap modes S
+and T, +0x2c LOD bias, +0x38 dirty bits. `CCommonGLTexture::updateParameters` 0x2ce9dd, called when a texture is bound, sends the
+four bytes with glTexParameteri through two tables:
+
+| Value | Filter (0x412f6c) | Wrap mode (0x412f84) |
+| --- | --- | --- |
+| 0 | GL_NEAREST | GL_REPEAT |
+| 1 | GL_LINEAR | GL_CLAMP_TO_EDGE |
+| 2 | GL_NEAREST_MIPMAP_NEAREST | GL_CLAMP_TO_EDGE |
+| 3 | GL_LINEAR_MIPMAP_NEAREST | GL_CLAMP_TO_EDGE |
+| 4 | GL_NEAREST_MIPMAP_LINEAR | GL_REPEAT |
+| 5 | GL_LINEAR_MIPMAP_LINEAR | |
+
+The LOD bias is never sent. No call in the library sets a LOD bias or anisotropic filtering.
+
+What a texture of the 3D scene has:
+
+* **Loading.** Every .tga of the game is a DDS file in ATC format with one mip level. The constructor for such files (0x2cf51d)
+  gives a file with one level GL_LINEAR both ways and GL_REPEAT both ways, whether the driver's mipmap option (0x10) is on or off.
+  `loadATCTexture` 0x2ce4c5 uploads level 0 only.
+* **`GS3DStuff::SetMaterialFiltering` 0x2dc4a9.** The game calls it for the city parts (0x2df286), the Player's scene
+  (0x301d30) and a repaired vehicle (0x30ba9c), always with (false, true). That stores filter 1 (GL_LINEAR, which the textures
+  have already) and a LOD bias of -3, which stays in the object. It gives no mipmaps and changes nothing on the screen.
+  (The review of OG-754 had read it as the call that turns mipmaps on. That was wrong.)
+* **The sky.** The CustomSkyBoxSceneNode constructor 0x2f96e9 sets both wrap modes of backgroundTex.tga to 1,
+  GL_CLAMP_TO_EDGE. add-sun.tga and add-glow.tga keep GL_REPEAT. The picture is four strips, one for each side of the box, from
+  u = 0 to u = 1. Clamping keeps the left edge of a strip out of its right edge, so it shows at the four corners of the box.
+  In v the strips lie one below another (a quarter each), so clamping matters only at the upper edge of the first strip and the
+  lower edge of the fourth.
+* No other code of the 3D scene writes these bytes, so nothing changes during play: actors, vehicles (before and after a repair or
+  a new colour), weapons, pick-ups, billboards, particles, shadows, blood, arrows, trails, water and script objects all have
+  the loaded state.
+* **The menus' code writes them too**, but only on 2D pictures. `render_handler_irrlicht::fill_style::apply` 0x3caeb1 and
+  `draw_bitmap` 0x3cd751 set the wrap modes of the picture they draw. menu.swf names backgroundTex.tga, and drawing it there would make
+  the sky repeat, but the library opens newmenu.swf only (`MenuManager::setup`), which names no 3D texture.
+* **After the application was in the background** the original looks different. `Application::GlobalResumingUpdate` 0x2d4bc1 loads
+  every texture again, because the GL context was lost. `reloadTexture` 0x2ceee5 creates a new GL texture, `loadATCTexture` sets it to
+  GL_NEAREST and GL_REPEAT, and nothing sends the stored values, because they did not change. So all 3D textures are then drawn
+  unfiltered, and the sky repeats. The port does not do this: a window keeps its textures (STATE_MACHINE.md, "Pause and resume").
+
+The driver has a second path for PVRTC files, which ends in the same state. The port follows the ATC path, because the game data
+is ATC. BMP and PNG files get mipmaps made by the driver and GL_LINEAR_MIPMAP_NEAREST. In the game data the 22 BMP and 2 PNG files
+are 2D pictures: no BRES file and no 3D code names one. All 74 .tga files are DDS files of exactly one level.
+
+The port: `RetailTextureParameters` (retail_material.h) holds the four bytes and the two tables. `cityTextureSampler` (vulkan.cpp)
+makes one Vulkan sampler for each combination. The session has two: the loaded state, and the sky's, whose wrap modes come from
+`RetailSkyTextureState`. A 3D texture throws if its file has more than one level (the original would upload it incompletely) or is not
+a DDS file (the original would make mipmaps). A texture that is missing or cannot be decoded is not affected: its stage is off. The
+session's 3D digest contains the sampler states of each draw.
