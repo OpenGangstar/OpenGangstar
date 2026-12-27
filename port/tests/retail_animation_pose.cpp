@@ -1,5 +1,6 @@
 #include "filesystem.h"
 #include "retail_animation.h"
+#include "session_animation_rig.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,9 @@
 #include <vector>
 
 namespace {
+using session_animation::applyTo;
+using session_animation::sample;
+using session_animation::select;
 void require(bool value, const char *message) {
     if (!value)
         throw std::runtime_error(message);
@@ -98,7 +102,7 @@ void quaternionCases(bool dump) {
 }
 void sampleRow(const CityAnimationChannel &channel, int32_t time, RetailAnimationInterpolation interpolation,
                int32_t clip = -1) {
-    const auto result = sampleRetailAnimationChannel(channel, time, interpolation);
+    const auto result = sample(channel, time, interpolation);
     std::cout << "channel {\"clip\":" << clip << ",\"target\":" << std::quoted(channel.target)
               << ",\"type\":" << int(channel.transform) << ",\"time\":" << time
               << ",\"interpolation\":" << int(interpolation) << ",\"keys\":[";
@@ -118,44 +122,48 @@ void typedCases(bool dump) {
                                  CityAnimationTransform::rotation,
                                  {{10, {-0.f, 0, 0, 2}}, {30, {0, 0, 0, 3}}, {60, {0, 0, 1, 0}}},
                                  "fixture-node"};
-    const auto exact = sampleRetailAnimationChannel(channel, 10);
+    const auto exact = sample(channel, 10);
     require(exact[3] == 2 && bits(exact[0]) == 0x80000000u,
             "Exact key copies nonunit/signed-zero quaternion");
-    require(sampleRetailAnimationChannel(channel, 9)[3] == 1,
+    require(sample(channel, 9)[3] == 1,
             "Before-first linear quaternion follows slerp at clamped-zero weight");
-    require(sampleRetailAnimationChannel(channel, 9, RetailAnimationInterpolation::step)[3] == 2,
+    require(sample(channel, 9, RetailAnimationInterpolation::step)[3] == 2,
             "Before-first step quaternion copies raw first key");
-    require(sampleRetailAnimationChannel(channel, 100) == channel.keys.back().value,
+    require(sample(channel, 100) == channel.keys.back().value,
             "After-last quaternion holds raw last key");
     auto one = channel;
     one.keys = {channel.keys.front()};
-    require(sampleRetailAnimationChannel(one, -5) == one.keys.front().value,
+    require(sample(one, -5) == one.keys.front().value,
             "Single quaternion key is copied");
-    RetailAnimationPoseTransform pose{{7, 8, 9}, {.1f, .2f, .3f, .4f}, {2, 3, 4}};
+    const auto scene = session_animation::sceneOf({"fixture-node"});
+    auto &node = *scene->root().findUid("fixture-node");
+    node.setPosition({7, 8, 9});
+    node.setRotation({.1f, .2f, .3f, .4f});
+    node.setScale({2, 3, 4});
     CityAnimationChannel z{{},
                            CityAnimationTransform::translationZ,
                            {{10, {-0.f, 0, 0, 0}}, {30, {10, 0, 0, 0}}},
                            "fixture-node"};
-    applyRetailAnimationChannel(pose, z, 10);
-    require(pose.translation[0] == 7 && pose.translation[1] == 8 && bits(pose.translation[2]) == 0x80000000u,
+    applyTo(*scene, z, 10);
+    require(node.position()[0] == 7 && node.position()[1] == 8 && bits(node.position()[2]) == 0x80000000u,
             "Z track changes only local Z and copies exact signed zero");
-    require(pose.rotation == RetailAnimationQuaternion{.1f, .2f, .3f, .4f} &&
-                pose.scale == std::array<float, 3>{2, 3, 4},
+    require(node.rotation() == RetailAnimationQuaternion{.1f, .2f, .3f, .4f} &&
+                node.scale() == std::array<float, 3>{2, 3, 4},
             "Z application preserves other typed transform fields");
     CityAnimationChannel xyz{
         {}, CityAnimationTransform::translation, {{10, {1, 3, 5, 0}}, {30, {5, 7, 9, 0}}}, "fixture-node"};
-    applyRetailAnimationChannel(pose, xyz, 20);
-    require(pose.translation == std::array<float, 3>{3, 5, 7},
+    applyTo(*scene, xyz, 20);
+    require(node.position() == std::array<float, 3>{3, 5, 7},
             "Translation uses original first+(second-first)*weight");
     auto scale = xyz;
     scale.transform = CityAnimationTransform::scale;
-    applyRetailAnimationChannel(pose, scale, 20);
-    require(pose.scale == std::array<float, 3>{3, 5, 7}, "Typed scale application");
-    applyRetailAnimationChannel(pose, channel, 10);
-    require(pose.rotation == channel.keys.front().value, "Typed quaternion application retains raw key");
+    applyTo(*scene, scale, 20);
+    require(node.scale() == std::array<float, 3>{3, 5, 7}, "Typed scale application");
+    applyTo(*scene, channel, 10);
+    require(node.rotation() == channel.keys.front().value, "Typed quaternion application retains raw key");
     auto empty = channel;
     empty.keys = CityAnimationKeys();
-    rejects([&] { sampleRetailAnimationChannel(empty, 0); }, "Reject empty channel");
+    rejects([&] { sample(empty, 0); }, "Reject empty channel");
     auto invalid = channel;
     const auto edit = [&](size_t key, auto change) {
         auto keys = channel.keys.copy();
@@ -165,23 +173,26 @@ void typedCases(bool dump) {
     // OG-376: equal times sample as the original search does (0x28da89: key[0] is never compared, an
     // equal-time bracket's +-inf amount is clamped).
     edit(1, [](CityAnimationKey& key) { key.timeMs = 10; });
-    require(sampleRetailAnimationChannel(invalid, 10) == invalid.keys[1].value,
+    require(sample(invalid, 10) == invalid.keys[1].value,
             "Equal key times: the search ends on the later key, applied alone");
-    require(sampleRetailAnimationChannel(invalid, 5)[3] == 1,
+    require(sample(invalid, 5)[3] == 1,
             "Equal key times: bracket key 0 / key 1 is -5 / 0 = -inf, clamped to 0 (slerp weight 0, normalized)");
     // OG-379: the channel is the whole library track, so a decreasing time samples as the original's search
     // does: {10, 5, 60} at 10 ends on key 1 (10 < 5 no), applied with key 2 at (10 - 5) / (60 - 5).
     edit(1, [](CityAnimationKey& key) { key.timeMs = 5; });
-    require(sampleRetailAnimationChannel(invalid, 10) ==
+    require(sample(invalid, 10) ==
                 retailAnimationSlerp(invalid.keys[1].value, invalid.keys[2].value, 5.f / 55.f),
             "A decreasing key time samples through the original search");
     edit(0, [](CityAnimationKey& key) { key.value[2] = std::numeric_limits<float>::quiet_NaN(); });
-    rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject nonfinite source quaternion key");
-    rejects([&] { sampleRetailAnimationChannel(channel, 10, static_cast<RetailAnimationInterpolation>(99)); },
+    rejects([&] { sample(invalid, 10); }, "Reject nonfinite source quaternion key");
+    rejects([&] {
+        sampleRetailAnimationLibraryTrack(session_animation::trackOf(channel), 10,
+                                          static_cast<RetailAnimationInterpolation>(99));
+    },
             "Reject unknown native selector");
     invalid = channel;
     invalid.transform = static_cast<CityAnimationTransform>(99);
-    rejects([&] { sampleRetailAnimationChannel(invalid, 10); }, "Reject unknown native transform");
+    rejects([&] { sample(invalid, 10); }, "Reject unknown native transform");
     if (dump)
         for (const auto &track : {channel, z, xyz, scale})
             for (auto interpolation :
@@ -193,15 +204,6 @@ constexpr std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 
 // OG-538: the shared clip cut (cutRetailAnimationClip) keeps every track class constructAnimator() 0x297c51
 // binds, not only the four transform classes: CPositionX / Y, CVisibility and CFloat channels survive,
 // bind to their node (a CFloat track to its emitter's node), and sample / apply as the animator does.
-template <class F> void rejectsLogic(F f, const char *message) {
-    bool failed = false;
-    try {
-        f();
-    } catch (const std::logic_error &) {
-        failed = true;
-    }
-    require(failed, message);
-}
 CityAnimationLibraryTrack og538Track(uint32_t index, const std::string &target, CityAnimationTransform transform,
                                      std::vector<CityAnimationKey> keys, uint32_t property) {
     return CityAnimationLibraryTrack{index, "uid" + std::to_string(index), target, transform, 1, 0, 1,
@@ -286,36 +288,34 @@ void clipCut() {
     // CVisibility: key k alone at every time, interpolation flag or not; visible while the value is >= 1.
     const auto &visibility = bound.channels[1];
     for (auto mode : {RetailAnimationInterpolation::linear, RetailAnimationInterpolation::step}) {
-        require(sampleRetailAnimationChannel(visibility, 0, mode)[0] == 1.f, "OG-538: key 0 at clip time 0 (t 20)");
-        require(sampleRetailAnimationChannel(visibility, 29, mode)[0] == 1.f, "OG-538: key 0 before t 50, no blend");
-        require(sampleRetailAnimationChannel(visibility, 30, mode)[0] == 0.f, "OG-538: key 1 at t 50");
-        require(sampleRetailAnimationChannel(visibility, 59, mode)[0] == 0.f, "OG-538: key 1 before t 80, no blend");
-        require(sampleRetailAnimationChannel(visibility, 60, mode)[0] == 1.f, "OG-538: key 2 at t 80");
+        require(sample(visibility, 0, mode)[0] == 1.f, "OG-538: key 0 at clip time 0 (t 20)");
+        require(sample(visibility, 29, mode)[0] == 1.f, "OG-538: key 0 before t 50, no blend");
+        require(sample(visibility, 30, mode)[0] == 0.f, "OG-538: key 1 at t 50");
+        require(sample(visibility, 59, mode)[0] == 0.f, "OG-538: key 1 before t 80, no blend");
+        require(sample(visibility, 60, mode)[0] == 1.f, "OG-538: key 2 at t 80");
     }
-    RetailAnimationPoseTransform pose;
-    applyRetailAnimationChannel(pose, visibility, 40);
-    require(!pose.visible, "OG-538: CVisibility hides the node at key 1");
-    applyRetailAnimationChannel(pose, visibility, 70);
-    require(pose.visible, "OG-538: CVisibility shows the node again at key 2");
+    const auto scene = session_animation::sceneOf({"lamp-node", "flash-node"});
+    const auto &lamp = *scene->root().findUid("lamp-node");
+    auto &flash = *scene->root().findUid("flash-node");
+    applyTo(*scene, visibility, 40);
+    require(!lamp.locallyVisible(), "OG-538: CVisibility hides the node at key 1");
+    applyTo(*scene, visibility, 70);
+    require(lamp.locallyVisible(), "OG-538: CVisibility shows the node again at key 2");
     // CPositionX / Y: lanes +0 / +4 only, interpolated as the other position classes.
-    pose.translation = {100, 200, 300};
-    applyRetailAnimationChannel(pose, bound.channels[2], 30); // t 50: 10 + (20 - 10) * 0.5
-    applyRetailAnimationChannel(pose, bound.channels[4], 30); // t 50: -1 + (-3 + 1) * 0.5
-    require(pose.translation[0] == 15.f && pose.translation[1] == -2.f && pose.translation[2] == 300.f,
+    flash.setPosition({100, 200, 300});
+    applyTo(*scene, bound.channels[2], 30); // t 50: 10 + (20 - 10) * 0.5
+    applyTo(*scene, bound.channels[4], 30); // t 50: -1 + (-3 + 1) * 0.5
+    require(flash.position() == std::array<float, 3>{15.f, -2.f, 300.f},
             "OG-538: CPositionX / CPositionY write lanes +0 / +4");
-    // CFloat: sampled as one float lane; it never writes a node pose.
-    near(sampleRetailAnimationChannel(bound.channels[3], 30)[0], 6.f, "OG-538: CFloat interpolates its lane");
-    rejectsLogic([&] { applyRetailAnimationChannel(pose, bound.channels[3], 30); },
-                 "OG-538: a CFloat channel is not a node pose");
-    CityAnimationChannel colour{std::nullopt, T::materialColor, library.tracks[2].keys, "smoke-fx", 0, 1};
-    rejectsLogic([&] { sampleRetailAnimationChannel(colour, 0); }, "OG-538: a colour channel has no key values");
-    rejectsLogic([&] { applyRetailAnimationChannel(pose, colour, 0); }, "OG-538: a colour channel is not a node pose");
+    // CFloat: sampled as one float lane (its write to the emitter parameter: tests/retail_collada_animator.cpp).
+    near(sampleRetailAnimationLibraryTrack(library.tracks[4], 50, RetailAnimationInterpolation::linear)[0], 6.f,
+         "OG-538: CFloat interpolates its lane");
 }
 
 void clockSeam() {
     RetailAnimationClock clock;
     uint32_t flags = 0;
-    selectRetailAnimation(clock, {202, 1, true, false, false}, 500, 600, flags, false);
+    select(clock, {202, 1, true, false, false}, 500, 600, flags, false);
     clock.cursor = 90;
     clock.cachedRoot = {8, 1, 2};
     clock.rootHeight = 2;
@@ -396,7 +396,7 @@ void clockSeam() {
     };
     for (const auto mode : {0, 1, 2}) {
         clock = {};
-        selectRetailAnimation(clock, {202, 1, mode != 0, true, false}, 500, 600, flags, false);
+        select(clock, {202, 1, mode != 0, true, false}, 500, 600, flags, false);
         clock.cursor = mode == 0 ? 90.f : 10.f;
         Single single(clock,
                       mode == 0   ? 110.f
@@ -420,7 +420,7 @@ void clockSeam() {
 }
 void retail(const std::filesystem::path &path, bool dump) {
     ResourceFileSystem files(path);
-    const auto clips = loadCityAnimationCatalog(files, "./anim_ingame.bdae");
+    const auto clips = cityAnimationCatalog(loadCityAnimationLibrary(files, "./anim_ingame.bdae"));
     require(clips.size() == 213, "Actual source catalogue identity");
     size_t pairs = 0, samples = 0;
     for (const auto &clip : clips) {
@@ -431,7 +431,7 @@ void retail(const std::filesystem::path &path, bool dump) {
                         size_t(&channel - clip.channels.data())].keys.size(),
                     "Actual clip channel is the whole source track plus the clip start");
             for (int32_t t : {0, 1, int32_t(clip.durationMs / 2), int32_t(clip.durationMs - 1)}) {
-                const auto value = sampleRetailAnimationChannel(channel, t);
+                const auto value = sample(channel, t);
                 for (size_t c = 0; c < (channel.transform == CityAnimationTransform::rotation       ? 4u
                                         : channel.transform == CityAnimationTransform::translationZ ? 1u
                                                                                                     : 3u);

@@ -363,7 +363,8 @@ int main(int argc, char** argv)
         bool dump = argc == 2 && std::string(argv[1]) == "--oracle";
         if (argc == 3 && std::string(argv[1]) == "--assets") {
             ResourceFileSystem files(argv[2]);
-            clips = std::make_shared<const RetailTimeline::Clips>(loadCityAnimationCatalog(files, "anim_ingame.bdae"));
+            clips = std::make_shared<const RetailTimeline::Clips>(
+                cityAnimationCatalog(loadCityAnimationLibrary(files, "anim_ingame.bdae")));
             dump = true;
             RetailTimeline t(clips);
             require(t.clipCount() == 213, "Actual indexed clip source count");

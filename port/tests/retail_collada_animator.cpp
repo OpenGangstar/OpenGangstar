@@ -18,6 +18,7 @@
 //       from port/build/reviews/OG-386/og386_clip.py (CSceneNodeAnimator::addAnimationTrack 0x2af67d and
 //       applyAnimationValues 0x2af335 under unicorn).
 #include "retail_collada_animator.h"
+#include "session_animation_rig.h"
 
 #include "bres_scene.h"
 #include "filesystem.h"
@@ -599,6 +600,7 @@ void assets(const std::filesystem::path &directory, const std::string &dumpPath)
 // corpora on the original CAnimationTrack::applyValue(int, void*, int&, bool) 0x28da89 (constructAnimation
 // 0x297495 tracks: synthetic SAnimation records, and the relocated retail anim_ingame.bdae) at the absolute
 // time it computes itself from the clip record, and writes the digests of retail_clip_sampling_fixtures.inc.
+// Here the animator applies the track to a node (session_animation_rig.h).
 struct ClipFixture {
     const char *name;
     std::uint64_t digest;
@@ -631,7 +633,7 @@ std::size_t clipLanes(CityAnimationTransform transform) {
 }
 void clipSample(const CityAnimationChannel &channel, std::int32_t relative, RetailAnimationInterpolation mode,
                 std::vector<std::uint32_t> &words) {
-    const auto value = sampleRetailAnimationChannel(channel, relative, mode);
+    const auto value = session_animation::sample(channel, relative, mode);
     for (std::size_t lane = 0; lane < clipLanes(channel.transform); ++lane)
         words.push_back(bits(value[lane]));
 }
@@ -772,15 +774,28 @@ std::vector<std::uint32_t> clipCorpus(const char *key, const std::vector<ClipTra
 // 24 tracks: the original interpolates across that boundary.
 std::vector<std::uint32_t> clipRetail(const std::filesystem::path &directory, std::ostream *json) {
     ResourceFileSystem files(directory);
-    const auto clips = loadCityAnimationCatalog(files, "./anim_ingame.bdae");
+    const auto library = std::make_shared<const CityAnimationLibrary>(loadCityAnimationLibrary(files, "./anim_ingame.bdae"));
+    const auto clips = cityAnimationCatalog(*library);
+    session_animation::Player player(library); // the 24 tracks at once, as a Character's animator applies them
     require(clips.size() == 213, "anim_ingame.bdae clip catalogue");
     std::vector<std::uint32_t> words;
     for (const auto &clip : clips) {
         require(clip.channels.size() == 24 && clip.source, "anim_ingame.bdae binds 24 transform tracks per clip");
-        for (const auto &channel : clip.channels) {
-            require(channel.clipStartMs == clip.source->startMs, "Clip channel carries the clip start");
-            for (const auto relative : clipRelatives(std::int32_t(clip.durationMs)))
-                clipSample(channel, relative, RetailAnimationInterpolation::linear, words);
+        const auto relatives = clipRelatives(std::int32_t(clip.durationMs));
+        std::vector<std::vector<std::array<float, 4>>> samples; // [relative][track]
+        for (const auto relative : relatives) {
+            player.at(clip.source->startMs + relative);
+            auto &row = samples.emplace_back();
+            for (std::size_t track = 0; track < clip.channels.size(); ++track)
+                row.push_back(player.value(track));
+        }
+        for (std::size_t track = 0; track < clip.channels.size(); ++track) {
+            const auto &channel = clip.channels[track];
+            require(channel.clipStartMs == clip.source->startMs && &channel.keys[0] == &library->tracks[track].keys[0],
+                    "Clip channel carries the clip start and is the track of the same index");
+            for (const auto &row : samples)
+                for (std::size_t lane = 0; lane < clipLanes(channel.transform); ++lane)
+                    words.push_back(bits(row[track][lane]));
         }
     }
     if (json) {
@@ -1006,6 +1021,14 @@ void sharesLibraryKeys(const CityAnimationClip &clip, const CityAnimationLibrary
     }
 }
 
+// The clip `name` of the library, its tracks bound to the nodes of `model`.
+CityAnimationClip boundClip(const CityAnimationLibrary &library, const CityScene &model, const std::string &name) {
+    const auto found = std::find_if(library.clips.begin(), library.clips.end(),
+                                    [&](const auto &clip) { return clip.name == name; });
+    require(found != library.clips.end(), library.path + " has no clip " + name);
+    return cutRetailAnimationClip(library, &model, std::uint32_t(found - library.clips.begin()), name, false);
+}
+
 // Synthetic: a missing library stops where the consumer requires it, with the loader's message, and is
 // never cached as a decoded library.
 void sharedLibraryFailure() {
@@ -1037,7 +1060,7 @@ void sharedActorLibrary(const std::filesystem::path &directory) {
             "The Character globals hold the owner's library instance");
     // Every channel of the clip that the reader cuts shares the owner's keys, and the clip moves a node of the model.
     const auto shares = [&](const CityScene &model, const char *name) {
-        const auto clip = readClip(*database.require(retailActorAnimationResource), &model, name);
+        const auto clip = boundClip(*database.require(retailActorAnimationResource), model, name);
         sharesLibraryKeys(clip, *library, model.path + " " + name);
         require(std::any_of(clip.channels.begin(), clip.channels.end(),
                             [](const CityAnimationChannel &channel) { return channel.node.has_value(); }),
@@ -1083,7 +1106,7 @@ void sharedActorLibrary(const std::filesystem::path &directory) {
     for (const char *path : {"./checkpoint_arrow.bdae", "./target_car.bdae"}) {
         const auto scene = loadCityScene(files, path);
         const auto before = files.opened(path);
-        const auto clip = readClip(*database.require(path), &scene, "AUTO_SceneAnims_Range");
+        const auto clip = boundClip(*database.require(path), scene, "AUTO_SceneAnims_Range");
         const auto sceneLibrary = database.library(path);
         const auto animator = database.constructAnimator(path);
         require(sceneLibrary != nullptr && animator && &animator->source() == sceneLibrary.get(),
@@ -1095,7 +1118,7 @@ void sharedActorLibrary(const std::filesystem::path &directory) {
               << " cars and " << globals.catalog().clips().size() << " catalogue clips\n";
 }
 
-// OG-393 (synthetic): the door library and effect clip readers stop on a missing resource with the
+// OG-393 (synthetic): the owner of the door and effect libraries stops on a missing resource with the
 // loader's message, and a missing name is never held as a decoded library.
 void sharedVehicleLibraryFailure() {
     ResourceFileSystem empty(std::filesystem::temp_directory_path() / "og393-no-such-resources");
@@ -1109,11 +1132,9 @@ void sharedVehicleLibraryFailure() {
         }
         return false;
     };
-    require(stops([&] { (void)loadCityDoorClips(database, "./car_door.bdae"); }, "Missing city asset ./car_door.bdae"),
+    require(stops([&] { (void)database.require("./car_door.bdae"); }, "Missing city asset ./car_door.bdae"),
             "A missing door library stops with the loader's error");
-    CityScene scene;
-    scene.path = "./p_smoke_00.bdae";
-    require(stops([&] { (void)readCityParticleClip(database, scene); }, "Missing city asset ./p_smoke_00.bdae"),
+    require(stops([&] { (void)database.require("./p_smoke_00.bdae"); }, "Missing city asset ./p_smoke_00.bdae"),
             "A missing effect library stops with the loader's error");
     require(!database.library("./car_door.bdae") && !database.library("./p_smoke_00.bdae"),
             "A missing resource stays NULL (CResFileManager::load)");
@@ -1156,7 +1177,7 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
         for (const auto &path : paths) {
             if (path.empty())
                 continue;
-            auto clips = loadCityDoorClips(database, path);
+            auto clips = cityAnimationCatalog(*database.require(path));
             const auto library = database.library(path);
             require(library != nullptr && files.opened(path) == 2,
                     "Door library " + path + " decoded once by the load's owner (opens: " +
@@ -1193,8 +1214,8 @@ void sharedVehicleLibraries(const std::filesystem::path &directory) {
     for (const char *name : {"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"}) {
         require(files.opened(name) == 0, std::string(name) + " is not opened before the effects load");
         const auto scene = loadCityScene(files, name);
-        const auto first = readCityParticleClip(database, scene);
-        const auto second = readCityParticleClip(database, scene);
+        const auto first = cutRetailAnimationClip(*database.require(name), &scene, 0, "AUTO_SceneAnims_Range", true);
+        const auto second = cutRetailAnimationClip(*database.require(name), &scene, 0, "AUTO_SceneAnims_Range", true);
         require(files.opened(name) == 3, std::string(name) + ": one scene read and one library decode (opens: " +
                                              std::to_string(files.opened(name)) + ")");
         const auto library = database.library(name);
@@ -1314,26 +1335,24 @@ void clipCutCensus(const std::filesystem::path &directory) {
                 added[CityAnimationTransform::translationX] == 1 && added[CityAnimationTransform::translationY] == 0 &&
                 added[CityAnimationTransform::emitterParameter] == 10 && scenes.size() == 9,
             "OG-538: the census of the tracks beyond the four transform classes");
-    // OG-589: cityParticleClip leaves cop_lights.bdae's two CVisibility tracks out; the catalog, which the session's
-    // RetailColladaAnimator binds, has them.
-    const auto copLights = loadCityScene(files, "./cop_lights.bdae");
+    // OG-589: cop_lights.bdae's two CVisibility tracks are in the catalog as in the library that RetailColladaAnimator binds.
     const auto copLibrary = loadCityAnimationLibrary(files, "./cop_lights.bdae");
     const auto visibilityChannels = [](const CityAnimationClip &clip) {
         return std::count_if(clip.channels.begin(), clip.channels.end(), [](const CityAnimationChannel &channel) {
             return channel.transform == CityAnimationTransform::visibility;
         });
     };
-    require(visibilityChannels(cityAnimationCatalog(copLibrary).at(0)) == 2 &&
-                visibilityChannels(cityParticleClip(copLibrary, copLights)) == 0,
+    require(visibilityChannels(cityAnimationCatalog(copLibrary).at(0)) == 2,
             "OG-589: cop_lights.bdae's CVisibility tracks are in the catalog's clip");
-    // The exception costs no other clip a track: the only other scene with CVisibility tracks is anim_car_explode.bdae
-    // (RetailColladaAnimator's), and the drawn effect clips keep every channel of the cut.
+    // The only other scene with CVisibility tracks is anim_car_explode.bdae, and the clips of the vehicle effects keep every
+    // channel when they are bound to their scenes.
     require(scenes["cop_lights.bdae"] == 2 && scenes["anim_car_explode.bdae"] == 8,
             "OG-589: the CVisibility tracks are cop_lights.bdae's and anim_car_explode.bdae's");
     for (const char *path : {"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"}) {
         const auto effectLibrary = loadCityAnimationLibrary(files, path);
         const auto expected = cityAnimationCatalog(effectLibrary).at(0).channels.size();
-        const auto effect = cityParticleClip(effectLibrary, loadCityScene(files, path));
+        const auto scene = loadCityScene(files, path);
+        const auto effect = cutRetailAnimationClip(effectLibrary, &scene, 0, effectLibrary.clips.at(0).name, true);
         require(expected > 0 && effect.channels.size() == expected,
                 std::string("OG-589: the effect clip of ") + path + " loses a channel of the cut");
     }

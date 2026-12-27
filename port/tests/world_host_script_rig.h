@@ -172,7 +172,13 @@ struct TargetHosts final : RetailLevelObjectTargetHost, RetailLevelObjectHighlig
         return *playerTarget;
     }
     RetailLevelObjectLock &lock() override { return lockInstance ? *lockInstance : lockOwner; }
-    void removeChild(RetailActorScene &, RetailActorScene &) override { throw std::logic_error("removeChild"); }
+    // ISceneNode::removeChild of a highlight: strict unless a test gives the graph (as RetailWorldLevelObjectTargets).
+    RetailActorGraph *graph = nullptr;
+    void removeChild(RetailActorScene &main, RetailActorScene &highlight) override {
+        if (!graph)
+            throw std::logic_error("removeChild");
+        graph->removeChild(main.root(), &highlight.root());
+    }
     // LevelObject::s_highlights / s_highlightsIcons: none by default (the base host throws); a test may set them.
     const RetailLevelObjectHighlights *highlights = nullptr;
     const RetailLevelObjectHighlights &highlightTables() override {
@@ -394,6 +400,21 @@ struct PlayerHost final : StrictPlayerObjectHost {
         }
     } targets;
     RetailPlayerTargetHost &targetWorld() override { return targets; }
+    // What PlayerTest::getVehicle 0x301231 reads (ScriptManager::isInCinematic, areBlockingCommandsSkipped, the Vehicle of
+    // the +188 word): strict unless the rig of a test binds them (ScriptHostRig).
+    std::function<bool()> cinematic, blockingCommandsSkipped;
+    std::function<std::shared_ptr<RetailCharacterVehicle>(RetailPlayerObjectWord)> seatOf;
+    bool isInCinematic() override { return cinematic ? cinematic() : StrictPlayerObjectHost::isInCinematic(); }
+    bool areBlockingCommandsSkipped() override {
+        return blockingCommandsSkipped ? blockingCommandsSkipped() : StrictPlayerObjectHost::areBlockingCommandsSkipped();
+    }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) override {
+        return seatOf ? seatOf(vehicle) : StrictPlayerObjectHost::vehicleObject(vehicle);
+    }
+    std::function<void(RetailPlayerObjectWord)> stopVehicle; // Vehicle vt+0x70 of the car he sits in (PlayerTest::Stop)
+    void vehicleStop(RetailPlayerObjectWord vehicle) override {
+        stopVehicle ? stopVehicle(vehicle) : StrictPlayerObjectHost::vehicleStop(vehicle);
+    }
 };
 
 // The rig itself: every native owner the K33 rows reach. Objects made through make() are owned here and unlinked

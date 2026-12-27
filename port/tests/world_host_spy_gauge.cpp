@@ -16,9 +16,10 @@
 //            replayed through RetailMissionConditions bound to RetailHud (--assets) and to a recorder.
 // OG-264: MissionConditionProtectCar ctor 0x337718 (useDriveBadBGInSpyGauge 0x323820) and dtors 0x3378dc /
 // 0x3378a0 (useSpyBGInSpyGauge 0x323810), from the disassembly (no oracle trace): the calls and their order
-// against the ninth-condition capacity test; RetailMissionConditions::wouldFail makes no CHudManager call.
-// Explicit boundaries: opcode 72 (MissionConditionDriveWell), a StayBetween or a ProtectCar without a bound
-// CHudManager is unbound and registers nothing; wouldFail rejects a DriveWell slot.
+// against the ninth-condition capacity test.
+// Explicit boundaries: a StayBetween or a ProtectCar without a bound CHudManager is unbound and registers nothing.
+#include "world_host_script_host_rig.h"
+
 #include "retail_hud.h"
 #include "retail_hud_test_input.h"
 #include "retail_mission.h"
@@ -243,13 +244,25 @@ struct Fake final : RetailSpyGaugeHud {
 };
 
 // The original runs: one MissionConditionStayBetween object per run, through RetailMissionConditions
-// (add = ctor, evaluate, targetRemoved = onEvent(16, 9, target), destroy = dtor). The event dispatch to
-// targetRemoved is the caller's (CityPlayback); only a type-16 kind-9 event naming the target sets +0x14.
+// (add = ctor, evaluate, the receiver of bindStayBetweenEvents = onEvent, destroy = dtor). Only a type-16 kind-9 event
+// naming the target sets +0x14; the session's receiver tests that (tests/world_host_script_flow.cpp).
 void replayStay(const char* label, RetailSpyGaugeHud& hud, const RetailHud* flags)
 {
     Recorder recorder(hud);
     RetailMissionConditions conditions;
     conditions.bindSpyGauge(&recorder);
+    std::shared_ptr<bool> attacked; // +0x14 of the condition that is attached now
+    RetailStayBetweenEvents events;
+    events.attach = [&](std::string_view name, std::shared_ptr<bool> word) -> std::shared_ptr<void> {
+        require(name == "target" && !attacked, "the ctor attaches its receiver once, for its target");
+        attacked = word;
+        return word;
+    };
+    events.detach = [&](std::shared_ptr<void> receiver) {
+        require(receiver == attacked, "the dtor detaches the receiver of the ctor");
+        attacked.reset();
+    };
+    conditions.bindStayBetweenEvents(&events);
     size_t steps = 0;
     for (const auto& run : originalStayRuns) {
         std::array<float, 3> player{}, target{};
@@ -277,7 +290,7 @@ void replayStay(const char* label, RetailSpyGaugeHud& hud, const RetailHud* flag
             } else if (op == "eval") {
                 passed = conditions.evaluate(0, 16, false, player, lookup, presentation);
             } else if (op == "event") {
-                if (s.event[0] == 16 && s.event[1] == 9 && s.event[2]) conditions.targetRemoved("target");
+                if (s.event[0] == 16 && s.event[1] == 9 && s.event[2]) *attacked = true;
             } else if (op == "dtor") {
                 conditions.destroy(0);
                 conditions.clear(); // the list drops the deleted entry; no second destructor call
@@ -404,52 +417,6 @@ void protectCar()
     checks += 7;
 }
 
-// OG-264: wouldFail evaluates copies (no elapsed time) and calls no CHudManager: production's speculative
-// checks read the live list instead of updating a copy that shares the binding.
-void wouldFail()
-{
-    Fake hud;
-    Recorder recorder(hud);
-    RetailMissionConditions conditions;
-    conditions.bindSpyGauge(&recorder);
-    require(conditions.add(RetailBeQuick(500)) && conditions.add(RetailStayBetween{2000, 200}, "target") &&
-                conditions.add(RetailProtectionTarget::vehicle, "car", 9) &&
-                conditions.add(RetailStayWithin(5000, 77), "target", 4),
-            "add");
-    recorder.calls.clear();
-    std::array<float, 3> target{1100, 0, 0};
-    bool exploded = false;
-    const RetailMissionTargetLookup lookup = [&](std::string_view name) -> std::optional<RetailMissionTargetState> {
-        if (name == "target") return RetailMissionTargetState{target};
-        if (name == "car") return RetailMissionTargetState{{}, true, exploded};
-        return std::nullopt;
-    };
-    const auto before = hud.gauge.fillRight;
-    require(!conditions.wouldFail(false, {0, 0, 0}, lookup) && recorder.calls.empty() && hud.gauge.fillRight == before,
-            "wouldFail: every condition passes, no Gauge::setPercentage");
-    exploded = true;
-    require(conditions.wouldFail(false, {0, 0, 0}, lookup) == 9 && recorder.calls.empty() && conditions.size() == 4,
-            "wouldFail: the exploded ProtectCar's cause, the list kept");
-    exploded = false;
-    target = {0, 0, 2001};
-    require(conditions.wouldFail(false, {0, 0, 0}, lookup) == -1 && recorder.calls.empty() && hud.gauge.isVisible(),
-            "wouldFail: the StayBetween beyond its maximum, no destructor");
-    Car car;
-    RetailWantedState wanted;
-    conditions.clear();
-    conditions.add(RetailDriveWellSlot(car, wanted, recorder, [](int32_t, double) {}), "car");
-    recorder.calls.clear();
-    bool rejected = false;
-    try {
-        conditions.wouldFail(false, {0, 0, 0}, lookup);
-    } catch (const std::logic_error&) {
-        rejected = true;
-    }
-    require(rejected && recorder.calls.empty(), "wouldFail rejects a MissionConditionDriveWell slot");
-    conditions.clear();
-    checks += 4;
-}
-
 // ---------------------------------------------------------------- DriveWell
 // Two MissionConditionDriveWell objects over one CHudManager read and write its one gauge: no slot
 // keeps a gauge of its own.
@@ -482,46 +449,49 @@ void driveWellOneOwner()
     checks += 6;
 }
 
-// Opcode 72 without RetailMissionConditions::bindSpyGauge: explicitly unbound, nothing registered.
-void driveWellUnbound()
+// Opcode 72 as a world session runs it (world_host_script_host_rig.h), with the Player in a car: the DriveWell slot is
+// made over the one CHudManager of the world (RetailScriptFlowOwners::spyGaugeHud).
+void driveWellOpcode()
 {
-    for (const bool bound : {false, true}) {
-        Fake hud;
-        Car car;
-        RetailWantedState wanted;
-        RetailMissionConditions conditions;
-        if (bound) conditions.bindSpyGauge(&hud);
-        RetailMissionTextState text;
-        RetailMissionHooks hooks;
-        hooks.conditions = &conditions;
-        hooks.wanted = &wanted;
-        hooks.menuDepth = [] { return 0; };
-        RetailTravelHooks travel;
-        travel.missionText = &text;
-        travel.occupiedVehicle = [] { return std::string_view("aCar"); };
-        travel.driveWellVehicle = [&](std::string_view) -> RetailDriveWellVehicle* { return &car; };
-        const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
-        const CityScriptCommand command{72, {}};
-        RetailScriptExecution script(CityScriptProgram{{command}});
-        script.reset(0, false, 0u);
-        std::string error;
-        try {
-            script.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
-        } catch (const RetailScriptError& thrown) {
-            error = thrown.what();
-        }
-        if (bound) {
-            require(error.empty() && conditions.size() == 1 && conditions.driveWell(0) &&
-                        conditions.driveWell(0)->hud().shown && hud.gauge.isVisible(),
-                    "opcode 72 with a bound CHudManager registers a DriveWell slot over it");
-            conditions.clear();
-            require(!hud.gauge.isVisible(), "clear runs ~MissionConditionDriveWell on the bound gauge");
-        } else {
-            require(error.find("unbound host: CHudManager +152 SpyGauge") == 0 && conditions.size() == 0,
-                    "opcode 72 without a CHudManager was not unbound: " + error);
-        }
-        ++checks;
-    }
+    using namespace script_rig;
+    ScriptHostRig rig;
+    rig.seatPlayer(&rig.vehicle("aCar"));
+    const auto script = rig.run({{{72, {}}}});
+    script->vm().executeRunningScripts(16);
+    const auto& gauge = rig.spyGauge.gauge;
+    require(rig.conditionList.size() == 1 && rig.conditionList.driveWell(0) &&
+                rig.conditionList.driveWell(0)->hud().shown && gauge.isVisible() && gauge.fillFrame == 109,
+            "opcode 72 registers a DriveWell slot over the CHudManager");
+    rig.missionCallees.deleteCondition(0);
+    require(!gauge.isVisible() && gauge.fillFrame == 141 && rig.conditionList.size() == 0,
+            "Mission::clearConditions runs ~MissionConditionDriveWell on the gauge");
+    checks += 2;
+}
+
+// Opcode 100 (0x33a242) as a world session runs it: the first distance is the maximum, the second the minimum
+// (MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5), so 1100 cm between 200 and 2000 is half the gauge.
+void stayBetweenOpcode()
+{
+    using namespace script_rig;
+    RetailStayBetweenEvents events;
+    ScriptHostRig rig;
+    events.attach = [](std::string_view, std::shared_ptr<bool> word) -> std::shared_ptr<void> { return word; };
+    events.detach = [](std::shared_ptr<void>) {};
+    rig.conditionList.bindStayBetweenEvents(&events);
+    rig.npc("target");
+    const auto script = rig.run({{{100, scriptPayload("target", 2000, 200)}}});
+    script->vm().executeRunningScripts(16);
+    require(rig.conditionList.size() == 1 && rig.spyGauge.gauge.isVisible(), "opcode 100 registers a StayBetween");
+    const RetailMissionTargetLookup lookup = [](std::string_view name) -> std::optional<RetailMissionTargetState> {
+        if (name != "target") return std::nullopt;
+        return RetailMissionTargetState{{1100, 0, 0}};
+    };
+    RetailMissionConditionUpdate presentation;
+    require(rig.conditionList.evaluate(0, 16, false, {}, lookup, presentation) && rig.spyGauge.lastPercentage == 0.5f,
+            "opcode 100: the maximum and the minimum of the StayBetween");
+    rig.conditionList.clear();
+    rig.conditionList.bindStayBetweenEvents(nullptr);
+    checks += 2;
 }
 
 // ---------------------------------------------------------------- with assets: the real RetailHud
@@ -598,9 +568,9 @@ int wmain(int argc, wchar_t** argv)
         }
         stayUnbound();
         protectCar();
-        wouldFail();
         driveWellOneOwner();
-        driveWellUnbound();
+        driveWellOpcode();
+        stayBetweenOpcode();
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)
             if (std::wstring(argv[i]) == L"--assets") assets = argv[i + 1];

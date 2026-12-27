@@ -66,6 +66,16 @@ Words sampleTimes(const CityColorAnimationTrack& track)
     return times;
 }
 
+// CAnimationTrack::applyValue(time, material, interpolate) as RetailColladaAnimator::applyAt does it: the sample goes to the
+// material's current colour. The animator itself on a scene's material: tests/retail_collada_animator.cpp.
+RetailColorTrackSample apply(RetailMaterialState& material, const CityColorAnimationTrack& track, std::int32_t time,
+                             std::uint32_t baseWord)
+{
+    const auto sample = sampleRetailColorTrack(track, time, true, baseWord);
+    material.setColor(sample.color, 0);
+    return sample;
+}
+
 Words run(const CityColorAnimationTrack& track, const Words& times, bool vertexColors, std::uint32_t baseWord)
 {
     Words out;
@@ -74,7 +84,7 @@ Words run(const CityColorAnimationTrack& track, const Words& times, bool vertexC
     for (auto bits : times) {
         std::int32_t time;
         std::memcpy(&time, &bits, 4);
-        const auto sample = applyRetailColorTrack(material, track, time, true, baseWord);
+        const auto sample = apply(material, track, time, baseWord);
         out.push_back(sample.color);
         putMaterial(out, material);
         out.push_back(sampleRetailColorTrack(track, time, false, baseWord).color);
@@ -314,7 +324,7 @@ void contracts()
     s = sampleRetailColorTrack(t, 5, true, 0);
     require(s.color == (0x7fu | 15u << 8 | 15u << 16 | 127u << 24), "SColor::getInterpolated bytes");
     RetailMaterialState m;
-    applyRetailColorTrack(m, t, 10, true, 0);
+    apply(m, t, 10, 0);
     require(m.diffuse == 0x000a14ffu && (m.dirtyFlags & 8), "current-color application");
 }
 } // namespace

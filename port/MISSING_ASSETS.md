@@ -84,8 +84,10 @@ never reached.
   `111 distinct image names absent after both original attempts across 170
   records (1 with a same-stem texture of another extension, never substituted)`.
   For each absent name it prints a stderr line `Original texture load failure:`
-  with both fopen strings and the referencing BRES. The audit still exits 1. That
-  exit records the data gap and is not hidden.
+  with both fopen strings and the referencing BRES. These 111 names are the known
+  gap of the supplied data: the audit holds their count and a digest over each
+  name and the scenes that refer to it, and exits 0 with exactly this gap. Any
+  other missing or undecoded texture makes it exit 1.
 - At runtime (OG-133), `loadCityMaterialTexture` (world_material_pipelines.cpp) loads each texture through
   `loadCityBresTexture` (`bres_texture.h`), which calls `openRetailBresImage` with
   the first owning BRES path. A missing file logs `Missing city texture <name>`;

@@ -17,70 +17,113 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
-// OG-449: the left button's camera touch (TouchScreenWin32's finger) is reported at its release with the touch
-// point in 480 x 320 units; a menu's pointer reports none. OG-454: its displacement from the first point, the hold
-// a frame takes while it is down (point and displacement since the last take), and one sequence shared by the
-// left and right buttons' touches and the right stick.
-void verifyCameraTouchReleases()
+// The left button's finger as the routing pass of the HUD reads it (retailHudRouteTouches, CHudManager::update 0x324399):
+// the region it began in, the region it is in, and the direction of its swipe. Its press on the screen is one press
+// (takePress: the splash).
+void verifyRoutedTouch()
+{
+    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
+    require(window != nullptr, "No test window.");
+    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
+    const irr::core::rect<float> pedal(400, 200, 460, 300), radio(0, 0, 100, 40);
+    auto input = std::make_unique<Win32TouchInput>(short(480), short(320)); // heap fixture (TouchScreenBase's slot table)
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(860, 500)); // (430, 250)
+    const long finger = input->getTouchIDInitiatedInRegion(pedal);
+    require(finger >= 0 && input->getTouchIDInRegion(pedal) == finger, "A touch on a button is not in its region.");
+    require(input->takePress() && !input->takePress(), "A touch is not one press of the screen.");
+    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(700, 500)); // slid off: initiated in, no longer in
+    require(input->getTouchIDInitiatedInRegion(pedal) == finger && input->getTouchIDInRegion(pedal) == -1,
+            "A touch slid off its region was not initiated in / out of it.");
+    input->message(window, WM_LBUTTONUP, 0, at(700, 500));
+    require(input->getTouchIDInitiatedInRegion(pedal) == -1 && input->getTouchIDList().count == 0,
+            "The release left the touch.");
+    // A swipe right across the Radio: getSwipeDirection 2.
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(40, 40)); // (20, 20)
+    const long swipe = input->getTouchIDInitiatedInRegion(radio);
+    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(80, 40)); // 20 units right
+    require(swipe >= 0 && input->getSwipeDirection(swipe) == 2, "A swipe right on the Radio was not direction 2.");
+    input->message(window, WM_LBUTTONUP, 0, at(80, 40));
+    (void)input->takePress();
+    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(970, 40)); // right of the client area
+    require(!input->takePress(), "A touch beside the screen is a press of it.");
+    input->message(window, WM_LBUTTONUP, 0, at(970, 40));
+    DestroyWindow(window);
+}
+
+// Before the main menu (logo, movie, splash) the right button is nothing: no finger, no mouse capture, and the left button is
+// the finger whether the right one is held or not. The movie's skip button takes its click.
+void verifyRightButtonBeforeMenu()
 {
     const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
     require(window != nullptr, "No test window.");
     const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
     Win32TouchInput input(480, 320);
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
-    input.message(window, WM_LBUTTONUP, 0, at(204, 102));
-    auto releases = input.takeCameraTouchReleases();
-    require(releases.size() == 1 && releases[0].x == 102 && releases[0].y == 51 && releases[0].net[0] == 2 &&
-                releases[0].net[1] == 1 && releases[0].releaseMs >= releases[0].touchMs &&
-                releases[0].sequence == 1 && input.cameraTouchSequence() == 1 && !releases[0].held,
-            "A left click was not reported as one camera touch release at its 480 x 320 point.");
-    require(input.takeCameraTouchReleases().empty() && !input.takeCameraTouchHold(),
-            "A camera touch release was reported twice, or a released touch as held.");
-    // A drag held across frames: each take reports the point and the signed displacement since the last take.
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
-    auto hold = input.takeCameraTouchHold();
-    require(hold && hold->sequence == 2 && hold->x == 100 && hold->y == 50 && hold->displacement == std::array{0, 0},
-            "A left touch down was not taken as a hold at its point.");
-    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(260, 100));
-    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(240, 120));
-    hold = input.takeCameraTouchHold();
-    require(hold && hold->x == 120 && hold->y == 60 && hold->displacement == std::array{20, 10},
-            "A left drag's hold did not carry its signed displacement since the last take.");
-    hold = input.takeCameraTouchHold();
-    require(hold && hold->displacement == std::array{0, 0}, "A still hold repeated the last displacement.");
-    input.message(window, WM_LBUTTONUP, 0, at(200, 100));
-    releases = input.takeCameraTouchReleases();
-    require(releases.size() == 1 && releases[0].net == std::array{0, 0} && releases[0].x == 100 &&
-                releases[0].sequence == 2 && releases[0].held,
-            "A held left drag's release did not carry its displacement from the first point and its hold.");
-    // The right button's touch and its tap take the next sequence numbers; its drag reports its touch's.
-    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
-    input.message(window, WM_MOUSEMOVE, MK_RBUTTON, at(240, 100));
-    require(input.takeCameraDrag() == std::array{20.f, 0.f} && input.cameraDragSequence() == 3 &&
-                input.cameraTouchSequence() == 3,
-            "The right drag did not report its touch's sequence.");
-    input.message(window, WM_RBUTTONUP, 0, at(240, 100));
-    input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100));
-    input.message(window, WM_RBUTTONUP, 0, at(200, 100));
-    const auto taps = input.takeCameraTaps();
-    require(taps.size() == 1 && taps[0].sequence == 4, "The right tap did not carry its touch's sequence.");
-    // The right stick out of its dead zone is one touch until it returns.
-    XINPUT_GAMEPAD pad{};
-    pad.sThumbRX = 32767;
-    input.updateGamepad(pad);
-    input.updateGamepad(pad);
-    require(input.takeCameraDrag()[0] > 0 && input.cameraDragSequence() == 5 && input.cameraTouchSequence() == 5,
-            "The right stick did not take one sequence.");
-    pad.sThumbRX = 0;
-    input.updateGamepad(pad);
-    require(input.takeCameraDrag() == std::array{0.f, 0.f} && input.cameraDragSequence() == 0,
-            "The right stick in its dead zone kept its sequence.");
+    require(!input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100)) && GetCapture() != window &&
+                input.getTouchIDList().count == 0 && !input.pointerDown() && !input.takePress(),
+            "The right button before the menu is a finger or holds the mouse.");
+    input.message(window, WM_MOUSEMOVE, MK_RBUTTON, at(210, 100));
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, at(200, 100));
+    require(input.takePress() && input.getTouchIDList().count == 1 && GetCapture() == window,
+            "The left button is no finger while the right one is held.");
+    // The right button goes up and down under the left one's finger, which stays.
+    input.message(window, WM_RBUTTONUP, MK_LBUTTON, at(200, 100));
+    input.message(window, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, at(200, 100));
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON | MK_RBUTTON, at(220, 100));
+    const auto ids = input.getTouchIDList();
+    require(ids.count == 1 && input.getTouchPoint(ids.ids[0])->x == 110 && GetCapture() == window,
+            "The right button ended or stopped the left one's finger.");
+    input.message(window, WM_LBUTTONUP, MK_RBUTTON, at(220, 100));
+    require(input.getTouchIDList().count == 0 && GetCapture() != window, "The left button's release left its finger or the mouse.");
+    // The skip button, with the right button held all the time.
+    input.setSkipButtonRegion(std::array<float, 4>{200, 280, 245, 320});
+    const auto click = [&](int downX, int downY, int upX, int upY) {
+        input.message(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, at(downX, downY));
+        require(input.takeSkipButtonRelease() == 0, "The skip button's press is its click.");
+        input.message(window, WM_LBUTTONUP, MK_RBUTTON, at(upX, upY));
+        return std::array<int, 2>{input.takePress(), input.takeSkipButtonRelease()};
+    };
+    require(click(440, 600, 440, 600) == std::array{0, 1}, "The skip button does not take the click while the right button is held.");
+    require(click(440, 600, 440, 100) == std::array{0, 0}, "A press that left the skip button is a click or a press of the screen.");
+    require(click(490, 600, 490, 600) == std::array{1, 0} && click(488, 600, 488, 600) == std::array{0, 1},
+            "The skip button's region does not end before its right edge.");
+    // A touch that is cancelled, and a click that the window's focus loss follows, are no click.
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(440, 600));
+    input.message(window, WM_CANCELMODE, 0, 0);
+    input.message(window, WM_LBUTTONUP, 0, at(440, 600));
+    require(input.takeSkipButtonRelease() == 0, "A cancelled touch clicked the skip button.");
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(440, 600));
+    input.message(window, WM_LBUTTONUP, 0, at(440, 600));
+    input.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    input.message(window, WM_KILLFOCUS, 0, 0);
+    require(input.takeSkipButtonRelease() == 0 && !input.takeConfirmPress(), "A click or a key outlived the loss of the focus.");
+    input.setSkipButtonRegion(std::nullopt);
+    require(click(440, 600, 440, 600) == std::array{1, 0}, "A hidden skip button took the click.");
+    // Enter and Space confirm once for each press, outside a menu only.
+    for (const WPARAM key : {VK_RETURN, VK_SPACE}) {
+        input.message(window, WM_KEYDOWN, key, 0);
+        input.message(window, WM_KEYDOWN, key, 0); // Windows' repeat
+        require(input.takeConfirmPress() && !input.takeConfirmPress(), "Enter or Space is not one confirm press.");
+        input.message(window, WM_KEYDOWN, key, 0);
+        input.message(window, WM_KEYUP, key, 0);
+        require(!input.takeConfirmPress(), "A held key confirmed again.");
+    }
+    input.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    input.message(window, WM_KEYUP, VK_RETURN, 0);
     input.startMenuPointer();
+    require(!input.takeConfirmPress(), "A confirm press from before a menu outlived its start.");
+    input.message(window, WM_KEYDOWN, VK_RETURN, 0);
+    input.message(window, WM_KEYUP, VK_RETURN, 0);
+    require(!input.takeConfirmPress(), "Enter in a menu is a confirm press.");
+    require(!input.message(window, WM_RBUTTONDOWN, MK_RBUTTON, at(200, 100)) && GetCapture() != window,
+            "A menu outside the play input took the right button.");
+    // stopMenuPointer: what the menu had not taken is gone, and nothing more is queued for it.
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(200, 100));
-    require(!input.takeCameraTouchHold(), "A menu touch was taken as a camera hold.");
-    input.message(window, WM_LBUTTONUP, 0, at(200, 100));
-    require(input.takeCameraTouchReleases().empty(), "A menu click was reported as a camera touch.");
+    input.message(window, WM_KEYDOWN, VK_DOWN, 0);
     input.stopMenuPointer();
+    input.message(window, WM_LBUTTONUP, 0, at(200, 100));
+    input.message(window, WM_KEYUP, VK_DOWN, 0);
+    require(input.menuPointerEvents().empty() && input.takeMenuKeys().empty() && input.takeMenuNavigation().step == 0,
+            "A menu's input outlived stopMenuPointer.");
     DestroyWindow(window);
 }
 
@@ -97,10 +140,11 @@ void verifyDeviceScreenTouch()
     require(input->getRightBound() == 568 && input->getBottomBound() == 319, "The device screen is not 569 x 320.");
     const auto touchAt = [&](int x, int y) {
         input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(x, y));
+        const auto ids = input->getTouchIDList();
+        require(ids.count == 1, "A device-screen click was not one touch.");
+        const Point2D<short> point = *input->getTouchPoint(ids.ids[0]);
         input->message(window, WM_LBUTTONUP, 0, at(x, y));
-        const auto releases = input->takeCameraTouchReleases();
-        require(releases.size() == 1, "A device-screen click was not one camera touch release.");
-        return std::array<int, 2>{int(releases[0].x), int(releases[0].y)};
+        return std::array<int, 2>{int(point.x), int(point.y)};
     };
     require(touchAt(853, 479) == std::array{568, 319}, "The surface's last pixel is not the device's last point.");
     require(touchAt(3, 3) == std::array{1, 1}, "appOnTouch's 0.6666 (not 2/3) does not truncate 3 to 1.");
@@ -148,201 +192,6 @@ void verifyDeviceScreenTouch()
     DestroyWindow(window);
 }
 
-// OG-525: the driving IHud's routed elements (setDrivingButtons). A left touch begun in one stays a TouchScreenBase
-// touch the routing pass reads (initiated in / in the region, swipe direction) and is no camera touch; F / gamepad Y
-// are fingers on the attack button (type 0) and R / D-pad up on the radio toggle (type 8) while those are shown, and
-// are then not the on-foot attack key; focus loss cancels the fingers.
-void verifyDrivingButtons()
-{
-    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
-    require(window != nullptr, "No test window.");
-    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
-    const auto rect = [](const std::array<float, 4>& r) { return irr::core::rect<float>(r[0], r[1], r[2], r[3]); };
-    const std::array<float, 4> accelerate{400, 200, 460, 300}, attack{300, 100, 360, 160}, toggle{100, 0, 140, 40},
-        radio{0, 0, 100, 40};
-    auto input = std::make_unique<Win32TouchInput>(480, 320); // heap fixture (TouchScreenBase's slot table)
-    input->setDrivingButtons({{4, accelerate}, {0, attack}, {8, toggle}, {-1, radio}});
-    // A touch on the accelerate pedal: the routing pass's touch, no camera touch.
-    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(860, 500)); // (430, 250)
-    const long pedal = input->getTouchIDInitiatedInRegion(rect(accelerate));
-    require(pedal >= 0 && input->getTouchIDInRegion(rect(accelerate)) == pedal && input->drivingButtonTouched() &&
-                !input->takeCameraTouchHold() && input->fpsTouchPoints().empty(),
-            "A touch on a driving button was not the routing pass's (or was a camera touch).");
-    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(700, 500)); // slid off: initiated in, no longer in
-    require(input->getTouchIDInitiatedInRegion(rect(accelerate)) == pedal &&
-                input->getTouchIDInRegion(rect(accelerate)) == -1 && !input->takeCameraTouchHold(),
-            "A driving button touch slid off its region was not initiated in / out of it.");
-    input->message(window, WM_LBUTTONUP, 0, at(700, 500));
-    require(input->getTouchIDInitiatedInRegion(rect(accelerate)) == -1 && input->takeCameraTouchReleases().empty() &&
-                !input->drivingButtonTouched(),
-            "A driving button touch's release left the touch or reported a camera touch.");
-    // A swipe right across the Radio: getSwipeDirection 2.
-    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(40, 40)); // (20, 20)
-    const long swipe = input->getTouchIDInitiatedInRegion(rect(radio));
-    input->message(window, WM_MOUSEMOVE, MK_LBUTTON, at(80, 40)); // 20 units right
-    require(swipe >= 0 && input->getSwipeDirection(swipe) == 2, "A swipe right on the Radio was not direction 2.");
-    input->message(window, WM_LBUTTONUP, 0, at(80, 40));
-    // Outside every region the left touch is the camera's.
-    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 400));
-    require(!input->drivingButtonTouched() && input->takeCameraTouchHold(), "A touch outside the buttons was not a camera hold.");
-    input->message(window, WM_LBUTTONUP, 0, at(400, 400));
-    require(input->takeCameraTouchReleases().size() == 1, "A camera touch beside the driving buttons was not released.");
-    // F: a finger on the attack button from the press to the release, not the on-foot attack key.
-    input->message(nullptr, WM_KEYDOWN, 'F', 0);
-    const long finger = input->getTouchIDInitiatedInRegion(rect(attack));
-    require(finger >= 0 && input->getTouchIDInRegion(rect(attack)) == finger && !input->takePunchPress() &&
-                !input->punchHeld(),
-            "F with the attack button shown was not a finger on it (or was the on-foot attack key).");
-    input->message(nullptr, WM_KEYDOWN, 'F', 0); // auto-repeat: the same finger
-    input->message(nullptr, WM_KEYUP, 'F', 0);
-    require(input->getTouchIDInitiatedInRegion(rect(attack)) == -1 && !input->takePunchRelease(),
-            "F's lift left the finger down or raised the on-foot release.");
-    // R: a finger on the radio toggle; focus loss cancels it.
-    input->message(nullptr, WM_KEYDOWN, 'R', 0);
-    require(input->getTouchIDInitiatedInRegion(rect(toggle)) >= 0, "R was not a finger on the radio toggle.");
-    input->message(nullptr, WM_KILLFOCUS, 0, 0);
-    require(input->getTouchIDInitiatedInRegion(rect(toggle)) == -1, "Focus loss kept the radio toggle finger.");
-    input->message(nullptr, WM_KEYUP, 'R', 0);
-    // Gamepad Y / D-pad up: the same fingers.
-    XINPUT_GAMEPAD pad{};
-    pad.wButtons = XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_DPAD_UP;
-    input->updateGamepad(pad);
-    require(input->getTouchIDInitiatedInRegion(rect(attack)) >= 0 && input->getTouchIDInitiatedInRegion(rect(toggle)) >= 0 &&
-                !input->takePunchPress() && !input->punchHeld(),
-            "Gamepad Y / D-pad up were not fingers on the attack button and the radio toggle.");
-    pad.wButtons = 0;
-    input->updateGamepad(pad);
-    require(input->getTouchIDInitiatedInRegion(rect(attack)) == -1 && input->getTouchIDInitiatedInRegion(rect(toggle)) == -1 &&
-                !input->takePunchRelease(),
-            "Gamepad Y / D-pad up's release left a finger down or raised the on-foot release.");
-    // Hidden (no regions): F is the on-foot attack key again and no finger lands; a touch there is the camera's.
-    input->setDrivingButtons({});
-    input->message(nullptr, WM_KEYDOWN, 'F', 0);
-    require(input->takePunchPress() && input->getTouchIDInitiatedInRegion(rect(attack)) == -1,
-            "F with the attack button hidden was not the on-foot attack key.");
-    input->message(nullptr, WM_KEYUP, 'F', 0);
-    require(input->takePunchRelease(), "F's lift with the attack button hidden was not the on-foot release.");
-    input->message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(860, 500));
-    require(!input->drivingButtonTouched() && input->takeCameraTouchHold(),
-            "A touch on a hidden driving button was not a camera touch.");
-    input->message(window, WM_LBUTTONUP, 0, at(860, 500));
-    DestroyWindow(window);
-}
-
-// OG-541: the ScriptManager +0x48 skip button (VirtualButton type 18) of a mission cinematic. A left touch begun inside its
-// region (480 x 320 units) is the button's: no screen press (ScriptManager::update 0x33f8d6 skips checkScreenPress) and no
-// camera touch; its release inside is one Released, outside none (Canceled); a touch begun outside is a press and a
-// camera touch even when released on it; no region (hidden), no take; the menus and focus loss raise nothing.
-void verifySkipButton()
-{
-    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
-    require(window != nullptr, "No test window.");
-    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
-    Win32TouchInput input(480, 320);
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40)); // (450, 20): no region yet, a press and a camera touch
-    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
-    require(input.takePress() && input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
-            "A touch with the skip button hidden was not a press and a camera touch.");
-    input.setSkipButtonRegion(std::array<float, 4>{390, -8, 480, 74});
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
-    require(!input.takePress() && !input.takeCameraTouchHold(), "A touch on the skip button was a press or a camera hold.");
-    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(910, 60));
-    input.message(window, WM_LBUTTONUP, 0, at(910, 60));
-    require(input.takeSkipButtonRelease() == 1 && input.takeSkipButtonRelease() == 0 &&
-                input.takeCameraTouchReleases().empty(),
-            "The skip button's touch released inside its region was not one Released (or was a camera touch).");
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
-    input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // slid off: Canceled
-    require(input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().empty() && !input.takePress(),
-            "The skip button's touch released outside its region raised Released, a press or a camera touch.");
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300)); // outside: a press and a camera touch
-    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
-    require(input.takePress() && input.takeSkipButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
-            "A touch begun outside the skip button and released on it raised Released.");
-    input.startMenuPointer();
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
-    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
-    require(input.takeSkipButtonRelease() == 0, "A menu click raised the skip button's Released.");
-    input.stopMenuPointer();
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
-    input.message(nullptr, WM_KILLFOCUS, 0, 0);
-    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
-    require(input.takeSkipButtonRelease() == 0, "A skip button Released survived focus loss.");
-    input.setSkipButtonRegion(std::nullopt);
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(900, 40));
-    input.message(window, WM_LBUTTONUP, 0, at(900, 40));
-    require(input.takePress() && input.takeSkipButtonRelease() == 0,
-            "A touch after the skip button was hidden was not a press.");
-    DestroyWindow(window);
-}
-
-// OG-497: the walking HUD's weapon button (CHudManager +0xbc, VirtualButton type 6). A left touch begun inside its
-// region (480 x 320 units) is the button's: no camera touch; its release inside is one Released, outside none (the
-// VirtualButton's Canceled). Tab and gamepad RB raise Released when they lift, outside the menus only; a hidden button
-// (no region) takes no touch.
-void verifyWeaponButton()
-{
-    const auto window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 960, 640, nullptr, nullptr, nullptr, nullptr);
-    require(window != nullptr, "No test window.");
-    const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
-    Win32TouchInput input(480, 320);
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40)); // (465, 20): no region yet, a camera touch
-    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
-    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
-            "A touch with the weapon button hidden was not a camera touch.");
-    input.setWeaponButtonRegion(std::array<float, 4>{459, 0, 558, 99});
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
-    require(input.weaponButtonTouched() && !input.takeCameraTouchHold(), "A touch on the weapon button was a camera hold.");
-    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(940, 60));
-    input.message(window, WM_LBUTTONUP, 0, at(940, 60));
-    require(input.takeWeaponButtonRelease() == 1 && input.takeCameraTouchReleases().empty() && !input.weaponButtonTouched(),
-            "The weapon button's touch released inside its region was not one Released (or was a camera touch).");
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
-    input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // slid off the button: Canceled
-    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().empty(),
-            "The weapon button's touch released outside its region raised Released or a camera touch.");
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300)); // (200, 150): outside, a camera touch
-    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
-    require(input.takeWeaponButtonRelease() == 0 && input.takeCameraTouchReleases().size() == 1,
-            "A camera touch released on the weapon button raised Released.");
-    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
-    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0); // auto-repeat
-    require(input.takeWeaponButtonRelease() == 0, "Tab raised Released before it lifted.");
-    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
-    require(input.takeWeaponButtonRelease() == 1 && input.takeWeaponButtonRelease() == 0,
-            "Tab's lift was not one Released.");
-    XINPUT_GAMEPAD pad{};
-    pad.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
-    input.updateGamepad(pad);
-    input.updateGamepad(pad);
-    require(input.takeWeaponButtonRelease() == 0, "RB raised Released before it lifted.");
-    pad.wButtons = 0;
-    input.updateGamepad(pad);
-    require(input.takeWeaponButtonRelease() == 1, "RB's lift was not one Released.");
-    // Menus: Tab steps the menu and raises nothing, even when the menu closes before it lifts; RB raises nothing.
-    input.startMenuPointer();
-    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
-    input.stopMenuPointer();
-    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
-    input.startMenuPointer();
-    pad.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
-    input.updateGamepad(pad);
-    pad.wButtons = 0;
-    input.updateGamepad(pad);
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
-    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
-    require(input.takeWeaponButtonRelease() == 0, "A menu Tab, RB or click raised the weapon button's Released.");
-    input.stopMenuPointer();
-    // Focus loss drops a touch on the button and a held Tab.
-    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(930, 40));
-    input.message(nullptr, WM_KEYDOWN, VK_TAB, 0);
-    input.message(nullptr, WM_KILLFOCUS, 0, 0);
-    input.message(nullptr, WM_KEYUP, VK_TAB, 0);
-    input.message(window, WM_LBUTTONUP, 0, at(930, 40));
-    require(input.takeWeaponButtonRelease() == 0, "A Released survived focus loss.");
-    DestroyWindow(window);
-}
-
 // OG-682: Win32TouchInput behind a real (hidden, never activated) window, as main.cpp's window procedure drives it: the
 // capture messages that SetCapture / ReleaseCapture send reach message() inside the call.
 LRESULT CALLBACK capturedMessage(HWND window, UINT type, WPARAM key, LPARAM at)
@@ -377,8 +226,7 @@ void verifyCapturedTouch()
     const auto at = [](int x, int y) { return static_cast<LPARAM>(MAKELONG(x, y)); };
     const auto send = [&](UINT type, WPARAM key, int x, int y) { SendMessageW(window, type, key, at(x, y)); };
     const auto idle = [&](const char* what) {
-        require(input.getTouchIDList().count == 0 && !input.takeCameraTouchHold() && !input.weaponButtonTouched() &&
-                    !input.drivingButtonTouched() && !input.punchHeld() && GetCapture() != window, what);
+        require(input.getTouchIDList().count == 0 && !input.pointerDown() && GetCapture() != window, what);
     };
     // A second press while one is held: SetCapture sends WM_CAPTURECHANGED inside the call.
     send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
@@ -394,33 +242,15 @@ void verifyCapturedTouch()
                     input.getNumPoints(ids.ids[0]) == 1,
                 "The second press continued the first touch instead of beginning its own.");
     }
-    require(input.takeCameraTouchHold() && input.cameraTouchSequence() == 2, "The second press was no camera touch of its own.");
     send(WM_MOUSEMOVE, MK_LBUTTON, 420, 300);
     send(WM_LBUTTONUP, 0, 420, 300);
-    require(input.takeCameraTouchReleases().size() == 1, "The second press's release was not the only release.");
     idle("The second press's release left a touch or the capture.");
     send(WM_LBUTTONUP, 0, 420, 300); // the first press's late button-up
-    require(input.takeCameraTouchReleases().empty(), "A button-up without a touch raised a release.");
-    // The first touch was a HUD button's: the new one is judged by its own point.
-    input.setWeaponButtonRegion(std::array<float, 4>{0, 0, 100, 100});
-    input.setDrivingButtons({{-1, {300, 200, 400, 300}}});
-    send(WM_LBUTTONDOWN, MK_LBUTTON, 100, 100);
-    require(input.weaponButtonTouched(), "A press on the weapon button was not the button's.");
-    send(WM_LBUTTONDOWN, MK_LBUTTON, 700, 500);
-    require(!input.weaponButtonTouched() && input.drivingButtonTouched() && input.takeWeaponButtonRelease() == 0,
-            "A press on a pedal during the weapon button's touch kept that touch or raised its Released.");
-    send(WM_LBUTTONUP, 0, 700, 500);
-    idle("The pedal's release left a touch or the capture.");
-    // A lost button-up: the next move comes without MK_LBUTTON. The touch is cancelled, not released.
+    idle("A button-up without a touch began one.");
+    // A lost button-up: the next move comes without MK_LBUTTON. The touch is cancelled.
     send(WM_LBUTTONDOWN, MK_LBUTTON, 700, 500);
     send(WM_MOUSEMOVE, 0, 710, 500);
-    idle("A lost button-up left the pedal pressed.");
-    send(WM_LBUTTONDOWN, MK_LBUTTON, 100, 100);
-    send(WM_MOUSEMOVE, 0, 100, 100);
-    require(input.takeWeaponButtonRelease() == 0, "A lost button-up raised the weapon button's Released.");
-    idle("A lost button-up left the weapon button touched.");
-    input.setWeaponButtonRegion(std::nullopt);
-    input.setDrivingButtons({});
+    idle("A lost button-up left the touch.");
     // The capture taken during a press (another window, WM_CANCELMODE), then the late moves and button-up.
     for (const bool cancelMode : {false, true}) {
         send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
@@ -429,7 +259,6 @@ void verifyCapturedTouch()
         idle("A press survived the loss of the capture.");
         send(WM_MOUSEMOVE, MK_LBUTTON, 220, 100);
         send(WM_LBUTTONUP, 0, 220, 100);
-        require(input.takeCameraTouchReleases().empty(), "A press whose capture was lost raised a release.");
         idle("A move after the loss of the capture began a touch.");
     }
     // A focus change during a press; a new press works.
@@ -441,17 +270,15 @@ void verifyCapturedTouch()
     require(input.getTouchIDList().count == 1 && GetCapture() == window, "No press after a focus change.");
     // A touch screen's contact during the mouse's press: Windows sends it as a second left press and button-up; the
     // mouse's own button-up comes last. A key finger keeps its own slot through all of it.
-    input.setDrivingButtons({{0, {0, 0, 60, 60}}});
-    send(WM_KEYDOWN, 'F', 0, 0);
-    require(input.getTouchIDList().count == 2, "F was no finger beside the mouse's touch.");
+    constexpr long key = 0x1000;
+    require(input.fingerBegan(key, {30, 30}) && input.getTouchIDList().count == 2, "No key finger beside the mouse's touch.");
     send(WM_LBUTTONDOWN, MK_LBUTTON, 600, 400);
-    require(input.getTouchIDList().count == 2, "A contact during the mouse's press left other than one mouse touch and F.");
+    require(input.getTouchIDList().count == 2, "A contact during the mouse's press left other than one mouse touch and the key's.");
     send(WM_LBUTTONUP, 0, 600, 400);
     send(WM_LBUTTONUP, 0, 200, 100);
-    require(input.getTouchIDList().count == 1 && input.takeCameraTouchReleases().size() == 1,
-            "The contact's release did not leave F's finger alone or was not the one release.");
-    send(WM_KEYUP, 'F', 0, 0);
-    input.setDrivingButtons({});
+    require(input.getTouchIDList().count == 1 && input.fingerDown(key) && !input.pointerDown(),
+            "The contact's release did not leave the key's finger alone.");
+    input.fingerEnded(key);
     idle("The key's finger stayed.");
     // The menus see the cancelled press lift outside before the new one.
     input.startMenuPointer();
@@ -473,16 +300,20 @@ void verifyCapturedTouch()
                 "A lost button-up in a menu was no cancel and hover.");
     }
     idle("A lost button-up in a menu left a touch or the capture.");
-    input.stopMenuPointer();
-    // The camera drag: a second right press after a lost button-up still drags; a move without the button ends it.
+    // Before the menu, with the real capture messages: the right button, also one whose button-up went to another program,
+    // leaves the mouse and the left button alone.
+    const auto splash = std::make_unique<Win32TouchInput>(short(480), short(320));
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(splash.get()));
     send(WM_RBUTTONDOWN, MK_RBUTTON, 200, 100);
     send(WM_RBUTTONDOWN, MK_RBUTTON, 300, 100);
-    send(WM_MOUSEMOVE, MK_RBUTTON, 320, 100);
-    require(input.takeCameraDrag()[0] == 10, "A second right press while one was held did not drag from its own point.");
-    send(WM_MOUSEMOVE, 0, 400, 100);
-    require(input.takeCameraDrag()[0] == 0 && GetCapture() != window, "A lost right button-up kept the drag.");
-    send(WM_RBUTTONUP, 0, 400, 100);
-    require(input.takeCameraTaps().empty(), "A lost right button-up's drag became a tap.");
+    require(GetCapture() != window, "The right button before the menu holds the mouse.");
+    send(WM_LBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, 300, 100);
+    require(GetCapture() == window && splash->takePress(), "The held right button kept the left one without effect.");
+    send(WM_MOUSEMOVE, MK_LBUTTON, 400, 100);
+    require(splash->getTouchIDList().count == 1, "The lost right button-up ended the left button's finger.");
+    send(WM_LBUTTONUP, 0, 400, 100);
+    require(GetCapture() != window && splash->getTouchIDList().count == 0, "The left button's release kept the mouse.");
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&input));
     // No slot is ever indexed out of range.
     for (const long slot : {-1L, 8L})
         for (int operation = 0; operation < 4; ++operation) {
@@ -501,7 +332,7 @@ void verifyCapturedTouch()
     // All eight slots taken: a press begins nothing and keeps no capture.
     for (long slot = 0; slot < 8; ++slot) input.touchBegan({1, 1}, slot);
     send(WM_LBUTTONDOWN, MK_LBUTTON, 200, 100);
-    require(GetCapture() != window && !input.takeCameraTouchHold() && input.getTouchIDList().count == 8,
+    require(GetCapture() != window && !input.pointerDown() && input.getTouchIDList().count == 8,
             "A press without a free slot began a touch or kept the capture.");
     intact("A press without a free slot wrote before the slots.");
     require(!IsWindowVisible(window) && GetForegroundWindow() != window, "The test window was shown.");
@@ -521,10 +352,9 @@ void verifyMenuKeys()
     input.message(window, WM_KEYDOWN, VK_RETURN, 0);
     input.message(window, WM_KEYUP, VK_RETURN, 0);
     require(input.takeMenuKeys().empty(), "Keys outside a menu were queued for it.");
-    require(input.takeConfirmPress() && !input.takeConfirmPress(), "Enter outside a menu is not one press of the screen.");
     input.message(window, WM_KEYDOWN, VK_SPACE, 0);
     input.startMenuPointer();
-    require(!input.takeConfirmPress(), "A press from before a menu is one after it.");
+    require(!input.takeMenuNavigation().accept, "A press from before a menu is one in it.");
     input.message(window, WM_KEYUP, VK_SPACE, 0);
     (void)input.takeMenuKeys();
     input.message(window, WM_KEYDOWN, VK_DOWN, 0);
@@ -535,11 +365,8 @@ void verifyMenuKeys()
     const auto keys = input.takeMenuKeys();
     require(keys.size() == 4 && keys[0].kind == PlayKeyEvent::down && keys[0].key == VK_DOWN && keys[1].kind == PlayKeyEvent::up &&
                 keys[2].kind == PlayKeyEvent::down && keys[2].key == VK_RETURN && keys[3].kind == PlayKeyEvent::focusLost &&
-                input.takeMenuKeys().empty() && !input.takeConfirmPress(),
+                input.takeMenuKeys().empty(),
             "A menu's keys were not queued once each, with the loss of the focus.");
-    input.message(window, WM_KEYDOWN, VK_UP, 0);
-    input.stopMenuPointer();
-    require(input.takeMenuKeys().empty(), "Keys of a closed menu were kept for the next one.");
 
     require(!input.pointerDown() && !input.keyTouchDown(), "A finger before any.");
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
@@ -557,12 +384,6 @@ void verifyMenuKeys()
     input.message(window, WM_RBUTTONUP, 0, at(200, 100));
     require(!input.pointerDown() && !input.keyTouchDown(), "A finger stayed.");
     DestroyWindow(window);
-
-    XINPUT_GAMEPAD pad{};
-    Win32TouchInput game(480, 320);
-    pad.wButtons = XINPUT_GAMEPAD_A;
-    game.updateGamepad(pad);
-    require(game.takeConfirmPress(), "Gamepad A outside a menu is not a press of the screen.");
 }
 
 // OG-677: the retail session's input: queued keys, the right button as a second finger, the fingers of the keys, and the
@@ -591,8 +412,7 @@ void verifyPlayInput()
     input.message(window, WM_KEYDOWN, 'D', 0);
     input.message(window, WM_ENTERMENULOOP, 0, 0);
     const auto alt = input.takePlayKeys();
-    require(alt.size() == 4 && alt[1].kind == PlayKeyEvent::up && alt[1].key == 'W' && alt[3].kind == PlayKeyEvent::focusLost &&
-                input.movement() == std::array{0.f, 0.f},
+    require(alt.size() == 4 && alt[1].kind == PlayKeyEvent::up && alt[1].key == 'W' && alt[3].kind == PlayKeyEvent::focusLost,
             "A key stayed held after Alt or the window menu.");
 
     // The touch of an Android key stays where it is while the mouse moves, and goes with the key.
@@ -621,7 +441,7 @@ void verifyPlayInput()
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
     input.message(window, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, at(200, 100));
     auto ids = input.getTouchIDList();
-    require(ids.count == 2 && input.takeCameraDrag() == std::array{0.f, 0.f}, "The right button is not a second finger.");
+    require(ids.count == 2, "The right button is not a second finger.");
     const auto right = ids.ids[1];
     input.message(window, WM_MOUSEMOVE, MK_LBUTTON | MK_RBUTTON, at(240, 100));
     input.message(window, WM_MOUSEMOVE, MK_LBUTTON | MK_RBUTTON, at(260, 120));
@@ -658,6 +478,17 @@ void verifyPlayInput()
     input.fingerEnded(0x1000);
     require(input.getTouchIDList().count == 1, "A cleared finger's end lifted the finger that has its slot now.");
     input.message(window, WM_LBUTTONUP, 0, at(100, 100));
+    // The same with the mouse as the old owner: a new finger took its slot.
+    input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(100, 100));
+    input.clear();
+    require(input.fingerBegan(0x1000, point(50, 60)), "A key's finger did not land after a clear.");
+    input.message(window, WM_MOUSEMOVE, MK_LBUTTON, at(300, 200));
+    input.stepPlayMouse();
+    ids = input.getTouchIDList();
+    require(ids.count == 1 && input.getTouchPoint(ids.ids[0])->x == 50, "A cleared mouse touch moved the finger that has its slot now.");
+    input.message(window, WM_LBUTTONUP, 0, at(300, 200));
+    require(input.fingerDown(0x1000), "A cleared mouse touch's end lifted the finger that has its slot now.");
+    input.fingerEnded(0x1000);
     for (long i = 0; i < 8; ++i) require(input.fingerBegan(0x1000 + i, point(5, 5)), "Eight fingers did not fit.");
     require(!input.fingerBegan(0x1010, point(5, 5)) && !input.fingerDown(0x1010), "A ninth finger landed.");
     input.stopPlayInput();
@@ -723,10 +554,10 @@ void verifyApplicationResumed(HWND window)
     const auto keys = input.takePlayKeys();
     require(keys.size() == 1 && keys[0].kind == PlayKeyEvent::focusLost, "A key press outlived the pause.");
     require(input.takeAndroidKeys() == std::vector<AndroidKeyEvent>{{4, true}, {4, false}}, "The Back key is still down.");
-    require(!input.takePress() && !input.takeConfirmPress() && input.takeCameraTouchReleases().empty(), "A press outlived the pause.");
+    require(!input.takePress(), "A press outlived the pause.");
     input.message(window, WM_LBUTTONUP, 0, at(400, 300)); // the click that brought the window back ends
     input.message(window, WM_RBUTTONUP, 0, at(420, 300));
-    require(input.getTouchIDList().count == 0 && input.takeCameraTouchReleases().empty(), "The old click's end did something.");
+    require(input.getTouchIDList().count == 0 && !input.takePress() && !input.pointerDown(), "The old click's end did something.");
     input.message(window, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 300));
     require(input.getTouchIDList().count == 1, "The next click is no finger.");
     input.message(window, WM_LBUTTONUP, 0, at(400, 300));
@@ -750,52 +581,46 @@ int main() try {
     XINPUT_GAMEPAD state{};
     state.sThumbLX = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
     input.updateGamepad(state);
-    require(input.movement() == std::array{0.f, 0.f}, "Stick drift passed the dead zone.");
+    require(input.normalizedGamepad().left == std::array{0.f, 0.f}, "Stick drift passed the dead zone.");
+    state.sThumbLX = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE / 2;
+    input.updateGamepad(state);
+    require(input.normalizedGamepad().left == std::array{0.f, 0.f}, "Stick drift inside the dead zone moved the stick.");
     state.sThumbLX = 32767;
     state.sThumbLY = 32767;
     state.bRightTrigger = 255;
     input.updateGamepad(state);
-    const auto walking = input.movement();
-    require(std::abs(std::hypot(walking[0], walking[1]) - 1.f) < 0.001f,
-            "Diagonal stick input was not bounded.");
-    require(input.movement(true)[1] == 1.f, "Right trigger did not accelerate.");
-    state.bLeftTrigger = 255;
-    input.updateGamepad(state);
-    require(input.movement(true)[1] == 0.f, "Opposing triggers did not cancel.");
-    state.bRightTrigger = 0;
+    auto pad = input.normalizedGamepad();
+    require(std::abs(std::hypot(pad.left[0], pad.left[1]) - 1.f) < 0.001f, "Diagonal stick input was not bounded.");
+    require(pad.rightTrigger == 1.f && pad.leftTrigger == 0.f, "A full trigger is not 1.");
     state.sThumbRY = XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
     input.updateGamepad(state);
-    require(input.takeCameraDrag() == std::array{0.f, 0.f}, "Camera stick drift passed the dead zone.");
+    require(input.normalizedGamepad().right == std::array{0.f, 0.f}, "Camera stick drift passed the dead zone.");
     state.sThumbRY = 32767;
     state.wButtons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_RIGHT_THUMB;
     input.updateGamepad(state);
-    require(input.movement(true)[1] == -1.f && input.takeVehiclePress() && input.takeCutsceneSkip() &&
-            input.takeRadioStep() == -1, "Controller buttons or brake were not mapped.");
-    require(input.takeCameraDrag() == std::array{0.f, -320.f} && input.takeCameraRecenter(),
-            "Camera stick direction or recenter was not mapped.");
-    input.updateGamepad(state);
-    require(input.takeCameraDrag() == std::array{0.f, -320.f} && !input.takeCameraRecenter(),
-            "Camera motion stopped or recenter repeated while held.");
-    require(!input.takeVehiclePress() && !input.takeCutsceneSkip() && input.takeRadioStep() == 0,
-            "Held buttons repeated their actions.");
-    input.message(nullptr, WM_KEYDOWN, 'W', 0);
-    input.message(nullptr, WM_KEYDOWN, 'Q', 0);
-    require(input.takeTargetLockPress() && !input.takeTargetLockPress(), "Q did not emit one lock press.");
-    input.message(nullptr, WM_KEYDOWN, 'Q', 0);
-    require(!input.takeTargetLockPress(), "Held Q repeated the lock press.");
-    input.message(nullptr, WM_KEYUP, 'Q', 0);
-    require(input.movement(true) == std::array{0.f, 1.f}, "Keyboard input did not retain priority.");
+    pad = input.normalizedGamepad();
+    require(pad.buttons == state.wButtons && pad.right == std::array{0.f, 1.f}, "Controller buttons or the camera stick were not mapped.");
+    require(input.takeAndroidKeys().empty(), "Gamepad B queued an Android key before startAndroidKeys.");
     input.message(nullptr, WM_KILLFOCUS, 0, 0);
-    require(input.movement(true) == std::array{0.f, 0.f}, "Focus loss retained movement.");
+    pad = input.normalizedGamepad();
+    require(pad.left == std::array{0.f, 0.f} && pad.right == std::array{0.f, 0.f} && pad.rightTrigger == 0.f && pad.buttons == 0,
+            "Focus loss retained the gamepad's controls.");
+    {
+        const auto navigation = input.takeMenuNavigation();
+        require(navigation.step == 0 && navigation.horizontal == 0 && !navigation.accept && !navigation.back,
+                "Controls outside a menu steered one.");
+    }
     input.startMenuPointer();
     state.wButtons = XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_A;
     input.updateGamepad(state);
     const auto navigation = input.takeMenuNavigation();
-    require(navigation.step == 1 && navigation.horizontal == -1 && navigation.accept && !input.takeVehiclePress(),
-            "Controller menu navigation leaked into vehicle input.");
+    require(navigation.step == 1 && navigation.horizontal == -1 && navigation.accept && !navigation.back,
+            "The controller did not steer the menu.");
+    input.updateGamepad(state);
+    const auto held = input.takeMenuNavigation();
+    require(held.step == 0 && held.horizontal == 0 && !held.accept, "A held controller button steered the menu again.");
     input.message(nullptr, WM_KEYDOWN, VK_ESCAPE, 0);
-    require(input.takeMenuNavigation().back && !input.takeCutsceneSkip(),
-            "Menu escape leaked into cutscene input.");
+    require(input.takeMenuNavigation().back, "Esc is not the menu's back key.");
     input.message(nullptr, WM_KEYUP, VK_ESCAPE, 0);
     require(input.takeAndroidKeys().empty(), "Esc queued Android keys before startAndroidKeys.");
     // OG-479: the Android hardware keys: Esc / gamepad B are KEYCODE_BACK (4), Applications / Start KEYCODE_MENU (82).
@@ -810,7 +635,7 @@ int main() try {
         keys.message(nullptr, WM_KEYDOWN, VK_APPS, 0);
         keys.message(nullptr, WM_KEYUP, VK_APPS, 0);
         require(keys.takeAndroidKeys() == Keys{{4, true}, {4, false}, {82, true}, {82, false}} &&
-                    !keys.takeMenuNavigation().back && !keys.takeCutsceneSkip(),
+                    !keys.takeMenuNavigation().back,
                 "Esc / Applications did not map to the Android Back / Menu keys alone.");
         XINPUT_GAMEPAD pad{};
         pad.wButtons = XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START;
@@ -827,10 +652,8 @@ int main() try {
         keys.message(nullptr, WM_KEYDOWN, 'E', 0);
         require(keys.takeAndroidKeys().empty(), "Another key queued an Android key.");
     }
-    verifyCameraTouchReleases();
-    verifyWeaponButton();
-    verifySkipButton(); // OG-541
-    verifyDrivingButtons();
+    verifyRoutedTouch();
+    verifyRightButtonBeforeMenu();
     verifyDeviceScreenTouch();
     verifyMenuKeys();
     verifyPlayInput();

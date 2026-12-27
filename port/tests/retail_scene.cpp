@@ -467,9 +467,13 @@ void retail(const std::filesystem::path& root, bool emit) {
     require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
             "Actual scene-bound height selection does not fabricate collider refresh");
     std::cout << queries.size() << " native scene-bound original helper queries.\n";
-    size_t centroidCount = 0, cliffBodies = 0, maxCliffs = 0;
+    size_t centroidCount = 0, cliffBodies = 0, maxCliffs = 0, outsideCliffs = 0;
     {
+        // A slot on the ground makes its cliff bodies as soon as a triangle is selected, and every slot of a new controller is on
+        // the ground (OG-196). Slot 1 answers the height queries here and slot 0 makes the bodies: with slot 1 on the ground, too,
+        // the bodies would be slot 1's, and slot 0 would skip them as duplicates.
         RetailHeightController controller(terrain, world, 2);
+        controller.setGroundState(1, false);
         for (size_t buffer = 0; buffer < global.mesh->buffers.size(); ++buffer) {
             const auto& indices = global.mesh->buffers[buffer].indices;
             for (size_t offset = 0; offset < indices.size(); offset += 3) {
@@ -488,8 +492,13 @@ void retail(const std::filesystem::path& root, bool emit) {
                 require(std::isfinite(controller.height(p, 1)),
                         "Actual loaded-placement centroid height is finite");
                 controller.initializeSelected(0, ref, p);
-                require(world.GetBodyCount() == 1 + int(controller.bodies(0).size()) &&
-                            world.GetProxyCount() == int(controller.bodies(0).size()),
+                // OG-760: a cliff outside the world is a body without a shape, and so without a proxy.
+                const auto& bodies = controller.bodies(0);
+                const auto outside = std::count_if(bodies.begin(), bodies.end(),
+                                                   [](b2Body* body) { return !body->GetShapeList(); });
+                outsideCliffs += size_t(outside);
+                require(controller.bodies(1).empty() && world.GetBodyCount() == 1 + int(bodies.size()) &&
+                            world.GetProxyCount() == int(bodies.size()) - int(outside),
                         "Every actual loaded-placement cliff has owned native body and real original-world "
                         "proxy");
                 for (const auto* body : controller.bodies(0))
@@ -500,13 +509,15 @@ void retail(const std::filesystem::path& root, bool emit) {
             }
         }
     }
+    require(cliffBodies == 17086 && maxCliffs == RetailHeightController::trackedCliffBodies && outsideCliffs == 0,
+            "The cliff bodies of the loaded placement are 17086, at most 12 for a triangle");
     require(centroidCount == 12998 && world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
             "Complete loaded-placement centroid enumeration and native cliff teardown");
     std::cout << "Loaded height binding: " << centroidCount << " eligible centroids, " << cliffBodies
               << " real original-world cliff body instances, max " << maxCliffs
-              << ", no range/capacity/frozen failures.\n";
+              << ", " << outsideCliffs << " of them outside the world, none frozen.\n";
 
-    const auto catalog = loadCityAnimationCatalog(files, "anim_ingame.bdae");
+    const auto catalog = cityAnimationCatalog(loadCityAnimationLibrary(files, "anim_ingame.bdae"));
     require(catalog.size() == 213, "Supplied animation catalogue cardinality");
     for (size_t i = 0; i < catalog.size(); ++i)
         require(catalog[i].source && catalog[i].source->index == i, "Supplied exact source animation index");

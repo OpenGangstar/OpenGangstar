@@ -229,7 +229,7 @@ One table for the game (OG-677). `Win32TouchInput` queues the window's keys and 
 | Tab | RB | on foot, driving | a finger on the weapon button (type 6) |
 | W A S D, arrows, Q, E | right stick (turns only) | sights | keys: one `EvKeyboard` for each `WM_KEYDOWN`, repeats included: turn one step, zoom one step. Stick: the camera finger, which `FPSCamera` reads |
 | X, Esc | LB, B | sights | a finger on the exit button (type 10) |
-| Enter, Space | A | the intro movie, after its first 7 seconds | none: show the skip button at the bottom, then press it (STATE_MACHINE.md "The input before the menu"). A click or tap does the same, but the second one must be on the button | none |
+| Enter, Space | A | the intro movie, after its first 7 seconds | none: show the skip button at the bottom, then press it (STATE_MACHINE.md "The input before the menu"). A click or tap does the same, but the second one must be on the button |
 | Esc | B | a cinematic with its skip button | a finger on the skip button (type 18) |
 | Esc | B | everywhere else | the Android Back key (OG-479, MENUS.md) |
 | Applications | Start | everywhere | the Android Menu key (OG-479) |
@@ -241,6 +241,10 @@ One table for the game (OG-677). `Win32TouchInput` queues the window's keys and 
 | right mouse button drag | right stick | on foot, driving | a second finger, which `CHudManager` hands to `CameraManager` |
 | double right click | right stick click | on foot, driving | a double tap on the camera (`processTouchRelease` 0x333095) |
 | left mouse button | none | everywhere | the first finger: buttons, menus, camera, and a tap on a person to lock |
+
+The right mouse button is a finger in play only. Before the main menu (logo, intro, splash) and in the menus it does nothing,
+and the left button is the finger there whether the right one is held or not (`verifyRightButtonBeforeMenu` in
+`tests/win32_input.cpp`).
 
 There is no map key: the map is the pause menu's first page, so Esc, B, Applications or Start open it.
 

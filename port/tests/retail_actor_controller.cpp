@@ -1,5 +1,6 @@
 #include "retail_actor_controller.h"
 #include "retail_world.h"
+#include "session_animation_rig.h"
 
 #include <cmath>
 #include <functional>
@@ -49,8 +50,8 @@ struct Host final : RetailDirectPlayerHost {
         if (onSelect) onSelect();
         // Synthetic intervals test the real phase/guard primitive. Production
         // must supply the genuine catalog and original reload host, separately.
-        const auto result = selectRetailAnimation(state.animation, request, 0, 100,
-                                                  state.movementFlags, false, weapon);
+        const auto result = session_animation::select(state.animation, request, 0, 100,
+                                                      state.movementFlags, false, weapon);
         require(!result.reloadRocket, "Fixture must not hide a required rocket reload");
     }
     void checkWeaponReload() override { calls.push_back("reload"); if (onReload) onReload(); }
@@ -289,7 +290,7 @@ void animationBodyComposition() {
                 close(f.body->body()->GetLinearVelocity().y,20),
                 "Root scene callback observes sampled rootZ and actual matrix-transformed body velocity");
     };
-    const auto step=advanceRetailAnimation(f.state.animation,50,&root,absolute,true);
+    const auto step=session_animation::advance(f.state.animation,50,&root,absolute,true);
     f.controller->applyAnimationStep(step);
     require(f.state.animation.cursor==50 && close(f.state.animation.cachedRoot[0],50) &&
             close(f.state.animation.cachedRoot[1],100) && close(f.state.animation.cachedRoot[2],150),
@@ -309,7 +310,7 @@ void animationBodyComposition() {
     f.host.onRoot={};
     f.body->body()->SetLinearVelocity(b2Vec2(7,8));
     f.state.animation.rootMotion=false;
-    const auto held=advanceRetailAnimation(f.state.animation,1,&root,absolute,true);
+    const auto held=session_animation::advance(f.state.animation,1,&root,absolute,true);
     f.controller->applyAnimationStep(held);
     require(f.body->body()->GetLinearVelocity().x==7 && f.body->body()->GetLinearVelocity().y==8 &&
             close(f.owner.rootZCm,153), "Absent velocity intent preserves actual body velocity while root sample advances");

@@ -6,6 +6,7 @@
 // after every frame must hash to the original digest (FNV-1a 64 over the same text).
 // The rig is the shared Player test fixture (tests/retail_player_fixture.h, OG-262).
 #include "retail_player_fixture.h"
+#include "session_animation_rig.h"
 
 #include "retail_animation.h"
 
@@ -280,7 +281,7 @@ void og643Checks() {
     root.transform = CityAnimationTransform::translation;
     root.keys = CityAnimationKeys{{188000, {1.5f, -2.5f, 7.f, 0.f}}, {188100, {1.5f, -42.5f, 7.f, 0.f}}};
     const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    const auto step = advanceRetailAnimation(clock, 10.f, &root, identity, true);
+    const auto step = session_animation::advance(clock, 10.f, &root, identity, true);
     require(step.bodyVelocity && near((*step.bodyVelocity)[0], 0.f) && near((*step.bodyVelocity)[1], -4.f),
             "the first step after setAnim does not start from the new clip's own root (4 m/s ahead)");
     clock.cachedRoot = {3.f, 4.f, 5.f};

@@ -7,8 +7,10 @@
 // evaluate 0x336af9, ~ 0x336d85) with MenuManager::setText / getText, ScriptManager::isInCinematic and
 // Vehicle::explode 0x3130a1 as logged endpoints. Replayed on RetailSetUsUpTheBomb and through
 // RetailMissionConditions (the slot's evaluate / cause / presentation).
-// Script opcode 74 (SetUsUpTheBomb 0x33a6f0) through RetailScriptExecution: the named Vehicle explodes through
-// RetailMissionHooks::explodeVehicle; unbound, a non-Vehicle target and a speculative wouldFail are checked.
+// Script opcode 74 (SetUsUpTheBomb 0x33a6f0) as a world session runs it (world_host_script_host_rig.h): the named native
+// Vehicle explodes once when the timer ends; a target that is no Vehicle registers nothing.
+#include "world_host_script_host_rig.h"
+
 #include "retail_hud.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
@@ -236,14 +238,14 @@ void identityTargets()
                   "PhotographQuickly without a name");
     require(list.size() == 2, "the name-keyed kinds without a name add nothing");
 
-    // wouldFail: the bomb copy fails (duration 0) without Vehicle::explode; the DriveWell slot then throws.
+    // The slot of a failing bomb (duration 0) explodes its Vehicle once, and its deletion explodes nothing.
     RetailMissionConditions bombs;
     require(bombs.add(RetailSetUsUpTheBomb(0, [&] { ++explodes; })), "bomb added");
-    require(bombs.wouldFail(false, {}, noLookup) == std::optional<int32_t>(-1) && explodes == 0,
-            "wouldFail tests the BeQuick timer only: no Vehicle::explode");
-    const auto update = bombs.update(16, false, {}, noLookup);
-    require(update.failureCause == -1 && explodes == 1 && bombs.size() == 0,
-            "update: the failing bomb explodes once and the list is cleared");
+    RetailMissionConditionSlots slots(bombs);
+    slots.setFrame({false, {}, noLookup});
+    require(!slots.evaluate(0, 16) && slots.cause(0) == -1 && explodes == 1, "the failing bomb explodes once, cause -1");
+    slots.remove(0);
+    require(explodes == 1 && bombs.size() == 0, "Mission::clearConditions: the bomb is deleted without another explode");
     list.clear();
 
     requireThrows([] { RetailSetUsUpTheBomb(10, {}); }, "unbound host: Vehicle::explode 0x003130a1",
@@ -251,69 +253,43 @@ void identityTargets()
 }
 
 // ---------------------------------------------------------------- Script opcode 74 SetUsUpTheBomb 0x33a6f0
-std::vector<uint8_t> word(int32_t value)
-{
-    const auto bits = static_cast<uint32_t>(value);
-    return {static_cast<uint8_t>(bits >> 24), static_cast<uint8_t>(bits >> 16), static_cast<uint8_t>(bits >> 8),
-            static_cast<uint8_t>(bits)};
-}
-std::vector<uint8_t> text(std::string_view value)
-{
-    auto bytes = word(static_cast<int32_t>(value.size()));
-    bytes.insert(bytes.end(), value.begin(), value.end());
-    return bytes;
-}
-
 void opcode74()
 {
-    for (const int mode : {0, 1, 2}) { // 0 bound, 1 explodeVehicle unbound, 2 the target is no Vehicle
-        RetailScriptObjectIndex objects;
-        objects.category.fill(-1);
-        RetailScriptObjectRecord record;
-        record.tag = mode == 2 ? 5 : 3;
-        record.metatype = 0;
-        objects.category[0] = record.tag;
-        objects.objects.emplace("BombCar", record);
-        RetailTravelHooks travel;
-        travel.objects = &objects;
-        RetailMissionTextState missionText;
-        travel.missionText = &missionText;
-        RetailMissionConditions conditions;
-        RetailMissionHooks hooks;
-        hooks.conditions = &conditions;
-        std::vector<std::string> exploded;
-        if (mode != 1) hooks.explodeVehicle = [&](std::string_view name) { exploded.emplace_back(name); };
-        auto payload = word(1000);
-        const auto name = text("BombCar");
-        payload.insert(payload.end(), name.begin(), name.end());
-        RetailScriptExecution script(CityScriptProgram{{CityScriptCommand{74, payload}}});
-        script.reset(0, false, 0u);
-        const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
-        std::string error;
-        try {
-            script.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
-        } catch (const RetailScriptError& thrown) {
-            error = thrown.what();
-        }
-        if (mode == 1) {
-            require(error.find("unbound host: Vehicle::explode 0x003130a1") == 0 && conditions.size() == 0,
-                    "opcode 74 without Vehicle::explode was not unbound: " + error);
+    using namespace script_rig;
+    for (const bool isVehicle : {true, false}) {
+        ScriptHostRig rig;
+        RetailVehicle* car = nullptr;
+        // Not enabled: the rig's Vehicle has no bodies, which Vehicle::Stop 0x31326c writes for an enabled one.
+        if (isVehicle) car = &rig.vehicle("BombCar", {}, 0);
+        else rig.npc("BombCar");
+        auto script = rig.run({{{74, scriptPayload(1000, "BombCar")}}});
+        script->vm().executeRunningScripts(16);
+        require(script->state(0) == RetailScriptState::locked, "opcode 74 is done at once");
+        if (!isVehicle) {
+            require(rig.conditionList.size() == 0, "opcode 74 over a non-Vehicle (s_type != 3) registers nothing");
             continue;
         }
-        require(error.empty(), "opcode 74: " + error);
-        if (mode == 2) {
-            require(conditions.size() == 0 && exploded.empty(), "opcode 74 over a non-Vehicle (s_type != 3) registers nothing");
-            continue;
-        }
-        require(conditions.size() == 1 && conditions.cause(0) == -1 && exploded.empty(),
+        require(rig.conditionList.size() == 1 && rig.conditionList.cause(0) == -1 && !car->state().exploding,
                 "opcode 74 registers MissionConditionSetUsUpTheBomb without exploding");
-        auto update = conditions.update(999, false, {}, noLookup);
-        require(!update.failureCause && update.timerMs == 1000 && exploded.empty(), "the bomb timer runs");
-        update = conditions.update(16, false, {}, noLookup);
-        require(!update.failureCause && update.timerMs == 1 && exploded.empty(), "one millisecond left");
-        update = conditions.update(16, false, {}, noLookup);
-        require(update.failureCause == -1 && exploded == std::vector<std::string>{"BombCar"} && conditions.size() == 0,
+        // The Mission's own way to the condition (RetailMissionHost::evaluateCondition / drawCondition).
+        auto& mission = rig.missionCallees;
+        const auto shown = [&] {
+            mission.slots.beginDraw();
+            mission.drawCondition(0);
+            return mission.slots.drawn().timerMs;
+        };
+        rig.log.take();
+        require(mission.evaluateCondition(0, 999) && shown() == 1000 && !car->state().exploding, "the bomb timer runs");
+        require(mission.evaluateCondition(0, 16) && shown() == 1 && !car->state().exploding, "one millisecond left");
+        require(rig.log.take().empty(), "no call before the end of the timer");
+        require(!mission.evaluateCondition(0, 16) && mission.conditionCause(0) == -1 && car->state().exploding,
                 "expired: Vehicle::explode on the opcode's Vehicle");
+        const auto rows = rig.log.take();
+        require(std::count(rows.begin(), rows.end(), "explode BombCar") == 1 &&
+                    std::count(rows.begin(), rows.end(), "vehicle recordDestroyedVehicle") == 1,
+                "the Vehicle explodes once");
+        mission.deleteCondition(0);
+        require(rig.conditionList.size() == 0 && rig.log.take().empty(), "the deleted condition explodes nothing");
     }
 }
 } // namespace

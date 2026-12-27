@@ -610,7 +610,10 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
     const auto& mesh = ground.heightMap.meshes.front();
     RetailHeightTerrain terrain(mesh, ground.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
+    // Every slot of a new controller is on the ground (OG-196), where it makes cliff bodies as soon as a triangle is selected. This
+    // one lives as long as `world`: its slot 1 stays off the ground, so that `colliders` below is the only owner of cliffs.
     RetailHeightController height(terrain, world, 2);
+    height.setGroundState(1, false);
     size_t checked = 0;
     for (size_t b = 0; b < mesh.buffers.size(); ++b)
         for (size_t off = 0; off < mesh.buffers[b].indices.size(); off += 3) {

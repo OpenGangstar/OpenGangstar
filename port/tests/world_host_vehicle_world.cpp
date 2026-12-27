@@ -12,6 +12,7 @@
 // --assets: the same statistics rows over the retail AchievementManager catalogue (constants), and the
 // ScriptManager rows over the retail Script table (loadCityScriptProgram).
 #include "world_host_vehicle_world.h"
+#include "world_host_script_host_rig.h"
 
 #include "metatype_loader.h"
 #include "navigation_loader.h"
@@ -487,14 +488,6 @@ void eventRows() {
     }
 }
 
-std::vector<std::uint8_t> scriptText(const std::string &value) {
-    const auto n = static_cast<std::uint32_t>(value.size());
-    std::vector<std::uint8_t> bytes{static_cast<std::uint8_t>(n >> 24), static_cast<std::uint8_t>(n >> 16),
-                                    static_cast<std::uint8_t>(n >> 8), static_cast<std::uint8_t>(n)};
-    bytes.insert(bytes.end(), value.begin(), value.end());
-    return bytes;
-}
-
 void scriptRows() {
     Rig rig;
     // Before loadScript (no ScriptManager state): taggedKilled throws, the blocking test is the
@@ -502,34 +495,21 @@ void scriptRows() {
     require(!rejection([&] { rig.part->taggedKilled(); }).empty() && !rig.part->blockingCommandsSkipped(),
             "no ScriptManager state");
     // ScriptManager +0x60 from five TagForKill 0x33a59c commands (two NPCs, A tagged three times).
-    RetailScriptObjectIndex objects;
-    objects.category.fill(-1);
-    std::int32_t metatype = 0;
-    for (const char *name : {"A", "B"}) {
-        RetailScriptObjectRecord record;
-        record.tag = 5;
-        record.metatype = metatype;
-        objects.category[metatype++] = 5;
-        objects.objects.emplace(name, record);
-    }
-    RetailTravelHooks travel;
-    travel.objects = &objects;
-    RetailMissionHooks mission;
-    mission.tagKillTarget = [](std::string_view) {};
-    mission.actorKilled = [](std::string_view) { return false; };
-    mission.clearKilledTarget = [](std::string_view) {};
-    const CityScriptCommand a{85, scriptText("A")}, b{85, scriptText("B")};
-    RetailScriptExecution scripts({{a, b, a, b, a, {91, {}}}});
-    scripts.unlock(0, 0, 0);
-    scripts.execute(0, 0, 0, [](const CityScriptCommand &, std::int32_t) { return false; }, [] {}, [] {}, false, &travel,
-                    {}, &mission);
-    rig.scripts = &scripts.vm();
-    require(scripts.vm().manager().taggedCount == 5, "five TagForKill commands");
+    script_rig::ScriptHostRig world;
+    auto &npcA = world.npc("A");
+    auto &npcB = world.npc("B");
+    const CityScriptCommand a{85, script_rig::scriptPayload("A")}, b{85, script_rig::scriptPayload("B")};
+    const auto scripts = world.run({{a, b, a, b, a, {91, {}}}});
+    scripts->vm().executeRunningScripts(0);
+    rig.scripts = &scripts->vm();
+    require(scripts->vm().manager().taggedCount == 5, "five TagForKill commands");
+    for (auto *npc : {&npcA, &npcB}) // NPC::tagForKill 0x2fd661 with true sets +356 bit 0x100000
+        require((npc->flags356Word() & 0x100000u) && (npc->flags() & 4u), std::string("TagForKill marks the NPC ") + (npc == &npcA ? "A" : "B"));
     std::set<std::string> replayed;
     for (std::int32_t count = 5; count >= 0; --count) {
-        require(scripts.vm().manager().taggedCount == count, "tag count");
+        require(scripts->vm().manager().taggedCount == count, "tag count");
         rig.part->taggedKilled();
-        const auto row = "count=" + std::to_string(count) + " -> " + std::to_string(scripts.vm().manager().taggedCount);
+        const auto row = "count=" + std::to_string(count) + " -> " + std::to_string(scripts->vm().manager().taggedCount);
         for (const auto &l : section("taggedKilled"))
             if (l.rfind("count=" + std::to_string(count) + " ", 0) == 0) {
                 require(l == row, "taggedKilled " + row + ", original " + l);

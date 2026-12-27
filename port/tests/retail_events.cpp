@@ -6,8 +6,12 @@
 #include "filesystem.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
-#include "retail_player_test_words.h"
+#include "retail_game_object_manager.h"
+#include "world_host_script_host_rig.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <functional>
 #include <new>
 #include <optional>
@@ -304,148 +308,110 @@ void testCapacity()
     }
     require(threw, "a 201st pending attach must not alias pendingAttachCount");
 }
-// ---- RetailScriptExecution delegation to RetailScriptVm (OG-115) ----
+// ---- script commands on the session's interpreter (OG-115) ----
 
-std::vector<uint8_t> word(int32_t value)
-{
-    const auto bits = static_cast<uint32_t>(value);
-    return {static_cast<uint8_t>(bits >> 24), static_cast<uint8_t>(bits >> 16), static_cast<uint8_t>(bits >> 8),
-            static_cast<uint8_t>(bits)};
-}
+using script_rig::ScriptHostRig;
+using script_rig::scriptPayload;
 
-std::vector<uint8_t> text(const std::string& value)
-{
-    auto bytes = word(static_cast<int32_t>(value.size()));
-    bytes.insert(bytes.end(), value.begin(), value.end());
-    return bytes;
-}
-
-const auto ignore = [](const CityScriptCommand&, int32_t) -> bool {
-    throw std::runtime_error("RetailScriptExecution called the retired dispatch fallback.");
-};
+constexpr int32_t anyLength = 16; // milliseconds of an update whose length no command here reads
 
 void testWaitTiming()
 {
     // OG-114 oracle: Wait(400) at 100 ms ticks completes on the 6th call (the first call only
     // loads the counter). The retired native interpreter completed it on the 5th.
-    RetailScriptExecution scripts({{{57, word(400)}}});
-    scripts.unlock(0, -1, 0);
-    int saves = 0, refreshes = 0;
+    ScriptHostRig rig;
+    const auto scripts = rig.run({{{57, scriptPayload(400)}}});
     for (int call = 1; call <= 6; ++call) {
-        require(scripts.state(0) == RetailScriptState::active, "Wait finished before call " + std::to_string(call));
-        scripts.execute(0, 100, 0, ignore, [&] { ++refreshes; }, [&] { ++saves; });
-        require(scripts.vm().counter(0) == (call < 6 ? 400 - 100 * (call - 1) : -1), "Wait counter");
+        require(scripts->state(0) == RetailScriptState::active, "Wait finished before call " + std::to_string(call));
+        scripts->vm().executeRunningScripts(100);
+        require(scripts->vm().counter(0) == (call < 6 ? 400 - 100 * (call - 1) : -1), "Wait counter");
     }
-    require(scripts.state(0) == RetailScriptState::locked && saves == 1 && refreshes == 1,
+    require(scripts->state(0) == RetailScriptState::locked && rig.k37->saves == 1 && rig.k37->refreshes == 1,
             "Wait(400) did not finish on the 6th 100 ms call");
     // Wait(0) completes on the 2nd call.
-    RetailScriptExecution zero({{{57, word(0)}}});
-    zero.unlock(0, -1, 0);
-    zero.execute(0, 16, 0, ignore, [] {}, [] {});
-    require(zero.state(0) == RetailScriptState::active, "Wait(0) finished on its first call");
-    zero.execute(0, 16, 0, ignore, [] {}, [] {});
-    require(zero.state(0) == RetailScriptState::locked, "Wait(0) did not finish on its second call");
+    const auto zero = rig.run({{{57, scriptPayload(0)}}});
+    zero->vm().executeRunningScripts(anyLength);
+    require(zero->state(0) == RetailScriptState::active, "Wait(0) finished on its first call");
+    zero->vm().executeRunningScripts(anyLength);
+    require(zero->state(0) == RetailScriptState::locked, "Wait(0) did not finish on its second call");
 }
 
-std::string unboundMessage(const std::function<void()>& body)
+void testObjectiveWithoutMission()
 {
-    try {
-        body();
-    } catch (const RetailScriptError& error) {
-        return error.what();
-    }
-    return {};
+    // MissionObjective without a Mission: ScriptManager::missionObjective 0x33e8d5 tests +0x3c and does nothing.
+    ScriptHostRig rig;
+    rig.missionLoaded = false;
+    const auto scripts = rig.run({{{66, scriptPayload(16398)}}});
+    scripts->vm().executeRunningScripts(anyLength);
+    require(scripts->state(0) == RetailScriptState::locked && rig.log.rows.empty() && rig.text.currentMessage == -1 &&
+                rig.text.hudRequests == 0,
+            "MissionObjective without a Mission did something");
 }
 
-void testUnboundHost()
+void testWaitShot()
 {
-    // WaitCheckpoint needs LevelObject::s_type, positions and checkpoint data that no native hook backs.
-    RetailScriptExecution checkpoint({{{64, text("Checkpoint_A")}}});
-    checkpoint.unlock(0, -1, 0);
-    RetailTravelHooks travel;
-    std::vector<std::string> activated;
-    travel.setActive = [&](std::string_view name, bool active) { activated.push_back(std::string(name) + (active ? "+" : "-")); };
-    const auto message = unboundMessage([&] {
-        checkpoint.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel);
-    });
-    require(message == "unbound host: LevelObject::s_type (objectCategory) [script 0 opcode 64 record 0]",
-            "WaitCheckpoint did not report its unbound host: " + message);
-    require(activated == std::vector<std::string>{"Checkpoint_A+"}, "checkpoint enable did not reach setActive");
-    // A host method with no backend at all (WaitShot: LevelObject::isPhotographed).
-    RetailScriptExecution shot({{{88, text("Target")}}});
-    shot.unlock(0, -1, 0);
-    require(unboundMessage([&] { shot.execute(0, 16, 0, ignore, [] {}, [] {}); }) ==
-                "unbound host: LevelObject::isPhotographed 0x002f1441 [script 0 opcode 88 record 0]",
-            "WaitShot did not report LevelObject::isPhotographed");
-    // Commands whose native hook is missing do not fall back or succeed silently.
-    RetailScriptExecution objective({{{66, word(16398)}}});
-    objective.unlock(0, -1, 0);
-    require(unboundMessage([&] { objective.execute(0, 16, 0, ignore, [] {}, [] {}); }).rfind(
-                "unbound host: Mission::objective 0x003363bd", 0) == 0,
-            "MissionObjective without the Mission text state was not reported");
+    // WaitShot (88, 0x33a484) reads the vt+0x68 isPhotographed of its target on every update: an NPC's is +356 bit 17
+    // (0x2fd46d), a Vehicle's +344 bit 15 (0x307b45), any other LevelObject's is false (0x2f1441). Then the highlight
+    // and the point on the map go.
+    ScriptHostRig rig;
+    auto& person = rig.npc("Target");
+    auto& car = rig.vehicle("Car");
+    rig.marker("Place");
+    const auto shot = [&](const char* name, const std::function<void()>& photograph) {
+        const auto scripts = rig.run({{{88, scriptPayload(name)}}});
+        rig.log.take();
+        for (int frame = 0; frame < 3; ++frame) scripts->vm().executeRunningScripts(anyLength);
+        require(scripts->state(0) == RetailScriptState::active && rig.log.take().empty(),
+                std::string("WaitShot did not wait for the photograph of ") + name);
+        if (!photograph) return;
+        photograph();
+        scripts->vm().executeRunningScripts(anyLength);
+        const auto rows = rig.log.take();
+        require(scripts->state(0) == RetailScriptState::locked && rows.size() >= 2 &&
+                    rows[0] == std::string("showHighlight ") + name + " -1" &&
+                    rows[1] == std::string("displayOnMinimap ") + name + " 0",
+                std::string("WaitShot did not end at the photograph of ") + name);
+    };
+    shot("Target", [&] { person.flags356Word() |= 0x20000u; });
+    shot("Car", [&] { car.aiFlags() |= 0x8000u; });
+    shot("Place", {});
 }
 
 void testCheckpointCompletion()
 {
     // WaitCheckpoint (64) end to end: activation, completion inside the radius, the tail's
     // Mission::message(-1) and PlayerTest +312/+368/+372 stores, and the script's end.
-    RetailScriptObjectIndex objects;
-    objects.category.fill(-1);
-    objects.category[0] = 6;
-    RetailScriptObjectRecord gate;
-    gate.tag = 6;
-    gate.metatype = 0;
-    gate.position = {100, 200, 0};
-    gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, true};
-    objects.objects.emplace("Gate", gate);
-    RetailMissionTextState missionText;
+    ScriptHostRig rig;
+    auto& car = rig.vehicle("aLincoln_00");
+    auto& gate = rig.checkpoint("Gate", {100, 200, 0}, 150, true);
+    auto& missionText = rig.text;
     missionText.currentMessage = 0x4010; // an objective still in the box
     missionText.lastObjectiveText = 0x4010;
-    RetailPlayerScriptState player;
-    player.nearVehicle = testWord("aLincoln_00");
-    player.moveToTarget = testWord("aLincoln_00");
-    std::array<float, 3> position{1000, 200, 0};
-    std::vector<std::string> log;
-    RetailTravelHooks travel;
-    travel.objects = &objects;
-    travel.missionText = &missionText;
-    travel.player = &player;
-    travel.occupiedVehicle = [] { return std::string_view{}; };
-    travel.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
-        if (name == "Player") return position;
-        return std::nullopt;
-    };
-    travel.playerCarState = [] { return std::optional<int32_t>(0); };
-    travel.setActive = [&](std::string_view name, bool active) { log.push_back(std::string(name) + (active ? "+" : "-")); };
-    travel.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
-    RetailMissionHooks mission;
-    mission.wantedLevel = [] { return 0; };
-    const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) {
-        log.push_back("sound " + std::to_string(cue.soundId));
-    };
-    RetailScriptExecution scripts({{{64, text("Gate")}}});
-    scripts.unlock(0, -1, 0);
-    int saves = 0;
-    const auto tick = [&] { scripts.execute(0, 16, 0, ignore, [] {}, [&] { ++saves; }, false, &travel, audio, &mission); };
-    tick();
-    require(log == std::vector<std::string>{"Gate+"} && scripts.state(0) == RetailScriptState::active,
+    auto& player = rig.ScriptRigBase::player->scriptState();
+    const auto word = rig.ScriptRigBase::player->objectWords().word(&car);
+    player.nearVehicle = word;
+    player.moveToTarget = word;
+    rig.placePlayer({1000, 200, 0});
+    const auto scripts = rig.run({{{64, scriptPayload("Gate")}}});
+    rig.log.take();
+    scripts->vm().executeRunningScripts(anyLength);
+    require(gate.enabled() && scripts->state(0) == RetailScriptState::active,
             "checkpoint did not activate and wait outside its radius");
-    position = {150, 250, 0};
-    tick();
-    require(log == std::vector<std::string>{"Gate+", "stop Player", "Gate-"} && saves == 1 &&
-                scripts.state(0) == RetailScriptState::locked,
+    require(rig.log.take() == std::vector<std::string>{"enable Gate", "displayOnMinimap Gate 1"},
+            "the calls of a waiting checkpoint differ");
+    rig.placePlayer({150, 250, 0});
+    scripts->vm().executeRunningScripts(anyLength);
+    require(rig.log.take() == std::vector<std::string>{"displayOnMinimap Gate 0", "stop Player", "disable Gate"} &&
+                !gate.enabled() && rig.k37->saves == 1 && scripts->state(0) == RetailScriptState::locked,
             "checkpoint completion did not stop the player, release the marker and finish");
     require(missionText.currentMessage == -1 && missionText.unknown8 == 0 && missionText.unknown12 == 0 && missionText.hud.textId == -1 &&
                 missionText.hud.durationMs == 0 && missionText.hud.slot == 9 && missionText.hudRequests == 1 &&
                 missionText.lastObjectiveText == 0x4010 && !player.nearVehicle && !player.moveToTarget,
             "Mission::message(-1) or the PlayerTest +312/+368 stores differ");
     // Mission::message(id) shows the box for 3 s and plays sound 224 only when the id changes.
-    RetailScriptExecution objective({{{66, word(0x4011)}, {66, word(0x4011)}}});
-    mission.showObjective = [&](uint32_t id) { log.push_back("objective " + std::to_string(id)); };
-    objective.unlock(0, -1, 0);
-    log.clear();
-    objective.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission);
-    require(log == std::vector<std::string>{"objective 16401", "sound 224", "objective 16401"} &&
+    const auto objective = rig.run({{{66, scriptPayload(0x4011)}, {66, scriptPayload(0x4011)}}});
+    objective->vm().executeRunningScripts(anyLength);
+    require(rig.log.take() == std::vector<std::string>{"sound 224"} && objective->state(0) == RetailScriptState::locked &&
                 missionText.currentMessage == 0x4011 && missionText.lastObjectiveText == 0x4011 && missionText.hud.textId == 0x4011 &&
                 missionText.hud.durationMs == 3000 && missionText.unknown8 == 3000 && missionText.hudRequests == 3,
             "Mission::objective/message state or sound 224 differ");
@@ -454,354 +420,298 @@ void testCheckpointCompletion()
 void testStopObjectAndCarCheckpoint()
 {
     // OG-174: StopObject (99, 0x33a280) is findObject + LevelObject::Stop (vtable +0x70); it never
-    // exits a vehicle (ActorGetOut is opcode 39, 0x33af0c). Bound, it reaches travel.stopObject;
-    // unbound, it reports LevelObject::Stop.
-    std::vector<std::string> log;
-    RetailTravelHooks stopping;
-    stopping.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
-    RetailScriptExecution stop({{{99, text("aVan_00")}}});
-    stop.unlock(0, -1, 0);
-    stop.execute(0, 16, 0, ignore, [] {}, [] {}, false, &stopping);
-    require(log == std::vector<std::string>{"stop aVan_00"} && stop.state(0) == RetailScriptState::locked,
-            "StopObject did not stop the van through travel.stopObject");
-    RetailTravelHooks none;
-    RetailMissionHooks mission;
-    RetailScriptExecution unboundStop({{{99, text("aVan_00")}}});
-    unboundStop.unlock(0, -1, 0);
-    require(unboundMessage([&] { unboundStop.execute(0, 16, 0, ignore, [] {}, [] {}, false, &none, {}, &mission); }) ==
-                "unbound host: LevelObject::Stop 0x00316839 [script 0 opcode 99 record 0]",
-            "StopObject without travel.stopObject did not report LevelObject::Stop");
+    // exits a vehicle (ActorGetOut is opcode 39, 0x33af0c).
+    ScriptHostRig rig;
+    auto& van = rig.vehicle("aVan_00", {120, 210, 0}, 0);
+    rig.seatPlayer(&van);
+    const auto stop = rig.run({{{99, scriptPayload("aVan_00")}}});
+    rig.log.take();
+    stop->vm().executeRunningScripts(anyLength);
+    require(rig.log.take() == std::vector<std::string>{"stop aVan_00"} && stop->state(0) == RetailScriptState::locked &&
+                (rig.ScriptRigBase::player->movementState().movementFlags & 0x400u) != 0,
+            "StopObject did not stop the van, or the player left it");
+    rig.seatPlayer(nullptr);
 
     // WaitCheckpointCar (105, metatype 23) with the player out of the required car: the checkpoint
-    // is disabled and the car highlighted (showHighlight 1 -> trackVehicle). Seated, the command
-    // tests isEnabled of the checkpoint it disabled, answered by travel.checkpointEnabled from the
-    // state setActive writes (false), enables it again and completes.
-    RetailScriptObjectIndex objects;
-    objects.category.fill(-1);
-    objects.category[23] = 6;
-    RetailScriptObjectRecord gate;
-    gate.tag = 6;
-    gate.metatype = 23;
-    gate.position = {100, 200, 0};
-    gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, true};
-    objects.objects.emplace("Gate", gate);
-    RetailMissionTextState missionText;
-    RetailPlayerScriptState player;
-    bool seated = false;
-    std::array<float, 3> position{120, 210, 0};
-    RetailTravelHooks travel;
-    travel.objects = &objects;
-    travel.missionText = &missionText;
-    travel.player = &player;
-    travel.occupiedVehicle = [&] { return seated ? std::string_view("aVan_00") : std::string_view{}; };
-    travel.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
-        if (name == "Player" || name == "aVan_00") return position;
-        return std::nullopt;
-    };
-    travel.playerCarState = [] { return std::optional<int32_t>(0); };
-    bool gateEnabled = false;
-    travel.setActive = [&](std::string_view name, bool active) {
-        if (name == "Gate") gateEnabled = active;
-        log.push_back(std::string(name) + (active ? "+" : "-"));
-    };
-    travel.trackVehicle = [&](std::string_view name, bool tracked) {
-        log.push_back("track " + std::string(name) + (tracked ? " on" : " off"));
-    };
-    travel.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
-    mission.wantedLevel = [] { return 0; };
-    const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) {
-        log.push_back("sound " + std::to_string(cue.soundId));
-    };
-    auto payload = text("Gate");
-    const auto car = text("aVan_00");
-    payload.insert(payload.end(), car.begin(), car.end());
-    RetailScriptExecution drive({{{105, payload}}});
-    drive.unlock(0, -1, 0);
-    const auto tick = [&] { drive.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); };
-    log.clear();
-    tick();
-    require(log == std::vector<std::string>{"Gate+", "track aVan_00 on", "Gate-", "sound 224"} &&
-                drive.state(0) == RetailScriptState::active && missionText.currentMessage == 0x3023,
+    // is disabled and the car highlighted. Seated, the command tests isEnabled of the checkpoint it
+    // disabled, enables it again and completes.
+    auto& gate = rig.checkpoint("Gate", {100, 200, 0}, 150, true, 23);
+    rig.placePlayer({120, 210, 0});
+    const auto drive = rig.run({{{105, scriptPayload("Gate", "aVan_00")}}});
+    rig.k33.recordHighlights = true;
+    rig.log.take();
+    drive->vm().executeRunningScripts(anyLength);
+    require(rig.log.take() == std::vector<std::string>{"enable Gate", "showHighlight aVan_00 1", "displayOnMinimap aVan_00 1",
+                                                       "disable Gate", "displayOnMinimap Gate 0", "sound 224"} &&
+                !gate.enabled() && drive->state(0) == RetailScriptState::active && rig.text.currentMessage == 0x3023,
             "WaitCheckpointCar on foot did not hide the checkpoint, highlight the van and show 0x3023");
-    seated = true;
-    // Without the query, isEnabled of the disabled checkpoint stays an explicit unbound error.
-    RetailScriptExecution unknown({{{105, payload}}});
-    unknown.unlock(0, -1, 0);
-    seated = false;
-    unknown.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission);
-    seated = true;
-    require(unboundMessage([&] { unknown.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); }) ==
-                "unbound host: LevelObject::isEnabled 0x0031683d [script 0 opcode 105 record 0]",
-            "isEnabled of a checkpoint without travel.checkpointEnabled was not reported");
-    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
-        if (name != "Gate") return std::nullopt;
-        return gateEnabled;
-    };
-    log.clear();
-    tick();
-    require(log == std::vector<std::string>{"track aVan_00 off", "Gate+", "stop Player", "Gate-"} &&
-                drive.state(0) == RetailScriptState::locked,
+    rig.seatPlayer(&van);
+    drive->vm().executeRunningScripts(anyLength);
+    require(rig.log.take() == std::vector<std::string>{"showHighlight aVan_00 -1", "displayOnMinimap aVan_00 0", "enable Gate",
+                                                       "displayOnMinimap Gate 0", "stop Player", "stop his aVan_00",
+                                                       "disable Gate"} &&
+                !gate.enabled() && drive->state(0) == RetailScriptState::locked,
             "WaitCheckpointCar did not re-enable its released checkpoint and complete in the van");
+    rig.seatPlayer(nullptr);
 }
 
-// OG-500: WaitCheckpointCar (105) through bindRetailCheckpointMarker, the one binding every CityRender drive site uses.
-// On a metatype 23 checkpoint the player leaving the car disables it (the marker resets) and every later frame on foot
-// tests LevelObject::isEnabled 0x31683d, answered false from the marker (no unbound stop); seated again outside the
-// radius the checkpoint is enabled again (the marker is set from the clock); inside it completes. On a plain checkpoint
-// (scripts 19 / 20: metatype 18) case 105 is case 64: no car test, no disable and no isEnabled while on foot.
-void testCheckpointMarkerBinding()
+// OG-500: WaitCheckpointCar (105). On a metatype 23 checkpoint the player leaving the car disables it, and every later
+// frame on foot finds it disabled (LevelObject::isEnabled 0x31683d) and does not disable it again; seated again outside
+// the radius the checkpoint is enabled again; inside it completes. On a plain checkpoint (scripts 19 / 20: metatype 18)
+// case 105 is case 64: no car test, no disable while on foot.
+void testCarCheckpointKinds()
 {
     for (const int32_t metatype : {23, 18}) {
-        RetailScriptObjectIndex objects;
-        objects.category.fill(-1);
-        objects.category[metatype] = 6;
-        RetailScriptObjectRecord gate;
-        gate.tag = 6;
-        gate.metatype = metatype;
-        gate.position = {100, 200, 0};
-        gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, true};
-        objects.objects.emplace("Gate", gate);
-        RetailMissionTextState missionText;
-        RetailPlayerScriptState player;
-        bool seated = true;
-        std::array<float, 3> position{1000, 2000, 0};
-        RetailTravelHooks travel;
-        travel.objects = &objects;
-        travel.missionText = &missionText;
-        travel.player = &player;
-        travel.occupiedVehicle = [&] { return seated ? std::string_view("aLincoln_00") : std::string_view{}; };
-        travel.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
-            if (name == "Player" || name == "aLincoln_00") return position;
-            return std::nullopt;
+        ScriptHostRig rig;
+        rig.k33.recordHighlights = true;
+        auto& gate = rig.checkpoint("Gate", {100, 200, 0}, 150, true, metatype);
+        auto& car = rig.vehicle("aLincoln_00", {1000, 2000, 0}, 0);
+        rig.placePlayer({1000, 2000, 0});
+        rig.seatPlayer(&car);
+        const auto drive = rig.run({{{105, scriptPayload("Gate", "aLincoln_00")}}});
+        const auto tick = [&] {
+            rig.log.take();
+            drive->vm().executeRunningScripts(anyLength);
+            const auto rows = rig.log.take();
+            const auto count = [&](const char* row) { return std::count(rows.begin(), rows.end(), row); };
+            return std::array<std::ptrdiff_t, 2>{count("enable Gate"), count("disable Gate")};
         };
-        travel.playerCarState = [] { return std::optional<int32_t>(0); };
-        std::vector<std::string> log;
-        travel.trackVehicle = [&](std::string_view name, bool tracked) {
-            log.push_back("track " + std::string(name) + (tracked ? " on" : " off"));
-        };
-        travel.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
-        std::optional<double> marker;
-        double clock = 100;
-        bindRetailCheckpointMarker(travel, "Gate", marker, [&] { return clock; }, nullptr);
-        int queries = 0;
-        const auto bound = travel.checkpointEnabled;
-        travel.checkpointEnabled = [&](std::string_view name) {
-            ++queries;
-            return bound(name);
-        };
-        RetailMissionHooks mission;
-        mission.wantedLevel = [] { return 0; };
-        mission.showObjective = [&](uint32_t id) { log.push_back("objective " + std::to_string(id)); };
-        const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue&) {};
-        auto payload = text("Gate");
-        const auto car = text("aLincoln_00");
-        payload.insert(payload.end(), car.begin(), car.end());
-        RetailScriptExecution drive({{{105, payload}}});
-        drive.unlock(0, -1, 0);
-        const auto tick = [&] { drive.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); };
-        tick(); // seated, outside the radius: enabled, waiting
-        require(marker == std::optional<double>(100) && drive.state(0) == RetailScriptState::active,
-                "WaitCheckpointCar seated did not enable its checkpoint through the marker binding");
-        seated = false;
-        clock = 200;
-        const int before = queries;
-        for (int frame = 0; frame < 4; ++frame) tick();
-        if (metatype == 23) {
-            require(!marker && drive.state(0) == RetailScriptState::active && queries - before == 4,
-                    "WaitCheckpointCar on foot did not disable its checkpoint and answer isEnabled from the marker");
-        } else {
-            require(marker == std::optional<double>(100) && drive.state(0) == RetailScriptState::active &&
-                        queries == before,
-                    "WaitCheckpointCar on a plain checkpoint tested the car or disabled it on foot");
+        using Calls = std::array<std::ptrdiff_t, 2>;
+        require(tick() == Calls{1, 0} && gate.enabled() && drive->state(0) == RetailScriptState::active,
+                "WaitCheckpointCar seated did not enable its checkpoint");
+        rig.seatPlayer(nullptr);
+        for (int frame = 0; frame < 4; ++frame) {
+            const Calls expected{0, metatype == 23 && frame == 0 ? 1 : 0};
+            require(tick() == expected && gate.enabled() == (metatype != 23) && drive->state(0) == RetailScriptState::active,
+                    metatype == 23 ? "WaitCheckpointCar on foot did not disable its checkpoint once"
+                                   : "WaitCheckpointCar on a plain checkpoint tested the car or disabled it on foot");
         }
-        seated = true;
-        clock = 300;
-        tick();
-        require(marker == std::optional<double>(metatype == 23 ? 300 : 100) && drive.state(0) == RetailScriptState::active,
+        rig.seatPlayer(&car);
+        require(tick() == Calls{metatype == 23 ? 1 : 0, 0} && gate.enabled() && drive->state(0) == RetailScriptState::active,
                 "WaitCheckpointCar seated again did not enable its checkpoint again");
-        position = {120, 210, 0};
-        tick();
-        require(!marker && drive.state(0) == RetailScriptState::locked && !log.empty() && log.back() == "stop Player",
+        car.setPosition({120, 210, 0});
+        rig.placePlayer({120, 210, 0});
+        require(tick() == Calls{0, 1} && !gate.enabled() && drive->state(0) == RetailScriptState::locked,
                 "WaitCheckpointCar did not complete at its checkpoint in the car");
-        // Another object's setActive: ignored with nullptr, a logic error with a `missing` text; the query answers
-        // only for its own checkpoint.
-        travel.setActive("Other", true);
-        require(!marker && !bound("Other"), "The checkpoint marker binding answered for another object");
-        bindRetailCheckpointMarker(travel, "Gate", marker, [&] { return clock; }, "Missing test checkpoint.");
-        bool threw = false;
-        try {
-            travel.setActive("Other", true);
-        } catch (const std::logic_error&) {
-            threw = true;
-        }
-        require(threw && !marker, "The checkpoint marker binding did not reject another object");
+        rig.seatPlayer(nullptr);
     }
 }
 
-void testFusedCommands()
-{
-    // SetAnim2, ActorWalkTo, ActorWalkPath (34) and ActorRunPath (35) each reach their native hook once.
-    const auto names = [](const std::string& a, const std::string& b) {
-        auto bytes = text(a);
-        const auto second = text(b);
-        bytes.insert(bytes.end(), second.begin(), second.end());
-        return bytes;
-    };
-    auto anim = text("cut_talk");
-    const auto loop = text("move_idle"), actor = text("Juan_00");
-    anim.insert(anim.end(), loop.begin(), loop.end());
-    anim.insert(anim.end(), actor.begin(), actor.end());
-    RetailScriptExecution scripts({{{7, anim}, {25, names("Juan_00", "Marker_A")}, {34, names("Juan_00", "Path_A")},
-                                    {35, names("Juan_00", "Path_B")}}});
-    scripts.unlock(0, -1, 0);
-    RetailMissionHooks mission;
-    std::vector<std::string> calls;
-    mission.animateActor = [&](const CityScriptActorAnimation& a) { calls.push_back("anim " + a.actor + " " + a.first + " " + *a.loop); };
-    using Action = CityScriptActorMovement::Action;
-    mission.actorMove = [&](const CityScriptActorMovement& m) {
-        const char* kinds[] = {"walkTo", "runTo", "runPath", "walkPath"};
-        calls.push_back(std::string(kinds[static_cast<int>(m.action)]) + " " + m.actor + " " + m.target);
-    };
-    int refreshes = 0;
-    scripts.execute(0, 16, 0, ignore, [&] { ++refreshes; }, [] {}, false, nullptr, {}, &mission);
-    require(calls == std::vector<std::string>{"anim Juan_00 cut_talk move_idle", "walkTo Juan_00 Marker_A",
-                                              "walkPath Juan_00 Path_A", "runPath Juan_00 Path_B"} &&
-                refreshes == 4 && scripts.state(0) == RetailScriptState::locked,
-            "fused commands did not reach their hooks once, in order, with 34 = walk path and 35 = run path");
-    (void)Action::walkTo;
-}
-
-struct StartupWorld {
-    RetailCinematicPhase phase = RetailCinematicPhase::gameplay;
-    std::vector<std::string> log;
-    uint8_t opacity = 255;
-    RetailMissionHooks hooks;
-    RetailTravelHooks travel;
-    std::function<void(const CityAudioCue&)> audio;
-    StartupWorld()
+// An NPC whose vt+0xd0 is recorded: the walk itself needs the weapon in its hand (tests/retail_npc.cpp has its oracle).
+struct Walker final : RetailNpc {
+    using RetailNpc::RetailNpc;
+    script_rig::HostLog* log = nullptr;
+    void walkToLocation(const Point& p) override
     {
-        hooks.cinematicPhase = [this] { return phase; };
-        hooks.setCinematicPhase = [this](RetailCinematicPhase requested, bool skipping) {
-            log.push_back("phase " + std::to_string(static_cast<int>(requested)) + (skipping ? " skip" : ""));
-            phase = skipping && requested == RetailCinematicPhase::leavingStartup ? RetailCinematicPhase::gameplay : requested;
-        };
-        hooks.selectCamera = [this](const CityScriptCamera& camera) {
-            log.push_back("camera " + camera.scene.value_or("follow") + " " + std::to_string(camera.transitionMs));
-        };
-        hooks.setFadeOpacity = [this](uint8_t alpha) { opacity = alpha; };
-        hooks.selectCinematicAnimation = [this](int32_t animation) { log.push_back("bars " + std::to_string(animation)); };
-        hooks.missionState = [] { return 0; };
-        hooks.menuDepth = [] { return 0; };
-        hooks.controlsLocked = [] { return true; };
-        hooks.playerScriptedMovement = [] { return false; };
-        travel.occupiedVehicle = [] { return std::string_view{}; };
-        audio = [this](const CityAudioCue& cue) {
-            log.push_back(std::string(cue.action == CityAudioAction::stop ? "stop " : "play ") + std::to_string(cue.soundId));
-        };
-    }
-    // As the opening runs it: the ScriptManager::update state switch runs first.
-    void advance(RetailScriptExecution& scripts, uint32_t script, bool skip = false)
-    {
-        if (phase == RetailCinematicPhase::enteringStartup) phase = RetailCinematicPhase::startup;
-        if (phase == RetailCinematicPhase::leavingStartup) phase = RetailCinematicPhase::gameplay;
-        scripts.execute(script, 16, 0, ignore, [] {}, [this] { log.push_back("save"); },
-                        skip && phase == RetailCinematicPhase::startup, &travel, audio, &hooks);
+        log->add("walkTo " + std::string(name()) + " " + script_rig::shortNumber(p[0]) + " " + script_rig::shortNumber(p[1]) +
+                 " " + script_rig::shortNumber(p[2]));
     }
 };
 
-void testRetailObjectIndex(const char* root)
+void testFusedCommands()
 {
-    // OG-115 script object index over the retail level records (Checkpoint::Read via the OG-116
-    // GameObjectManager, s_type per LevelObject::Load, Checkpoint::Load field mapping).
+    // SetAnim2, ActorWalkTo, ActorWalkPath (34) and ActorRunPath (35) run once each, in order.
+    ScriptHostRig rig;
+    auto& juan = rig.placed(rig.make<Walker>(rig.peopleWorld), rig.record("Juan_00", 5, {}, 1, -1));
+    juan.log = &rig.log;
+    rig.marker("Marker_A", {500, 0, 0});
+    rig.path("Path_A");
+    rig.path("Path_B");
+    const auto walkFlag = [&](std::vector<CityScriptCommand> commands, bool before) {
+        auto& flags = juan.flags356Word();
+        flags = before ? flags | 0x8000u : flags & ~0x8000u;
+        const auto scripts = rig.run({std::move(commands)});
+        rig.log.take();
+        const int refreshes = rig.k37->refreshes;
+        scripts->vm().executeRunningScripts(anyLength);
+        require(scripts->state(0) == RetailScriptState::locked, "the path commands wait");
+        return std::pair{(juan.flags356Word() & 0x8000u) != 0, rig.k37->refreshes - refreshes};
+    };
+    const auto all = walkFlag({{7, scriptPayload("cut_talk", "move_idle", "Juan_00")},
+                               {25, scriptPayload("Juan_00", "Marker_A")},
+                               {34, scriptPayload("Juan_00", "Path_A")},
+                               {35, scriptPayload("Juan_00", "Path_B")}},
+                              false);
+    std::vector<std::string> calls;
+    for (auto& row : rig.log.take())
+        if (row.rfind("front ", 0) != 0 && row.rfind("direction ", 0) != 0) calls.push_back(std::move(row));
+    require(calls == std::vector<std::string>{"setAnimation Juan_00 cut_talk 1 000", "setNextAnimation Juan_00 move_idle 1 000",
+                                              "walkTo Juan_00 500 0 0",
+                                              "setNextAnimation Juan_00 -1 1 000", "setPathToFollow Juan_00 Path_A",
+                                              "removeAI Juan_00", "addAI Juan_00 1", "setNextAnimation Juan_00 -1 1 000",
+                                              "setPathToFollow Juan_00 Path_B", "removeAI Juan_00", "addAI Juan_00 1"},
+            "the four commands did not run once each, in order");
+    require(all.second == 4 && all.first, "35 did not leave NPC +356 bit 0x8000 (run) or an event refresh is missing");
+    // NPC +356 bit 0x8000: 34 clears it (walk path), 35 sets it (run path).
+    require(!walkFlag({{34, scriptPayload("Juan_00", "Path_A")}}, true).first, "34 is not the walk path");
+    require(walkFlag({{35, scriptPayload("Juan_00", "Path_A")}}, false).first, "35 is not the run path");
+}
+
+// ---- the retail level objects through the session's GameObjectManager and LevelObject::Load
+
+struct RetailRecords final : RetailGameObjectFactory {
+    // The kind that LoadGameObject dispatched to, by its tag, and the fields that Checkpoint::Load kept.
+    std::map<RetailLevelObject*, int32_t> kind;
+    std::map<RetailLevelObject*, RetailScriptCheckpointFields> checkpoints;
+    RetailLevelObjectFactory& scenes;
+    explicit RetailRecords(RetailLevelObjectFactory& factory) : scenes(factory) {}
+    std::shared_ptr<RetailLevelObject> plain(RetailLevelObjectWorld& world, CityGameObjectBasic basic, int32_t tag)
+    {
+        auto object = std::make_shared<RetailLevelObject>(world);
+        basic.model.clear(); // the records are the subject, not their scenes
+        basic.node.clear();
+        object->load(std::move(basic), scenes);
+        kind.emplace(object.get(), tag);
+        return object;
+    }
+    std::shared_ptr<RetailLevelObject> gate(RetailLevelObjectWorld& world, RetailCheckpointRecord record, int32_t tag)
+    {
+        const auto fields = retailCheckpointLoad(record);
+        auto object = plain(world, std::move(record.marker.basic), tag);
+        checkpoints.emplace(object.get(), fields);
+        return object;
+    }
+    std::shared_ptr<RetailLevelObject> createVehicle(RetailLevelObjectWorld& w, RetailVehicleRecord r) override { return plain(w, r.basic, 3); }
+    std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld& w, RetailWeaponRecord r) override { return plain(w, r.basic, 4); }
+    std::shared_ptr<RetailLevelObject> createNpc(RetailLevelObjectWorld& w, RetailNpcRecord r) override { return plain(w, r.basic, 5); }
+    std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld& w, RetailCheckpointRecord r) override { return gate(w, std::move(r), 6); }
+    std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld& w, RetailCheckpointRecord r) override { return gate(w, std::move(r), 13); }
+    std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld& w, RetailSceneCameraRecord r) override { return plain(w, r.basic, 7); }
+    std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld& w, RetailMarkerRecord r) override { return plain(w, r.basic, 10); }
+    std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld& w, RetailRocketRecord r) override { return plain(w, r.basic, 12); }
+    std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld& w, RetailPathRecord r) override { return plain(w, r.basic, 14); }
+    std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld& w, RetailItemRecord r) override { return plain(w, r.marker.basic, 15); }
+    void createSpawnPoint(RetailLevelObjectWorld&, RetailSpawnPointRecord) override {}
+};
+
+void testRetailObjects(const char* root)
+{
     ResourceFileSystem files(root);
     const auto city = loadCityAssets(files);
-    const auto index = buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(files));
-    const auto category = [&](const char* name) {
-        const auto* record = index.find(name);
-        require(record && record->metatype >= 0, std::string("missing retail object ") + name);
-        return index.category[record->metatype];
+    const auto metatypes = loadCityMetatypeCatalog(files);
+    ScriptHostRig rig;
+    RetailLevelObjectTables tables;
+    tables.setup();
+    RetailRecords records(rig.factory);
+    RetailGameObjectManager manager({tables, metatypes, rig.pools, rig.graph, rig.targets, rig.targets, rig.factory, records});
+    for (const auto& district : city.districts) manager.load(district.objectsPath, district.objects);
+    const auto find = [&](const std::string& name) -> RetailLevelObject& {
+        for (const auto& [object, tag] : records.kind)
+            if (object->name() && name == object->name()) return *object;
+        throw std::runtime_error("missing retail object " + name);
     };
+    const auto category = [&](const char* name) { return tables.category[static_cast<uint8_t>(find(name).metatype())]; };
     require(category("aLincoln_00") == 3 && category("Juan_00") == 5 && category("CheckpointWalk_c2m0") == 6 &&
                 category("Marker_StoleCar_00") == 10,
             "retail s_type categories differ from the record types");
-    const auto* walk = index.find("CheckpointWalk_c2m0");
-    require(walk->checkpoint && walk->checkpoint->radius > 0, "opening checkpoint lost its radius");
-    size_t checkpoints = 0, mismatched = 0;
-    // Every name keeps its first record; a metatype whose records disagree on the type would make
-    // s_type depend on load order. The retail data has none.
-    std::map<int32_t, int32_t> typeOfMetatype;
-    for (const auto& [name, record] : index.objects) {
-        checkpoints += record.checkpoint.has_value();
-        if (record.metatype < 0) continue;
-        const auto [it, inserted] = typeOfMetatype.emplace(record.metatype, record.tag);
-        mismatched += !inserted && it->second != record.tag;
+    require(records.checkpoints.at(&find("CheckpointWalk_c2m0")).radius > 0, "opening checkpoint lost its radius");
+    // LevelObject::Load 0x316fed fills s_type at the first Load of a metatype: a metatype whose records disagree on
+    // the type would make s_type depend on the load order. The retail data has none.
+    size_t mismatched = 0;
+    std::map<int32_t, int32_t> kindOfMetatype;
+    for (const auto& [object, tag] : records.kind) {
+        const auto metatype = object->metatype();
+        if (metatype < 0) continue;
+        const auto [it, inserted] = kindOfMetatype.emplace(metatype, tag);
+        mismatched += !inserted && it->second != tag;
     }
-    require(checkpoints > 0 && mismatched == 0, "retail metatypes mix record types: " + std::to_string(mismatched));
-    std::cout << "retail_events: " << index.objects.size() << " named level objects, " << checkpoints
-              << " checkpoints indexed\n";
+    require(!records.checkpoints.empty() && mismatched == 0, "retail metatypes mix record types: " + std::to_string(mismatched));
+    std::cout << "retail_events: " << records.kind.size() << " level objects, " << records.checkpoints.size()
+              << " checkpoints loaded\n";
 }
+
+// The opening on the session's interpreter. ScriptManager::update's state switch (4 to 5, 6 to 0) runs before the scripts.
+struct Opening {
+    static constexpr uint32_t startup = 94, mission = 17;
+    ScriptHostRig rig;
+    std::unique_ptr<RetailScriptExecution> scripts;
+    explicit Opening(const CityScriptProgram& program, std::vector<CityMissionDefinition> missions)
+    {
+        rig.missionObject.load(std::move(missions));
+        rig.sceneCamera("SceneCamera_C2M0_07", {7, 0, 0});
+        rig.sceneCamera("SceneCamera_C2M0_08", {8, 0, 0});
+        rig.k36.scene = [this] {
+            const auto& scene = rig.cameraManager.sceneCamera;
+            return !scene ? std::string("none") : "SceneCamera_C2M0_0" + script_rig::shortNumber(scene->position[0]);
+        };
+        scripts = rig.run(program, std::nullopt);
+        scripts->reset(0, false, startup);
+        rig.cameraManager.setTouchScreenInputs(true);
+        rig.log.take();
+    }
+    void advance()
+    {
+        if (rig.manager.state == 4) rig.manager.state = 5;
+        if (rig.manager.state == 6) rig.manager.state = 0;
+        const int saves = rig.k37->saves;
+        scripts->vm().execute(startup, 16);
+        if (rig.k37->saves != saves) rig.log.add("save");
+        for (auto& row : rig.log.take())
+            if (row != "controlLock") trace.push_back(std::move(row)); // the fades lock the controls on every update
+            else ++locks;
+    }
+    // ScriptManager::skipCutscene's stores for the scripts (0x33d3f1). The state 3 / 6 that takes them back is
+    // ScriptManager::setState's, which has its oracle in tests/world_host_script_manager.cpp.
+    void skip()
+    {
+        scripts->vm().skipBlockingCommands();
+        scripts->worldFields().cutsceneSkipped = true;
+    }
+    std::vector<std::string> trace;
+    int locks = 0;
+    int32_t fade() const { return scripts->vm().manager().fadeIntensity; }
+};
 
 void testRetailOpening(const char* root)
 {
-    testRetailObjectIndex(root);
+    testRetailObjects(root);
     ResourceFileSystem files(root);
     const auto program = loadCityScriptProgram(files);
-    constexpr uint32_t startup = 94, mission = 17;
+    const auto missions = loadCityMissions(files);
     {
-        RetailScriptExecution scripts(program);
-        StartupWorld world;
-        scripts.reset(0, false, startup);
+        Opening opening(program, missions);
+        auto& scripts = *opening.scripts;
         int ticks = 0;
         bool sawVisible = false;
-        while (scripts.state(startup) != RetailScriptState::locked && ticks < 2500) {
-            world.advance(scripts, startup);
-            sawVisible |= world.opacity == 0;
+        while (scripts.state(Opening::startup) != RetailScriptState::locked && ticks < 2500) {
+            opening.advance();
+            sawVisible |= opening.fade() == 0;
             ++ticks;
         }
         // 1 tick to enter state 4, FadeIn 2000 (126 ticks), Wait 2000/5000/7000 (126/313/438 ticks,
         // each one tick longer than the retired interpreter), FadeOut 2000, and the state-6 tick.
         require(ticks == 1132, "startup script 94 handed off after " + std::to_string(ticks) + " ticks, not 1132");
         const std::vector<std::string> expected{
-            "phase 4", "camera SceneCamera_C2M0_08 0", "camera SceneCamera_C2M0_07 20000", "play 4", "bars 1",
-            "bars -1", "stop 4", "phase 6", "save"};
-        require(world.log == expected, "startup host trace differs");
-        require(sawVisible && world.opacity == 255 && scripts.state(mission) == RetailScriptState::active,
+            "popTo Tutorial 11", "setState 4", "camera 3 NULL 0 SceneCamera_C2M0_08", "camera 3 NULL 20 SceneCamera_C2M0_07",
+            "playEx 4", "introAnimation 1", "introAnimation -1", "soundStop 4", "setState 6", "save"};
+        require(opening.trace == expected && opening.locks == 252, "startup host trace differs");
+        require(sawVisible && opening.fade() == 255 && scripts.state(Opening::mission) == RetailScriptState::active,
                 "startup fades or UnlockScript(17) differ");
-        require(scripts.worldFields().missionSkipFade && !scripts.worldFields().touchScreenInputs,
+        auto& mission = opening.rig.missionObject;
+        require(mission.fields().skipFade && !opening.rig.cameraManager.touchScreenInputsEnabled(),
                 "startup FadeOut/CamSet fields differ");
         // beginMission: script 17 runs FadeOut(0) and blocks in MissionStart.
-        RetailMissionHooks begin;
-        std::optional<uint32_t> selected;
-        int32_t duration = 0;
-        uint8_t opacity = 77; // unchanged: the startup's FadeOut already left s_fadeIntensity at 255
-        auto phase = world.phase;
-        begin.cinematicPhase = [&] { return phase; };
-        begin.controlsLocked = [] { return false; };
-        begin.menuDepth = [] { return 0; };
-        begin.missionState = [] { return 0; };
-        begin.setFadeOpacity = [&](uint8_t alpha) { opacity = alpha; };
-        begin.startMission = [&](uint32_t id, int32_t ms) { selected = id; duration = ms; };
-        scripts.execute(mission, 0, 0, ignore, [] {}, [] {}, false, nullptr, {}, &begin);
-        require(selected == 0u && duration == -1 && opacity == 77 && scripts.vm().commandIndex(mission) == 1 &&
-                scripts.state(mission) == RetailScriptState::active,
+        scripts.vm().execute(Opening::mission, 0);
+        // Mission::start 0x3363d1 with duration -1 and the skipped fade: straight to state 2 with the title for 3000 ms.
+        require(mission.fields().currentMissionId == 0 && mission.getState() == 2 && opening.rig.text.unknown8 == 3000 &&
+                    opening.fade() == 255 && scripts.vm().commandIndex(Opening::mission) == 1 &&
+                    scripts.state(Opening::mission) == RetailScriptState::active,
                 "script 17 did not select mission 0 and block in MissionStart");
     }
     {
-        // Skip: the first advance enters state 4; the second runs ScriptManager::skipCutscene and
-        // finishes the startup in the same tick, resuming blocking commands at state 6.
-        RetailScriptExecution scripts(program);
-        StartupWorld world;
-        scripts.reset(0, false, startup);
-        world.advance(scripts, startup, true);
-        require(scripts.state(startup) == RetailScriptState::active, "skip finished before the cinematic began");
-        world.log.clear();
-        world.advance(scripts, startup, true);
+        // Skip: the first update enters state 4; the skip then finishes the startup in the next one.
+        Opening opening(program, missions);
+        auto& scripts = *opening.scripts;
+        opening.advance();
+        require(scripts.state(Opening::startup) == RetailScriptState::active, "skip finished before the cinematic began");
+        opening.trace.clear();
+        opening.skip();
+        opening.advance();
         const std::vector<std::string> expected{
-            "camera SceneCamera_C2M0_08 0", "camera SceneCamera_C2M0_07 0", "bars 1", "bars -1", "stop 4",
-            "phase 6 skip", "phase 0", "save"};
-        require(world.log == expected && scripts.state(startup) == RetailScriptState::locked &&
-                    world.opacity == 255 && !scripts.vm().areBlockingCommandsSkipped() &&
-                    !scripts.worldFields().cutsceneSkipped,
+            "camera 3 NULL 0 SceneCamera_C2M0_08", "camera 3 NULL 0 SceneCamera_C2M0_07", "introAnimation 1",
+            "introAnimation -1", "soundStop 4", "setState 6", "setState 0", "save"};
+        require(opening.trace == expected && scripts.state(Opening::startup) == RetailScriptState::locked &&
+                    opening.fade() == 255 && opening.rig.manager.state == 0,
                 "skipped startup trace differs");
     }
 }
@@ -1127,11 +1037,12 @@ int main(int argc, char** argv)
         testDestroyedPendingReceiver();
         testCapacity();
         testWaitTiming();
-        testUnboundHost();
+        testObjectiveWithoutMission();
+        testWaitShot();
         testFusedCommands();
         testCheckpointCompletion();
-    testStopObjectAndCarCheckpoint();
-        testCheckpointMarkerBinding();
+        testStopObjectAndCarCheckpoint();
+        testCarCheckpointKinds();
         testScriptManagerUpdate();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailOpening(argv[2]);
     } catch (const std::exception& error) {

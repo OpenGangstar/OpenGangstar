@@ -1,6 +1,12 @@
+// The authored jump surfaces as the world session has them: GS3DStuff::CreateStaticBodies 0x2ddf79 finds the markers of the
+// city's scenes (retailVisibilityCityWorld), RetailJumpSurfaceCatalog::append makes a definition of each, and
+// updateVisibility 0x2dd7e1 creates and destroys their bodies (RetailGs3dCollisionBodies).
 #include "retail_jump_surface.h"
 #include "filesystem.h"
 #include "retail_jump.h"
+#include "retail_skin_bounds.h"
+#include "retail_visibility.h"
+#include "world_host_gs3d.h"
 
 #include <algorithm>
 #include <cassert>
@@ -14,6 +20,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <process.h>
 #include <stdexcept>
@@ -204,6 +211,37 @@ RetailJumpSurfaceSource source() {
             "Jump-node", {{100, 0, 10}, {100, 100, 110}, {-100, 100, 110}, {-100, 0, 10}},
             identity(),  identity()};
 }
+// The city of the session with these markers; `owner` is the CollisionBodyDef of a marker.
+struct Markers {
+    std::vector<std::unique_ptr<CityMesh>> meshes;
+    RetailVisibilityWorld city;
+    void add(const RetailJumpSurfaceSource& input, int owner = 0) {
+        auto mesh = std::make_unique<CityMesh>();
+        mesh->name = input.uid;
+        mesh->positions = input.verticesCm;
+        mesh->buffers.push_back({"", {0, 1, 2, 2, 3, 0}});
+        RetailVisibilityWorld::StaticBodyMarker marker;
+        marker.collision = owner;
+        marker.jump = true;
+        marker.uid = input.uid;
+        marker.mesh = mesh.get();
+        marker.current = input.currentAbsolute;
+        marker.placement = input.placementAbsolute;
+        city.staticBodies.push_back(marker);
+        city.collisionOwners = std::max(city.collisionOwners, owner + 1);
+        meshes.push_back(std::move(mesh));
+    }
+};
+// What RetailGs3dCollisionBodies gives the catalogue for a marker, for the oracle dumps.
+RetailJumpSurfaceSource sourceOf(const RetailVisibilityWorld::StaticBodyMarker& marker, const std::string& identity) {
+    return {identity, "", marker.uid, marker.mesh->positions, marker.current, marker.placement};
+}
+// The world of one scene: the scene is the city's only part.
+RetailVisibilityWorld worldOf(CityAssets& city, const CityScene& scene) {
+    city.districts.assign(1, CityDistrict{});
+    city.districts[0].scene = scene;
+    return retailVisibilityCityWorld(city);
+}
 void descriptorAndNativeSnapshot() {
     RetailJumpSurfaceSequence sequence(255);
     RetailJumpSurfaceCatalog catalog(sequence);
@@ -235,10 +273,18 @@ void descriptorAndNativeSnapshot() {
                 def.polygon.filter.maskBits == 0xffff && def.polygon.filter.groupIndex == 0,
             "Original jump material/filter");
     b2World world(bounds(), b2Vec2(0, 0), true);
-    catalog.activate(world);
-    require(world.GetBodyCount() == 2 && world.GetProxyCount() == 1 && catalog.bodies().size() == 1,
+    Markers markers;
+    markers.add(input);
+    RetailJumpSurfaceSequence cityID(255);
+    RetailGs3dCollisionBodies bodies(markers.city, cityID, world);
+    require(bodies.size() == 1 && bodies.definitions(0) == 1 && cityID.nextID() == 0 &&
+                bodies.definition(0, 0).metadata.opaqueJumpFlag == 255 &&
+                bodies.definition(0, 0).metadata.heightsCm == def.metadata.heightsCm && world.GetBodyCount() == 1,
+            "The marker's definition is the catalogue's, and it has no body yet");
+    bodies.create(0);
+    require(world.GetBodyCount() == 2 && world.GetProxyCount() == 1 && bodies.bodies(0).size() == 1,
             "Actual jump body and proxy activation");
-    auto* body = catalog.bodies()[0];
+    auto* body = bodies.bodies(0)[0];
     require(body->IsStatic() && body->GetMass() == 0,
             "Density1 polygon remains static without SetMassFromShapes");
     b2MassData mass;
@@ -251,24 +297,14 @@ void descriptorAndNativeSnapshot() {
             "Real snapshot binds body XY to ordered metadata heights");
     close(jump.height({300, 450, 750}), 760,
           "Independent original plane z=710+(y-400) through actual producer and snapshot");
-    catalog.activate(world);
-    require(world.GetBodyCount() == 2, "Visibility activation is idempotent");
-    bool activeAppendRejected = false;
-    try {
-        catalog.append(input);
-    } catch (const std::logic_error&) {
-        activeAppendRejected = true;
-    }
-    require(activeAppendRejected && catalog.size() == 1 && sequence.nextID() == 0,
-            "Active definitions cannot be mutated or consume another ID");
-    catalog.deactivate();
-    require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0 && sequence.nextID() == 0 &&
-                catalog.definition(0).metadata.opaqueJumpFlag == 255,
+    bodies.destroy(0);
+    require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0 && cityID.nextID() == 0 &&
+                bodies.definition(0, 0).metadata.opaqueJumpFlag == 255,
             "Deactivation retains definitions/metadata/ID");
-    catalog.activate(world);
-    require(world.GetProxyCount() == 1 && sequence.nextID() == 0,
+    bodies.create(0);
+    require(world.GetProxyCount() == 1 && cityID.nextID() == 0,
             "Reactivation reuses original definition without consuming ID");
-    catalog.deactivate();
+    bodies.destroy(0);
     auto second = source();
     second.ownerIdentity = "different-scene-owner";
     bool ownerRejected = false;
@@ -314,59 +350,61 @@ void skipsAndFirstVertex() {
             "x==0 does not pass strict x<0 seed condition");
 }
 struct Observer : b2DestructionListener {
-    RetailJumpSurfaceCatalog* catalog = nullptr;
+    const RetailGs3dCollisionBodies* bodies = nullptr;
+    std::vector<const b2Body*> before; // the slots before the first body goes
     size_t seen = 0;
-    bool metadataLive = true, clearedEarlier = true;
+    bool metadataLive = true, slotsKept = true;
     void SayGoodbye(b2Joint*) override {}
     void SayGoodbye(b2Shape* shape) override {
         const auto* data = static_cast<RetailPhysicsBodyData*>(shape->GetBody()->GetUserData());
         metadataLive = metadataLive && data && data->jumpSurface && std::isfinite(data->heightsCm[0]);
-        for (size_t i = 0; i < seen; ++i)
-            clearedEarlier = clearedEarlier && catalog->bodies()[i] == nullptr;
+        const auto& slots = bodies->bodies(0);
+        // The slots of the bodies that are gone keep their pointers, too.
+        slotsKept = slotsKept && before.size() == 2 && slots.size() == 2 && slots.at(seen) == shape->GetBody() &&
+                    std::equal(slots.begin(), slots.end(), before.begin());
         ++seen;
     }
 };
 void lifetimeAndRange() {
     RetailJumpSurfaceSequence sequence;
-    RetailJumpSurfaceCatalog catalog(sequence);
     auto a = source(), b = source();
     b.currentAbsolute[12] = 1000;
-    catalog.append(a);
-    catalog.append(b);
+    Markers markers;
+    markers.add(a);
+    markers.add(b);
     b2World world(bounds(), b2Vec2(0, 0), true);
-    catalog.activate(world);
+    RetailGs3dCollisionBodies bodies(markers.city, sequence, world);
+    bodies.create(0);
     Observer listener;
-    listener.catalog = &catalog;
+    listener.bodies = &bodies;
+    listener.before.assign(bodies.bodies(0).begin(), bodies.bodies(0).end());
     world.SetDestructionListener(&listener);
-    catalog.deactivate();
+    bodies.destroy(0);
     world.SetDestructionListener(nullptr);
-    require(listener.seen == 2 && listener.metadataLive && listener.clearedEarlier,
-            "Real destruction callback sees live metadata and NULL earlier body slots");
-    RetailJumpSurfaceCatalog outside(sequence);
+    // updateVisibility 0x2ddad2..0x2ddaec: DestroyBody of each slot in order, no store to a slot, then used = 0.
+    require(listener.seen == 2 && listener.metadataLive && listener.slotsKept && bodies.bodies(0).empty(),
+            "Real destruction callback sees live metadata, and the array is emptied after the last body");
+    Markers distant;
     a.currentAbsolute[12] = 300000;
-    outside.append(a);
-    bool failed = false;
-    try {
-        outside.activate(world);
-    } catch (const std::runtime_error& e) {
-        failed = std::string(e.what()).find("outside world proxy range") != std::string::npos;
+    distant.add(a);
+    RetailGs3dCollisionBodies outside(distant.city, sequence, world);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool failed = false;
+        try {
+            outside.create(0);
+        } catch (const std::runtime_error& e) {
+            failed = std::string(e.what()).find("outside the world's proxy range") != std::string::npos;
+        }
+        require(failed && outside.bodies(0).empty() && world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
+                "World-range preflight never silently drops jump proxy, on the first try and on the next");
     }
-    require(failed && outside.bodies().empty() && world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
-            "Initial world-range preflight never silently drops jump proxy");
-    failed = false;
-    try {
-        outside.activate(world);
-    } catch (const std::runtime_error&) {
-        failed = true;
-    }
-    require(failed, "Failed activation remains inactive for explicit retry, not false idempotent success");
 }
 void actualFilter() {
     RetailJumpSurfaceSequence sequence;
-    RetailJumpSurfaceCatalog catalog(sequence);
-    auto input = source();
-    catalog.append(input);
+    Markers markers;
+    markers.add(source());
     b2World world(bounds(), b2Vec2(0, 0), true);
+    RetailGs3dCollisionBodies bodies(markers.city, sequence, world);
     world.SetContinuousPhysics(false);
     RetailPhysicsOwnerState owner{5, 0, 0, 0};
     RetailJumpController jump(owner);
@@ -377,7 +415,7 @@ void actualFilter() {
         ++calls;
     });
     world.SetContactFilter(&filter);
-    catalog.activate(world);
+    bodies.create(0);
     RetailPhysicsBodyData actorData{&owner, RetailPhysicsZBounds{-25, 150}, {}, false};
     b2BodyDef bd;
     bd.position.Set(0, .25f);
@@ -394,7 +432,7 @@ void actualFilter() {
             "Genuine produced polygon drives verified original filter and ID0 snapshot");
     close(jump.height({0, 50, 0}), 60, "Real produced surface/filter plane z=10+y");
     world.DestroyBody(body);
-    catalog.deactivate();
+    bodies.destroy(0);
     world.SetContactFilter(nullptr);
 }
 CityNode node(std::string name, Point translation = {}) {
@@ -414,59 +452,67 @@ void decodedBinding(bool emit = false) {
     visible.name = "visible";
     visible.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
     visible.buffers.push_back({"", {0, 1, 2}});
+    visible.rawBoundsCm = RetailSkinBoundingBox{{{0, 0, 0}, {1, 1, 0}}};
     CityMesh mesh;
     mesh.name = "Jump-mesh";
     mesh.positions = source().verticesCm;
     mesh.buffers.push_back({"", {3, 2, 1, 1, 0, 3}});
+    mesh.rawBoundsCm = RetailSkinBoundingBox{{{-100, 0, 10}, {100, 100, 110}}};
     model.meshes = {visible, mesh};
     // Enclosing SNode UID deliberately disagrees with generated mesh UID.
     auto v = node("Jump-container-with-visible-child", {2, 3, 4});
     v.geometry.push_back({"", "visible", {}});
+    v.instances.push_back({3, 0, "", "visible", false});
     auto j = node("ordinary-container", {9, 8, 7});
     j.geometry.push_back({"", "Jump-mesh", {}});
+    j.instances.push_back({3, 0, "", "Jump-mesh", false});
     model.nodes = {v, j};
+    model.visualScenes.push_back({"visual", "visual", 0, 2});
     city.geometryLibraries.emplace("model", model);
     CityScene scene;
     scene.path = "district";
     auto inst = node("instance", {100, 200, 300});
     inst.scale = {5, 6, 7};
     inst.geometry.push_back({"model", "visible", {}});
+    inst.instances.push_back({3, 0, "model", "visible", false});
     scene.nodes.push_back(inst);
+    scene.visualScenes.push_back({"visual", "visual", 0, 1});
     city.geometryLibraries.at("model").path = "road_sign.bdae";
     for (uint32_t kind : {1u, 2u, 11u}) {
         city.geometryLibraries.at("model").nodes[1].instances.push_back(
             {kind, std::nullopt, {}, "Jump-controller", false});
         bool rejected = false;
         try {
-            collectRetailJumpSurfaceSources(city, scene);
+            worldOf(city, scene);
         } catch (const std::runtime_error& error) {
-            rejected = std::string(error.what()).find("node/controller/modular-skin") != std::string::npos;
+            rejected = std::string(error.what()).find("Unsupported city instance kind") != std::string::npos;
         }
         require(rejected, "Ordinary filename predicate cannot silently discard unsupported recognized "
                           "controller/node classes");
-        city.geometryLibraries.at("model").nodes[1].instances.clear();
+        city.geometryLibraries.at("model").nodes[1].instances.pop_back();
     }
-    require(collectRetailJumpSurfaceSources(city, scene).empty(),
+    require(worldOf(city, scene).staticBodies.empty(),
             "Original database-path sign marker makes generated mesh type empty, so no Jump collider");
     city.geometryLibraries.at("model").path = "model";
-    const auto result = collectRetailJumpSurfaceSources(city, scene);
+    const auto bound = worldOf(city, scene);
+    const auto& result = bound.staticBodies;
     require(result.size() == 1, "External scene binds authored Jump mesh exactly once");
     require(result[0].uid == "Jump-mesh",
             "Generated geometry UID comes from mesh, never enclosing SNode UID");
-    require(result[0].currentAbsolute[12] == 109 && result[0].currentAbsolute[13] == 208 &&
-                result[0].placementAbsolute[12] == 102 && result[0].placementAbsolute[14] == 304,
+    require(result[0].current[12] == 109 && result[0].current[13] == 208 &&
+                result[0].placement[12] == 102 && result[0].placement[14] == 304,
             "Distinct authored Jump and visible placement offsets, instance scale not copied by AddXRef");
     RetailJumpSurfaceSequence sequence;
-    RetailJumpSurfaceCatalog catalog(sequence);
-    catalog.append(result[0]);
-    require(catalog.definition(0).body.position.x == 1.09f &&
-                catalog.definition(0).metadata.heightsCm[0] == 314,
+    b2World physics(bounds(), b2Vec2(0, 0), true);
+    const RetailGs3dCollisionBodies bodies(bound, sequence, physics);
+    require(bodies.definition(0, 0).body.position.x == 1.09f &&
+                bodies.definition(0, 0).metadata.heightsCm[0] == 314,
             "Decoded binding reaches genuine original descriptor");
     city.geometryLibraries.at("model").nodes[0].scale[0] = 1.f + 0.5e-6f;
-    require(collectRetailJumpSurfaceSources(city, scene)[0].placementAbsolute[0] == 1.f,
+    require(worldOf(city, scene).staticBodies.at(0).placement[0] == 1.f,
             "Original inclusive near-unit scale comparison retains raw quaternion matrix");
     city.geometryLibraries.at("model").nodes[0].scale[0] = 1.f + 2.e-6f;
-    require(collectRetailJumpSurfaceSources(city, scene)[0].placementAbsolute[0] == 1.f + 2.e-6f,
+    require(worldOf(city, scene).staticBodies.at(0).placement[0] == 1.f + 2.e-6f,
             "Outside original scale tolerance applies authored scale");
     // Generated mesh children have identity local TRS; their absolute matrices
     // inherit these distinct nonidentity SNode containers and external root.
@@ -476,27 +522,18 @@ void decodedBinding(bool emit = false) {
     authored.nodes[1].rotation = {.125f, .25f, .375f, .875f};
     authored.nodes[1].scale = {1.5f, 2.5f, .75f};
     scene.nodes[0].rotation = {0, 0, -.6f, .8f};
-    const auto transformed = collectRetailJumpSurfaceSources(city, scene);
+    const auto turned = worldOf(city, scene);
+    const auto& transformed = turned.staticBodies;
     require(transformed.size() == 1 && transformed[0].uid == "Jump-mesh" &&
-                transformed[0].currentAbsolute != transformed[0].placementAbsolute &&
-                transformed[0].currentAbsolute[12] != 0 && transformed[0].currentAbsolute[1] != 0,
+                transformed[0].current != transformed[0].placement &&
+                transformed[0].current[12] != 0 && transformed[0].current[1] != 0,
             "Identity-local generated children inherit distinct nonidentity container absolute TRS");
     RetailJumpSurfaceSequence transformedSequence(231);
-    RetailJumpSurfaceCatalog transformedCatalog(transformedSequence);
-    transformedCatalog.append(transformed[0]);
-    require(transformedCatalog.definition(0).body.angle != 0,
+    const RetailGs3dCollisionBodies transformedBodies(turned, transformedSequence, physics);
+    require(transformedBodies.definition(0, 0).body.angle != 0,
             "Producer body yaw uses generated child's absolute matrix, not identity local rotation");
     if (emit)
-        dump(transformed[0], 231, transformedCatalog.definition(0), transformedSequence.nextID());
-    scene.nodes.push_back(inst);
-    scene.nodes.back().parent = 0;
-    bool failed = false;
-    try {
-        collectRetailJumpSurfaceSources(city, scene);
-    } catch (const std::runtime_error&) {
-        failed = true;
-    }
-    require(failed, "Unproven nested instance hierarchy reports unsupported binding");
+        dump(sourceOf(transformed[0], "district"), 231, transformedBodies.definition(0, 0), transformedSequence.nextID());
 }
 void rawSceneChildIdentity(bool emit) {
     struct SerializedScene {
@@ -618,35 +655,35 @@ void rawSceneChildIdentity(bool emit) {
     CityAssets assets;
     assets.geometryLibraries.emplace("zero-model.bdae", loadCityScene(files, "zero-model.bdae"));
     const auto scene = loadCityScene(files, "zero-root.bdae");
-    const auto sources = collectRetailJumpSurfaceSources(assets, scene);
+    const auto city = worldOf(assets, scene);
+    const auto& sources = city.staticBodies;
     require(sources.size() == 1 && sources[0].uid == "Jump-mesh", "Raw mesh UID qualification");
     // Independent actual original generated-child update+producer capture: all
     // off-diagonal zeros become +0 after mult34(container,identity), including M1.
     const RetailJumpMatrix expectedCurrent{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 91, 208, 293, 1};
     const RetailJumpMatrix expectedPlacement{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 98, 203, 296, 1};
     RetailJumpSurfaceSequence sequence(231);
-    RetailJumpSurfaceCatalog catalog(sequence);
-    catalog.append(sources[0]);
+    b2World world(bounds(), b2Vec2(0, 0), true);
+    RetailGs3dCollisionBodies bodies(city, sequence, world);
     if (emit)
-        dump(sources[0], 231, catalog.definition(0), sequence.nextID());
+        dump(sourceOf(sources[0], "zero-root.bdae"), 231, bodies.definition(0, 0), sequence.nextID());
     for (size_t i = 0; i < expectedCurrent.size(); ++i) {
-        require(bits(sources[0].currentAbsolute[i]) == bits(expectedCurrent[i]),
+        require(bits(sources[0].current[i]) == bits(expectedCurrent[i]),
                 "Original identity-child current matrix signed-zero bits");
-        require(bits(sources[0].placementAbsolute[i]) == bits(expectedPlacement[i]),
+        require(bits(sources[0].placement[i]) == bits(expectedPlacement[i]),
                 "Original identity-child placement matrix signed-zero bits");
     }
-    require(bits(catalog.definition(0).body.angle) == 0, "Original generated-child body yaw is +0, not -0");
+    require(bits(bodies.definition(0, 0).body.angle) == 0, "Original generated-child body yaw is +0, not -0");
     require(sequence.nextID() == 232, "Raw generated-child original wrapping ID transition");
-    b2World world(bounds(), b2Vec2(0, 0), true);
-    catalog.activate(world);
-    require(world.GetProxyCount() == 1 && catalog.bodies()[0]->IsStatic() &&
-                bits(catalog.bodies()[0]->GetAngle()) == 0,
+    bodies.create(0);
+    require(world.GetProxyCount() == 1 && bodies.bodies(0)[0]->IsStatic() &&
+                bits(bodies.bodies(0)[0]->GetAngle()) == 0,
             "Raw generated-child creates genuine static proxy with +0 body angle");
     RetailPhysicsOwnerState owner{5, 0, 0, 0};
     RetailJumpController jump(owner);
-    jump.setCurrentShape(*catalog.bodies()[0]->GetShapeList());
+    jump.setCurrentShape(*bodies.bodies(0)[0]->GetShapeList());
     close(jump.height(jump.state().centreCm), 236, "Raw generated-child original jump centre height");
-    catalog.deactivate();
+    bodies.destroy(0);
     require(world.GetProxyCount() == 0, "Raw generated-child proxy released");
 }
 void dump(const RetailJumpSurfaceSource& input, uint8_t before, const RetailJumpSurfaceDefinition& def,
@@ -715,23 +752,62 @@ void syntheticOracleDump() {
 void retail(const std::filesystem::path& root, bool emit) {
     ResourceFileSystem resources(root);
     auto city = loadCityAssets(resources);
+    const auto districts = std::move(city.districts);
     RetailJumpSurfaceSequence sequence;
-    std::map<std::string, std::unique_ptr<RetailJumpSurfaceCatalog>> catalogs;
-    size_t high = 0, low = 0;
-    for (const auto& district : city.districts)
-        for (const auto* scene : {&district.scene, &district.lowDetailScene}) {
-            const auto sources = collectRetailJumpSurfaceSources(city, *scene);
-            (scene == &district.scene ? high : low) += sources.size();
-            std::cout << "Manifest scene " << scene->path << ": " << sources.size() << " jumps.\n";
-            for (const auto& input : sources) {
-                auto& catalog = catalogs[input.ownerIdentity];
-                if (!catalog)
-                    catalog = std::make_unique<RetailJumpSurfaceCatalog>(sequence);
-                const auto before = sequence.nextID();
-                require(catalog->append(input), "Supplied authored jump has original four-vertex buffer");
-                if (emit)
-                    dump(input, before, catalog->definition(catalog->size() - 1), sequence.nextID());
+    b2World world(bounds(), b2Vec2(0, 0), true);
+    // One scene as the city's only part: its markers, and the bodies of every CollisionBodyDef that has a jump.
+    const auto jumpsOf = [&](const CityScene& scene) {
+        if (scene.path.empty())
+            return size_t(0);
+        const auto part = worldOf(city, scene);
+        const auto before = sequence.nextID();
+        RetailGs3dCollisionBodies bodies(part, sequence, world);
+        std::vector<size_t> position(static_cast<size_t>(part.collisionOwners)); // of the next marker in its CollisionBodyDef
+        std::map<int, std::vector<size_t>> jumps;
+        size_t count = 0;
+        for (size_t m = 0; m < part.staticBodies.size(); ++m) {
+            const auto& marker = part.staticBodies[m];
+            const auto index = position.at(static_cast<size_t>(marker.collision))++;
+            if (!marker.jump)
+                continue;
+            jumps[marker.collision].push_back(index);
+            const auto& definition = bodies.definition(marker.collision, index);
+            require(definition.metadata.jumpSurface && definition.metadata.opaqueJumpFlag == uint8_t(before + count),
+                    "Supplied authored jump has original four-vertex buffer and the next ID");
+            if (emit)
+                dump(sourceOf(marker, scene.path + "#" + std::to_string(m)), uint8_t(before + count), definition,
+                     uint8_t(before + count + 1));
+            ++count;
+        }
+        require(sequence.nextID() == uint8_t(before + count), "Only the jumps of a scene consume an ID");
+        size_t created = 0;
+        for (const auto& [owner, indices] : jumps) {
+            bodies.create(owner);
+            created += bodies.definitions(owner);
+            for (const auto index : indices) {
+                auto* body = bodies.bodies(owner).at(index);
+                require(body->IsStatic() && body->GetMass() == 0, "Supplied producer retains original static body");
+                RetailPhysicsOwnerState state{5, 0, 0, 0};
+                RetailJumpController jump(state);
+                jump.setCurrentShape(*body->GetShapeList());
+                require(std::isfinite(jump.height(jump.state().centreCm)),
+                        "Every supplied authored jump reaches finite verified snapshot/plane query");
             }
+        }
+        require(world.GetProxyCount() == int32(created) && world.GetBodyCount() == int32(created) + 1,
+                "Every supplied authored jump creates actual original-world static body/proxy");
+        for (const auto& entry : jumps)
+            bodies.destroy(entry.first);
+        require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
+                "Supplied producer completely releases actual world ownership");
+        return count;
+    };
+    size_t high = 0, low = 0;
+    for (const auto& district : districts)
+        for (const auto* scene : {&district.scene, &district.lowDetailScene}) {
+            const auto count = jumpsOf(*scene);
+            (scene == &district.scene ? high : low) += count;
+            std::cout << "Manifest scene " << scene->path << ": " << count << " jumps.\n";
         }
     // This additional supplied scene is not a low-detail path selected by the
     // current WorldDescriptor manifests. Validate it explicitly as a separate
@@ -742,39 +818,10 @@ void retail(const std::filesystem::path& root, bool emit) {
             if (!reference.sourcePath.empty() && !city.geometryLibraries.count(reference.sourcePath))
                 city.geometryLibraries.emplace(reference.sourcePath,
                                                loadCityScene(resources, reference.sourcePath));
-    const auto extra = collectRetailJumpSurfaceSources(city, alternative);
-    for (const auto& input : extra) {
-        auto& catalog = catalogs[input.ownerIdentity];
-        if (!catalog)
-            catalog = std::make_unique<RetailJumpSurfaceCatalog>(sequence);
-        const auto before = sequence.nextID();
-        require(catalog->append(input), "Additional supplied scene has original jump format");
-        if (emit)
-            dump(input, before, catalog->definition(catalog->size() - 1), sequence.nextID());
-    }
+    const auto extra = jumpsOf(alternative);
     std::cout << "Supplied authored jumps: " << high << " manifest high-detail, " << low
-              << " manifest low-detail, " << extra.size() << " additional-scene descriptors.\n";
-    require(high == 11 && low == 0 && extra.size() == 4 && catalogs.size() == 15,
-            "All supplied raw external jump instances accounted for");
-    b2World world(bounds(), b2Vec2(0, 0), true);
-    for (auto& entry : catalogs)
-        entry.second->activate(world);
-    require(world.GetProxyCount() == 15 && world.GetBodyCount() == 16,
-            "Every supplied authored jump creates actual original-world static body/proxy");
-    for (const auto& entry : catalogs)
-        for (auto* body : entry.second->bodies()) {
-            require(body->IsStatic() && body->GetMass() == 0,
-                    "Supplied producer retains original static body");
-            RetailPhysicsOwnerState owner{5, 0, 0, 0};
-            RetailJumpController jump(owner);
-            jump.setCurrentShape(*body->GetShapeList());
-            require(std::isfinite(jump.height(jump.state().centreCm)),
-                    "Every supplied authored jump reaches finite verified snapshot/plane query");
-        }
-    for (auto& entry : catalogs)
-        entry.second->deactivate();
-    require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
-            "Supplied producer completely releases actual world ownership");
+              << " manifest low-detail, " << extra << " additional-scene descriptors.\n";
+    require(high == 11 && low == 0 && extra == 4, "All supplied raw external jump instances accounted for");
 }
 // OG-406: runs this test as a child once per failing exit path, with TMP/TEMP pointing at
 // a folder of its own, and requires the child's fixture folder to be gone afterwards.

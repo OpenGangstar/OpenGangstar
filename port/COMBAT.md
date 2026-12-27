@@ -510,7 +510,7 @@ The press path, checked against the ARM (logs in port/build/reviews/OG-453/logs)
 * A punch clip's end goes through Character::switchCombatAnimation to 89 (+240 &= ~0x10000000, |= 0x20000000).
 
 The player's clock now holds 144 / 90..95 / 89; `playerPunching()` replaces the `playerPunchMs` stand-in timer. Win32
-reports the F / gamepad Y release (`takePunchRelease`). The lock (getAttackableTarget, the payphone acquire) goes to
+reports the F / gamepad Y release (CONTROLS.md "Keyboard and gamepad"). The lock (getAttackableTarget, the payphone acquire) goes to
 89 through Character::goToCombatIdle as _SetTarget 0x3012c4 does.
 
 Effects: every punch press that runs draws once more from the shared lrand48 stream and plays a swing; the harness

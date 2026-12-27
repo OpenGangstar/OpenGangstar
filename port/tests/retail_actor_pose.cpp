@@ -1,5 +1,6 @@
 #include "retail_actor_pose.h"
 #include "filesystem.h"
+#include "session_animation_rig.h"
 
 #include <cmath>
 #include <cstring>
@@ -123,7 +124,7 @@ void clockComposition()
 {
     auto source = library(); source->tracks.resize(2); auto owner = scene(); auto pose = RetailActorPose::create(source); pose->bind(owner);
     auto* root = owner->root().findUid("Bip01-node"); RetailAnimationClock clock; uint32_t flags = 0;
-    selectRetailAnimation(clock, {202, 1, true, true, false}, 10, 90, flags, false);
+    session_animation::select(clock, {202, 1, true, true, false}, 10, 90, flags, false);
     clock.cursor = 70; clock.cachedRoot = {80, 0, 0};
     CityAnimationChannel clipped{{}, CityAnimationTransform::translation, {{0, {}}, {80, {80, 0, 0, 0}}}, "Bip01-node"};
     constexpr std::array<float, 16> identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
@@ -176,7 +177,7 @@ void retail(const char* directory, bool dump)
     std::vector<Profile> profiles;
     for (uint32_t time : {0u, 1u, 100u, 800u, 1000u, 12345u, 259065u, 259066u, 259067u, 0xffffffffu})
         profiles.push_back({time, 0, 1});
-    for (const auto& clip : loadCityAnimationCatalog(assets, "./anim_ingame.bdae")) {
+    for (const auto& clip : cityAnimationCatalog(*full)) {
         const auto& range = *clip.source;
         profiles.push_back({uint32_t(range.startMs), 0, 1});
         profiles.push_back({uint32_t(range.endMs - 1), 0, 1});

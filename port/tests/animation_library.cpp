@@ -1,5 +1,6 @@
 #include "bres_animation.h"
 #include "retail_animation.h"
+#include "session_animation_rig.h"
 #include "filesystem.h"
 
 #include <cstring>
@@ -158,21 +159,27 @@ void synthetic()
     }
     rejects([](auto& x) { x.word(x.values[0], 0x7f800000); }, "Nonfinite source rejected");
     rejects([](auto& x) { x.word(x.sources[0] + 8, uint32_t(x.scene.bytes.size())); }, "Truncated values rejected");
-    // Exercise the existing clipped/particle route through the shared decoder.
+    // A clip of the catalogue, with its tracks bound to the nodes of the scene.
+    const auto boundClip = [](const CityScene& scene) {
+        auto clips = cityAnimationCatalog(readCityAnimationLibrary(scene));
+        require(clips.size() == 1, "One clip per fixture");
+        bindCityAnimationTracks(clips, scene);
+        return clips.front();
+    };
     Fixture clipped; clipped.tracks({1}, {-100, 0, 50, 100, 200});
     auto node = CityNode{}; node.name = "target"; clipped.scene.nodes.push_back(node);
     const auto clip = clipped.allocate(12);
     clipped.word(clipped.scene.rootOffset + 28, 1); clipped.word(clipped.scene.rootOffset + 32, clip);
     clipped.word(clip, clipped.string("auto_sceneanims_range")); clipped.word(clip + 4, 0); clipped.word(clip + 8, 100);
-    const auto particle = cityParticleClip(readCityAnimationLibrary(clipped.scene), clipped.scene);
+    const auto particle = boundClip(clipped.scene);
     // OG-379: the clip channel is the whole library track (every key, signed source times) plus the clip
     // start, not a trimmed, rebased copy of the keys inside [0, 100].
-    require(particle.name == "AUTO_SceneAnims_Range" && particle.durationMs == 100 &&
+    require(particle.name == "auto_sceneanims_range" && particle.durationMs == 100 &&
             particle.channels.size() == 1 && particle.channels[0].node == 0 &&
             particle.channels[0].clipStartMs == 0 && particle.channels[0].keys.size() == 5 &&
             particle.channels[0].keys[0].timeMs == -100 && particle.channels[0].keys[4].timeMs == 200 &&
             readCityAnimationLibrary(clipped.scene).tracks[0].keys.size() == 5,
-            "Legacy casefold/model binding; the clip channel is the whole source track");
+            "The bound clip channel is the whole source track");
     const auto clipFixture = [](const std::vector<int32_t>& domain, int32_t begin = 0, int32_t end = 100) {
         auto f = std::make_unique<Fixture>(); f->tracks({1}, domain);
         auto n = CityNode{}; n.name = "target"; f->scene.nodes.push_back(n);
@@ -182,7 +189,7 @@ void synthetic()
         return f;
     };
     const auto equal = clipFixture({0, 50, 50, 100});
-    const auto equalClip = cityParticleClip(readCityAnimationLibrary(equal->scene), equal->scene);
+    const auto equalClip = boundClip(equal->scene);
     require(equalClip.channels.size() == 1 && equalClip.channels[0].keys.size() == 4 &&
             equalClip.channels[0].keys[1].timeMs == 50 && equalClip.channels[0].keys[2].timeMs == 50,
             "Clip channel keeps equal key times");
@@ -190,7 +197,7 @@ void synthetic()
     // outside it, and sample through the original search.
     for (const auto& domain : {std::vector<int32_t>{0, 50, 40, 100}, std::vector<int32_t>{0, 50, 200, -5}}) {
         const auto decreasing = clipFixture(domain);
-        const auto clip = cityParticleClip(readCityAnimationLibrary(decreasing->scene), decreasing->scene);
+        const auto clip = boundClip(decreasing->scene);
         require(clip.channels.size() == 1 && clip.channels[0].keys.size() == 4 &&
                 clip.channels[0].keys[2].timeMs == domain[2] && clip.channels[0].keys[3].timeMs == domain[3],
                 "Clip channel loads decreasing key times unchanged, as the original");
@@ -199,25 +206,25 @@ void synthetic()
     // between keys, so the original interpolates across both boundaries instead of holding the nearest key
     // inside the clip; values are k * 10 + 1 (key 0 x is -0).
     const auto edge = clipFixture({-100, 0, 50, 100, 200}, 25, 75);
-    const auto edgeClip = cityParticleClip(readCityAnimationLibrary(edge->scene), edge->scene);
+    const auto edgeClip = boundClip(edge->scene);
     require(edgeClip.durationMs == 50 && edgeClip.channels.size() == 1 && edgeClip.channels[0].clipStartMs == 25,
             "Clip start carried with the whole track");
     auto interpolating = edgeClip.channels[0]; // the fixture's track 0 has sampler selector 0
     interpolating.interpolationSelector = 1;
-    const auto startValue = sampleRetailAnimationChannel(interpolating, 0);
-    const auto endValue = sampleRetailAnimationChannel(interpolating, 50);
+    const auto startValue = session_animation::sample(interpolating, 0);
+    const auto endValue = session_animation::sample(interpolating, 50);
     require(startValue[0] == 11.f + (21.f - 11.f) * 0.5f && endValue[0] == 21.f + (31.f - 21.f) * 0.5f,
             "Clip edges interpolate across the boundary (start 25 between 0 / 50, end 75 between 50 / 100)");
     // A clip with no key inside it still binds the track (the original applies every bound track).
     const auto empty = clipFixture({-100, 0, 200}, 25, 75);
-    const auto emptyClip = cityParticleClip(readCityAnimationLibrary(empty->scene), empty->scene);
+    const auto emptyClip = boundClip(empty->scene);
     require(emptyClip.channels.size() == 1 && emptyClip.channels[0].keys.size() == 3,
             "A track with no key inside the clip is kept");
     // An empty track is an explicit stop (the original binds it and reads key[-1]).
     {
         const auto none = clipFixture({});
         std::string message;
-        try { (void)cityParticleClip(readCityAnimationLibrary(none->scene), none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
+        try { (void)boundClip(none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
         require(message.find("key[-1]") != std::string::npos, "An empty clip track names the original key[-1] read");
     }
     // OG-386: one owner. The library decodes each key array once (CityAnimationLibraryTrack::keys); every
@@ -228,13 +235,13 @@ void synthetic()
     require(edgeCatalog.size() == 1 && &edgeCatalog[0].channels[0].keys[0] == &edgeLibrary.tracks[0].keys[0] &&
                 edgeCatalog[0].channels[0].clipStartMs == 25 && edgeCatalog[0].channels[0].interpolationSelector == 0,
             "Clip channels share the library's key array and carry its sampler selector");
-    const auto again = cityParticleClip(readCityAnimationLibrary(edge->scene), edge->scene);
+    const auto again = boundClip(edge->scene);
     require(&again.channels[0].keys[0] != &edgeClip.channels[0].keys[0] &&
                 again.channels[0].keys.size() == edgeClip.channels[0].keys.size(),
             "A second decode owns its own array");
     // OG-386: the fixture's sampler word 0 is 0 (track 0), so the channel applies the key alone even with
     // the animator's interpolate flag (applyValue 0x28da89): 25 holds key 0 / 0 (value 11).
-    require(sampleRetailAnimationChannel(edgeCatalog[0].channels[0], 0)[0] == 11.f,
+    require(session_animation::sample(edgeCatalog[0].channels[0], 0)[0] == 11.f,
             "A zero sampler selector applies the key alone");
 }
 void word(std::ostream& out, uint32_t x) {
@@ -246,7 +253,7 @@ void retail(const char* directory, const char* dump)
 {
     ResourceFileSystem assets{std::filesystem::path(directory)};
     const auto full = loadCityAnimationLibrary(assets, "./anim_ingame.bdae");
-    const auto catalog = loadCityAnimationCatalog(assets, "./anim_ingame.bdae");
+    const auto catalog = cityAnimationCatalog(full);
     require(full.commonCacheMetadata == 5 && full.tracks.size() == 24 && catalog.size() == 213,
             "Actual plain animator global metadata and unchanged clipped catalogue");
     std::set<std::string> targets;

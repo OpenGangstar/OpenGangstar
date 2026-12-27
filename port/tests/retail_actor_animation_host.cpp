@@ -191,7 +191,7 @@ void bindingAndShadowFirst()
     RetailActorAnimationHost host(actor,graph,globals);
     RetailActorAnimationBinding binding(globals.catalog(),host,clock,flags);
     auto pose = host.pose();
-    require(binding.actorInstance() == &actor->root() && binding.rootInstance() == root &&
+    require(host.actorInstance() == &actor->root() && binding.rootInstance() == root &&
             binding.shadowInstance() == shadow && binding.meshInstance() == actor->root().findMesh() &&
             pose->target(2) == shadow && !pose->timeline(), "Concrete host composes the existing binding with real identities");
     require((root->transformFlags() & 7) == 6 && (shadow->transformFlags() & 7) == 4 &&
@@ -200,9 +200,12 @@ void bindingAndShadowFirst()
         std::int32_t weaponType() override { throw std::runtime_error("Unexpected weapon query on first animation"); }
         void reloadRocket() override { throw std::runtime_error("Unexpected reload on first animation"); }
     } weapon;
-    require(binding.select({0,1,true,true,false},false,weapon) == RetailAnimationSelection::accepted,
+    // Character::setAnimation over the shared timeline, which the first binding retained, and updateAnimation's step.
+    require(selectRetailActorAnimation(clock,flags,{0,1,true,true,false},false,weapon,
+                                       RetailCharacterTimelineIntervals(globals)) == RetailAnimationSelection::accepted,
             "Existing selection uses the canonical actor clock");
-    const auto step = binding.advance(25,actor->root().absolute(),false,{},RetailAnimationInterpolation::linear,pose.get());
+    const auto step = advanceRetailAnimation(clock,25,&binding.rootChannel(clock.animation),actor->root().absolute(),false,
+                                             {},RetailAnimationInterpolation::linear,pose.get());
     require(step.evaluated && step.absoluteMs == 25 && clock.cursor == 25 && step.sampledRoot == root->position(),
             "Existing clock evaluates this same full retained pose, with no host clock or second sampler");
     graph.attachActor(actor);

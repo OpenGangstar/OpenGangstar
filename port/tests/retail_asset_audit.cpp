@@ -122,9 +122,18 @@ SceneIndex indexScene(const CityScene& scene)
     return index;
 }
 
-bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
-                     const std::set<std::string>& decodedTextures)
+// The images that the supplied game data names and does not hold: 111 names in 170 image records. The original fails to open them
+// too and disables the texture stage (MISSING_ASSETS.md), so they are no fault of the port. The FNV-1a 64 digest covers each
+// name and the scenes that refer to it, in order; with any other gap the audit fails.
+struct KnownGap {
+    static constexpr size_t names = 111, records = 170;
+    static constexpr uint64_t digest = 0x902ee1eeef2cd5c4;
+};
+
+bool auditReferences(const std::map<std::string, SceneIndex>& catalog, const std::set<std::string>& decodedTextures,
+                     const std::set<std::string>& knownAbsent)
 {
+    size_t unexpected = 0; // missing textures that are not in the known gap
     size_t checked = 0, missing = 0;
     size_t images = 0, missingImages = 0;
     size_t materialTextures = 0, missingMaterialTextures = 0;
@@ -165,6 +174,7 @@ bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
                     if (texture.empty()) continue;
                     ++(slot == 0 ? boundTextures : secondaryBindings);
                     if (decodedTextures.count(texture)) continue;
+                    unexpected += !knownAbsent.count(texture);
                     ++(slot == 0 ? missingBindings : missingSecondaryBindings);
                     ++sceneMissingBindings[texture];
                     missingBoundTextures.insert(texture);
@@ -185,6 +195,7 @@ bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
         for (const auto& texture : scene.materialTextures) {
             ++materialTextures;
             if (decodedTextures.count(texture)) continue;
+            unexpected += !knownAbsent.count(texture);
             ++missingMaterialTextures;
             missingTableTextures.insert(texture);
             std::cerr << "Unresolved material texture: " << path << " -> " << texture << '\n';
@@ -210,7 +221,20 @@ bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
     // full dependency failure below; this classification only directs investigation.
     std::cout << missingBoundTextures.size() << " distinct unresolved textures have decoded catalog mesh-buffer bindings; "
               << missingWithoutBindings << " have only image/material table references (runtime reachability unverified)\n";
-    return missing == 0 && missingMaterialTextures == 0 && missingBindings == 0 && missingSecondaryBindings == 0;
+    std::cout << unexpected << " of the missing textures are not in the known gap of the supplied data\n";
+    return missing == 0 && unexpected == 0;
+}
+
+// The clips of a car's door library (Vehicle::Load 0x30ff41): at least one, each with a name of its own and a channel.
+std::vector<CityAnimationClip> doorClipsOf(CityAnimationLibraries& libraries, const std::string& path)
+{
+    auto clips = cityAnimationCatalog(*libraries.require(path));
+    std::set<std::string> names;
+    for (const auto& clip : clips)
+        if (clip.channels.empty() || !names.insert(clip.name).second)
+            throw std::runtime_error("Door clip " + clip.name + " of " + path + " is empty or there twice.");
+    if (clips.empty()) throw std::runtime_error("Door library without clips: " + path);
+    return clips;
 }
 
 bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::set<std::string>& textures)
@@ -230,7 +254,7 @@ bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::
     for (const auto pool : highlights.pools) {
         const std::string path = pools.pool(static_cast<size_t>(pool)).name();
         const auto scene = loadCityScene(assets, path);
-        readClip(*libraries.require(path), &scene, "AUTO_SceneAnims_Range"); // throws when the model is not animated
+        cutRetailAnimationClip(*libraries.require(path), &scene, 0, "AUTO_SceneAnims_Range", false); // throws when the model is not animated
         size_t modelSurfaces = 0;
         for (const auto& node : scene.nodes) {
             for (const auto& instance : node.geometry) {
@@ -257,6 +281,7 @@ bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::
 }
 
 bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>& decodedTextures,
+                            const std::set<std::string>& knownAbsent,
                             const std::map<std::string, SceneIndex>& scenesByPath,
                             bool radioPresent, const CityScriptInventory* scripts)
 {
@@ -369,7 +394,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                   << " mission conditions evaluated offline (" << resolved << " placed targets resolved)\n";
     }
     const auto stations = radioPresent ? loadRetailRadio(assets).stations.size() : 0;
-    size_t scenes = 0, bound = 0, missing = 0;
+    size_t scenes = 0, bound = 0, missing = 0, unexpected = 0; // unexpected: missing and not in the known gap
     size_t vehicles = 0, vehicleStations = 0, invalidVehicles = 0, missingVehicleModels = 0;
     size_t doorClips = 0, invalidDoorLibraries = 0;
     size_t matchingDoorTracks = 0, totalDoorTracks = 0, pairsWithoutDoorTracks = 0;
@@ -389,7 +414,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                 auto [library, inserted] = doorLibraries.try_emplace(key);
                 if (inserted) {
                     try {
-                        library->second = loadCityDoorClips(doorLibraryOwner, path);
+                        library->second = doorClipsOf(doorLibraryOwner, path);
                         doorClips += library->second.size();
                     } catch (const std::exception& error) {
                         ++invalidDoorLibraries;
@@ -455,6 +480,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                         }
                         if (decodedTextures.count(texture)) continue;
                         ++missing;
+                        unexpected += !knownAbsent.count(texture);
                         std::cerr << "District texture: " << scene->path << '#' << node.name << " -> "
                                   << material.texture << '\n';
                     }
@@ -488,7 +514,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
         std::cout << '\n';
         const auto model = loadCityScene(assets, vehicle->model);
         for (const auto offset : {132, 172}) {
-            auto clips = loadCityDoorClips(doorLibraryOwner, vehicle->textFields.at(offset));
+            auto clips = doorClipsOf(doorLibraryOwner, vehicle->textFields.at(offset));
             bindCityAnimationTracks(clips, model);
             const auto open = std::find_if(clips.begin(), clips.end(),
                 [](const CityAnimationClip& clip) { return clip.name == "car_open_door"; });
@@ -502,7 +528,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
     std::cout << matchingDoorTracks << '/' << totalDoorTracks << " vehicle door tracks bound across "
               << modelLibraryPairs.size() << " model-library pairs (" << pairsWithoutDoorTracks
               << " pairs with no matching targets)\n";
-    return highlightsOk && missingSpawnModels == 0 && missing == 0 && invalidVehicles == 0 && missingVehicleModels == 0 && invalidDoorLibraries == 0 &&
+    return highlightsOk && missingSpawnModels == 0 && unexpected == 0 && invalidVehicles == 0 && missingVehicleModels == 0 && invalidDoorLibraries == 0 &&
            unresolvedConditions == 0;
 }
 
@@ -975,6 +1001,24 @@ try {
                   << absentRecords << " records (" << sameStem
                   << " with a same-stem texture of another extension, never substituted)\n";
     }
+    std::set<std::string> knownAbsent;
+    bool gapOk = false;
+    {
+        uint64_t digest = 0xcbf29ce484222325ull;
+        size_t records = 0;
+        const auto add = [&](const std::string& value) {
+            for (const char c : value + '\n') digest = (digest ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+        };
+        for (const auto& [image, absent] : originalAbsent) {
+            add(image);
+            for (const auto& source : absent.second) add(source);
+            records += absent.second.size();
+            knownAbsent.insert(resourceKey(image));
+        }
+        gapOk = originalAbsent.size() == KnownGap::names && records == KnownGap::records && digest == KnownGap::digest;
+        std::cout << "The absent images are " << (gapOk ? "" : "NOT ") << "the known gap of the supplied data (digest 0x"
+                  << std::hex << digest << std::dec << ")\n";
+    }
     std::set<std::string> referencedTextures;
     for (const auto& [path, scene] : scenes) {
         referencedTextures.insert(scene.materialTextures.begin(), scene.materialTextures.end());
@@ -986,13 +1030,14 @@ try {
     auto texturePaths = listedTextures;
     texturePaths.insert(referencedTextures.begin(), referencedTextures.end());
     std::set<std::string> decoded;
-    size_t absentReferences = 0, rejectedReferences = 0, decodedListed = 0;
+    size_t absentReferences = 0, unexpectedReferences = 0, rejectedReferences = 0, decodedListed = 0;
     for (const auto& path : texturePaths) {
         const bool referenced = referencedTextures.count(path) != 0;
         try {
             const std::unique_ptr<IFileStream> file(assets.openResource(path.c_str()));
             if (!file) {
                 if (referenced) ++absentReferences;
+                if (referenced && !knownAbsent.count(path)) ++unexpectedReferences;
                 continue;
             }
             readTexture(*file, true);
@@ -1007,13 +1052,13 @@ try {
     std::cout << absentReferences << " distinct referenced texture paths could not be opened, "
               << rejectedReferences << " opened but failed to decode, and "
               << decoded.size() - decodedListed << " decoded outside the extension-based inventory\n";
-    const auto referencesOk = auditReferences(scenes, decoded);
+    const auto referencesOk = auditReferences(scenes, decoded, knownAbsent);
     const auto audioOk = auditAudio(assets, audio);
     const bool soundIndexOk = !soundIndexPresent || auditSoundIndex(assets, audio);
     const auto textOk = auditText(assets, text);
     const bool radioOk = !radioPresent || auditRadio(assets);
     const bool districtsOk = !std::filesystem::exists(root / "cityparts.array") ||
-                             auditDistrictMaterials(assets, decoded, scenes, radioPresent, scripts ? &*scripts : nullptr);
+                             auditDistrictMaterials(assets, decoded, knownAbsent, scenes, radioPresent, scripts ? &*scripts : nullptr);
     size_t constantTables = 0, constantEntries = 0, constantStrings = 0;
     for (const auto& path : constants) {
         try {
@@ -1031,9 +1076,9 @@ try {
     std::cout << constantTables << '/' << constants.size() << " constant tables decoded, " << constantEntries
               << " entries including " << constantStrings << " strings\n";
     return scenes.size() == paths.size() && unsupportedMaterials == 0 && referencesOk && districtsOk && audioOk && soundIndexOk && radioOk && textOk &&
-           originalAbsent.empty() && originalCaseOnly == 0 &&
+           gapOk && originalCaseOnly == 0 &&
            constantTables == constants.size() && spriteSheets == spritePaths.size() &&
-           absentReferences == 0 && rejectedReferences == 0 && decodedListed == listedTextures.size() ? 0 : 1;
+           unexpectedReferences == 0 && rejectedReferences == 0 && decodedListed == listedTextures.size() ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 2;

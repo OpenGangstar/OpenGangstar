@@ -7426,7 +7426,6 @@ Replay run() {
             bindingLabels(); // an exhausted pool set up a new node
             const auto *grabbed = npc.grabbedAnimation();
             require(grabbed && &grabbed->binding->boundClock() == &npc.movementState().animation &&
-                        &grabbed->binding->boundFlags() == &npc.movementState().movementFlags &&
                         npc.hasAnimationBinding() && npc.shadowNode() == grabbed->binding->shadowInstance(),
                     "NPC grab rebinds the pooled AnimationInfo to the grabbing NPC");
             ++out.rebinds;

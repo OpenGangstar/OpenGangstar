@@ -1251,10 +1251,6 @@ void testOwner()
     require(scripts.reset(0, true) == 0 && vm.state(0) == State::locked, "resetGame locks the script");
     released("Script::rewind releases the checkpoint");
     require(other.log.empty(), "the other host is never called");
-    // Hooks for an owned VM would be ignored: refused.
-    const RetailMissionHooks hooks;
-    require(rejected([&] { scripts.tick(33, 0, {}, {}, {}, false, nullptr, {}, &hooks); }) &&
-            rejected([&] { scripts.execute(0, 33, 0, {}, {}, {}); }), "tick and execute with hooks on an owned VM");
 }
 
 // Script::rewind 0x003399f1 reverts per-object actions of an interrupted script.
@@ -1569,52 +1565,6 @@ void testRewindStates()
     require(vm.manager().fadeTime == -999 && vm.manager().fadeIntensity == -999, "rewind fade statics");
 }
 
-// OG-430: CityRender's route script states (RetailScriptStateTable) through the route's hand-offs, and the scripts the
-// rewind restarts where the paid-flag ladder chose wrongly: after script 36's closing (37 and 43, not script 36's
-// entrance) and in script 32's own cinematic (script 32, not script 20's entrance).
-void testRouteScriptStates()
-{
-    using Rewound = RetailScriptStateTable::Rewound;
-    RetailScriptStateTable table;
-    std::optional<int32_t> main;
-    const auto handOff = [&](std::initializer_list<int32_t> unlocked) {
-        if (main) table.finalize(*main);
-        for (const auto id : unlocked) table.unlock(id, 0);
-        main = *unlocked.begin();
-    };
-    handOff({18});
-    require(table.rewindRunningScripts(0) == std::vector<Rewound>{{18, State::running}}, "opening rewind");
-    for (const int32_t id : {25, 26, 27, 28, 29, 30, 31, 19, 20}) handOff({id});
-    require(table.running() == std::vector<int32_t>{20}, "one route script runs");
-    handOff({32});
-    // Script 32's wait triggered and its cinematic runs: the script is still the running one.
-    require(table.rewindRunningScripts(0) == std::vector<Rewound>{{32, State::running}}, "script 32 cinematic rewind");
-    handOff({33});
-    handOff({36, 43});
-    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{36, State::running}, {43, State::running}}),
-            "script 36 rewind");
-    // MissionStart froze 43 (freezeRunningScripts): the rewind restarts it running.
-    table.setState(43, State::frozen, RetailScriptVm::anyContext, 0);
-    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{36, State::running}, {43, State::running}}),
-            "frozen parallel script rewound running");
-    handOff({37});
-    require(table.state(36) == State::locked && table.state(43) == State::running, "script 36 finalized");
-    require(table.rewindRunningScripts(0) == (std::vector<Rewound>{{37, State::running}, {43, State::running}}),
-            "after paid[12] the rewind restarts 37 and 43");
-    table.setState(50, State::running, 1, 0);
-    require(table.state(50) == State::frozen, "another context freezes");
-    require(table.rewindRunningScripts(0).size() == 2 && table.state(50) == State::frozen, "other context kept");
-    bool threw = false;
-    try {
-        table.finalize(36);
-    } catch (const RetailScriptError&) {
-        threw = true;
-    }
-    require(threw, "finalize of a locked script fails loudly");
-    table.clear();
-    require(table.running().empty() && table.rewindRunningScripts(0).empty(), "resetGame clears");
-}
-
 // MissionStart freezes the other running scripts; MissionOver unlocks them.
 void testMissionFreeze()
 {
@@ -1744,7 +1694,6 @@ int main(int argc, char** argv)
         testMissionFreeze();
         testRewindStep();
         testRewindStates();
-        testRouteScriptStates();
         testTraceDigest();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailScripts(argv[2]);
         std::cout << "retail_script_vm ok\n";

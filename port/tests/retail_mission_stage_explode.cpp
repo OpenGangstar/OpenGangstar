@@ -1,8 +1,6 @@
-// OG-307 / OG-323: Vehicle::explode 0x3130a1 of a Vehicle whose native owner is its
-// RetailVehicleExplosionStage (OG-294, the production mission car): retailExplodeStageVehicle, the one
-// implementation behind both production callers (vulkan.cpp explodeCityMissionCar): the dead car's
-// Vehicle::Update timer (updateCityMissionCarExplosion) and RetailMissionHooks::explodeVehicle
-// (explodeCityMissionVehicle: opcodes 106 DestroyCar / 74 SetUsUpTheBomb).
+// OG-307 / OG-323: Vehicle::explode 0x3130a1 as retailExplodeStageVehicle (OG-294), the one implementation behind
+// RetailVehicle::explode, and the two script ways to it: opcode 106 (DestroyCar) and the bomb of opcode 74
+// (SetUsUpTheBomb), as a world session runs them (world_host_script_host_rig.h).
 //
 // Original evidence (llvm-objdump --mcpu=arm1136jf-s, libsanangeles.so, Vehicle::explode 0x3130a0..0x313348):
 //  * 0x3130ac..0x3130c0: ldrb +900 (0xe1 << 2), `beq 0x3130c2` else `b 0x3132c6` (the epilogue): an
@@ -16,11 +14,9 @@
 //    0x3132b6 showHighlight(-1) 0x316d08, 0x3132c2 AchievementManager::recordDestroyedVehicle 0x345ae4.
 // A host owning every callee gets them all, in that order (the call log is compared with the call sites);
 // a host lacking any gets an unbound-host stop naming exactly the unowned ones, before any call or store.
-// Production's ownership (vulkan.cpp CityMissionCarExplosion::owns: the stage, the effects / stopDriving /
-// exploded once CityVehiclePose::exploded is set (the timer path only) and CityRender::achievements) is the
-// `production` case (OG-424: plus the +344 gates, applyExplosionDamage and raiseVehicleDestroyed, so the timer path
-// owns every callee). OG-356: RetailVehicle (every callee owned) is the `fullTail` case; tests/retail_vehicle.cpp
-// replays its explode against the original trace.
+// OG-356: RetailVehicle owns every callee; tests/retail_vehicle.cpp replays its explode against the original trace.
+#include "world_host_script_host_rig.h"
+
 #include "retail_achievements.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
@@ -123,19 +119,6 @@ struct CarHost final : RetailVehicleExplosionStage::Host, RetailStageExplodeHost
 };
 
 const std::set<Callee> everyOwned(allCallees.begin(), allCallees.end());
-// Production (vulkan.cpp CityMissionCarExplosion::owns): the timer path, after CityVehiclePose::exploded, owns the
-// effects, stopDriving and exploded too; opcodes 106 / 74 (no CityVehiclePose::exploded) own the rest only.
-// OG-334: hideHighlight (0x3132b6) is OG-306's mission car marks on both paths. OG-424: highlight344, stopSiren and
-// cleanupTargetDetection are the car's Vehicle +344 (bits 16 / 27 / 14 clear), applyExplosionDamage is
-// retailCityApplyExplosionDamage over the CityRender victims (its preflight, tests/retail_mission_car_explosion.cpp)
-// and raiseVehicleDestroyed reaches an AIManager without a controller of the car: with ownable victims the timer
-// path owns every callee.
-const std::set<Callee> productionOwned = everyOwned;
-const std::set<Callee> productionScriptOwned{Callee::stage, Callee::highlight344, Callee::applyExplosionDamage,
-                                             Callee::raiseVehicleDestroyed, Callee::stopSiren,
-                                             Callee::cleanupTargetDetection, Callee::hideHighlight,
-                                             Callee::recordDestroyedVehicle};
-
 // The callees the stop names, in the order it names them.
 std::vector<Callee> named(const std::string& error)
 {
@@ -156,14 +139,6 @@ void requireStop(const std::string& error, std::string_view vehicle, const std::
                 0,
             what + ": " + error);
     require(named(error) == unowned, what + " names exactly the unowned callees in call order: " + error);
-}
-
-std::vector<Callee> without(std::set<Callee> owned)
-{
-    std::vector<Callee> result;
-    for (const auto callee : allCallees)
-        if (!owned.count(callee)) result.push_back(callee);
-    return result;
 }
 
 void order()
@@ -198,29 +173,16 @@ void fullTail()
             "the exploding Vehicle's explode calls and queries nothing");
 }
 
-// Production's owners: every callee on the timer path (OG-424); opcodes 106 / 74 lack the effects / stopDriving /
-// exploded (no CityVehiclePose::exploded), which stop the explode before any call.
-void production()
+// A host that lacks callees: they are named (in call order) and nothing is called.
+void ownership()
 {
-    CarHost host(productionOwned, true);
-    const auto before = host.achievements->stat(12);
-    const auto error = scriptError([&] { retailExplodeStageVehicle("aPickup_00", host); });
-    require(error.empty() && host.log == allCallees, "production ownership: the timer explode runs the whole tail");
-    require(host.stage.state().exploding && host.achievements->stat(12) == before + 1,
-            "the timer explode stores +900 and records the destroyed vehicle");
-
-    // Opcodes 106 / 74 on a car whose CityVehiclePose has not exploded: effects, stopDriving and exploded
-    // have no owner and are named (in call order) instead of being skipped.
-    CarHost script(productionScriptOwned, true);
-    requireStop(scriptError([&] { retailExplodeStageVehicle("aPickup_00", script); }), "aPickup_00",
-                {Callee::effects, Callee::stopDriving, Callee::exploded},
-                "production ownership without the timer (script explode)");
-    require(script.log.empty() && !script.stage.state().exploding, "the script stop calls nothing");
-
-    // Without the AchievementManager, recordDestroyedVehicle is named too.
-    CarHost bare(productionOwned, false);
+    // Without the AchievementManager, recordDestroyedVehicle is named.
+    CarHost bare(everyOwned, false);
     requireStop(scriptError([&] { retailExplodeStageVehicle("aVan_00", bare); }), "aVan_00",
                 {Callee::recordDestroyedVehicle}, "no AchievementManager");
+    CarHost none({}, false);
+    requireStop(scriptError([&] { retailExplodeStageVehicle("aPickup_00", none); }), "aPickup_00", allCallees,
+                "no owner at all");
 
     // Each single unowned callee is named alone and stops the whole call.
     for (const auto missing : allCallees) {
@@ -246,95 +208,49 @@ void production()
     require(!bytes.exploding && bytes.explosionFinished, "postExplosion: +900 = 0, +901 = 1");
 }
 
-std::vector<uint8_t> word(int32_t value)
-{
-    const auto bits = static_cast<uint32_t>(value);
-    return {static_cast<uint8_t>(bits >> 24), static_cast<uint8_t>(bits >> 16), static_cast<uint8_t>(bits >> 8),
-            static_cast<uint8_t>(bits)};
-}
-std::vector<uint8_t> text(std::string_view value)
-{
-    auto bytes = word(static_cast<int32_t>(value.size()));
-    bytes.insert(bytes.end(), value.begin(), value.end());
-    return bytes;
-}
-
-const RetailMissionTargetLookup noLookup = [](std::string_view name) -> std::optional<RetailMissionTargetState> {
-    throw std::logic_error("SetUsUpTheBomb looked up a target by name: " + std::string(name));
-};
-
-// Opcodes 106 and 74 with explodeVehicle bound to the same explode of "BombCar" (production ownership),
-// both before and after the car's own timer explode.
+// Opcodes 106 and 74 on a native Vehicle, with and without an earlier explode (the dead car's own timer).
 void opcodes()
 {
-    for (const bool owned : {false, true}) {
-        for (const bool timerFirst : {false, true}) {
-            for (const uint32_t opcode : {106u, 74u}) {
-                CarHost car(owned ? everyOwned : timerFirst ? productionOwned : productionScriptOwned, true);
-                if (timerFirst) {
-                    // The dead car's Vehicle::Update timer: the same call, through the same host.
-                    const auto timer = scriptError([&] { retailExplodeStageVehicle("BombCar", car); });
-                    require(timer.empty() && car.log == allCallees, "the timer explode runs the whole tail");
-                }
-                const auto logged = car.log.size();
-                RetailScriptObjectIndex objects;
-                objects.category.fill(-1);
-                RetailScriptObjectRecord record;
-                record.tag = 3; // Vehicle
-                record.metatype = 0;
-                objects.category[0] = record.tag;
-                objects.objects.emplace("BombCar", record);
-                RetailTravelHooks travel;
-                travel.objects = &objects;
-                RetailMissionTextState missionText;
-                travel.missionText = &missionText;
-                RetailMissionConditions conditions;
-                RetailMissionHooks hooks;
-                hooks.conditions = &conditions;
-                std::vector<std::string> calls;
-                hooks.explodeVehicle = [&](std::string_view name) {
-                    calls.emplace_back(name);
-                    retailExplodeStageVehicle(name, car);
-                };
-                std::vector<uint8_t> payload;
-                if (opcode == 74) payload = word(1000);
-                const auto name = text("BombCar");
-                payload.insert(payload.end(), name.begin(), name.end());
-                RetailScriptExecution script(CityScriptProgram{{CityScriptCommand{opcode, payload}}});
-                script.reset(0, false, 0u);
-                const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
-                const auto run = [&] { script.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks); };
-                const std::string what = "opcode " + std::to_string(opcode) + (owned ? " (owned)" : "") +
-                    (timerFirst ? " after the timer" : "");
-                // The script's explode adds the whole tail once (not after the timer: the gate returns).
-                const auto expectTail = [&](const std::string& error) {
-                    if (owned || timerFirst) {
-                        require(error.empty(), what + ": " + error);
-                        const std::vector<Callee> tail(car.log.begin() + static_cast<std::ptrdiff_t>(logged),
-                                                       car.log.end());
-                        require(tail == (timerFirst ? std::vector<Callee>{} : allCallees), what + ": the tail");
-                    } else {
-                        requireStop(error, "BombCar", without(productionScriptOwned), what);
-                        require(car.log.empty(), what + ": nothing called");
-                    }
-                };
-                if (opcode == 106) {
-                    const auto error = scriptError(run);
-                    require(calls == std::vector<std::string>{"BombCar"}, what + ": DestroyCar explodes the named Vehicle");
-                    expectTail(error);
-                    continue;
-                }
-                const auto registered = scriptError(run);
-                require(registered.empty() && conditions.size() == 1 && calls.empty(),
-                        what + ": registers MissionConditionSetUsUpTheBomb without exploding: " + registered);
-                require(!conditions.update(1000, false, {}, noLookup).failureCause && calls.empty(), what + ": timer runs");
-                std::optional<int32_t> cause;
-                const auto error = scriptError([&] { cause = conditions.update(16, false, {}, noLookup).failureCause; });
-                require(calls == std::vector<std::string>{"BombCar"}, what + ": the expired bomb explodes its Vehicle");
-                expectTail(error);
-                if (owned || timerFirst)
-                    require(cause == -1 && conditions.size() == 0, what + ": the condition fails with cause -1");
+    using namespace script_rig;
+    for (const bool timerFirst : {false, true}) {
+        for (const uint32_t opcode : {106u, 74u}) {
+            ScriptHostRig rig;
+            // Not enabled: the rig's Vehicle has no bodies, which Vehicle::Stop 0x31326c writes for an enabled one
+            // (tests/retail_vehicle.cpp has the whole explode with them).
+            auto& car = rig.vehicle("BombCar", {}, 0);
+            const std::string what = "opcode " + std::to_string(opcode) + (timerFirst ? " after the timer" : "");
+            const auto destroyed = rig.achievementState.stat(12);
+            if (timerFirst) car.explode();
+            require(car.state().exploding == timerFirst, what + ": +900");
+            rig.log.take();
+            auto script = rig.run({{{opcode, opcode == 74 ? scriptPayload(1000, "BombCar") : scriptPayload("BombCar")}}});
+            script->vm().executeRunningScripts(16);
+            require(script->state(0) == RetailScriptState::locked, what + ": done");
+            if (opcode == 74) {
+                require(rig.conditionList.size() == 1 && rig.log.take().empty(),
+                        what + ": registers MissionConditionSetUsUpTheBomb without exploding");
+                require(rig.missionCallees.evaluateCondition(0, 1000) && rig.log.take().empty(), what + ": timer runs");
+                require(!rig.missionCallees.evaluateCondition(0, 16) && rig.missionCallees.conditionCause(0) == -1,
+                        what + ": the condition fails with cause -1");
             }
+            // The script's explode adds the whole tail once (not after the timer: the gate +900 returns).
+            const auto rows = rig.log.take();
+            std::string all;
+            for (const auto& row : rows) all += row + " | ";
+            require(!rows.empty() && rows.front() == "explode BombCar", what + ": the named Vehicle: " + all);
+            require(car.state().exploding && rig.achievementState.stat(12) == destroyed + 1,
+                    what + ": +900 = 1, recordDestroyedVehicle 0x3132c2 once");
+            if (timerFirst) {
+                require(rows.size() == 1, what + ": an exploding Vehicle calls nothing: " + all);
+                continue;
+            }
+            const std::vector<std::string> tail{"vehicle playSound 110", "vehicle drawExplosion",
+                                                "vehicle applyExplosionDamage 700 800",
+                                                "vehicle raise EvVehicleDestroyed", "vehicle recordDestroyedVehicle"};
+            std::vector<std::string> got;
+            for (const auto& row : rows)
+                if (std::find(tail.begin(), tail.end(), row) != tail.end()) got.push_back(row);
+            require(got == tail && rows.back() == tail.back(), what + ": the tail in the order of the call sites: " + all);
         }
     }
 }
@@ -345,7 +261,7 @@ int main()
     try {
         order();
         fullTail();
-        production();
+        ownership();
         opcodes();
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_stage_explode: " << error.what() << '\n';

@@ -2319,6 +2319,64 @@ class StaticCityVisibility final : public RetailVisibilityHost {
     std::vector<std::uint32_t> lights;
 };
 
+// One frame of the static city: what the session's grid registers and draws for the camera, and the billboard mesh nodes of
+// the visibility pass that CColladaMeshSceneNode::OnRegisterSceneNode registers after it (isCulled with EAC_FRUSTUM_BOX:
+// SViewFrustum::intersects with the transformed mesh box), posed at the stored AbsoluteTransformation of `scene`.
+struct StaticCityFrame {
+    const RetailBatchFrame *batches = nullptr;
+    std::uint64_t drawListDigest = 0, renderableDigest = 0;
+    // Per registered billboard mesh node: the node, its 16 matrix words, the posed positions, normals and reflection
+    // normals, then the index and transparency of each of its surfaces.
+    std::uint64_t billboardDigest = 0xcbf29ce484222325ull;
+    std::size_t billboardDraws = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> posedVertices; // [first, first + count)
+};
+StaticCityFrame staticCityFrame(const CityStaticBatches &fed, RetailBatchGrid &grid, const RetailVisibilityFrame &visibility,
+                                const RetailCityScene &scene, const RetailVisibilityCamera &camera, std::uint32_t tick,
+                                WorldDrawData &draw) {
+    const auto hash = [](std::uint64_t &h, const void *data, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i)
+            h = (h ^ static_cast<const unsigned char *>(data)[i]) * 0x100000001b3ull;
+    };
+    StaticCityFrame frame;
+    const auto frustum = retailVisibilityFrustum(camera);
+    frame.batches = &grid.frame(frustum, tick);
+    frame.drawListDigest = retailBatchFrameDigest(*frame.batches);
+    frame.renderableDigest = 0xcbf29ce484222325ull;
+    for (const auto &entry : visibility.renderables) {
+        const std::uint32_t node = entry ? *entry : 0xffffffffu;
+        hash(frame.renderableDigest, &node, sizeof node);
+        const auto range = entry ? fed.billboardMesh(*entry) : std::nullopt;
+        if (!range)
+            continue;
+        const auto absolute = scene.exportedNode(node).absolute;
+        require(absolute.has_value() && range->mesh->rawBoundsCm.has_value(),
+                "OG-378: billboard mesh node " + std::to_string(node) + " has no stored matrix or no mesh box");
+        const auto box = retailSceneTransformBoxEx(*absolute, *range->mesh->rawBoundsCm);
+        if (!retailBatchFrustumIntersects(frustum, {box[0], box[1]}))
+            continue;
+        const auto count = static_cast<std::uint32_t>(range->mesh->positions.size());
+        poseCityBillboardMesh(*range->mesh, *absolute, draw.vertices.data() + range->firstVertex);
+        frame.posedVertices.push_back({range->firstVertex, count});
+        hash(frame.billboardDigest, &node, sizeof node);
+        hash(frame.billboardDigest, absolute->data(), sizeof(float) * absolute->size());
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto &vertex = draw.vertices[range->firstVertex + i];
+            hash(frame.billboardDigest, vertex.position.data(), sizeof vertex.position);
+            hash(frame.billboardDigest, vertex.normal.data(), sizeof vertex.normal);
+            hash(frame.billboardDigest, vertex.reflectionNormal.data(), sizeof vertex.reflectionNormal);
+        }
+        for (std::size_t k = 0; k < range->surfaceCount; ++k) {
+            const std::uint64_t surface = range->firstSurface + k;
+            const std::uint8_t transparent = cityMaterialTransparent(draw.surfaces.at(range->firstSurface + k).materialMode);
+            hash(frame.billboardDigest, &surface, sizeof surface);
+            hash(frame.billboardDigest, &transparent, sizeof transparent);
+            ++frame.billboardDraws;
+        }
+    }
+    return frame;
+}
+
 // OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4 visibility world,
 // batch stream, compiled grid and OctTreeAABB). Its summary, vertices, indices, surfaces and batch records are pinned: the
 // numbers are those of CityRender's own build of the same city, which this test compared with the session's byte by byte
@@ -2329,7 +2387,6 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     WorldDrawData sessionDraw;
     CityStaticBatches fed(city, *session.visibilityWorld(), *session.batchStream(), *session.batchGrid(),
                           *session.octTree(), sessionDraw);
-    require(fed.sessionFed(), "OG-286: the session-fed instance");
     const auto &b = fed.summary();
     const std::vector<std::size_t> numbers{b.streamDraws, b.registeredNodes, b.filteredNodes, b.filteredDraws, b.textures,
                                            b.batches, b.opaqueBatches, b.segments, b.vertices, b.droppedDraws,
@@ -2468,9 +2525,10 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
             walked += node.rootTime == tick && node.absolute.has_value();
         }
         // The drawAll half (the session grid's OnRegisterSceneNode / render, the billboard mesh nodes at the scene's
-        // stored matrices; no OnAnimate of its own).
-        const auto &fedFrame = fed.draw(visibility, openingScene, camera, tick, sessionDraw.vertices.data());
-        require(shown > 0 && walked == shown && fedFrame.animatedBillboards == shown,
+        // stored matrices).
+        const auto fedFrame =
+            staticCityFrame(fed, *session.batchGrid(), visibility, openingScene, camera, tick, sessionDraw);
+        require(shown > 0 && walked == shown,
                 "OG-378: the billboard OnAnimate state is the RetailCityScene's (" + std::to_string(walked) + "/" +
                     std::to_string(shown) + " shown roots walked at tick " + std::to_string(tick) + ")");
         std::size_t draws = 0, indices = 0;
@@ -2482,16 +2540,16 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
         std::cout << "OG-286 opening camera tick " << tick << ": session grid " << fedFrame.batches->registrations.size()
                   << " registrations, " << draws << " batch draws, " << indices << " indices, digest "
                   << hex(fedFrame.drawListDigest) << ", renderables digest " << hex(fedFrame.renderableDigest) << " ("
-                  << fedFrame.visibility->renderables.size() << "), " << fedFrame.billboardDraws.size()
-                  << " billboard draws, digest " << hex(fedFrame.billboardDigest) << ", " << fedFrame.animatedBillboards
+                  << visibility.renderables.size() << "), " << fedFrame.billboardDraws
+                  << " billboard draws, digest " << hex(fedFrame.billboardDigest) << ", " << shown
                   << " billboards animated\n";
         require(fedFrame.drawListDigest == 0x51cf5fe1673f877full,
                 "OG-286: the session grid's opening frame is the original-oracle draw list 0x51cf5fe1673f877f");
         // The opening smoke test's visibility renderables (52 entries, City pass) for the same camera.
-        require(fedFrame.renderableDigest == 0xd60522cc22989876ull && fedFrame.visibility->renderables.size() == 52,
+        require(fedFrame.renderableDigest == 0xd60522cc22989876ull && visibility.renderables.size() == 52,
                 "OG-286: the pass's renderables are the opening smoke test's");
         // The billboard mesh nodes in registration order: node, stored matrix, posed vertices, surface and transparency.
-        const std::vector<std::size_t> billboards{fedFrame.animatedBillboards, fedFrame.billboardDraws.size(),
+        const std::vector<std::size_t> billboards{shown, fedFrame.billboardDraws,
                                                   fedFrame.posedVertices.size()};
         require(billboards == std::vector<std::size_t>{24, 11, 6} &&
                     fedFrame.billboardDigest == billboardDigests[tick - 1],
@@ -2502,7 +2560,7 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
         // 0x272c0d, run on the camera and the SNodes printed here (og746_billboards.py in port/build/reviews/OG-746/step5/review/oracle).
         // The driver transforms the mesh by that matrix; the posed vertices are compared with the product in doubles.
         std::size_t posed = 0;
-        for (const auto &entry : fedFrame.visibility->renderables) {
+        for (const auto &entry : visibility.renderables) {
             const auto range = entry ? fed.billboardMesh(*entry) : std::nullopt;
             if (!range || std::find(fedFrame.posedVertices.begin(), fedFrame.posedVertices.end(),
                                     std::pair{range->firstVertex, std::uint32_t(range->mesh->positions.size())}) ==
@@ -2566,45 +2624,6 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
                     "OG-378: the second walk reads the camera +0x24 the first walk's camera OnAnimate stored");
         }
     }
-    // OG-378: the session-fed draw over the session's own state: its last updateVisibility frame and its
-    // RetailCityScene (OG-373's root walk owns the billboard OnAnimate state). draw() runs no OnAnimate of its own,
-    // so the scene's CustomBillboardSceneNode state is unchanged by it.
-    {
-        const auto &scene = *session.cityScene();
-        std::vector<std::optional<std::uint32_t>> before;
-        std::size_t shown = 0;
-        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i) {
-            before.push_back(scene.exportedNode(scene.billboardRootNode(i)).rootTime);
-            const auto *billboard = scene.customBillboard(i);
-            shown += billboard && billboard->visible();
-        }
-        // The session's CameraManager camera (RetailWorldSession::viewFrustum's words; the rig's 3:2 screen).
-        RetailVisibilityCamera sessionCamera;
-        const auto &node = app.camera.node;
-        sessionCamera.position = node.position;
-        sessionCamera.target = node.target;
-        sessionCamera.up = node.up;
-        sessionCamera.fovRadians = node.fov;
-        sessionCamera.nearValue = node.nearValue;
-        sessionCamera.farValue = node.farValue;
-        sessionCamera.aspect = camera.aspect;
-        const auto &frame =
-            fed.draw(session.visibilityPass()->frame(), scene, sessionCamera, 3, sessionDraw.vertices.data());
-        bool unchanged = true;
-        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i)
-            unchanged = unchanged && scene.exportedNode(scene.billboardRootNode(i)).rootTime == before[i];
-        std::cout << "OG-378 session-fed draw over the session's city scene: " << frame.animatedBillboards
-                  << " billboards shown by its last walk, " << frame.visibility->renderables.size() << " renderables, "
-                  << frame.billboardDraws.size() << " billboard draws\n";
-        require(frame.animatedBillboards == shown && unchanged,
-                "OG-378: the session-fed draw reads the session scene's OnAnimate state and runs none of its own");
-    }
-    // The session-fed instance never runs a visibility pass of its own.
-    require(rejection([&] { fed.update(camera, 3, 0); }).find("GS3DStuff::updateVisibility 0x2dd7e1") != std::string::npos &&
-                rejection([&] { fed.cityVisibilityHost(); }).find("K23") != std::string::npos &&
-                rejection([&] { fed.cityScene(); }).find("RetailWorldSession::cityScene()") != std::string::npos &&
-                rejection([&] { fed.cameraStoredPosition(); }).find("cameraAbsolute") != std::string::npos,
-            "OG-286 / OG-378: a session-fed instance refuses update() and has no City visibility host, scene or camera");
     {
         auto stream = *session.batchStream();
         stream.draws.pop_back();

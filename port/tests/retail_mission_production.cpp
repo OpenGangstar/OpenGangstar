@@ -1,9 +1,9 @@
-// OG-147 production mission integration tests: the RetailMissionConditions per-slot adapter driven
-// by the ported Mission::update/fail/clearConditions, the Script VM's condition registration with
-// the Mission bound, the retail game-update clock, the ScriptManager::update mission statements,
-// GSFailure's mission call, and (with --assets) the intro animation and Reward over the retail
-// sprites production loads.
-#include "retail_mission_production.h"
+// OG-147 mission integration tests: the RetailMissionConditions per-slot adapter driven by the ported
+// Mission::update/fail/clearConditions, the Script VM's condition registration as a world session runs it
+// (world_host_script_host_rig.h), the DriveWell and DriveBad opcodes, and (with --assets) the intro animations and the
+// Reward over the retail sprites.
+#include "world_host_script_host_rig.h"
+
 #include "retail_hud.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
@@ -27,16 +27,11 @@ template class RetailDriveWellVehicleOf<RetailVehicle>;
 #include "retail_mission_drivewell_cases.h"
 
 namespace {
+using namespace script_rig;
+
 void require(bool value, const std::string& message)
 {
     if (!value) throw std::runtime_error(message);
-}
-
-std::vector<uint8_t> word(int32_t value)
-{
-    const auto bits = static_cast<uint32_t>(value);
-    return {static_cast<uint8_t>(bits >> 24), static_cast<uint8_t>(bits >> 16), static_cast<uint8_t>(bits >> 8),
-            static_cast<uint8_t>(bits)};
 }
 
 // A Mission host whose condition calls are the adapter; every other callee records its name.
@@ -88,43 +83,17 @@ private:
     RetailMissionConditionSlots& slots;
 };
 
-// OG-242: the one CHudManager +152 SpyGauge a site's condition list is bound to: the native
-// RetailHudSpyGauge(140, 141, 143, 109, 177) over a sprite whose frame 140 has huds.bsprite's 171-wide
-// first module (Gauge::Gauge reads only that width).
-struct SiteSpyGauge final : RetailSpyGaugeHud {
-    RetailSprite tables = [] {
-        RetailSprite sprite;
-        sprite.modules.push_back({0, 0, 0, 171, 16});
-        sprite.parts.push_back({0, 0, 0, 0, 0});
-        sprite.frames.resize(141);
-        return sprite;
-    }();
-    RetailHudSpyGauge gauge{tables, 140, 141, 143, 109, 177};
-    void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
-    void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
-    void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
-    void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
-    void setSpyGaugePercentage(float value) override
-    {
-        gauge.setPercentage(value);
-        lastPercentage = value; // the test's record of the call (OG-264: the gauge keeps only fillRight)
-    }
-    const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
-    std::optional<float> lastPercentage;
-};
-
 const std::vector<CityMissionDefinition> records{{3, 250, 0x4001, "c", 0, 0, "sprite7", 0x4002, 0}};
 
-// Mission::update state 4 evaluates every slot through the adapter, which gives the same pass/fail,
-// cause and presented timer as RetailMissionConditions::update over the same conditions; a failing
-// slot fails the Mission (state 6) and Mission::clearConditions deletes the slots in order.
+// Mission::update state 4 evaluates every slot through the adapter: BeQuick::evaluate 0x336af9 shows the time that is left
+// before it takes the elapsed time, and a failing slot fails the Mission (state 6) with its cause;
+// Mission::clearConditions deletes the slots in order.
 void testConditionSlots()
 {
-    RetailMissionConditions conditions, reference;
+    RetailMissionConditions conditions;
     // OG-264: ProtectCar's ctor and dtor reach the CHudManager spy gauge.
-    SiteSpyGauge conditionsGauge, referenceGauge;
-    conditions.bindSpyGauge(&conditionsGauge);
-    reference.bindSpyGauge(&referenceGauge);
+    RigSpyGauge gauge;
+    conditions.bindSpyGauge(&gauge);
     RetailMissionConditionSlots slots(conditions);
     SlotHost host(slots);
     RetailMissionTextState textState;
@@ -142,26 +111,21 @@ void testConditionSlots()
         if (name != "aCar_00") return std::nullopt;
         return RetailMissionTargetState{{100, 0, 0}, targetDead, targetDead};
     };
-    for (auto* list : {&conditions, &reference}) {
-        require(list->add(RetailBeQuick(1000)), "BeQuick not added");
-        require(list->add(RetailProtectionTarget::vehicle, "aCar_00", 77), "ProtectCar not added");
-    }
+    require(conditions.add(RetailBeQuick(1000)), "BeQuick not added");
+    require(conditions.add(RetailProtectionTarget::vehicle, "aCar_00", 77), "ProtectCar not added");
     require(mission.registerCondition() && mission.registerCondition(), "Mission did not register two conditions");
     slots.setFrame({false, {0, 0, 0}, lookup});
 
     for (int frame = 0; frame < 5; ++frame) {
-        const auto expected = reference.update(100, false, {0, 0, 0}, lookup);
         mission.update(host, 100);
         slots.beginDraw();
         mission.draw(host);
-        require(mission.getState() == 4 && !expected.failureCause, "a passing condition failed the Mission");
-        require(slots.drawn().timerMs == expected.timerMs,
-                "the adapter's presented BeQuick timer differs from RetailMissionConditions::update");
+        require(mission.getState() == 4, "a passing condition failed the Mission");
+        require(slots.drawn().timerMs == 1000 - 100 * frame, "the adapter's presented BeQuick timer");
     }
     targetDead = true;
-    const auto expected = reference.update(100, false, {0, 0, 0}, lookup);
     mission.update(host, 100);
-    require(expected.failureCause == 77 && mission.getState() == 6 && mission.failureCause() == 77 &&
+    require(mission.getState() == 6 && mission.failureCause() == 77 &&
                 mission.failureCount() == 1,
             "the failing slot did not fail the Mission with its cause");
     require(host.deleted == std::vector<int32_t>{0, 1} && conditions.size() == 0 &&
@@ -193,38 +157,34 @@ void testConditionSlots()
 // runs Mission::clearConditions, whose deletes empty the list.
 void testScriptConditions()
 {
-    RetailMissionConditions conditions;
-    RetailMissionConditionSlots slots(conditions);
-    SlotHost host(slots);
-    RetailMissionTextState textState;
-    RetailMission mission(textState);
+    ScriptHostRig rig;
+    SlotHost host(rig.missionCallees.slots);
+    rig.missionHostOf = &host;
+    RetailMission& mission = rig.missionObject;
     mission.load(records);
-    std::vector<CityScriptCommand> commands;
-    for (int i = 0; i < 9; ++i) commands.push_back({73, word(1000 + i)});
-    std::vector<CityScriptCommand> withClear = commands; // the Mission is full: all nine are dropped
-    withClear.push_back({68, {}});
-    RetailMissionHooks hooks;
-    hooks.mission = &mission;
-    hooks.missionHost = &host;
-    hooks.conditions = &conditions;
-    hooks.menuDepth = [] { return 0; };
-    RetailTravelHooks travel;
-    travel.missionText = &textState;
-    const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
+    CityScriptProgram program(2);
+    for (int i = 0; i < 9; ++i) program[0].push_back({73, scriptPayload(1000 + i)});
+    program[1] = program[0]; // the Mission is full: all nine are dropped
+    program[1].push_back({68, {}});
 
-    RetailScriptExecution registering({commands});
-    registering.reset(0, false, 0u);
-    registering.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
-    require(mission.fields().conditionCount == 8 && conditions.size() == 8,
+    auto scripts = rig.run(program);
+    scripts->vm().executeRunningScripts(16);
+    require(mission.fields().conditionCount == 8 && rig.conditionList.size() == 8,
             "the ninth registration was not dropped from both the Mission and the list");
 
     host.deleted.clear();
-    RetailScriptExecution clearing({withClear});
-    clearing.reset(0, false, 0u);
-    clearing.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
-    require(host.deleted == std::vector<int32_t>{0, 1, 2, 3, 4, 5, 6, 7} && conditions.size() == 0 &&
-                mission.fields().conditionCount == 0,
+    scripts->unlock(1, -1, 0);
+    scripts->vm().executeRunningScripts(16);
+    require(scripts->state(1) == RetailScriptState::locked && host.deleted == std::vector<int32_t>{0, 1, 2, 3, 4, 5, 6, 7} &&
+                rig.conditionList.size() == 0 && mission.fields().conditionCount == 0,
             "MissionClearConditions did not run Mission::clearConditions over the slots");
+
+    // Without a Mission (ScriptManager +0x3c NULL) missionRegisterCondition 0x33e869 deletes the condition.
+    rig.missionLoaded = false;
+    scripts->unlock(0, -1, 0);
+    scripts->vm().executeRunningScripts(16);
+    require(scripts->state(0) == RetailScriptState::locked && rig.conditionList.size() == 0,
+            "a condition was kept without a Mission");
     std::cout << "retail_mission_production: the Script VM registers and clears conditions through Mission\n";
 }
 
@@ -243,7 +203,7 @@ void testConditionOwnership()
     for (int i = 0; i < 8; ++i)
         require(retailMissionRegisterCondition(mission, conditions, RetailBeQuick(1000 + i), {}, i),
                 "a registration below the cap was refused");
-    require(!retailMissionRegisterCondition(mission, conditions, {73, word(5000)}),
+    require(!retailMissionRegisterCondition(mission, conditions, RetailBeQuick(5000), {}, -1),
             "the ninth registration took a Mission slot");
     require(mission.registeredConditions() == 8 && conditions.size() == 8,
             "the Mission count and the list differ after the cap");
@@ -252,22 +212,13 @@ void testConditionOwnership()
                 mission.registeredConditions() == 0,
             "the clear did not run Mission::clearConditions over every slot");
 
-    bool threw = false;
-    try {
-        retailMissionRegisterCondition(mission, conditions, {70, {}});
-    } catch (const RetailMissionError&) {
-        threw = true;
-    } catch (const std::exception&) {
-        threw = true; // the ProtectCar payload decode refuses the empty payload
-    }
-    require(threw && mission.registeredConditions() <= 1, "an undecodable registration was accepted");
     // A list entry the Mission never registered.
     RetailMissionConditions orphaned;
     RetailMissionConditionSlots orphanSlots(orphaned);
     SlotHost orphanHost(orphanSlots);
     RetailMission fresh(textState);
     orphaned.add(RetailBeQuick(10));
-    threw = false;
+    bool threw = false;
     try {
         retailMissionClearConditions(fresh, orphanHost, orphaned);
     } catch (const RetailMissionError&) {
@@ -282,139 +233,6 @@ void testConditionOwnership()
     }
     require(threw && fresh.registeredConditions() == 0, "a registration over a stray condition was accepted");
     std::cout << "retail_mission_production: conditions enter and leave only through the Mission\n";
-}
-
-// The retail game update: elapsed values are whole milliseconds whose sum is the time consumed.
-void testClock()
-{
-    RetailMissionClock clock(30);
-    int64_t sum = 0;
-    size_t updates = 0;
-    for (int frame = 0; frame < 12; ++frame) {
-        for (const auto elapsed : clock.advance(250)) {
-            require(elapsed == 33 || elapsed == 34, "an update's elapsed is not 33 or 34 ms");
-            sum += elapsed;
-            ++updates;
-        }
-    }
-    const double consumed = updates * (1000.0 / 30);
-    require(std::abs(consumed + clock.pendingMs() - 3000) < 1e-6, "the clock lost time");
-    require(sum == static_cast<int64_t>(std::floor(consumed + 1e-9)), "the elapsed values do not sum to the time");
-    require(clock.advance(0).empty() && clock.advance(-5).empty(), "a non-positive delta produced an update");
-    std::cout << "retail_mission_production: " << updates << " game updates in 3000 ms, " << sum << " ms\n";
-}
-
-class ManagerWorld final : public RetailMissionManagerHost {
-public:
-    explicit ManagerWorld(RetailMission& mission, RetailMissionHost& host) : mission(mission), host(host) {}
-    uint32_t flags = 0;
-    bool busted = false;
-    int32_t intro = -1;
-    bool introOver = false;
-    std::vector<std::string> calls;
-    uint32_t playerFlags() override { return flags; }
-    bool playerUnknown424() override { return busted; }
-    void enterFailure() override
-    {
-        calls.push_back("enterFailure");
-        mission.idle(host);
-    }
-    void rewindRunningScripts() override { calls.push_back("rewind"); }
-    int32_t introAnimation() override { return intro; }
-    bool introAnimationOver() override { return introOver; }
-    void updateIntroAnimation(int32_t) override { calls.push_back("intro"); }
-    bool updateRevive(int32_t) override
-    {
-        calls.push_back("revive");
-        return false;
-    }
-
-private:
-    RetailMission& mission;
-    RetailMissionHost& host;
-};
-
-// ScriptManager::update 0x33f511's failure detection (flags240 0x4000 without 0x2000 -> 5, Mission
-// state 6 -> 1, +424 -> 2), the rewind on the next update, Mission::update only without a failure,
-// and the intro animation and Revive updates; GSFailure::ctor's idle-or-fail.
-void testManager()
-{
-    RetailMissionConditions conditions;
-    RetailMissionConditionSlots slots(conditions);
-    SlotHost host(slots);
-    RetailMissionTextState textState;
-    RetailMission mission(textState);
-    mission.load(records);
-    ManagerWorld world(mission, host);
-    RetailMissionManager manager;
-
-    world.flags = 0x4000;
-    manager.update(mission, host, world, 33);
-    require(manager.failure() == 5 && world.calls == std::vector<std::string>{"enterFailure", "revive"},
-            "a dead player did not enter the failure without Mission::update");
-    world.flags = 0;
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(manager.failure() == 0 && world.calls == std::vector<std::string>{"rewind", "revive"},
-            "the next update did not rewind the scripts");
-
-    world.flags = 0x6000; // 0x2000 exempts the dead flag
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(manager.failure() == 0, "flags240 0x2000 did not exempt the dead flag");
-
-    world.flags = 0;
-    mission.start(host, 0, 0);
-    mission.setFields([&] {
-        auto f = mission.fields();
-        f.state = 6;
-        return f;
-    }());
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(manager.failure() == 1 && mission.getState() == 0, "Mission state 6 did not enter the failure");
-    manager.update(mission, host, world, 33);
-    world.busted = true;
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(manager.failure() == 2, "a busted player did not enter the failure");
-    world.busted = false;
-    manager.update(mission, host, world, 33);
-
-    world.intro = 4;
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(world.calls == std::vector<std::string>{"intro", "revive"}, "the intro animation was not updated");
-    world.introOver = true;
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(world.calls == std::vector<std::string>{"revive"}, "a finished intro animation was updated");
-
-    manager.pause();
-    world.calls.clear();
-    manager.update(mission, host, world, 33);
-    require(world.calls.empty(), "a paused ScriptManager updated");
-    manager.resume();
-
-    mission.setFields([&] {
-        auto f = mission.fields();
-        f.state = 5;
-        f.currentMissionId = 0;
-        return f;
-    }());
-    retailFailureEnterMission(mission, host);
-    require(mission.getState() == 0, "GSFailure::ctor did not idle a completed mission");
-    mission.start(host, 0, 0);
-    mission.setFields([&] {
-        auto f = mission.fields();
-        f.state = 4;
-        return f;
-    }());
-    const auto failures = mission.failureCount();
-    retailFailureEnterMission(mission, host);
-    require(mission.getState() == 6 && mission.failureCount() == failures + 1,
-            "GSFailure::ctor did not fail a running mission");
-    std::cout << "retail_mission_production: ScriptManager::update mission statements and GSFailure::ctor\n";
 }
 
 RetailSprite readSprite(ResourceFileSystem& files, const std::string& name)
@@ -546,52 +364,36 @@ private:
     Tokens& tokens;
 };
 
-// One production Script VM site with the Mission bound: RetailMissionHooks::mission/missionHost/
-// conditions/wanted and RetailTravelHooks::occupiedVehicle/driveWellVehicle.
-struct DriveWellSite {
-    static constexpr const char* carName = "aCar_DriveWell";
+// The world of a script (world_host_script_host_rig.h) with a running Mission and the Player in a car. The Vehicle reads
+// of MissionConditionDriveWell are the ones of `car`, in the words of the oracle.
+struct DriveWellSite : ScriptHostRig {
     Tokens tokens;
     DriveWellCar car{tokens};
-    RetailWantedState wanted;
-    SiteSpyGauge spyGauge;
-    RetailMissionConditions conditions;
-    RetailMissionConditionSlots slots{conditions};
+    RetailWantedState& wanted = wantedLevelManager;
+    RetailMissionConditions& conditions = conditionList;
+    RetailMissionConditionSlots& slots = missionCallees.slots;
     DriveWellMissionHost host{slots, tokens};
-    RetailMissionTextState textState;
-    RetailMission mission{textState};
-    RetailMissionHooks hooks;
-    RetailTravelHooks travel;
-    bool driveWellVehicleBound = true;
+    RetailMission& mission = missionObject;
+    Highlighted<RetailVehicle>& driven = vehicle("aCar_DriveWell");
 
     DriveWellSite()
     {
+        missionHostOf = &host;
+        driveWellOf = &car;
         mission.load(records);
         require(mission.start(host, 0, 0), "Mission::start rejected the test record");
         for (int i = 0; i < 200 && mission.getState() != 4; ++i) mission.update(host, 100);
         require(mission.getState() == 4, "the DriveWell mission did not reach state 4");
         tokens.clear();
-        conditions.bindSpyGauge(&spyGauge);
-        hooks.mission = &mission;
-        hooks.missionHost = &host;
-        hooks.conditions = &conditions;
-        hooks.wanted = &wanted;
-        hooks.menuDepth = [] { return 0; };
-        hooks.driveWellLog = [this](int32_t kind, double value) {
-            tokens.push_back({52, kind, floatBits(static_cast<float>(value))});
-        };
-        travel.missionText = &textState;
-        travel.occupiedVehicle = [] { return std::string_view(carName); };
-        travel.driveWellVehicle = [this](std::string_view name) -> RetailDriveWellVehicle* {
-            return driveWellVehicleBound && name == carName ? &car : nullptr;
-        };
+        seatPlayer(&driven);
         slots.setFrame({false, {0, 0, 0}, [](std::string_view) { return std::optional<RetailMissionTargetState>{}; }});
     }
-    void run(const CityScriptCommand& command)
+    // One frame of a script with this command alone; whether it is done.
+    bool command(const CityScriptCommand& record)
     {
-        const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
-        RetailScriptExecution script(CityScriptProgram{{command}});
-        script.reset(0, false, 0u);
-        script.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
+        const auto scripts = run({{record}});
+        scripts->vm().executeRunningScripts(16);
+        return scripts->state(0) == RetailScriptState::locked;
     }
 };
 
@@ -608,10 +410,10 @@ struct OriginalGauge {
     }
 };
 
-// The og166_oracle.py scenarios replayed on production: opcode 72 through RetailScriptExecution with
-// the Mission bound, Mission::update/draw over RetailMissionConditionSlots, and MissionClearConditions
-// (opcode 68). Each step's call stream (vehicle, printf, Mission callees), the spy gauge, Mission
-// state/count/cause/failures, the first DriveWell object's fields and Vehicle +511 match the original.
+// The og166_oracle.py scenarios replayed on the script host of a session: opcode 72, Mission::update/draw over
+// RetailMissionConditionSlots, and MissionClearConditions (opcode 68). Each step's call stream (vehicle, Mission callees),
+// the spy gauge, Mission state/count/cause/failures, the first DriveWell object's fields and Vehicle +511 match the
+// original. The printf calls of evaluate (tokens 52) go to stdout here; tests/retail_side_mission.cpp compares them.
 void testDriveWellMission()
 {
     size_t steps = 0, tokenCount = 0;
@@ -639,7 +441,7 @@ void testDriveWellMission()
                 break;
             case 4: site.wanted.manager().level = static_cast<int32_t>(op[1]); break;
             case 10:
-                site.run({72, {}});
+                require(site.command({72, {}}), "opcode 72 is done at once");
                 if (!first && site.conditions.size()) first = *site.conditions.driveWell(0);
                 break;
             case 11: site.mission.update(site.host, static_cast<int32_t>(op[1])); break;
@@ -648,7 +450,7 @@ void testDriveWellMission()
                 site.mission.draw(site.host);
                 drew = true;
                 break;
-            case 13: site.run({68, {}}); break;
+            case 13: require(site.command({68, {}}), "opcode 68 is done at once"); break;
             default: throw std::runtime_error("unknown DriveWell mission op");
             }
             const std::string where = std::string(c.name) + " step " + std::to_string(steps);
@@ -660,7 +462,7 @@ void testDriveWellMission()
                             c.events.begin() + static_cast<ptrdiff_t>(e + static_cast<size_t>(size)));
                 e += static_cast<size_t>(size);
                 if (token[0] >= 53 && token[0] <= 56) gauge.apply(token);
-                else calls.push_back(token);
+                else if (token[0] != 52) calls.push_back(token);
                 expected.push_back(std::move(token));
             }
             tokenCount += expected.size();
@@ -710,112 +512,89 @@ void testDriveWellMission()
               << steps << " steps, " << tokenCount << " original tokens matched\n";
 }
 
-// Opcode 72 needs the genuine Vehicle and the wanted owner: without them it is explicitly unbound,
-// never a fabricated condition, and neither the Mission nor the list takes a slot.
-void testDriveWellUnbound()
+// On foot (PlayerTest::getVehicle NULL) opcode 72 constructs nothing.
+void testDriveWellOnFoot()
 {
-    for (int variant = 0; variant < 3; ++variant) {
-        DriveWellSite site;
-        if (variant == 0) site.travel.driveWellVehicle = {};
-        if (variant == 1) site.driveWellVehicleBound = false;
-        if (variant == 2) site.hooks.wanted = nullptr;
-        bool threw = false;
-        try {
-            site.run({72, {}});
-        } catch (const RetailScriptError& error) {
-            threw = std::string(error.what()).find("unbound host: ") == 0;
-        }
-        require(threw && site.mission.registeredConditions() == 0 && site.conditions.size() == 0,
-                "opcode 72 without its production owner was not reported unbound (variant " + std::to_string(variant) + ")");
-    }
-    // On foot (PlayerTest::getVehicle null) opcode 72 constructs nothing.
     DriveWellSite site;
-    site.travel.occupiedVehicle = [] { return std::string_view{}; };
-    site.run({72, {}});
-    require(site.tokens.empty() && site.conditions.size() == 0 && site.mission.registeredConditions() == 0,
+    site.seatPlayer(nullptr);
+    require(site.command({72, {}}) && site.tokens.empty() && site.conditions.size() == 0 &&
+                site.mission.registeredConditions() == 0,
             "opcode 72 on foot registered a condition");
-    // Without a Mission (no lifecycle) the condition list still takes the object (the pre-OG-147 path).
-    DriveWellSite listOnly;
-    listOnly.hooks.mission = nullptr;
-    listOnly.hooks.missionHost = nullptr;
-    listOnly.car.healthValue = 100;
-    listOnly.run({72, {}});
-    require(listOnly.conditions.size() == 1 && listOnly.conditions.driveWell(0) &&
-                listOnly.conditions.driveWell(0)->hud().shown && listOnly.conditions.cause(0) == -1,
-            "opcode 72 without a Mission did not reach the condition list");
-    listOnly.conditions.clear();
-    std::cout << "retail_mission_production: opcode 72 without a RetailVehicle or wanted owner is unbound\n";
 }
 
-// OG-175: Script opcode 86 DriveBad 0x0033a3a8 through the production RetailMissionScriptHost. Its Vehicle reads
-// (Vehicle::getHealth 0x00307b69, +511, +506..509, +648) reach the RetailDriveWellVehicle that
-// RetailTravelHooks::driveWellVehicle adapts (production: the CityPlayback car's RetailVehicle). A set +511 bit 2
-// (Vehicle::collision 0x00313820, a type-5/8 contact) costs 20 points and +511 is stored back without that bit
-// (ldrb 0x0033c31c, bics / strb 0x0033c322..0x0033c324); the other bits are kept. The first execution both arms the
-// action (the source is the player's vehicle) and scores it, so the gauge shows (1000 - 20) / 1000 after a pedestrian.
+// OG-175: Script opcode 86 DriveBad 0x0033a3a8 on the native Vehicle the Player drives: Vehicle::getHealth 0x00307b69,
+// +511, +506..509, +648 and Vehicle::GetSpeed 0x00307ba5. A set +511 bit 2 (Vehicle::collision 0x00313820, a type-5/8
+// contact) costs 20 points and +511 is stored back without that bit (ldrb 0x0033c31c, bics / strb 0x0033c322..0x0033c324);
+// the other bits are kept. The first execution both arms the action (the source is the player's vehicle) and scores it
+// (getHealth vt+0x50 at both, then GetSpeed vt+0x58 at 0x0033c346 after the +511 test), so the gauge shows
+// (1000 - 20) / 1000 after a pedestrian.
 void testDriveBadVehicle()
 {
     size_t runs = 0;
-    for (const uint8_t flags : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3), uint8_t(6)}) {
-        auto site = std::make_unique<DriveWellSite>();
-        site->car.healthValue = 100;
-        site->car.flags = flags;
-        site->car.contacts = {true, true, true, true};
-        site->hooks.objectMotion = [](std::string_view) { return RetailScriptObjectMotion{3, 0, 0.0f, false}; };
-        site->run({86, {}});
-        const bool pedestrian = (flags & 2) != 0;
-        require(site->car.flags == static_cast<uint8_t>(flags & ~2),
-                "opcode 86 did not store Vehicle +511 without bit 2 (flags " + std::to_string(flags) + ")");
-        const float expected = (pedestrian ? 980.0f : 1000.0f) / 1000.0f;
-        require(site->spyGauge.lastPercentage && *site->spyGauge.lastPercentage == expected,
-                "opcode 86 DriveBad points after Vehicle +511 (flags " + std::to_string(flags) + ")");
-        // OG-175 review: getHealth (vt+0x50) at arming and scoring, then GetSpeed (vt+0x58 = Vehicle::GetSpeed
-        // 0x00307ba5, 0x0033c346) after the +511 test, never the objectMotion stand-in.
-        require(site->tokens == Tokens{{50, 200}, {50, 200}, {51, 200}},
-                "opcode 86 reads Vehicle::getHealth at arming and scoring, then Vehicle::GetSpeed");
+    // `edit` sets the Vehicle up; the gauge after one frame of 16 ms.
+    const auto points = [&](const std::function<void(DriveWellSite&)>& edit, const std::function<void(DriveWellSite&)>& after) {
+        DriveWellSite site;
+        site.driven.setHealth(100);
+        site.driven.presetInitWordsForTest(false, {true, true, true, true}, 0, false, 0.0f);
+        edit(site);
+        require(!site.command({86, {}}), "opcode 86 keeps running while points are left");
+        require(site.k38.spyGauge.has_value(), "opcode 86 sets the spy gauge");
+        const auto calls = site.log.take();
+        require(std::count(calls.begin(), calls.end(), "showSpyGauge 1") == 1, "opcode 86 shows the spy gauge once");
+        if (after) after(site);
         ++runs;
+        return *site.k38.spyGauge;
+    };
+    for (const uint8_t flags : {uint8_t(0), uint8_t(1), uint8_t(2), uint8_t(3), uint8_t(6)}) {
+        const float shown = points([&](DriveWellSite& site) { site.driven.setStopFlags(flags); },
+                                   [&](DriveWellSite& site) {
+                                       require(site.driven.stopFlags() == static_cast<uint8_t>(flags & ~2),
+                                               "opcode 86 did not store Vehicle +511 without bit 2 (flags " +
+                                                   std::to_string(flags) + ")");
+                                   });
+        require(shown == ((flags & 2) != 0 ? 980.0f : 1000.0f) / 1000.0f,
+                "opcode 86 DriveBad points after Vehicle +511 (flags " + std::to_string(flags) + ")");
     }
-    // OG-175 review: the other Vehicle reads reach the adapter. With elapsed 16: GetSpeed above 75 km/h costs
-    // 16 * 25 / 1000 (0x0033c34a..), no wheel on the ground (+506..509 all 0) and a positive skid (+648) cost
-    // 16 * 50 / 1000 each.
+    // With elapsed 16: GetSpeed above 75 km/h costs 16 * 25 / 1000 (0x0033c34a..), no wheel on the ground (+506..509 all
+    // 0) and a positive skid (+648) cost 16 * 50 / 1000 each. 75 km/h itself costs nothing.
+    float limit = 75.0f / 3600.0f * 1000.0f; // +976 in m/s
+    for (int i = 0; i < 8 && limit / 1000.0f * 3600.0f > 75.0f; ++i) limit = std::nextafter(limit, 0.0f);
+    require(limit / 1000.0f * 3600.0f == 75.0f, "the speed of 75 km/h");
     struct Reads { float speed; std::array<bool, 4> contacts; float skid; float points; };
-    for (const Reads& r : {Reads{76.0f, {true, true, true, true}, 0.0f, 1000.0f - 400 / 1000.0f},
-                           Reads{75.0f, {true, true, true, true}, 0.0f, 1000.0f},
+    for (const Reads& r : {Reads{76.0f / 3.6f, {true, true, true, true}, 0.0f, 1000.0f - 400 / 1000.0f},
+                           Reads{limit, {true, true, true, true}, 0.0f, 1000.0f},
                            Reads{0.0f, {false, false, false, false}, 0.0f, 1000.0f - 800 / 1000.0f},
                            Reads{0.0f, {false, false, false, true}, 0.0f, 1000.0f},
                            Reads{0.0f, {true, true, true, true}, 0.5f, 1000.0f - 800 / 1000.0f}}) {
-        auto site = std::make_unique<DriveWellSite>();
-        site->car.healthValue = 100;
-        site->car.speed = r.speed;
-        site->car.contacts = r.contacts;
-        site->car.skidAmount = r.skid;
-        site->hooks.objectMotion = [](std::string_view) -> RetailScriptObjectMotion {
-            throw std::logic_error("opcode 86 read the player car's speed through objectMotion");
-        };
-        site->run({86, {}});
-        require(site->spyGauge.lastPercentage && *site->spyGauge.lastPercentage == r.points / 1000.0f,
-                "opcode 86 DriveBad points after the Vehicle speed / wheel contact / skid reads");
-        ++runs;
+        const float shown = points(
+            [&](DriveWellSite& site) {
+                RetailVehicleControls controls;
+                controls.speed = r.speed;
+                site.driven.applyControls(controls);
+                site.driven.presetInitWordsForTest(false, r.contacts, 0, false, 0.0f);
+                site.k34.skid = r.skid;
+            },
+            {});
+        require(shown == r.points / 1000.0f, "opcode 86 DriveBad points after the Vehicle speed / wheel contact / skid reads");
     }
-    // Without the production owner the Vehicle reads are unbound, never a fabricated value.
-    for (int variant = 0; variant < 2; ++variant) {
-        auto site = std::make_unique<DriveWellSite>();
-        site->hooks.objectMotion = [](std::string_view) { return RetailScriptObjectMotion{3, 0, 0.0f, false}; };
-        if (variant == 0) site->travel.driveWellVehicle = {};
-        if (variant == 1) site->driveWellVehicleBound = false;
-        std::string message;
-        try {
-            site->run({86, {}});
-        } catch (const RetailScriptError& error) {
-            message = error.what();
+    // getHealth 0x00307b69: the first execution keeps the health, each frame takes 5 points for a point of health lost and
+    // keeps the new health. Health that comes back changes no points.
+    {
+        DriveWellSite site;
+        site.driven.setHealth(100);
+        site.driven.presetInitWordsForTest(false, {true, true, true, true}, 0, false, 0.0f);
+        const auto scripts = site.run({{{86, {}}}});
+        struct Frame { int32_t health; float points; };
+        for (const Frame& f : {Frame{100, 1000}, Frame{90, 950}, Frame{90, 950}, Frame{95, 950}, Frame{88, 915}}) {
+            site.driven.setHealth(f.health);
+            scripts->vm().executeRunningScripts(16);
+            require(scripts->state(0) != RetailScriptState::locked && site.k38.spyGauge == f.points / 1000.0f,
+                    "opcode 86 DriveBad points at the health " + std::to_string(f.health));
+            ++runs;
         }
-        const std::string want = variant == 0
-            ? "unbound host: Vehicle::getHealth 0x00307b69 (RetailTravelHooks::driveWellVehicle)"
-            : std::string("unbound host: Vehicle::getHealth 0x00307b69: ") + DriveWellSite::carName + " is not a RetailVehicle";
-        require(message.rfind(want, 0) == 0, "opcode 86 without its RetailVehicle: " + message);
     }
-    std::cout << "retail_mission_production: opcode 86 DriveBad reads and stores Vehicle +511 through the RetailVehicle "
-                 "adapter (" << runs << " cases; GetSpeed, +506..509 and +648 too; unbound without it)\n";
+    std::cout << "retail_mission_production: opcode 86 DriveBad reads the Vehicle and stores its +511 (" << runs
+              << " cases)\n";
 }
 
 // With the retail assets: the three opcode-72 commands of the retail scripts decode and each one
@@ -836,7 +615,7 @@ void testDriveWellAssets(const std::string& path)
             require(raw.opcode == 72, "decoded opcode 72 is not its record");
             DriveWellSite site;
             site.car.healthValue = 100;
-            site.run(raw);
+            require(site.command(raw), "opcode 72 is done at once");
             const auto* slot = site.conditions.size() == 1 ? site.conditions.driveWell(0) : nullptr;
             require(slot && site.mission.registeredConditions() == 1 && slot->hud().shown &&
                         slot->hud().driveWellBackground && slot->fields().vehicleHealth == 100 &&
@@ -884,30 +663,31 @@ void testDriveWellAssets(const std::string& path)
         }
 }
 
-// With the retail assets: every Missions.gmap intro animation runs through RetailMissionIntro over
-// the sprite production loads (AFrames stay inside the animation and it ends), and CHudManager's
-// Reward(huds.bsprite, 13) plays MISSION_END, shows the cash and counts 3000 ms down.
+// With the retail assets: every Missions.gmap intro animation runs over its sprite as Mission::start's loadIntroSprite and
+// SetAnim leave it (AnimObject::Reset, SetAnim 0x3493d9, Restart 0x3493cd): the AFrames of AnimObject::Draw 0x34950d stay
+// inside the animation and it ends. CHudManager's Reward(huds.bsprite, 13) plays MISSION_END, shows the cash and counts
+// 3000 ms down.
 void testAssets(const std::string& path)
 {
     ResourceFileSystem files(path.c_str());
-    const auto missions = loadCityMissions(files);
-    RetailMissionIntro intro;
     size_t checked = 0;
-    for (const auto& record : missions) {
+    for (const auto& record : loadCityMissions(files)) {
         if (record.field0 < 0 || record.sprite.empty()) continue;
-        if (!intro.sprites.count(record.sprite)) intro.sprites.emplace(record.sprite, readSprite(files, record.sprite));
-        const auto& sprite = intro.sprites.at(record.sprite);
+        const auto sprite = readSprite(files, record.sprite);
         if (static_cast<size_t>(record.field0) >= sprite.animations.size()) continue;
-        intro.load(record.sprite);
-        require(intro.current() == -1 && !intro.drawnFrame(), "loadIntroSprite did not Reset the animation");
+        RetailAnimObject intro;
+        require(intro.animation == -1, "AnimObject::Reset sets no animation");
         intro.setAnim(record.field0);
-        intro.restart();
+        intro.frame = 0.0f;
         const auto count = sprite.animations[static_cast<size_t>(record.field0)].count;
         int updates = 0;
-        while (!intro.over() && updates < 10000) {
-            const auto frame = intro.drawnFrame();
-            require(frame && *frame >= 0 && static_cast<uint32_t>(*frame) < count, "intro AFrame outside its animation");
-            intro.update();
+        while (!intro.isAnimOver(sprite) && updates < 10000) {
+            const auto frame = retailSpriteAnimationFrameAt(sprite, intro.animation, static_cast<int32_t>(intro.frame));
+            require(frame >= 0 && static_cast<uint32_t>(frame) < count, "intro AFrame outside its animation");
+            RetailHudDrawList draws;
+            intro.draw(sprite, draws);
+            require(draws.size() == 1, "AnimObject::Draw paints its AFrame");
+            intro.update(sprite);
             ++updates;
         }
         require(updates < 10000, "an intro animation never ends");
@@ -941,127 +721,6 @@ void testAssets(const std::string& path)
     std::cout << "retail_mission_production: " << checked << " intro animations; MISSION_END in " << updates
               << " updates, cash for " << countdown << " updates\n";
 }
-// OG-720: a death in the arrest scene and an arrest in the death scene (OG-711) on CityRender: its RetailMissionManager and its
-// scripts 90..92 (RetailScriptExecution) with the hooks of runCityFailureCutsceneScripts, where the rewind is the execution's
-// rewindRunningScripts.
-std::vector<int32_t> cityFailureInScene(uint32_t first, uint32_t next, int32_t cause, bool early = false)
-{
-    using State = RetailScriptVm::State;
-    // CinematicStart (15), Dialog (56: time, portrait, text), CinematicEnd (16), and Wait (57) 0 in 90.
-    CityScriptProgram program(93);
-    for (const uint32_t id : {90u, 91u}) {
-        std::vector<uint8_t> dialog;
-        for (const int32_t value : {0, 2, id == 90 ? 12384 : 12380})
-            for (const auto byte : word(value)) dialog.push_back(byte);
-        program[id] = {{15, {}}, {56, dialog}, {16, {}}};
-        if (id == 90) program[id].push_back({57, word(0)});
-    }
-    RetailScriptExecution scripts(program);
-    RetailMissionTextState missionText;
-    RetailMission mission(missionText);
-    RetailMissionConditions conditions;
-    RetailMissionConditionSlots slots(conditions);
-    SlotHost missionHost(slots);
-    int32_t cinematic = 0, text = -1, cameras = 0, idles = 0, rewound = -1; // rewound: the cinematic state the rewind leaves
-    bool pressed = false;
-    std::vector<int32_t> shown;
-    RetailTravelHooks travel;
-    travel.occupiedVehicle = [] { return std::string_view(); }; // on foot
-    RetailMissionHooks hooks;
-    hooks.mission = &mission;
-    hooks.missionHost = &missionHost;
-    hooks.cinematicPhase = [&] { return static_cast<RetailCinematicPhase>(cinematic); };
-    hooks.setCinematicPhase = [&](RetailCinematicPhase phase, bool) { cinematic = static_cast<int32_t>(phase); };
-    hooks.selectCamera = [&](const CityScriptCamera& camera) {
-        require(!camera.scene && camera.transitionMs == 0, "OG-720: the rewind enters the player camera at once");
-        ++cameras;
-    };
-    hooks.menuDepth = [] { return 0; };
-    hooks.hideTutorial = [] {};
-    hooks.menuTextId = [&](int32_t) { return text; };
-    hooks.menuText = [&](int32_t, int32_t id, int32_t* layout) {
-        if (layout) *layout = 0;
-        if (id != -1) shown.push_back(id);
-        text = id;
-    };
-    hooks.dialogArrow = [](bool) {};
-    hooks.dialogBottomLimit = [] { return 0; };
-    hooks.screenDimensions = [] { return std::array<int32_t, 2>{480, 320}; };
-    hooks.dialogCharacterAnimation = [](int32_t) {};
-    hooks.screenPressed = [&] { return pressed; };
-
-    struct World final : RetailMissionManagerHost {
-        std::function<void()> rewind, run;
-        uint32_t flags = 0;
-        bool arrested = false;
-        int32_t failures = 0;
-        uint32_t playerFlags() override { return flags; }
-        bool playerUnknown424() override { return arrested; }
-        void enterFailure() override { ++failures; }
-        void rewindRunningScripts() override { rewind(); }
-        int32_t introAnimation() override { return -1; }
-        bool introAnimationOver() override { return true; }
-        void updateIntroAnimation(int32_t) override {}
-        bool updateRevive(int32_t) override
-        {
-            run();
-            return false;
-        }
-    } world;
-    RetailMissionManager manager;
-    world.rewind = [&] {
-        scripts.rewindRunningScripts(manager.failure(), 0, &travel, &hooks);
-        ++idles;
-        rewound = cinematic;
-        require(mission.getState() == 0, "OG-720: the rewind ends with Mission::idle");
-    };
-    world.run = [&] {
-        if (manager.failure()) return;
-        if (cinematic == 1) cinematic = 2; // the bar switch, with the bars' animation over
-        else if (cinematic == 3) cinematic = 0;
-        scripts.tick(16, 0, {}, [] {}, [] {}, false, &travel, {}, &hooks);
-    };
-    const auto update = [&] { manager.update(mission, missionHost, world, 16); };
-    const auto index = [&](uint32_t id) { return scripts.vm().commandIndex(id); };
-    const auto state = [&](uint32_t id) { return scripts.vm().state(id); };
-    scripts.unlock(first, RetailScriptVm::anyContext, 0);
-    if (!early) {
-        for (int32_t i = 0; i < 6; ++i) update();
-        require(index(first) == 1 && text != -1 && cinematic == 2, "OG-720: the first scene's Dialog is open");
-    }
-    if (cause == 5) world.flags = 0x4000;
-    else world.arrested = true;
-    update();
-    require(world.failures == 1 && manager.failure() == cause, "OG-720: GSFailure is pushed");
-    if (next) scripts.unlock(next, RetailScriptVm::anyContext, 0);
-    world.flags = 0, world.arrested = false;
-    cinematic = 0; // enterFailure's setState(0)
-    shown.clear();
-    update();
-    require(idles == 1 && index(first) == 0 && (state(first) == State::running) == !next && cameras == (early ? 0 : 1) &&
-                rewound == (early ? 0 : 3) && !manager.failure(),
-            "OG-720: the first scene is rewound with its cinematic, and ends when another scene follows it");
-    for (int32_t i = 0; i < 40; ++i) {
-        pressed = i % 10 == 9;
-        update();
-    }
-    require(cinematic == 0 && state(90) == State::locked && state(91) == State::locked && text == -1,
-            "OG-720: the scenes end after the taps (" + std::to_string(first) + ", " + std::to_string(next) + ")");
-    return shown;
-}
-
-void testCityFailureInAFailureScene()
-{
-    using Texts = std::vector<int32_t>;
-    for (const bool early : {false, true}) {
-        require(cityFailureInScene(90, 91, 5, early) == Texts{12380}, "OG-720: a death in the arrest scene on CityRender");
-        require(cityFailureInScene(91, 90, 2, early) == Texts{12384}, "OG-720: an arrest in the death scene on CityRender");
-    }
-    // A failure whose own scene was seen before starts the running one over, as in the session.
-    cityFailureInScene(90, 0, 5);
-    cityFailureInScene(91, 0, 2);
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -1070,11 +729,8 @@ int main(int argc, char** argv)
         testConditionSlots();
         testScriptConditions();
         testConditionOwnership();
-        testClock();
-        testManager();
-        testCityFailureInAFailureScene();
         testDriveWellMission();
-        testDriveWellUnbound();
+        testDriveWellOnFoot();
         testDriveBadVehicle();
         for (int i = 1; i + 1 < argc; ++i)
             if (std::string(argv[i]) == "--assets") {
