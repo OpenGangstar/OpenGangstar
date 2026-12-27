@@ -43,6 +43,8 @@ struct CitySurfaceNode {
 
 CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool placedCity);
 
+using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
+
 struct CitySurface {
     uint32_t firstIndex;
     uint32_t indexCount;

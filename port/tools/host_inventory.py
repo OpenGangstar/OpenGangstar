@@ -1245,7 +1245,7 @@ PATHS = ('session', 'cityrender')
 # Classes of vulkan.cpp / city_*.cpp that belong to the --retail-session application, by an enclosing scope.
 SESSION_SCOPES = ('ApplicationWorld',)
 CITY_FILES = ('vulkan.cpp', 'city_')
-SESSION_FILES = ('world_host_', 'world_session')
+SESSION_FILES = ('world_host_', 'world_session', 'application_world', 'session_frame_renderer')
 # Library classes that only the CityRender start builds. assign_paths() exits when a session source names one.
 CITY_ONLY = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission.cpp', 'CheckpointScriptWorld'),
              ('retail_mission.cpp', 'RetailMissionScriptHost'), ('retail_mission_car_explosion.cpp', 'Host'),
@@ -1254,7 +1254,8 @@ CITY_ONLY = {('retail_mission.cpp', 'CheckpointScriptManager'), ('retail_mission
 
 def assign_paths(P):
     """f['paths'] = the production paths that can run a function's body: vulkan.cpp / city_* bodies are
-    CityRender's unless they are nested in ApplicationWorld; world_host_* / world_session* bodies the session's,
+    CityRender's unless they are nested in ApplicationWorld; world_host_* / world_session* bodies and those of
+    application_world and session_frame_renderer the session's,
     and CityRender's too when a city_* source or a City* class of vulkan.cpp names the class; a library body
     counts for both."""
     city = [s for f, s in P['texts'].items() if f.startswith('city_')]
@@ -3148,7 +3149,7 @@ def gen_sections(d, notes=None):
     w(f"| Clusters | {t['clusters']} |")
     w('')
     w('Status (OG-656). A method has one status on each production path: `session` is --retail-session')
-    w('(world_host_*, world_session*, and the classes nested in ApplicationWorld), `cityrender` is the older start')
+    w('(world_host_*, world_session*, application_world, session_frame_renderer), `cityrender` is the older start')
     w('(city_*, the rest of vulkan.cpp). Library bodies count for both, except the few classes in CITY_ONLY. The')
     w('method\'s own status is the worse of the two, so a method that is complete in the session and strict in')
     w('CityRender reads `partial`, and the JSON `paths` entry shows both.\n')

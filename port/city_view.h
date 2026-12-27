@@ -48,7 +48,6 @@ struct CityPedestrianAi; // OG-501
 struct CityPlayerPhysicAttributes;
 class RetailFactions;
 class RetailHeightController;
-using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
 using CityTriangle = std::array<std::array<float, 3>, 3>;
 
 // SpawnPoint::s_spawnPool (256 LevelObject* entries) and s_spawnedCops over CityRender's spawn slots. A slot is a drawn
