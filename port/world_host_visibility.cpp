@@ -79,7 +79,15 @@ const RetailBatchCityStream &RetailWorldVisibilityHost::cityStream() const {
 }
 
 std::uint32_t RetailWorldVisibilityHost::add(Kind kind, const void *object) const {
-    dynamics.push_back({kind, object});
+    Dynamic entry{kind, object};
+    if (kind == Kind::actor)
+        for (const auto *at = static_cast<const RetailActorSceneNode *>(object); at; at = at->parent())
+            if (const auto *scene = at->rootScene()) {
+                entry.scene = scene->recordLifetime();
+                entry.ownedByScene = true;
+                break;
+            }
+    dynamics.push_back(std::move(entry));
     return cityNodes() + static_cast<std::uint32_t>(dynamics.size());
 }
 
@@ -97,6 +105,14 @@ RetailActorSceneNode *RetailWorldVisibilityHost::actorNode(std::uint32_t node) c
         return nullptr;
     const auto &entry = dynamics[node - n - 1];
     return entry.kind == Kind::actor ? static_cast<RetailActorSceneNode *>(const_cast<void *>(entry.object)) : nullptr;
+}
+
+bool RetailWorldVisibilityHost::actorDestroyed(std::uint32_t node) const {
+    const auto n = cityNodes();
+    if (node <= n || node - n - 1 >= dynamics.size())
+        return false;
+    const auto &entry = dynamics[node - n - 1];
+    return entry.ownedByScene && entry.scene.expired();
 }
 
 RetailWorldVisibilityHost::NodeClass RetailWorldVisibilityHost::nodeClass(std::uint32_t node) const {

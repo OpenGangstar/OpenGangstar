@@ -112,11 +112,11 @@ Widgets::Volumes::OnEvent and Widgets::Language::OnEvent.
 **Open failure (OG-398).** Preferences::SampleAndSave 0x3438e5 opens
 `FileStream(filename, write)` 0x3438fa and, when `IsValid` is false, returns
 without sampling or writing: the menu carries on and the previous file stays.
-`sampleAndSaveRetailPreferences` publishes through
+`sampleAndSaveRetailPreferences` and `sampleAndSaveRetailGame` publish through
 `ResourceFileSystem::replaceSaveFile`, which throws when the save directory
-cannot take the file. The difference is kept: the throw names the failure, and
-a silent skip would hide a lost preferences write; the previous file stays in
-place either way.
+cannot take the file. They catch that and go on as the original does, and the
+previous file stays in place. The log names the file and the reason once
+(`retailReportDeviation`; NPC.md "OG-760", OG-765).
 
 ### Saved options at startup (OG-647)
 

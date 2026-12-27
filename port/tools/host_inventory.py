@@ -211,6 +211,16 @@ def find_macros(files):
     return macros
 
 
+def macro_texts(files):
+    """{name: [text of each definition]} of the function-like macros."""
+    out = defaultdict(list)
+    for path in files:
+        text = open(path, encoding='utf-8', errors='replace').read()
+        for m in re.finditer(r'(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)\([^)\n]*\)((?:.*\\\r?\n)*.*)$', text):
+            out[m.group(1)].append(strip(re.sub(r'\\\r?\n', '\n', m.group(2)))[0])
+    return out
+
+
 def expand_macros(text, macros):
     if not macros:
         return text
@@ -468,7 +478,8 @@ def parse_port(port):
                 e = match_brace(s, k)
                 outdefs.append(dict(cls=cname, method=mname, file=rel, line=line_of(m.start()), body=raw[k:e + 1]))
     return dict(ifaces=ifaces, impls=impls, outdefs=outdefs, classdefs=classdefs, includes=includes,
-                texts=texts, macros=sorted(macros), functions=functions, class_text=class_text)
+                texts=texts, macros=sorted(macros), functions=functions, class_text=class_text,
+                macro_texts=macro_texts(prod_files))
 
 
 # =================================================================== body classification
@@ -488,6 +499,107 @@ def noreturn_helpers(port):
 _DISCARD = r'[\w.\->\[\]]+'
 VOID_ONLY = re.compile(r'^(?:\s*(?:\(void\)\s*' + _DISCARD + r'|static_cast<void>\(\s*' + _DISCARD
                        + r'\s*\)|return)\s*;)+\s*$')
+
+
+# OG-765: what a body can hold and still do nothing. `does_nothing` takes these away; what is left must have an effect.
+_NEUTRAL_CALL = re.compile(r'(?<![.>\w])(?:static_assert|assert|_ASSERTE|sizeof|alignof|noexcept|decltype|UNREFERENCED_PARAMETER'
+                           r'|UNREFERENCED_LOCAL_VARIABLE|__noop|__assume)\s*\(')
+_NOT_A_CALL = {'if', 'for', 'while', 'switch', 'catch', 'return', 'void', 'int', 'bool', 'float', 'double', 'char', 'unsigned',
+               'static_cast', 'const_cast', 'reinterpret_cast', 'dynamic_cast', 'and', 'or', 'not', 'else', 'do', 'case'}
+_FALSE = r'(?:false|0|nullptr|NULL|!\s*true|!\s*1)'
+_DEAD = re.compile(r'\bif\s*(?:constexpr\s*)?\(\s*' + _FALSE + r'\s*(?:&&[^()]*)?\)|\bwhile\s*\(\s*' + _FALSE
+                   + r'\s*\)|\bfor\s*\([^;()]*;\s*' + _FALSE + r'\s*;[^()]*\)')
+_DECLARED = re.compile(r'(?:^|[;{}(])\s*(?:\[\[[^\]]*\]\]\s*)?(?:(?:const|static|constexpr|auto|unsigned|volatile)\s+)*'
+                       r'(?:auto|[\w:]+(?:<[^;(){}]*>)?)(?:\s+const)?\s*[&*\s]\s*[&*]*\s*(\w+)\s*(?==(?!=)|;|\{)')
+
+
+def statement_end(s, i):
+    """The offset after the statement that begins at `i`."""
+    while i < len(s) and s[i].isspace():
+        i += 1
+    if i < len(s) and s[i] == '{':
+        return match_brace(s, i) + 1
+    m = re.match(r'(?:if|for|while|switch)\b[^(;]*\(', s[i:])
+    if m:
+        end = statement_end(s, match_paren(s, i + m.end() - 1) + 1)
+        if s[i:].startswith('if'):
+            e = re.match(r'\s*else\b', s[end:])
+            if e:
+                return statement_end(s, end + e.end())
+        return end
+    depth = 0
+    for j in range(i, len(s)):
+        depth += s[j] in '({['
+        depth -= s[j] in ')}]'
+        if s[j] == ';' and depth <= 0:
+            return j + 1
+    return len(s)
+
+
+def does_nothing(code, silent=lambda name: False):
+    """True when a body (its text without comments and with blanked literals, braces included) has no effect: no call, no
+    store outside its own variables, no throw and no returned value. `silent(name)` says that every function of that name
+    has none either. A body that only returns a constant is not one: whether the constant is right is a question of fact."""
+    s = code.strip()
+    s = s[1:-1] if s.startswith('{') else s
+    out, off = [], []  # `#if 0` parts and the other preprocessor lines
+    for line in s.split('\n'):
+        d = re.match(r'\s*#\s*(\w+)\s*(.*)', line)
+        if not d:
+            out.append('' if any(off) else line)
+        elif d.group(1) in ('if', 'ifdef', 'ifndef'):
+            off.append(d.group(1) == 'if' and bool(re.fullmatch(_FALSE, d.group(2).strip())))
+        elif d.group(1) in ('else', 'elif') and off:
+            off[-1] = False
+        elif d.group(1) == 'endif' and off:
+            off.pop()
+    s = '\n'.join(out)
+    while True:  # statements that never run
+        m = _DEAD.search(s)
+        if not m:
+            break
+        end = statement_end(s, m.end())
+        e = re.match(r'\s*else\b', s[end:]) if s[m.start():].startswith('if') else None
+        s = s[:m.start()] + ';' + s[end + (e.end() if e else 0):]
+    depth = 0
+    for m in re.finditer(r'[{}]|\breturn\b[^;]*;', s):
+        if m.group() in '{}':
+            depth += 1 if m.group() == '{' else -1
+        elif depth == 0 and not re.search(r'(?:\)|\belse|\bdo|:)\s*$', s[:m.start()]):  # what follows never runs
+            s = s[:m.end()]
+            break
+    for m in list(re.finditer(r'\b(?:struct|class|union|enum)\b[^;(){}]*\{', s))[::-1]:  # a local type
+        s = s[:m.start()] + s[match_brace(s, m.end() - 1) + 1:]
+    for m in list(re.finditer(r'\bauto\s+(\w+)\s*=\s*\[', s))[::-1]:  # a lambda that nobody uses
+        end = statement_end(s, m.start())
+        rest = re.sub(r'(?:\(void\)\s*|static_cast<void>\s*\(\s*)' + m.group(1) + r'\b', '', s[:m.start()] + s[end:])
+        if not re.search(r'\b' + m.group(1) + r'\b', rest):
+            s = s[:m.start()] + ';' + s[end:]
+    s = re.sub(r'\[[&=\w\s,*]*\]\s*(?:\(\s*\)\s*)?\{\s*\}\s*(?:\(\s*\))?', ' ', s)  # an empty lambda, called or not
+    while True:
+        m = _NEUTRAL_CALL.search(s)
+        if not m:
+            break
+        s = s[:m.start()] + ' 0 ' + s[match_paren(s, m.end() - 1) + 1:]
+    s = re.sub(r'\bstd\s*::\s*ignore\s*=(?!=)', ' ', s)
+    s = re.sub(r'\(\s*void\s*\)|\bstatic_cast\s*<\s*void\s*>|\bvoid\s*(?=\()', ' void_ ', s)
+    s = re.sub(r'\bstd\s*::\s*c(?:err|out|log)\b[^;]*;', lambda m: '' if '(' not in m.group() else m.group(), s)
+    if re.search(r'\b(?:throw|new|delete|co_await|co_yield|asm|__asm)\b|\+\+|--', s):
+        return False
+    if re.search(r'\breturn\b(?!\s*(?:;|void_))', s):
+        return False
+    for m in re.finditer(r'(\w+)\s*(?:<[^;(){}]*>)?\s*\(', s):
+        if m.group(1) not in _NOT_A_CALL and m.group(1) != 'void_' and not silent(m.group(1)):
+            return False
+    if re.search(r'[)\]]\s*\(', re.sub(r'\b(?:if|for|while|switch|catch)\b[^;{}]*', '', s)):  # (*f)(x), table[i](x)
+        return False
+    own = {m.group(1) for m in _DECLARED.finditer(s)}
+    for m in re.finditer(r'(?<![=!<>])(?:<<|>>|[-+*/%&|^])?=(?!=)', s):  # a store outside the body's own variables
+        left = re.split(r'[;{}]', s[:m.start()])[-1]
+        name = re.search(r'(\w+)\s*$', left)
+        if not name or name.group(1) not in own or re.search(r'(?:\.|->)\s*\w+\s*$', left):
+            return False
+    return not re.search(r'(?<!<)<<(?!<)', s)  # a stream
 
 
 def documented(port, at, body, cache={}):
@@ -2244,8 +2356,6 @@ def build(port, functions, queue_path, evidence=()):
                            fns=entry_functions(T, dict(e, method=m['method']), m['params']))
                 if not ent['fns']:
                     sys.exit(f"no indexed body for {ent['at']} {e['cls']}::{m['method']}")
-                if 'empty' in e['kind']:
-                    ent['documented'] = documented(port, ent['at'], e['body'])
                 follow = e['kind'] == 'real' or (e['kind'] == 'throw' and not re.search(r'\bthrow\b', e['body'] or ''))
                 if follow:
                     fw = follow_forward(P, clf, e)
@@ -2253,8 +2363,6 @@ def build(port, functions, queue_path, evidence=()):
                         ent['kind'], ent['via'], ent['via_iface'] = 'real', fw[1], fw[1][0]
                     elif fw:
                         ent['kind'], ent['via'], ent['body2'] = fw[0], fw[1], fw[2]
-                        if fw[0] == 'empty':
-                            ent['documented'] = documented(port, fw[3], fw[2])
                 prod.append(ent)
             tests = [e for e in entries if not e['prod']]
             recs.append(dict(
@@ -2272,6 +2380,35 @@ SEVERITY = ('gap', 'unported', 'undecided', 'deviation', 'unreachable', 'not-app
 UNFINISHED = ('gap', 'unported', 'undecided')
 CLASS_STATUS = {'deviation': 'deviation', 'unreachable': 'unreachable', 'not-applicable': 'unreachable',
                 'guard': 'guarded', 'noop': 'documented-noop'}
+
+
+_ZERO = re.compile(r'\breturn\s*(?:0(?:\.0*)?[uUlLfF]*|false|nullptr|NULL|(?:std\s*::\s*)?nullopt|"\s*"|\{\s*\}'
+                       r'|[\w:]+(?:<[^;(){}]*>)?\s*\{\s*\})\s*;')
+
+
+def answers_nothing(T, f):
+    """The body without its throws, and with `return;` where it answers zero, false or nothing."""
+    s = re.sub('(?:' + T.site_re.pattern + ')[^;]*;', ' ; ', f['s'])
+    return _ZERO.sub('return;', s)
+
+
+def silent_names(P):
+    """The predicate of `does_nothing` over the production functions: every body of that name, macros included, is empty."""
+    if 'silent' not in P:
+        by_name = defaultdict(list)
+        for f in P['functions']:
+            by_name[f['name']].append(f)
+        known = {}
+
+        def silent(name):
+            if name not in known:
+                known[name] = False  # a recursion
+                macro = P['macro_texts'].get(name)
+                known[name] = (all(does_nothing(x, silent) for x in macro) if macro else name in by_name
+                               and all(not f['noreturn'] and does_nothing(f['s'], silent) for f in by_name[name]))
+            return known[name]
+        P['silent'] = silent
+    return P['silent']
 
 
 def body_verdict(P, port, f, path, impl_functions):
@@ -2303,15 +2440,19 @@ def body_verdict(P, port, f, path, impl_functions):
     P.setdefault('path_bodies', {p: set() for p in PATHS})[path].update(id(g) for g in chain)
     last = chain[-1]
     inner = last['code'].strip()[1:-1].strip()
-    empty = cls is None and (inner == '' or bool(VOID_ONLY.match(inner)))
+    # OG-765: whatever it is that a body holds, one without an effect does nothing. So does one that only checks, and one
+    # that only answers zero, false or nothing: an evidence row says why that is all.
+    empty = (cls is None or (cls == 'guard' and not marks and not via)) and (
+        inner == '' or bool(VOID_ONLY.match(inner)) or does_nothing(answers_nothing(T, last), silent_names(P)))
     # the comment is read from the raw file: `code` has none
     doc = empty and documented(port, f"{last['file']}:{last['line']}", raw_body(P, port, last))
     if doc and GAP_TEXT.search(doc):  # a comment that admits the gap is no reason to do nothing
         cls = 'unported'
         sites.append(dict(line=last['line'], text=doc.strip(), cls=cls, control='comment', condition='', helper=None, pos=0,
                           end=0, rule='empty body whose comment says not ported', file=last['file'], fn=last))
-    return dict(fn=f, cls=cls, always=always, sites=sites, marks=marks, via=via, lost=lost, empty=empty,
-                documented=bool(doc))
+    # OG-765: a comment alone does not settle an empty body, `/* */` least of all: a `noop` evidence row does, with the
+    # reason and the ticket, and then `cls` is `noop` and `empty` is not set.
+    return dict(fn=f, cls=cls, always=always, sites=sites, marks=marks, via=via, lost=lost, empty=empty)
 
 
 def raw_body(P, port, f, cache={}):
@@ -2332,11 +2473,11 @@ def path_status(verdicts):
         bad = [v for v in verdicts if v['cls'] in UNFINISHED]
         strict = len(bad) == len(verdicts) and all(v['always'] for v in verdicts)
         return ('strict' if strict else 'partial'), worst
-    if any(v['empty'] and not v['documented'] for v in verdicts):  # another body that works does not hide it
+    if any(v['empty'] for v in verdicts):  # another body that works does not hide it
         return 'noop', None
     if worst:
         return CLASS_STATUS[worst], worst
-    return ('documented-noop' if any(v['empty'] for v in verdicts) else 'routed'), None
+    return 'routed', None
 
 
 def is_fallback(e):
@@ -2995,7 +3136,7 @@ def where_txt(r):
                                                   for e in b.get('evidence', []) if CLASS_STATUS.get(e['mark']) == s)))
     if s in ('noop', 'documented-noop'):
         return esc(', '.join(sorted({e['cls'] for e in r['production_implementations']})) + ': empty body'
-                   + (' (commented)' if s == 'documented-noop' else ''))
+                   + (' (evidence row)' if s == 'documented-noop' else ''))
     s = r['status_detail'] or ''
     if r.get('part_candidates'):
         s += '; part exists: ' + ', '.join(r['part_candidates'][:2])
@@ -3138,7 +3279,8 @@ def gen_sections(d, notes=None):
     w('  original behaviour is complete (see "What the rules cannot decide").')
     w('* `guarded`: every throw is a guard: null, wrong type, wrong order, missing owner, out of range, or a fault of')
     w('  the original. Settled by a rule below or by a `guard` evidence row.')
-    w('* `documented-noop`: a body does nothing and a comment (or a `noop` evidence row) says why. `noop`: no comment.')
+    w('* `documented-noop`: a body does nothing and a `noop` evidence row says why. `noop`: no such row, with or without a')
+    w('  comment.')
     w('  A body that works on the same path does not hide an empty one. A comment that says "not ported" is no reason:')
     w('  such a body is `unported`.')
     w('* `deviation`: an evidence row records the difference from the original.')
@@ -3206,8 +3348,11 @@ def gen_sections(d, notes=None):
     w('  template argument as a base.')
     w('* Forwarding: a body that only calls one method on another object is followed to the class that does the work,')
     w('  through members, accessors, template facades, base classes and host interfaces, for any number of hops.')
-    w('* A body that does nothing (`{}`, or only `(void)x;` / `static_cast<void>(x);` / `return;`) is `empty`;')
-    w('  `documented-noop` when a comment says why, else `noop`.')
+    w('* A body without an effect is `empty`, whatever it holds: `{}`, `(void)x;`, `if (x) {}`, `if (false) ...`, a dead')
+    w('  `#if 0` part, a variable or a lambda that nobody uses, an assert, a call of functions that are empty too, only')
+    w('  guards, or `return` with 0, false, nullptr, `{}`, nullopt or an empty text (OG-765).')
+    w('  `documented-noop` when a `noop` evidence row says why, else `noop` (a comment alone does not count).')
+    w('  Two forms are not seen: arithmetic without a change (`x += 0;`) and a constant answer other than those.')
     w('* Backing `app` now means only city_view.cpp / city_assets.cpp (menu_runtime*.cpp is the K42 /')
     w('  K43 production owner). Backing decides the role only, not the status.')
     w('* Role: the 71 OG-184 host interfaces stay hosts; another interface is a host unless library classes')
@@ -3485,9 +3630,9 @@ def gen_sections(d, notes=None):
     L = []
     w = L.append
     w('## Documented no-op host methods\n')
-    w('Host methods whose production bodies do nothing (`documented-noop`): not in the gate, because the comment')
-    w('states why the original does nothing there, but listed so that no no-op hides under `routed`. A silent')
-    w('`noop` (no comment) is in the gate instead.\n')
+    w('Host methods whose production bodies do nothing (`documented-noop`): not in the gate, because a `noop` evidence')
+    w('row states why nothing is to be done there, but listed so that no no-op hides under `routed`. A `noop` without')
+    w('such a row is in the gate instead, whatever its comment says.\n')
     w('| Interface::method | Status | Production body | Cluster |')
     w('| --- | --- | --- | --- |')
     n = 0

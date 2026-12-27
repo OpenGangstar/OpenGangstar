@@ -168,7 +168,7 @@ constructor's host calls, words and body, switchContext's first-time scene for b
 the kept-scene path, the same-context return and the save rule, and applyDamage's armor. A mutation (the run transition's 0x204 to 0x206 and the turn constant
 -700 to -701) failed 10 of the 17 cases.
 
-## Production binding (OG-151; not done here)
+## Production binding
 
 * Ownership: one application `RetailPlayerObject` (shared_ptr, never in a GameObjectList),
   created at world-load step 9 by `retailWorldLoadCreatePlayer` with the session's
@@ -231,10 +231,7 @@ OG-276 ports `PlayerTest::attack` 0x305a1d, `snipe` 0x30577d, `photo` 0x303079, 
 (world_host_player_attack.cpp, world_host_script_npcs.cpp; oracle replay in
 tests/world_host_player_attack.cpp).
 
-The host methods above, and: _SetTarget / toggleLock / orientTowards / moveTo / onObjectKilled /
-Respawn / debug / the destructor's context-node removal, Character::updateAnimation,
-and the self operations OG-140 left to its host (positionInVehicle, moveToDoor,
-syncBodyToPosition, faceAwayFromVehicleRight, rotateSceneToVehicle, copyVehiclePhysicInfo).
+The host methods above are bound by the world session.
 switchContext and the turn completion / scripted destination / locked target / +368 branches of
 Update are ported but not executed in the original comparison (their callees are host methods);
 the world-load comparison executes the real constructor (WORLD_LOAD.md, OG-158).
@@ -380,16 +377,15 @@ under unicorn for both sides, each door state and each driver (`build/reviews/OG
 | closed | 1, 2, 12 | 1, 2, 3 |
 | opening or open | 1, 3 | 1, 3 |
 
-At an open door the Player therefore sits down although a driver is inside. That is the original, and both modes do it. The retail
-session reads the Vehicle's door words +1002 and +1003. CityRender took the door as closed before the entry and went to 2 and 12.
+At an open door the Player therefore sits down although a driver is inside. That is the original. The retail
+session reads the Vehicle's door words +1002 and +1003.
 
 Test: tests/retail_player.cpp (`testEntryByDoorAndDriver`).
 
-## One animation body for both players (OG-643)
+## One body for PlayerTest::move (OG-643)
 
 `RetailPlayerObject::move` was a second body of PlayerTest::move 0x3026b9. It now builds a `RetailPlayerMoveHost`
-(`RetailPlayerObject::MoveHost`) over this Player's words and runs `retailPlayerMove` (retail_player.cpp), the body
-CityRender's player has run since OG-622. Each owner keeps its own state.
+(`RetailPlayerObject::MoveHost`) over this Player's words and runs `retailPlayerMove` (retail_player.cpp).
 
 The two bodies were compared line by line and each difference was settled from the ARM. In all four the shared body was
 wrong and is fixed:
@@ -400,9 +396,6 @@ wrong and is fixed:
 | The water clamp | 0x302c52..0x302c7a: min(max(magnitude, 0), limit) with "less than" tests | an unordered magnitude stayed, and a magnitude below 0 over a negative limit became 0; both become the limit |
 | The locked half's 100 cm test | GetPosition and +0x108 with its GetPosition are read again after setAnim (0x3028f8..0x302906) | used the positions read before setAnim |
 | The locked target's first read | only with +0x162 set (0x302766..0x302780) | read on every move |
-
-None of the four changes a value CityRender produces today: its magnitude is 0..1, its multiplier is positive and its
-setAnim moves nobody.
 
 The other functions OG-622 ported:
 
@@ -419,9 +412,8 @@ The other functions OG-622 ported:
 * **Respawn's tail 0x304bbc..0x304bd6**: `retailPlayerRespawnAnimation`. No difference.
 * **stopMoving 0x3019c9** (OG-545) and **orientTowards 0x302241** (`retailPlayerOrientTurn`, OG-625) already had one body.
 
-CityRender's setAnim, Character::Stop, stop-clip case and Respawn's tail (city_view.cpp) and `RetailCharacter::characterStop`
-(retail_character.cpp) call these bodies too. Character::Stop is still written out in `MeleeNpc::npcStop` (city_view.cpp),
-in the City door machine's `stop` (vulkan.cpp) and in `RetailDirectPlayerController::stop`, which only its test reaches.
+`RetailCharacter::characterStop` (retail_character.cpp) calls `retailCharacterStop` too. Character::Stop is written out once more
+in `RetailDirectPlayerController::stop`, which only its test reaches (OG-660).
 
 Tests: the OG-158 / OG-110 original cases (tests/retail_player_object.cpp, tests/retail_player_update.cpp) replay through the
 shared body with unchanged digests. `og643Checks` adds what they do not reach: the root cache and the step after it, the locked

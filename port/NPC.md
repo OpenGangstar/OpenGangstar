@@ -115,7 +115,7 @@ original loop. Evidence: COMBAT.md.
 
 * `RetailNpcHost`: AI (`_detect` 0x2ff181, `attackTarget(LevelObject*)` 0x2fe339,
   `attackTarget()` 0x2ff5d1, `triggerCombatSFX` 0x2fe615, `AIManager::removeAI` 0x3407e5);
-  unported Character operations (`isTargetInRange` 0x2f3d41, `updateAnimation` 0x2f3489,
+  Character operations (`isTargetInRange` 0x2f3d41, `updateAnimation` 0x2f3489,
   `switchAnimation` 0x2f6af1, `goToCombatIdle` 0x2f2581, `updatePosition` 0x2f42cd through
   UpdateSceneNode 0x2fd801, `enterVehicle` 0x2f50c9, `getOutOfVehicle` 0x2f4ead, `NPC::die` 0x2ff01d,
   `initPhysic` 0x2f4465); since OG-157 the Load tail and `NPC::setupSceneNode` are native and only their
@@ -204,15 +204,13 @@ host math / configured endpoints, as in OG-111.
   OG-113 (AI.md). `attackTarget()` 0x2ff5d1, `acquireTarget`, `equipWeapon`, `freeze`, `flee`,
   `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo`
   0x2fe0e9 is `retailNpcIsHostileTo` over the one `RetailFactions` (OG-181, COMBAT.md; its callers
-  are unported). `notifyTargeted` (the +312 targetingCharacter producer) remains unported.
-* NPC lifecycle: `OnDespawn`, `disable` (`setupSceneNode` is OG-157, `grabSceneNode`/`dropSceneNode` OG-161),
-  `debug`; Character vehicle transitions, `updateAnimation`, `updatePosition`, `initPhysic`.
-  `switchAnimation`, `isTargetInRange` and `goToCombatIdle` are OG-143 ports bound through
-  `RetailAiBoundNpcHost`.
+  are unported). `notifyTargeted` 0x2fedad (the +312
+  targetingCharacter producer) is in world_host_targets.cpp.
+* `debug` is not ported. The session's host has the rest of the NPC's life (`OnDespawn`, `disable`, the Character vehicle
+  transitions, `updateAnimation`, `updatePosition`, `initPhysic`; world_host_npc.cpp, world_host_npc_combat_binding.cpp).
 * Retail level files (`*_gameplay.gmap`) were not replayed: their GOM load also creates the other
   object kinds, whose creators are unported. The pool-255 Load tail is reached only synthetically
   (every retail NPC metatype is pooled or scene-less).
-* No production factory, world loader or AI scheduler constructs `RetailNpc` yet.
 
 # NPC scene setup and the pool-255 Load tail (OG-157)
 
@@ -425,6 +423,9 @@ the port stopped the game there. Now it goes on with a defined result. Each devi
 | PhysicAttributes 0x31b29c: all 50 places of s_PoolID are taken | leaves the pool index unwritten (0x31b34c..0x31b362); the group index of its shapes is random, and the destructor clears a byte at a random place | the pool grows; each object has a group index of its own |
 | AddCollisionShapes 0x31e284: a thirteenth cliff body | creates it, finds no free place of the 12 and loses it: it stays in the world for good | it collides as the others do and goes with them |
 | The same function: a cliff outside the b2World (2000 m) | the shape gets no proxy, so nothing touches it | a body without a shape |
+| CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: a scene node in the list was destroyed after the list was made (OG-765) | calls vt+0x10 of the freed node (0x2d7a84..0x2d7a8a) | the node is left out of the picture |
+| SaveGame::SampleAndSave 0x344820 and Preferences::SampleAndSave 0x3438e4: the file cannot be written (OG-765) | returns false (0x34486e, 0x34390a), and no caller in play reads it | the same; the old file stays as it was, and the log says why |
+| GS3DStuff::checkForDespawn 0x2dd0c1: the car in which the Player sits burns and is far from the picture (OG-765) | asks whether the car is dead (0x2dd1b0) before it asks whether it is the Player's (0x2dd29c), so it gives the car back; Vehicle::OnDespawn 0x310e75 takes the car from the Player and leaves flag 0x400 and the vehicle camera, which then reads the scene that the car no longer has | the car stays until the Player has left it, as one that is not dead does |
 
 Who can come there:
 
@@ -434,6 +435,17 @@ Who can come there:
 - The pool: the street spawns at most 6 at a time, but mission objects come on top of it, so no limit of the game excludes
   50. The largest count in the script checks was 18.
 - The cliffs: no triangle of the city needs more than 12 or has one outside the world (retail_asset_limits_assets).
+- The destroyed scene node: a weapon button that is released in the frame in which the pause menu opens, near a police
+  officer. GS3DStuff::updateVisibility 0x2dd7e1 makes the list (+0x3ac, bare pointers, 0x2dc20c takes no reference), and it
+  runs only while the game's own state is on top. The world is still drawn while the menu fades in (350 ms, 0x2e2724), and
+  the HUD, which is updated before the states, tells the officer that they are aimed at. NPC::equipWeapon 0x2fe269 then
+  destroys the officer's old weapon with its scene (0x315f04). session_stress_assets makes this happen.
+- The file that cannot be written: a full disk, a file without the right to write, or another program that holds it. The
+  game saves when a mission starts and ends, when the player comes back or changes places, on the way to the main menu and
+  when an option changes.
+- The burning car: a car whose health is gone burns for 5 s before it explodes, and the Player can stay in it. The distance
+  is measured from a point in front of the camera, so the camera of a cutscene, or a script that moves the car (MoveTo 24
+  and a skipped CarDriveTo 52, both 0x33f0f9), puts it far from the picture. session_stress_assets makes this happen.
 
 Two results are the original's own and no deviation. A pedestrian without a permitted edge, 316 m and more from every
 sidewalk, sets out for the point (0, 0, 0); the port used to stop. `Ammo::drawNumber` 0x325edc paints the first five digits of

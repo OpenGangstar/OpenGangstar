@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -122,6 +123,8 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
     const RetailBatchCityStream &cityStream() const;
     // The RetailActorSceneNode of a dynamic identity (NULL for any other identity).
     RetailActorSceneNode *actorNode(std::uint32_t node) const;
+    // OG-765: whether the scene of an actor identity was destroyed after the pass that listed it (the pointer is stale).
+    bool actorDestroyed(std::uint32_t node) const;
     // OG-387: the scene node class behind an identity of the last pass (CCustomSceneManager::OnRegisterSceneNode
     // 0x2d7a59 calls each renderable entry's own vt+0x10): a step-4 city graph node, s_bulletManager, or one of the
     // current dynamicScene's nodes. An identity outside them throws.
@@ -136,6 +139,10 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
         Kind kind;
         // RetailSkyBox, the boundary SunGlowNode, RetailTrailMeshNode or RetailActorSceneNode
         const void *object;
+        // OG-765: the life of an actor node's scene. The list is read until the next pass, and the original keeps bare
+        // pointers in it.
+        std::weak_ptr<const void> scene = {};
+        bool ownedByScene = false;
     };
     void bindCity() const;
     std::uint32_t add(Kind, const void *) const;

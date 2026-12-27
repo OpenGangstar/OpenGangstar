@@ -193,7 +193,8 @@ empty child field is represented for those asset cases; separate nonempty hierar
 fixtures exercise actual getChildren code without an empty-list hook.
 
 Existing ordinary checks remain12998 eligible centroids and16330 actual accepted
-cliff proxy instances with254 explicit original-world range errors, and17085 actual
+cliff proxy instances with254 triangles that have polygons outside the original world
+(bodies without a shape since OG-760, an error before), and17085 actual
 proxies in the test-only expanded world. These tests enumerate assets without
 gameplay progression. Exact configuration/gate commands and hashes accompany the
 ignored OG-030-report.md submission.

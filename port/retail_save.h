@@ -280,7 +280,8 @@ bool retailLoadAndApply(const SaveBytes& file, RetailSaveTarget& target);
 bool applyRetailSaveBlocks(const std::vector<SaveBlock>& blocks, RetailSaveTarget& target);
 
 // SaveGame::GetDefaultFilename is <save path>Gangstar2.sav. These write and read it in the
-// ResourceFileSystem save directory, never in the retail data directory.
+// ResourceFileSystem save directory, never in the retail data directory. sampleAndSaveRetailGame returns false, and
+// writes one line to the log, when the file cannot be written (OG-765; the original's IsValid branch 0x34486a).
 bool sampleAndSaveRetailGame(const ResourceFileSystem& files, RetailSaveSource& source,
                              const char* filename = retailSaveFilename);
 bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& target,
@@ -397,6 +398,6 @@ int32_t retailPreferencesOrientation(const SaveBytes& file);
 // OG-395: "Preferences prefs; prefs.SampleAndSave(Preferences::GetDefaultFilename())" (Widgets::Volumes::OnEvent
 // 0x2eff19's save tail): GetDefaultFilename 0x343785 is "%s%s" of the save directory (Application +0x28 vt+0x10) and
 // "Gangstar2.preferences"; SampleAndSave 0x3438e5 writes the sampled blocks there (ResourceFileSystem::replaceSaveFile,
-// the port's save-directory policy).
+// the port's save-directory policy). A file that cannot be written is one line in the log (OG-765).
 void sampleAndSaveRetailPreferences(const ResourceFileSystem& files, RetailPreferencesSource& source,
                                     const char* filename = retailPreferencesFilename);

@@ -12,6 +12,7 @@
 // 0x2f4659 is RetailCharacter::show for both (OG-349).
 
 #include "retail_character.h"
+#include "retail_deviation_log.h"
 #include "retail_game_object_manager.h"
 #include "retail_jump_surface.h"
 #include "retail_level_object.h"
@@ -336,6 +337,18 @@ RetailGs3dPoint RetailWorldGs3d::outerCenterCar() {
 }
 RetailGs3dObject RetailWorldGs3d::despawn(RetailGs3dObject object) {
     auto &level = levelObject(object, "GameObjectManager::despawn 0x316579");
+    // OG-765, a deviation: 0x2dd1b0 asks whether the car is dead before 0x2dd29c asks whether it is the Player's, so a car
+    // that burns (5 s, Vehicle::Update 0x313b01) is given back with the Player in it when the camera of a cutscene or a script's move puts
+    // it far from the picture. Vehicle::OnDespawn 0x310f80 then takes the car from him and leaves flag 0x400 and the
+    // vehicle's camera, which reads the scene that the car no longer has. The Player's car stays until he has left it.
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level)) {
+        auto *player = o.player ? o.player() : nullptr;
+        if (player && player->carState().vehicle && player->objectWords().holds(player->carState().vehicle, vehicle)) {
+            retailReportDeviation("GS3DStuff::checkForDespawn 0x2dd1b0", "a burning car far from the picture stays, because "
+                                                                         "the Player sits in it");
+            return object;
+        }
+    }
     auto &gom = requireGom("GS3DStuff::checkForDespawn 0x2dd194 (GameObjectManager::despawn)");
     return retailGameObjectDespawn(level, RetailDespawnOwners{o.lock, o.events(), o.tables, gom.lists(),
                                                               o.spawnPoints ? o.spawnPoints() : nullptr});

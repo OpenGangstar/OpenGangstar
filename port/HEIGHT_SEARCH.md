@@ -19,15 +19,17 @@ update call is intercepted, so this oracle does not establish cliff-body parity.
 Separate native actual-body/contact/proxy tests validate that backend.
 
 Original world bounds remain +/-2000 m. Supplied geometry extending beyond
-them produces 254 explicit selected-triangle refresh errors, with 16,330 actual
-proxy instances in accepted cases. All 17,085 generated proxy instances build
+them gives bodies without a shape at 254 selected triangles, with 16,330 actual
+proxy instances at the others. All 17,085 generated proxy instances build
 in a separate test-only wider world. The native guard queries the actual world
 using a staged nonvirtual InRange forwarding API and the native polygon's
 OBB-based AABB; no production bounds, solver or assertions are changed.
 
-Capacity beyond twelve strips and out-of-range polygons fail before replacing
-old bodies. Query/marker/cache state can already have changed; these are not
-resumable transactions. Reset or reinitialize from known state. Native metadata
+More than twelve strips and polygons outside the world do not fail (OG-760,
+retail_height.h): the further strips collide and go with the others, and a polygon
+outside the world gets a body without a shape. The pool of 50 identities grows when
+all are taken. Query/marker/cache state can already have changed when another check
+fails; these are not resumable transactions. Reset or reinitialize from known state. Native metadata
 outlives DestroyBody callbacks. One shared terrain context per world and borrowed
 object lifetimes are caller invariants. The original policy for a scene outside the world bounds was not established.
 
@@ -287,7 +289,8 @@ entries are occupied, the inspected path still creates the body but has no
 store before leaving shape-definition cleanup. No overflow destruction was
 found there. Treat capacity exhaustion as a separately reviewed original
 lifetime hazard; do not silently describe it as an enforced pre-allocation
-12-body cap. A safe native divergence needs to be documented and tested.
+12-body cap. The native divergence is in NPC.md "OG-760": the further bodies are kept
+and are destroyed with the others (tests/retail_deviations.cpp).
 
 UpdateEdgesCollisions returns immediately if slot.onGround is false. Otherwise
 it frees metadata, destroys and nulls all twelve slot-owned bodies. It adds

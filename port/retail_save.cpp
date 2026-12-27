@@ -1,6 +1,7 @@
 #include "retail_save.h"
 #include "IFileStream.h"
 #include "filesystem.h"
+#include "retail_deviation_log.h"
 #include "retail_libgcc.h"
 
 #include <algorithm>
@@ -783,12 +784,28 @@ bool applyRetailSaveBlocks(const std::vector<SaveBlock>& blocks, RetailSaveTarge
     return true;
 }
 
+namespace {
+// OG-765: SaveGame::SampleAndSave 0x344866 and Preferences::SampleAndSave 0x343902 return false when FileStream::IsValid
+// 0x34eb7c says that the file could not be opened, and no caller in play reads that result: the game goes on. A disk
+// that is full or a file that another program holds must therefore not end the frame. The old file stays as it was
+// (replaceSaveFile writes a temporary file first).
+bool writeSaveFile(const ResourceFileSystem& files, const char* filename, const SaveBytes& bytes, const char* place)
+{
+    try {
+        files.replaceSaveFile(filename, bytes);
+        return true;
+    } catch (const std::runtime_error& error) {
+        retailReportDeviation(place, std::string("The file ") + filename + " was not saved: " + error.what());
+        return false;
+    }
+}
+}
+
 bool sampleAndSaveRetailGame(const ResourceFileSystem& files, RetailSaveSource& source, const char* filename)
 {
     const auto file = retailSampleAndSave(source);
     if (!file) return false;
-    files.replaceSaveFile(filename, *file);
-    return true;
+    return writeSaveFile(files, filename, *file, "SaveGame::SampleAndSave 0x344820");
 }
 
 bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& target, const char* filename)
@@ -898,7 +915,7 @@ void sampleAndSaveRetailPreferences(const ResourceFileSystem& files, RetailPrefe
     // samples the same blocks into memory and replaces the file atomically (the sampleAndSaveRetailGame policy), so an
     // unbound owner's throw leaves the saved preferences as they were.
     const auto file = retailPreferencesSampleAndSave(source);
-    files.replaceSaveFile(filename, file);
+    (void)writeSaveFile(files, filename, file, "Preferences::SampleAndSave 0x3438e4");
 }
 
 bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarget& target)

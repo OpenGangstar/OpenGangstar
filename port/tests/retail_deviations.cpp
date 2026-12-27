@@ -1,14 +1,20 @@
 // OG-760: the places where the original reads or writes memory that is not its own and plays on (or crashes), and where
 // the port goes on with a defined result instead of a stop. NPC.md "OG-760" lists them. Each writes one line to the log
 // the first time.
+#include "filesystem.h"
 #include "retail_height.h"
 #include "retail_hud.h"
 #include "retail_random_position.h"
+#include "retail_save.h"
 #include "retail_sprite.h"
+#include "session_test_support.h"
 
 #include <Box2D.h>
+#include <windows.h>
 
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -263,9 +269,74 @@ void ammoDigits() {
     require(reserve(12345).size() == 5 && reserve(1234567) == reserve(12345) && reserve(99999) != reserve(12345),
             "ammo: the first five digits");
 }
+
+// OG-765: SaveGame::SampleAndSave 0x34486a and Preferences::SampleAndSave 0x343906 return false for a file that cannot be
+// opened, and the game goes on. The old file stays.
+struct Preferences final : RetailPreferencesSource {
+    std::int32_t steering = 1;
+    std::int32_t steeringMode() override { return steering; }
+    std::int32_t throttleMode() override { return 0; }
+    std::int32_t languagePack() override { return 0; }
+    std::uint8_t scriptFlag4e() override { return 0; }
+    float effectsVolume() override { return 1; }
+    float musicVolume() override { return 1; }
+    std::int32_t orientation() override { return 0; }
+};
+struct Game final : RetailSaveSource {
+    std::int32_t money = 1;
+    bool gameLoaded() override { return true; }
+    std::int32_t scriptCount() override { return 0; }
+    std::optional<std::int32_t> savedScript(std::int32_t) override { return std::nullopt; }
+    std::int32_t cash() override { return money; }
+    std::int32_t ammo(std::int32_t, std::int32_t) override { return 0; }
+    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override { return {}; }
+    std::int32_t contextArmor(std::int32_t) override { return 0; }
+    SavePosition position() override { return {}; }
+    bool flag(RetailSaveFlag) override { return false; }
+    std::int32_t statCount() override { return 0; }
+    std::int32_t stat(std::int32_t) override { return 0; }
+    std::int32_t achievementCount() override { return 0; }
+    bool achievementCompleted(std::int32_t) override { return false; }
+    std::int32_t context() override { return 0; }
+    std::int32_t weaponLimit() override { return -1; }
+    std::uint8_t playerFlag383() override { return 0; }
+};
+void heldSave() {
+    const auto root = session_test::freshTestDirectory("og765_held_save");
+    std::filesystem::create_directories(root / "assets");
+    const auto saves = root / "saves";
+    const ResourceFileSystem files(root / "assets", saves);
+    Preferences preferences;
+    Game game;
+    const auto read = [&](const char *name) {
+        std::ifstream in(saves / name, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    sampleAndSaveRetailPreferences(files, preferences);
+    require(sampleAndSaveRetailGame(files, game), "a save that can be written");
+    const auto oldGame = read("Gangstar2.sav"), oldPreferences = read("Gangstar2.preferences");
+    require(!oldGame.empty() && !oldPreferences.empty(), "both files are there");
+    game.money = 2;
+    preferences.steering = 0;
+    for (const char *name : {"Gangstar2.sav", "Gangstar2.preferences"})
+        require(SetFileAttributesW((saves / name).c_str(), FILE_ATTRIBUTE_READONLY) != 0, "read only");
+    Log log;
+    for (int again = 0; again < 2; ++again) {
+        require(!sampleAndSaveRetailGame(files, game), "a save that cannot be written: false");
+        sampleAndSaveRetailPreferences(files, preferences);
+    }
+    require(log.count("Gangstar2.sav was not saved") == 1 && log.count("Gangstar2.preferences was not saved") == 1,
+            "a save that cannot be written: one line in the log for each file");
+    require(read("Gangstar2.sav") == oldGame && read("Gangstar2.preferences") == oldPreferences,
+            "a save that cannot be written: the old files stay");
+    for (const char *name : {"Gangstar2.sav", "Gangstar2.preferences"})
+        require(SetFileAttributesW((saves / name).c_str(), FILE_ATTRIBUTE_NORMAL) != 0, "writable");
+    require(sampleAndSaveRetailGame(files, game) && read("Gangstar2.sav") != oldGame, "the next save is written again");
+}
 } // namespace
 
 int main() try {
+    session_test::installTestCleanup();
     storedEdge();
     hop();
     farFromSidewalks();
@@ -273,7 +344,8 @@ int main() try {
     cliffBodies();
     cliffOutsideWorld();
     ammoDigits();
-    std::cout << "The deviations of OG-760 passed.\n";
+    heldSave();
+    std::cout << "The deviations of OG-760 and OG-765 passed.\n";
     return 0;
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

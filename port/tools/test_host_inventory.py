@@ -119,7 +119,19 @@ class Rules(unittest.TestCase):
 
     def test_empty_body(self):
         self.check('', ('noop', None))
-        self.check('/* the original returns at once */', ('documented-noop', None))
+        # OG-765: a comment, empty or not, does not settle it; a noop row does
+        for body in ('/* */', '// ', '/* the original returns at once */', '(void)n; /* the original returns at once */'):
+            self.check(body + '\n', ('noop', None))
+            digest = Port(session=body + '\n').hash('WorldThing::run')
+            port = Port(session=body + '\n', evidence=[row('noop', digest, reason='The original returns at once.')])
+            self.assertEqual(port.status(), ('documented-noop', 'noop'))
+            self.assertEqual(port.P['evidence_errors'], [])
+
+    def test_empty_body_whose_row_gives_no_reason(self):
+        digest = Port(session='/* */').hash('WorldThing::run')
+        port = Port(session='/* */', evidence=[row('noop', digest, reason=' ')])
+        self.assertEqual(port.status(), ('noop', None))
+        self.assertEqual(len(port.P['evidence_errors']), 1)
 
     def test_null_guard(self):
         self.check('if (!node) throw std::logic_error("Thing::run: the node is NULL."); total += n;', ('guarded', 'guard'))
@@ -183,7 +195,7 @@ class Rules(unittest.TestCase):
             return Port(extra={'world_host_thing2.cpp': '#include "retail_thing.h"\nclass WorldThing2 final : public ThingHost {\n'
                                                         '    void run(int n) override {' + body + '}\n};\n'})
         self.assertEqual(port('').status(), ('noop', None))
-        self.assertEqual(port(' /* done by the caller */ ').status(), ('documented-noop', None))
+        self.assertEqual(port(' /* done by the caller */ ').status(), ('noop', None))
 
     def test_gap_in_a_called_function(self):
         helper = 'total = helper(n); total += 1; } int helper(int n) { %s return n; '
@@ -253,6 +265,43 @@ class Hooks(unittest.TestCase):
         make = 'void f() { make(ThingOwners{.count = counter, .shoot = %s}); }\n'
         self.assertEqual(self.run_with(make % 'nullptr')[0], ['ThingOwners::shoot'])
         self.assertEqual(self.run_with(make % 'shootHook')[0], [])
+
+
+class Nothing(unittest.TestCase):
+    """OG-765: a body whose work was taken out is `noop`, whatever stands in its place."""
+    NOTHING = [
+        '', ';', '{}', '{;}', 'return;', 'return;;', '(void)n;;', '(void)(n);', '(void)node; return;', 'void(n);', 'n;', '0;',
+        'if (n) {}', 'if (n) return;', 'if (n) { return; }', 'if (false) total += n;', 'if constexpr (false) { total += n; }',
+        'do {} while (0);', 'while (false) total += n;', 'for (;false;) total += n;', 'switch (n) { default: break; }',
+        'try {} catch (...) {}', 'return; total += n;', '\n#if 0\n total += n;\n#endif\n', 'std::ignore = n;', 'int unused = n;',
+        '[[maybe_unused]] const auto &a = n;', 'static int x; (void)x;', 'auto f = [&] { total += n; }; (void)f;', '[] {}();',
+        'assert(true);', 'static_assert(true);', 'sizeof(n);', 'using X = int;', 'struct L { int a; };', 'std::cerr << "";',
+        '/* not needed */ ; // nothing to do\n', 'UNREFERENCED_PARAMETER(n);',
+        'if (!node) throw std::logic_error("Thing::run: the node is NULL.");',
+        'return 0;', 'return false;', 'return {};', 'return std::nullopt;']
+    WORK = [
+        'total += n;', 'total = 0;', 'int a = n; total += a;', 'node->value = n;', 'part.part(n);', 'if (n) part.part(n);',
+        '(void)part.part(n);', '++n;', 'auto f = [&] { total += n; }; f();', 'if (false) {} else total += n;',
+        'if (n) return; total += n;', 'return n;', 'return node->value;']
+
+    def test_nothing(self):
+        for body in self.NOTHING:
+            self.assertEqual(Port(session=body).status()[0], 'noop', body)
+
+    def test_work(self):
+        for body in self.WORK:
+            self.assertEqual(Port(session=body).status()[0], 'routed', body)
+
+    def test_a_call_of_something_empty(self):
+        extra = {'retail_x.h': '#pragma once\n#define NOTHING(x)\ninline void nothing(int) {}\n'}
+        for body in ('nothing(n);', 'NOTHING(n);'):
+            self.assertEqual(Port(session=body, extra=extra).status()[0], 'noop', body)
+
+    def test_a_row_settles_it_and_goes_stale(self):
+        digest = Port(session='if (n) {}').hash('WorldThing::run')
+        evidence = [row('noop', digest)]
+        self.assertEqual(Port(session='if (n) {}', evidence=evidence).status()[0], 'documented-noop')
+        self.assertEqual(Port(session='return;;', evidence=evidence).status()[0], 'noop')
 
 
 DEEP = 'if (n == 7) throw std::logic_error("Deep::part is not ported."); total += n;'

@@ -10,6 +10,7 @@
 #include "retail_visibility.h"
 #include "retail_billboard.h"
 #include "world_host_visibility.h"
+#include "retail_deviation_log.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -1967,6 +1968,17 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
     case NodeClass::actor: {
         // OG-390: the entry's own vt+0x10 by its class (retailActorOnRegisterSceneNode), registering onto this
         // session's scene manager. A stop inside it names the entry.
+        // OG-765: the list is GS3DStuff::updateVisibility's, and only a frame of GS3DStuff::update makes it anew. While
+        // another state is on top (the pause menu's 350 ms fade, a tutorial) the world is still drawn, and the HUD, which
+        // is updated before the states, can destroy a scene that is in the list: a released weapon button tells a police
+        // officer that they are aimed at, and NPC::equipWeapon destroys the old Weapon (0x315f04). The original calls
+        // vt+0x10 of the freed node (0x2d7a84..0x2d7a8a).
+        if (nodes->actorDestroyed(id)) {
+            retailReportDeviation("CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a",
+                                  "a scene node in the list was destroyed after the list was made; the original calls a "
+                                  "function of the freed node, the port leaves it out of the picture");
+            return;
+        }
         auto *actor = nodes->actorNode(id);
         try {
             actorOnRegisterSceneNode(*actor, id);

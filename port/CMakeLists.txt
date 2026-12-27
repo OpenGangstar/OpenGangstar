@@ -614,6 +614,20 @@ if(BUILD_TESTING)
     target_link_libraries(retail_deviations_test PRIVATE opengangstar_session)
     add_test(NAME retail_deviations COMMAND retail_deviations_test)
 
+    # OG-765: the application's world session, without a window, under random orders of deaths, explosions, missions, menus, ends
+    # and loads (tests/session_stress.cpp).
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_executable(session_stress_test tests/session_stress.cpp application_input.cpp application_world.cpp
+            menu_font.cpp menu_raster.cpp menu_runtime.cpp menu_runtime_renderfx.cpp menu_swf.cpp world_static_batches.cpp)
+        target_include_directories(session_stress_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
+        target_link_libraries(session_stress_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+            opengangstar_session opengangstar_assets opengangstar_physics)
+        if(MSVC)
+            target_compile_options(session_stress_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+        endif()
+        add_test(NAME session_stress_assets COMMAND session_stress_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+
     # OG-760: no file of the game data holds a content that the port stops on.
     add_executable(retail_asset_limits_test tests/retail_asset_limits.cpp)
     target_link_libraries(retail_asset_limits_test PRIVATE opengangstar_session)

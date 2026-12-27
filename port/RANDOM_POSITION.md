@@ -87,11 +87,14 @@ or replace global consumption. The session binds the shared stream (RANDOM48.md)
 the full original search and helper bodies.
 
 Native errors explicitly reject an invalid mode, malformed/unmapped material
-tables, absent cached crossing, invalid cursor edge, negative lrand48 result,
-empty fallback buffer or a fallback that never initializes its output triangle.
-The last two are original undefined inputs, not an invented valid destination.
-Original fallback's output point can remain zero while its triangle output is
-uninitialized; native throws instead. Cursor/RNG mutations before an error are
+tables, invalid cursor edge, negative lrand48 result or an empty fallback buffer.
+The last is an original undefined input, not an invented valid destination.
+Two places do not stop (OG-760, NPC.md "OG-760"). When the edge of the last call
+has no neighbor, the walk starts again from the triangle under the actor. When no
+triangle scores below 1e9 (a place 316 m and more from every sidewalk), a walker
+gets the point (0, 0, 0), as in the original, and a caller that needs the triangle
+gets the nearest one, where the original leaves its triangle output
+uninitialized. Cursor/RNG mutations before an error are
 not rolled back. A failed binding is not a resumable transaction: restore known
 state before further queries. No error suppresses an original required host.
 
