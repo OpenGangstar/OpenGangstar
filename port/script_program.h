@@ -55,7 +55,14 @@ struct CityScriptCommand {
 
 using CityScriptProgram = std::vector<std::vector<CityScriptCommand>>;
 
-// CityMissionCinematic::ScriptEntrance (city_assets.h describes it).
+// OG-180: the entrance of a cinematic scene in its script (CityScriptMap::sceneEntrance). It runs from the world wait before
+// the scene (WaitCheckpoint, WaitKilled, the tagged-kill wait 91, WaitEscape, the race-end wait 104 and others, or a cinematic
+// end, 16) to the scene's first Dialog (56), MoveTo(Player) (24) or world wait at or after the scene's start. firstCommand and
+// lastCommand are its inclusive command indices, startCommand is the scene's first command.
+// playerGetsOut: it holds an ActorGetOut (39) of the Player (Script::executeCommand 0x33af0c: PlayerTest::stopDriving
+// 0x304700). playerStopped: a StopObject (99) of the Player (0x33a280: LevelObject::Stop, vt+0x70, PlayerTest::Stop 0x301a3c).
+// OG-540: cinematicStartCommand (15), playerStopCommand (99) and fadeOutCommand (42) are command indices. Script::execute
+// 0x33cf54 stops at the 15 (it returns 0 until ScriptManager +16 is 2, 0x33b62c), so a 99 or 42 after it waits for the bars.
 struct CityScriptEntrance {
     uint32_t script = 0, firstCommand = 0, startCommand = 0, lastCommand = 0;
     bool playerGetsOut = false, playerStopped = false;

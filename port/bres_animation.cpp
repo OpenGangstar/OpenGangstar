@@ -90,9 +90,9 @@ CityAnimationClip readCityParticleClip(CityAnimationLibraries& libraries, const 
 CityAnimationClip cityParticleClip(const CityAnimationLibrary& library, const CityScene& scene)
 {
     auto clip = readClip(library, &scene, "AUTO_SceneAnims_Range", true);
-    // OG-589, staged: readCityCopLightsClip (city_view.cpp) appends the scene's CVisibility tracks to this clip
-    // itself (OG-531), so they are left out here until that append goes; keeping both would bind each twice.
-    // cop_lights.bdae is the only effect scene with such tracks (the OG-538 census).
+    // OG-589: the CVisibility tracks are left out here. cop_lights.bdae is the only effect scene that has some (the OG-538
+    // census); the former city game added them itself. The program does not call this function: the session plays every scene
+    // through RetailColladaAnimator, which binds those tracks too.
     clip.channels.erase(std::remove_if(clip.channels.begin(), clip.channels.end(),
                                        [](const CityAnimationChannel& channel) {
                                            return channel.transform == CityAnimationTransform::visibility;

@@ -398,6 +398,38 @@ void damageRows(const std::filesystem::path &root, bool withLock) {
     std::cout << "applyExplosionDamage: " << run << " original cases\n";
 }
 
+// The amounts of two explosions in the missions (OG-424, OG-427), with radius 700 and damage 800 (Vehicle::explode): 0x32f7ee..
+// 0x32f80a is (int)(damage * clamp((radius - distance) / radius, 0, 1)), the distance in space (GetPosition 0x32f85e, 0x32f864), in floats.
+// The pickup of mission C3M2 at Marker_PimpCar_C3M2_01 with Loco_02 552.5 cm away: 800 * 0.2106 = 168; Loco_01 705 cm away
+// is inside the square of the query and gets a hit of 0; a man 100 cm away: 800 * 600 / 700 = 685.
+void missionAmounts(const std::filesystem::path &root) {
+    struct Hit {
+        const char *name;
+        RetailActorHeadingPoint car, victim;
+        std::int32_t amount;
+    };
+    const RetailActorHeadingPoint pickup{21335.f, -36134.f, 118.694f};
+    for (const auto &[name, car, at, amount] :
+         {Hit{"Loco_02", pickup, {20785.f, -36081.f, 118.694f}, 168}, Hit{"Loco_01", pickup, {20670.f, -35900.f, 118.694f}, 0},
+          Hit{"a man at 100 cm", {0.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, 685},
+          Hit{"a man 100 cm above", {0.f, 0.f, 0.f}, {0.f, 0.f, 100.f}, 685}}) {
+        auto rig = std::make_unique<Rig>(root);
+        rig->initWorld();
+        auto &source = rig->npc(car);
+        auto &victim = rig->npc(at);
+        rig->body(at, &victim.physicsIdentity());
+        Recorder recorder(rig->host);
+        recorder.victim = &victim;
+        recorder.source = &source;
+        retailApplyExplosionDamage(recorder, &source, car, 700.0f, 800);
+        std::vector<std::string> hits;
+        for (const auto &call : recorder.log)
+            if (call.rfind("applyDamage", 0) == 0)
+                hits.push_back(call);
+        compare(name, {fmt("applyDamage %d NULL 1", amount)}, hits);
+    }
+}
+
 // ---------------------------------------------------------------- the rows' boundaries
 void boundaryRows(const std::filesystem::path &root) {
     auto rig = std::make_unique<Rig>(root);
@@ -643,6 +675,7 @@ int main(int argc, char **argv) {
             std::filesystem::temp_directory_path() / ("opengangstar_og211_empty_" + std::to_string(_getpid()));
         std::filesystem::create_directories(empty);
         damageRows(empty, false);
+        missionAmounts(empty);
         boundaryRows(empty);
         std::filesystem::remove_all(empty);
         if (!assetsDir.empty()) {

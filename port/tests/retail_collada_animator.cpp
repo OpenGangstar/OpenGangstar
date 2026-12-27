@@ -1314,8 +1314,8 @@ void clipCutCensus(const std::filesystem::path &directory) {
                 added[CityAnimationTransform::translationX] == 1 && added[CityAnimationTransform::translationY] == 0 &&
                 added[CityAnimationTransform::emitterParameter] == 10 && scenes.size() == 9,
             "OG-538: the census of the tracks beyond the four transform classes");
-    // OG-589, staged: readCityCopLightsClip appends cop_lights.bdae's two CVisibility tracks itself, so
-    // cityParticleClip leaves them out of the scene's clip until that append goes.
+    // OG-589: cityParticleClip leaves cop_lights.bdae's two CVisibility tracks out; the catalog, which the session's
+    // RetailColladaAnimator binds, has them.
     const auto copLights = loadCityScene(files, "./cop_lights.bdae");
     const auto copLibrary = loadCityAnimationLibrary(files, "./cop_lights.bdae");
     const auto visibilityChannels = [](const CityAnimationClip &clip) {
@@ -1325,7 +1325,7 @@ void clipCutCensus(const std::filesystem::path &directory) {
     };
     require(visibilityChannels(cityAnimationCatalog(copLibrary).at(0)) == 2 &&
                 visibilityChannels(cityParticleClip(copLibrary, copLights)) == 0,
-            "OG-589: cop_lights.bdae's CVisibility tracks reach its clip once, through readCityCopLightsClip");
+            "OG-589: cop_lights.bdae's CVisibility tracks are in the catalog's clip");
     // The exception costs no other clip a track: the only other scene with CVisibility tracks is anim_car_explode.bdae
     // (RetailColladaAnimator's), and the drawn effect clips keep every channel of the cut.
     require(scenes["cop_lights.bdae"] == 2 && scenes["anim_car_explode.bdae"] == 8,

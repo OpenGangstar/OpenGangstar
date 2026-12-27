@@ -113,7 +113,7 @@ void vulkanPaths() {
         requireThrows([&] { retailSelectVulkanMaterial(s.driver, type); },
                       "Material type " + std::to_string(type) + " must throw: it has no Vulkan path");
     requireThrows([&] { retailSelectVulkanMaterial(s.driver, 29); }, "An unregistered id must throw");
-    // The existing Vulkan selection (city_assets) is the registry's built-in path, and its
+    // The existing Vulkan selection (CityMaterialMode) is the registry's built-in path, and its
     // transparency is the original isTransparent.
     for (std::uint32_t type = 0; type < 64; ++type) {
         const auto mode = static_cast<CityMaterialMode>(type);

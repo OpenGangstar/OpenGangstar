@@ -2065,6 +2065,7 @@ IFACE_CLUSTER = {
     'RetailMissionConditionWorld': 'K30',      # MenuManager / StringManager / Player callees of the conditions (OG-753)
     'RetailScriptFlowWorld': 'K37',            # world_host_script_flow.h (its doc lists the K33..K37 siblings)
     'RetailBulletTraceSceneNode': 'K02',       # BulletTraceManager's ISceneNode side, beside RetailBulletTraceHost (OG-268)
+    'RetailBulletTraceSceneHost': 'K02',       # its impacts and driver; only the session implements the four hooks (OG-746)
     'RetailGs3dWorld': 'K01',                  # GS3DStuff::update list-0 / proximity callees (OG-272, world_host_gs3d.h)
     'RetailItemPickupCallees': 'K27',          # Item::pickup 0x2fcff9 over the canonical RetailItem (OG-272)
     'Host': 'K08',                             # RetailVehicleExplosionStage::Host: postExplosion's immobilize / hideWheels (OG-294)

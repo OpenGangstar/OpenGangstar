@@ -896,7 +896,7 @@ CityLight og396Row(std::int32_t kind, const std::uint8_t (&colour)[4], std::uint
         row.colour[static_cast<std::size_t>(k)] = colour[k];
     row.intensityBits = intensity;
     if (hasParameters) {
-        // city_assets decodes the words the ctor reads for the kind (3 for a point light, 5 for a spot light).
+        // The scene reader (bres_scene.cpp) decodes the words the ctor reads for the kind (3 for a point light, 5 for a spot light).
         const std::size_t count = kind == 1 ? 3 : kind == 2 ? 5 : 0;
         row.parameterBits = std::vector<std::uint32_t>(parameters, parameters + count);
     }

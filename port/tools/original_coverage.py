@@ -468,8 +468,7 @@ CURATED_PARTIAL = [
     # SCRIPT_VM.md / SAVES.md and the cited native owners.
     (("Script",), "retail_script_vm.cpp",
      "RetailScriptVm decodes and dispatches every loadCommand opcode (SCRIPT_VM.md); executeCommand 0x339cb9 "
-     "is partial in production: the world session binds no RetailScriptHost and the city playback's "
-     "RetailMissionScriptHost throws for 59 host methods (SCRIPT_VM.md 'Production reach of executeCommand')"),
+     "runs over the world session's RetailScriptHostFacade (SCRIPT_VM.md 'Production reach of executeCommand')"),
     (("ScriptManager",), "retail_script_vm.cpp",
      "script table, update script loop, resetGame/loadGame and blocking-command control (RetailScriptVm, "
      "RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost, which owns the setState "
@@ -489,8 +488,8 @@ CURATED_PARTIAL = [
     (("Preferences",), "retail_save.cpp", "Preferences volume fields read/write (Preferences::SampleAndSave)"),
     (("SaveGame",), "retail_save.cpp",
      "LoadAndApply 0x34425d and SampleAndSave 0x344821 (retailLoadAndApply / retailSampleAndSave, SAVES.md); "
-     "the world session applies through K28 RetailWorldScriptGame and writes through K41 RetailWorldSave, "
-     "the city playback leaves the write unbound (SAVES.md 'Production status (OG-149)')"),
+     "the world session applies through K28 RetailWorldScriptGame and writes through K41 RetailWorldSave "
+     "(SAVES.md 'Production status (OG-149)')"),
     (("Persistence",), "retail_save.cpp",
      "block codec: the constructor, PeekBlock, ReadBlock, WriteBlock and SeekBlock (SAVES.md)"),
     (("AchievementManager",), "retail_achievements.cpp", "RetailAchievementState rules/stats/notifications"),
@@ -500,13 +499,13 @@ CURATED_PARTIAL = [
      "RetailHudGauge/RetailHealthBlink/RetailStatusHud subset"),
     (("Menus", "Widgets", "MenuManager", "MenuState"), "menu_runtime.cpp",
      "MenuRuntime SWF menu flow, navigation, language, sound options; in-game menus open"),
-    (("Structs::*",), "city_assets.cpp",
+    (("Structs::*",), "metatype_loader.cpp",
      "retail record layouts decoded natively (CityMetatypeCatalog, typed script/object decoders); "
      "per-struct Read parity not individually verified"),
     (("StateMachine",), "CMakeLists.txt", "original ai/StateMachine.cpp compiled natively (patched)"),
     (("TouchScreenBase",), "CMakeLists.txt", "original input/TouchScreenBase.cpp compiled natively (patched)"),
     (("FileSystemBase", "StreamReader"), "CMakeLists.txt", "original persistence sources compiled natively"),
-    (("FollowCamera", "VehicleCamera", "CameraManager"), "city_view.cpp",
+    (("FollowCamera", "VehicleCamera", "CameraManager"), "retail_camera.cpp",
      "retail on-foot/vehicle camera offsets, setback bounds, blends and shake (STATUS.md physics/camera)"),
     (("GSGameloftLogo", "GSSplash"), "startup_logo.cpp", "startup logo/splash presentation"),
     (("GSMoviePlayer",), "intro_movie.cpp", "intro movie through Media Foundation"),
@@ -527,16 +526,16 @@ PRIORITY_WEIGHT = {
 }
 
 SUGGESTIONS = [
-    (r"^Vehicle$", "new port/retail_vehicle.cpp/.h; port/city_view.cpp (replace approximate driving)",
+    (r"^Vehicle$", "port/retail_vehicle.cpp/.h",
      "LevelObject lifecycle (OG-099), SceneNodeManager (OG-103), Box2D bodies (retail_physics), ContactListener"),
     (r"^CarSounds$", "port/retail_audio.cpp", "Vehicle state, SoundManager"),
     (r"^(NPC|NPCController|AIManager|CopController|CopVehicleController|GuardController|CivPassiveController|"
      r"CivAgressiveController|VehicleController|RadioStationController)$",
      "new port/retail_npc.cpp/.h, port/retail_ai.cpp/.h", "Character host, retail_npc_path, retail_steering, "
      "compiled StateMachine, LevelObject (OG-099)"),
-    (r"^(Script|ScriptManager|EventManager)$", "port/retail_mission.cpp/.h, port/city_assets.cpp (Structs decoders)",
+    (r"^(Script|ScriptManager|EventManager)$", "port/retail_script_vm.cpp/.h, port/script_program.cpp (Structs decoders)",
      "live world host bindings (LevelObject, Character, Vehicle)"),
-    (r"^Structs", "port/city_assets.cpp/.h", "none"),
+    (r"^Structs", "port/metatype_loader.cpp/.h, port/script_program.cpp/.h", "none"),
     (r"^(Mission|SideMission|SideMissionManager|Checkpoint|Reward|Revive|MissionCondition\w*|WantedLevelManager|"
      r"WantedMeter|AmbulanceSideMission|DeliverySideMission|TaxiSideMission)$",
      "port/retail_mission.cpp/.h (or new port/retail_side_mission.cpp)", "ScriptManager, HUD, Vehicle/NPC hosts"),
@@ -550,7 +549,7 @@ SUGGESTIONS = [
      "port/menu_runtime.cpp/.h, port/menu_swf.cpp", "GameSWF fork extensions, StringManager"),
     (r"^(CControlManager|COnFootControlHandler|CDrivingControlHandler|SniperControlHandler|AnalogStick|Wheel)$",
      "new port/retail_controls.cpp/.h; port/win32_touch.cpp", "compiled TouchScreenBase, Character/Vehicle hosts"),
-    (r"Camera", "new port/retail_camera.cpp/.h (from port/city_view.cpp)", "Character/Vehicle poses"),
+    (r"Camera", "port/retail_camera.cpp/.h", "Character/Vehicle poses"),
     (r"^(GameObjectManager|LevelObject|SpawnPoint|SceneNodeManager|World|WorldDescriptor|Map|Trail|TrailMgr|"
      r"ResStream|DataReloaderManager|Path)$", "port/retail_game_object_list.cpp; new port/retail_level_object.cpp",
      "OG-099 LevelObject, OG-103 SceneNodeManager"),
@@ -561,7 +560,7 @@ SUGGESTIONS = [
     (r"^(PhysicAttributes|ContactListener|ContactFilter|MeshCollision)$",
      "port/retail_height.cpp, port/retail_contacts.cpp, port/retail_physics.cpp", "Box2D world (retail_world)"),
     (r"^(GS3DStuff|CustomSkyBoxSceneNode|CustomBillboardSceneNode|LODSceneNode|RetroEffect|CCustomSceneManager|"
-     r"CLowResCitySceneManager|BufferedRenderer)$", "port/retail_scene.cpp, port/session_frame_renderer.cpp, port/city_view.cpp",
+     r"CLowResCitySceneManager|BufferedRenderer)$", "port/retail_scene.cpp, port/session_frame_renderer.cpp, port/world_static_batches.cpp",
      "scene graph (retail_actor_graph), material state"),
     (r"^(SoundManager|CSound\w*|StaticSound\w*|StreamingSound\w*|SoundBuffersPool|Radio)$",
      "port/retail_audio.cpp/.h, port/retail_radio.cpp", "windows_audio.h backend"),
@@ -569,7 +568,7 @@ SUGGESTIONS = [
      "compiled StateMachine"),
     (r"^(AchievementManager|Item|Factions|Race)$", "port/retail_achievements.cpp; new port/retail_item.cpp",
      "save state, GameObjectManager"),
-    (r"^irr::collada|Collada|CRes", "port/city_assets.cpp, port/retail_actor_resource.cpp", "none"),
+    (r"^irr::collada|Collada|CRes", "port/bres_scene.cpp, port/bres_animation.cpp, port/retail_actor_resource.cpp", "none"),
     (r"animation_track|Animator|Timeline|Skinned|Morph", "port/retail_animation.cpp, port/retail_timeline.cpp, "
      "port/retail_deformation.cpp", "retained actor scene"),
     (r"^gameswf", "pinned GameSWF fork patches (port/cmake/GameSWF.cmake) or new port/gameswf_ext.cpp", "none"),

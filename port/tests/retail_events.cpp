@@ -699,7 +699,7 @@ struct StartupWorld {
             log.push_back(std::string(cue.action == CityAudioAction::stop ? "stop " : "play ") + std::to_string(cue.soundId));
         };
     }
-    // city_view CityStartupPlayback::advance: the ScriptManager::update state switch runs first.
+    // As the opening runs it: the ScriptManager::update state switch runs first.
     void advance(RetailScriptExecution& scripts, uint32_t script, bool skip = false)
     {
         if (phase == RetailCinematicPhase::enteringStartup) phase = RetailCinematicPhase::startup;

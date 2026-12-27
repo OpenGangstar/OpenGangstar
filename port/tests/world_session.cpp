@@ -92,6 +92,14 @@ const AiOracleLine kindsOracle[] = {
 // OG-197 continuation: the original light / siren / skinning tail
 // (port/build/reviews/OG-197/cont/og197_cont_oracle.py).
 #include "world_host_vehicle_lights_original.inc"
+// OG-746: the billboard mesh nodes that the opening camera draws, in registration order, for its first two frames.
+struct OriginalBillboard {
+    std::uint32_t tick, node;
+    std::array<std::uint32_t, 16> absolute;
+};
+constexpr std::array<OriginalBillboard, 12> originalBillboards{{
+#include "world_session_billboards_original.inc"
+}};
 void require(bool value, const std::string &message) {
     if (!value)
         throw std::runtime_error(message);
@@ -2489,6 +2497,65 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
                     fedFrame.billboardDigest == billboardDigests[tick - 1],
                 "OG-286: the session-fed draw registers or poses other billboards: " + list(billboards) + ", " +
                     hex(fedFrame.billboardDigest));
+        // OG-746: the stored matrices are the original's: world_session_billboards_original.inc was made by the original
+        // CustomBillboardSceneNode::OnAnimate 0x2f800d, ISceneNode::getRelativeTransformation 0x2738b1 and CMatrix4::mult34
+        // 0x272c0d, run on the camera and the SNodes printed here (og746_billboards.py in port/build/reviews/OG-746/step5/review/oracle).
+        // The driver transforms the mesh by that matrix; the posed vertices are compared with the product in doubles.
+        std::size_t posed = 0;
+        for (const auto &entry : fedFrame.visibility->renderables) {
+            const auto range = entry ? fed.billboardMesh(*entry) : std::nullopt;
+            if (!range || std::find(fedFrame.posedVertices.begin(), fedFrame.posedVertices.end(),
+                                    std::pair{range->firstVertex, std::uint32_t(range->mesh->positions.size())}) ==
+                              fedFrame.posedVertices.end())
+                continue;
+            const auto words = [](const auto &values) {
+                std::ostringstream out;
+                out << std::hex;
+                for (const float value : values) {
+                    std::uint32_t bits;
+                    std::memcpy(&bits, &value, 4);
+                    out << "0x" << bits << ' ';
+                }
+                return out.str();
+            };
+            // The SNodes from the billboard root down to the mesh.
+            std::string chain;
+            const std::function<bool(std::uint32_t)> walk = [&](std::uint32_t node) {
+                const auto &origin = openingWorld.origins[node];
+                const auto here = words(origin.translation) + words(origin.rotation) + words(origin.scale);
+                if (node == *entry) {
+                    chain = here;
+                    return true;
+                }
+                for (const auto child : openingWorld.graph[node].children)
+                    if (walk(child)) {
+                        chain = here + "/ " + chain;
+                        return true;
+                    }
+                return false;
+            };
+            require(std::any_of(openingWorld.roots.billboardNodes.begin(), openingWorld.roots.billboardNodes.end(), walk),
+                    "OG-746: a posed billboard mesh hangs under a billboard root");
+            const auto absolute = *openingScene.exportedNode(*entry).absolute;
+            std::cout << "OG-746 billboard tick " << tick << " node " << *entry << " camera "
+                      << words(tick == 1 ? RetailCameraVector{0, 0, 0} : camera.position) << words(camera.target) << "chain "
+                      << chain << "absolute " << words(absolute) << '\n';
+            require(posed < originalBillboards.size() / 2, "OG-746: more posed billboard meshes than the original's");
+            const auto &original = originalBillboards[(tick - 1) * originalBillboards.size() / 2 + posed++];
+            require(original.tick == tick && original.node == *entry &&
+                        std::memcmp(original.absolute.data(), absolute.data(), sizeof(float) * 16) == 0,
+                    "OG-746: billboard mesh node " + std::to_string(*entry) + " does not stand as the original's");
+            for (std::size_t i = 0; i < range->mesh->positions.size(); ++i)
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    double at = absolute[12 + axis];
+                    for (std::size_t k = 0; k < 3; ++k)
+                        at += double(range->mesh->positions[i][k]) * absolute[4 * k + axis];
+                    require(std::abs(at - sessionDraw.vertices[range->firstVertex + i].position[axis]) < 0.02,
+                            "OG-746: a vertex of billboard mesh node " + std::to_string(*entry) + " is not where its matrix puts it");
+                }
+        }
+        require(posed == originalBillboards.size() / 2 && posed == fedFrame.posedVertices.size(),
+                "OG-746: every posed billboard mesh is compared with the original's");
         // OG-378: the first walk's shown billboards faced the camera's stored (0,0,0); the second faces the camera.
         require(!fedFrame.posedVertices.empty(), "OG-378: the opening camera's frame poses billboard mesh nodes");
         if (tick == 1) {

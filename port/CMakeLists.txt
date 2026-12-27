@@ -117,8 +117,6 @@ add_library(opengangstar_assets STATIC
     bres_reader.cpp
     bres_scene.cpp
     bres_texture.cpp
-    city_assets.cpp
-    city_particles.cpp
     game_assets.cpp
     metatype_loader.cpp
     navigation_loader.cpp
@@ -575,34 +573,6 @@ if(BUILD_TESTING)
     target_link_libraries(win32_input_test PRIVATE user32 xinput9_1_0)
     add_test(NAME win32_input COMMAND win32_input_test)
 
-    # OG-448: one executable, one translation unit per subject over tests/city_collision_fixture.h (the single file
-    # needed /bigobj, and its Debug frames overflowed the 1 MiB stack); tests/city_collision.cpp is the driver.
-    add_executable(city_collision_test tests/city_collision.cpp tests/city_collision_world.cpp
-        tests/city_collision_script.cpp tests/city_collision_fight.cpp tests/city_collision_lock.cpp
-        tests/city_collision_camera.cpp tests/city_collision_vehicles.cpp tests/city_collision_assets.cpp
-        tests/city_collision_pull_out.cpp tests/city_collision_spy_target.cpp city_view.cpp
-        world_static_batches.cpp)
-    target_link_libraries(city_collision_test PRIVATE opengangstar_assets)
-    add_test(NAME city_collision COMMAND city_collision_test)
-    # OG-425: the player car drives through its retail Vehicle record, so the vehicle checks need the retail data.
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_collision_vehicles COMMAND city_collision_test --vehicles "${OPENGANGSTAR_RETAIL_ASSETS}")
-        # OG-443: the plain asset mode runs every fixture, then the retail-data checks (poseRetailDoor).
-        add_test(NAME city_collision_assets COMMAND city_collision_test "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-
-    # OG-421: keyboard and gamepad steering through Win32TouchInput and CityPlayback::drive. OG-425: the drive model
-    # (turn at rest, steering curve, acceleration, braking, top speed) of the retail opening car.
-    add_executable(city_vehicle_steering_test tests/city_vehicle_steering.cpp city_view.cpp
-        world_static_batches.cpp win32_touch.cpp
-        "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
-    target_compile_definitions(city_vehicle_steering_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_include_directories(city_vehicle_steering_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
-    target_link_libraries(city_vehicle_steering_test PRIVATE opengangstar_assets opengangstar_physics user32 xinput9_1_0)
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_vehicle_steering_assets COMMAND city_vehicle_steering_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-
     add_executable(texture_ppm_test tests/texture_ppm.cpp)
     target_link_libraries(texture_ppm_test PRIVATE opengangstar_assets)
     if(MSVC)
@@ -788,12 +758,6 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME retail_script_vm_cameras_assets COMMAND retail_script_vm_cameras_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
-    # OG-180: mission cinematic entrances derived from the retail scripts.
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_executable(city_cinematic_entrance_test tests/city_cinematic_entrance.cpp)
-        target_link_libraries(city_cinematic_entrance_test PRIVATE opengangstar_physics opengangstar_assets)
-        add_test(NAME city_cinematic_entrance_assets COMMAND city_cinematic_entrance_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
 endif()
 
 # OG-129 Android SoundManager, CarSounds and vehicle sound feed parity.
@@ -825,8 +789,6 @@ target_sources(opengangstar_physics PRIVATE retail_vehicle.cpp)
 # OG-356: Vehicle::explode 0x3130a1's driver (retailExplodeStageVehicle), shared by RetailVehicle and the
 # CityRender mission car.
 target_sources(opengangstar_physics PRIVATE retail_vehicle_explosion.cpp)
-# OG-425: the CityRender (default Play path) player car over RetailVehicle (city_vehicle_physics.h).
-target_sources(opengangstar_physics PRIVATE city_vehicle_physics.cpp)
 if(BUILD_TESTING)
     add_executable(retail_vehicle_test tests/retail_vehicle.cpp)
     target_link_libraries(retail_vehicle_test PRIVATE opengangstar_physics opengangstar_assets)
@@ -906,8 +868,6 @@ if(BUILD_TESTING)
         target_compile_options(retail_script_scene_end_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_script_scene_end COMMAND retail_script_scene_end_test)
-    # city_collision's retail-data checks build the script object index (OG-115).
-    target_link_libraries(city_collision_test PRIVATE opengangstar_physics)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_events_assets COMMAND retail_events_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
@@ -1087,7 +1047,7 @@ if(BUILD_TESTING)
     endif()
 endif()
 
-# OG-126 original CameraManager and cameras (renderer-independent; not yet wired into city_view).
+# OG-126 original CameraManager and cameras (renderer-independent).
 target_sources(opengangstar_physics PRIVATE retail_camera.cpp)
 if(MSVC)
     set_source_files_properties(retail_camera.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
@@ -1631,26 +1591,6 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     add_test(NAME retail_radio_assets COMMAND retail_radio_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
 endif()
 
-# OG-185 city_view actor draw inputs against RetailActorScene and its deformation pipeline (SKINNING.md).
-if(BUILD_TESTING)
-    add_executable(city_actor_canonical_test tests/city_actor_canonical.cpp city_view.cpp world_static_batches.cpp)
-    target_link_libraries(city_actor_canonical_test PRIVATE opengangstar_physics opengangstar_assets)
-    add_test(NAME city_actor_canonical COMMAND city_actor_canonical_test)
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_actor_canonical_assets COMMAND city_actor_canonical_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-endif()
-
-# OG-238 the material flag 16 (GL_FOG) producers of the city_view surfaces and the vehicle effects (FOG.md).
-if(BUILD_TESTING)
-    add_executable(city_fog_producers_test tests/city_fog_producers.cpp city_view.cpp world_static_batches.cpp)
-    target_link_libraries(city_fog_producers_test PRIVATE opengangstar_physics opengangstar_assets)
-    add_test(NAME city_fog_producers COMMAND city_fog_producers_test)
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_fog_producers_assets COMMAND city_fog_producers_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-endif()
-
 # OG-186 (cluster K01, HOST_INVENTORY.md): the production RetailWorldSession (world_session.h): the
 # session's owners, its RetailWorldLoadHost frontier (steps 0..6, 9, 10), its RetailLoadingHost, the
 # production CGameFactory / CCarFactory and the device clock. retail_world_session_assets constructs it
@@ -1822,35 +1762,6 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_boundary_assets COMMAND world_host_boundary_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
-endif()
-
-# OG-431: CityRender's armed-combat scenes (city_combat_draw.h: the NPC Weapon scenes in the hand nodes, the muzzle
-# flashes, the BulletTraceManager impacts / trace surface and the HitWarning layers), compiled into gangstar-wch.
-if(BUILD_TESTING)
-    add_executable(city_combat_draw_test tests/city_combat_draw.cpp city_combat_draw.cpp city_view.cpp
-        world_static_batches.cpp)
-    target_link_libraries(city_combat_draw_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
-    if(MSVC)
-        target_compile_options(city_combat_draw_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
-    endif()
-    add_test(NAME city_combat_draw COMMAND city_combat_draw_test)
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_combat_draw_assets COMMAND city_combat_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-endif()
-
-# OG-490: CityRender's GameObjectManager Items and Character blood puddles (city_items.h), compiled into gangstar-wch.
-if(BUILD_TESTING)
-    add_executable(city_items_test tests/city_items.cpp city_items.cpp city_combat_draw.cpp city_view.cpp
-        world_static_batches.cpp)
-    target_link_libraries(city_items_test PRIVATE opengangstar_session opengangstar_assets opengangstar_physics)
-    if(MSVC)
-        target_compile_options(city_items_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
-    endif()
-    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
-        add_test(NAME city_items_assets COMMAND city_items_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
-    endif()
-    add_test(NAME city_items COMMAND city_items_test)
 endif()
 
 # OG-201 (HOST_INVENTORY.md K22): RetailWorldSpawnHost, the production RetailSpawnPointHost and its
@@ -2654,12 +2565,6 @@ if(BUILD_TESTING)
         target_compile_options(world_host_npc_combat_binding_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_npc_combat_binding COMMAND world_host_npc_combat_binding_test)
-    # OG-423: city_view.cpp's NPC::acquireTarget calls the ported getAttackableTarget (this file), so every test
-    # that builds city_view.cpp links the session library.
-    foreach(city_view_test city_collision_test city_vehicle_steering_test
-            city_actor_canonical_test city_fog_producers_test)
-        target_link_libraries(${city_view_test} PRIVATE opengangstar_session)
-    endforeach()
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_npc_combat_binding_assets COMMAND world_host_npc_combat_binding_test
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
