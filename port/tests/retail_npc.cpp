@@ -7651,6 +7651,28 @@ void underCar() {
     require(!under("0,0,0", false), "OG-748: an NPC that no car has hit is under none");
 }
 
+// OG-746: NPC::Update 0x3002f6..0x300326 on a man who lies under the car that hit him: more than 999 ms (0x30041c) in one
+// update take (int)(getMaxHealth() * 0x3e999999) of his health. The end of the update sets the count back to 0 as long as
+// +196 names the car (0x30042e..0x30043e), so short updates never add up to it, and he does not get up.
+void lyingUnderCar() {
+    World w{Config("cat428=1;anim=-1;flags240=0;pos=0,0,0;front=0,1,0;right=1,0,0;height=10;maxHealth=77;health=77;"
+                   "wType=6;weapon=0;weaponType=0;cinematic=0;rect=-150,-300,0;150,-300,0;150,300,0;-150,300,0")};
+    Rig r(w);
+    r.c.setLastHitVehicle(w.vehicle("car"));
+    r.c.storeFlags4(r.c.flags() | 4u); // NPC::applyDamage 0x2fed96 needs +4 bit 2, as a combatant has it
+    const auto after = [&](std::int32_t elapsed) {
+        r.c.update(elapsed);
+        require(r.c.movementState().animation.animation == -1 && r.c.lastHitVehicle() && r.c.unknown448Value() == 0,
+                "OG-746: he stays down under the car and the count starts again");
+        return r.c.getHealth();
+    };
+    for (int i = 0; i < 300; ++i)
+        require(after(16) == 77, "OG-746: short updates under the car do no damage");
+    require(after(999) == 77, "OG-746: 999 ms under the car do no damage");
+    require(after(1000) == 77 - 23, "OG-746: an update of 1000 ms under the car takes 29.99 percent of the full health");
+    require(after(1000) == 77 - 46, "OG-746: and the next one again");
+}
+
 // ---- Load over real retail NPC records (OG-116 GameObjectManager loader).
 struct LoadFactory final : RetailGameObjectFactory {
     World &w;
@@ -8014,6 +8036,7 @@ int main(int argc, char **argv) {
         turnInWalk();
         runOrderWhileDown();
         underCar();
+        lyingUnderCar();
         deadManEndsTheWait();
         knockedDownOnAnErrand();
         {

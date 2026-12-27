@@ -2072,6 +2072,13 @@ void testPlayerMoveBody()
         host.target = RetailPlayerMoveHost::Vector{0, -50, 0};
         retailPlayerMove(host, 0, 1);
         require(std::hypot(host.face[0], host.face[1]) < 1e-6f, "a locked move into a target within 100 cm");
+        host.target = RetailPlayerMoveHost::Vector{0, -99.5f, 0}; // 0x302960: fcmpge(distance, 100)
+        retailPlayerMove(host, 0, 1);
+        require(std::hypot(host.face[0], host.face[1]) < 1e-6f, "a locked move into a target at 99.5 cm");
+        host.target = RetailPlayerMoveHost::Vector{0, -100, 0};
+        retailPlayerMove(host, 0, 1);
+        require(std::abs(host.face[1] + 1) < 1e-6f, "a locked move toward a target at 100 cm");
+        host.target = RetailPlayerMoveHost::Vector{0, -50, 0};
         retailPlayerMove(host, 3.1415927f, 1);
         require(std::abs(host.face[1] - 1) < 1e-6f, "a locked move back from a target within 100 cm");
     }

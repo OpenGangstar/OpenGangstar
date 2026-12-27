@@ -759,6 +759,11 @@ void retailVehicleLights(RetailWorldSession &session, const std::vector<std::sha
         {"resetLights", 0, [&](RetailVehicle &v) { k09.resetLights(v); }},
     };
     std::size_t events = 0;
+    // OG-746: the two flags that the light's material loses are on before, so that the calls have to clear them.
+    for (auto *vehicle : {&a, b})
+        for (auto *scene : lightScenes(*vehicle))
+            for (const std::uint32_t flag : {0x200u, 2u})
+                setRetailActorMaterialFlag(scene->root(), flag, true);
     std::cout << "OG-197 K09 light cases over the retail pools:";
     for (const auto &step : steps) {
         const auto &c = originalLightCase(*b, step.function, step.argument);
@@ -3079,7 +3084,19 @@ class DrawnFog {
         require(car->sceneNode() == scene, "OG-746: the car has the same scene again");
         for (const auto &[kind, effect] : hungFirst) // only a police car has the node that the siren hangs from
             materials(effect->root(), kind != "siren" || nodes.sirenMount, "Vehicle's " + kind + " of a scene grabbed again");
-        materials(scene->root(), true, "Vehicle grabbed again");
+        // The second grab hangs in what the effects' own pools give, the same ones or others, and flags none of them itself.
+        // An effect has the flag only if it was in a scene when that was grabbed.
+        std::set<const RetailActorSceneNode *> added;
+        const auto again = car->pooledScene();
+        for (const auto *effect : {again.repairGlass, again.repairLight, again.lights[0], again.lights[1], again.lights[2],
+                                   again.lights[3], again.siren})
+            if (effect && effect != nodes.repairGlass && effect != nodes.repairLight && effect != nodes.siren &&
+                std::find(nodes.lights.begin(), nodes.lights.end(), effect) == nodes.lights.end())
+                added.insert(&effect->root());
+        for (const auto *effect : added)
+            if (!either.count(effect))
+                materials(*effect, flagged.count(effect) != 0, "effect of the second grab");
+        materials(scene->root(), true, "Vehicle grabbed again", added);
         materials(*car->pooledScene().shadow, false, "shadow of a Vehicle grabbed again");
     }
 
@@ -3098,11 +3115,13 @@ class DrawnFog {
         ++seen[kind];
         require(fog == expected, "OG-746: material flag 16 of a " + kind + " is " + std::to_string(fog));
     }
-    void materials(const RetailActorSceneNode &node, bool expected, const std::string &kind) {
+    void materials(const RetailActorSceneNode &node, bool expected, const std::string &kind,
+                   const std::set<const RetailActorSceneNode *> &except = {}) {
         for (std::size_t i = 0; i < node.materialCount(); ++i)
             expect(retailMaterialFogEnabled(node.materialOwner(i)->state()), expected, kind);
         for (const auto *child : node.children())
-            materials(*child, expected, kind);
+            if (!except.count(child))
+                materials(*child, expected, kind, except);
     }
     void objects(RetailWorldSession &session) {
         roots.clear();
@@ -5180,10 +5199,12 @@ void tapToLock(Application &app, RetailWorldSession &session, const std::functio
     ApplicationPlayInput input({session, app.touch, app.hud, app.camera, app.menuRuntime, app.stateMachine,
                                 [] { return std::array<std::int32_t, 2>{480, 320}; }});
     const auto &player = session.player();
+    bool locked = false; // by a tap; PlayerTest::Update lets a target that is hidden or dead go in the same frame
     const auto step = [&] {
         input.beforeHud(33.0);
         session.hud().update(33.0);
         input.afterHud();
+        locked = locked || player->targetLocked;
         frame();
     };
     // The Player steps in front of a man on the street, as a player walks up to somebody.
@@ -5229,7 +5250,7 @@ void tapToLock(Application &app, RetailWorldSession &session, const std::functio
         touch(*at, frames);
     };
     const auto pause = [&] {
-        for (int i = 0; i < 20; ++i) // no double tap
+        for (int i = 0; i < 16; ++i) // no double tap
             step();
     };
     // The cinematic ended without its script's CamDefault.
@@ -5271,8 +5292,102 @@ void tapToLock(Application &app, RetailWorldSession &session, const std::functio
     touch({240, 45}, 2); // the sky
     require(!player->targetLocked, "OG-746: a tap on nothing did not let the man go");
     pause();
+    // Two taps within 499 ms. In mode 0 or 1 the second one lets the target go (0x333142); in the car's mode 2 a tap gives
+    // Lock the man (0x3331ea) and a double tap takes him away (0x33319c), and the Player's own target is not touched.
+    onMan(2);
+    onMan(2);
+    require(!player->targetLocked && app.camera.mode == 0, "OG-746: a double tap did not let the man go");
+    pause();
+    const auto locksMan = [&] { return session.lock().targets(*man); };
+    app.camera.mode = 2;
+    onMan(2);
+    require(locksMan() && !player->targetLocked, "OG-746: a tap in the car's camera mode is Lock::setTarget only");
+    onMan(2);
+    require(!locksMan() && !player->targetLocked, "OG-746: a double tap in the car's camera mode clears Lock's target");
+    app.camera.mode = 0;
+    pause();
+    // getClickedTarget 0x332d56..0x332d78: neither a man whose scene is hidden nor a dead one is hit.
+    const auto at = pointOf(man->getPosition());
+    require(at.has_value(), "OG-746: the man is on the screen");
+    man->sceneNode()->root().setVisible(false);
+    locked = false;
+    touch(*at, 1);
+    require(!locked && !player->targetLocked && !man->sceneNode()->root().locallyVisible(), "OG-746: a tap locked a hidden man");
+    man->sceneNode()->root().setVisible(true);
+    pause();
+    touch(*at, 1);
+    require(player->targetLocked && player->target().refersTo(*man), "OG-746: the same tap did not lock him when he is shown");
+    pause();
+    player->setPlayerTarget(nullptr, true);
+    pause();
+    man->movementState().movementFlags |= 0x4000u; // Character::isDead 0x2f1f1d reads the two bits 0x6000
+    locked = false;
+    onMan(1);
+    require(!locked && !player->targetLocked, "OG-746: a tap locked a dead man");
+    man->movementState().movementFlags &= ~0x4000u;
+    pause();
+    onMan(1);
+    require(player->targetLocked && player->target().refersTo(*man), "OG-746: the same tap did not lock him alive");
+    pause();
+    player->setPlayerTarget(nullptr, true);
     man->tagForKill(false);
+    man->storeFlags4(man->flags() & ~4u);
+    // tappedTarget 0x33303c, 0x33307a: people first, then everything else, so a car is hit where no man is.
+    const auto home = player->getPosition();
+    RetailVehicle *car = nullptr;
+    for (auto *entry = session.loader().manager()->lists().first(0); entry && !player->targetLocked; entry = entry->next()) {
+        car = dynamic_cast<RetailVehicle *>(entry);
+        if (!car || !car->enabled() || !car->sceneNode() || car->isDead() || !(car->flags() & 4u))
+            continue;
+        const auto to = car->getPosition();
+        player->setPosition({to[0] - 500, to[1], to[2]});
+        player->turnToward(RetailActorHeadingPoint{to[0], to[1], to[2]});
+        player->sceneNode()->root().updateAbsolutePosition(true);
+        app.camera.enterMode(session.host().playerCameraHost(), 0, retailPlayerCameraObject, 0.f, 0); // behind him at once
+        for (int i = 0; i < 20; ++i)
+            step();
+        const auto point = pointOf(car->getPosition());
+        if (point)
+            touch(*point, 2);
+    }
+    require(player->targetLocked && player->target().refersTo(*car), "OG-746: a tap did not lock a car");
+    player->setPlayerTarget(nullptr, true);
+    player->setPosition(home);
+    player->sceneNode()->root().updateAbsolutePosition(true);
+    app.camera.enterMode(session.host().playerCameraHost(), 0, retailPlayerCameraObject, 0.f, 0);
+    pause();
     std::cout << "OG-746: a tap locks, the next one or a tap on nothing releases, a drag or a man without bit 2 does nothing\n";
+}
+
+// OG-746: with the steering of the accelerometer, a push of the left stick is a reading that CDrivingControlHandler::onEvent
+// 0x32da91 turns into full steering to the same side, in both landscape orientations (0x32dbc0 negates it in the second).
+void tiltSteersTheCar(Application &app, RetailWorldSession &session, RetailVehicle &car) {
+    ApplicationPlayInput input({session, app.touch, app.hud, app.camera, app.menuRuntime, app.stateMachine,
+                                [] { return std::array<std::int32_t, 2>{480, 320}; }});
+    auto &controls = session.host().controlManager();
+    require(controls.active() == RetailControlHandlerKind::driving, "OG-746: the seated Player has the driving handler");
+    const bool accelerometer = std::exchange(controls.driving().accelerometer, true);
+    const auto orientation = controls.host.orientation();
+    const auto before = car.state().scriptedControls;
+    for (const std::int32_t landscape : {0, 1}) {
+        app.orientation.setCurrentOrientation(landscape);
+        require(controls.host.orientation() == landscape, "OG-746: the orientation is set");
+        for (const float side : {1.f, -1.f}) {
+            XINPUT_GAMEPAD pad{};
+            pad.sThumbLX = SHORT(side * 32767.f);
+            app.touch.updateGamepad(pad);
+            car.setScriptedControls(0.f, 0.f, 0.f);
+            input.beforeHud(33.0);
+            session.host().events().update(33.0);
+            require(std::fabs(car.state().scriptedControls[2] - side) < 1e-5f,
+                    "OG-746: the stick steers to its own side: " + std::to_string(car.state().scriptedControls[2]));
+        }
+    }
+    app.touch.updateGamepad({});
+    app.orientation.setCurrentOrientation(orientation);
+    app.camera.updateUpVector(0.f);
+    controls.driving().accelerometer = accelerometer;
+    car.setScriptedControls(before[0], before[1], before[2]);
 }
 
 void retailStealOccupiedCar(const std::filesystem::path &directory) {
@@ -5308,10 +5423,14 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     // OG-663: collada::CParticleSystemSceneNode::render 0x2ab179's records (setTransform(WORLD, identity),
     // setMaterial, drawVertexPrimitiveList of 4N vertices and 6N indices).
     std::size_t particleDraws = 0;
+    // Those of them that hang in the burning car, and those of the explosion's own scene.
+    const RetailActorSceneNode *burningScene = nullptr;
+    std::size_t fireDraws = 0, explosionDraws = 0;
     // OG-651: the last drawAll's trail draws by trail manager index, checked against the trails and the call order.
     std::map<std::size_t, RetailVideoDriverVertexDraw> trailDraws;
     std::vector<RetailVideoDriverMeshDraw> lastMeshDraws;
     std::vector<RetailVideoDriverVertexDraw> lastVertexDraws;
+    std::vector<RetailVideoDriverBatchDraw> lastBatchDraws;
     DrawnFog fog;
     std::set<const RetailActorSceneNode *> beforeTrails, afterTrails; // the transparent actor nodes of that drawAll
     const auto checkTrails = [&] {
@@ -5342,7 +5461,9 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         std::size_t lastSolid = 0, firstTrail = calls.size();
         for (std::size_t c = 0; c < calls.size(); ++c) {
             const auto &call = calls[c];
-            if (call.kind == RetailVideoDriverCall::Kind::batchDraw)
+            // A transparent batch of the city is sorted among the trails by its distance.
+            if (call.kind == RetailVideoDriverCall::Kind::batchDraw &&
+                !retailBatchRendererTransparent(lastBatchDraws.at(call.index).material.type))
                 lastSolid = c;
             if (call.kind == RetailVideoDriverCall::Kind::meshDraw) {
                 const auto *actor = lastMeshDraws.at(call.index).actor;
@@ -5392,17 +5513,25 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         if (app->drawAll) {
             // The records and the call order below are this drawAll's alone.
             (void)session->boundary().takeDriverCalls();
+            (void)session->boundary().takeBatchDraws();
             (void)session->boundary().takeVertexDraws();
             (void)session->boundary().takeMeshDraws();
             session->boundary().sceneManager().drawAll(session->boundary().sceneDrawAllHost());
-            const auto batchDraws = session->boundary().takeBatchDraws();
+            lastBatchDraws = session->boundary().takeBatchDraws();
             lastMeshDraws = session->boundary().takeMeshDraws();
             checkTrails();
-            fog.frame(*session, batchDraws, lastVertexDraws, lastMeshDraws);
+            fog.frame(*session, lastBatchDraws, lastVertexDraws, lastMeshDraws);
             for (const auto &draw : lastMeshDraws) {
                 if (draw.source != RetailVideoDriverMeshDraw::Source::actorParticles)
                     continue;
                 ++particleDraws;
+                bool inCar = false, inExplosion = false;
+                for (const auto *node = draw.actor; node; node = node->parent()) {
+                    inCar = inCar || node == burningScene;
+                    inExplosion = inExplosion || node->name() == "p_explosion_max";
+                }
+                fireDraws += inCar;
+                explosionDraws += inExplosion;
                 require(draw.actor && draw.actor->particleSystem() && draw.actorMaterial && !draw.mesh &&
                             draw.world == retailSceneIdentity && !draw.particleVertices.empty() &&
                             draw.particleVertices.size() ==
@@ -5546,6 +5675,8 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
                     label + "the dead driver lay for 5 s and faded for 3 s before its despawn: " + std::to_string(lying) +
                         " and " + std::to_string(down) + " frames");
         }
+        if (left)
+            tiltSteersTheCar(*app, *session, *car);
         // Out again: CDrivingControlHandler's exit press. (retailSeatedTeardown, OG-661, ends the session
         // with the Player in a car.)
         // OG-680: PlayerTest::stopDriving 0x304701 puts the Player in the seat before updateCarInteraction's enterMode(0,
@@ -5557,6 +5688,12 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         const bool exitLeft = !left; // both doors are tried: in on one side, out on the other
         const auto *exitDoor = exitLeft ? car->pooledScene().leftDoor : car->pooledScene().rightDoor;
         require(exitDoor && exitCamera().mode == 2, label + "OG-680: the seated Player has the vehicle camera");
+        // Vehicle::getNearestDoorDummy 0x30b22d: whoever stands at a door is given that door.
+        for (const auto *each : {car->pooledScene().leftDoor, car->pooledScene().rightDoor}) {
+            const auto &place = each->absolute();
+            require(session->npcVehicles().npcVehicle(*car)->nearestDoorDummy({place[12], place[13], place[14]}) == each,
+                    label + "OG-746: the nearest door is the one on the other side");
+        }
         const auto &door = exitDoor->absolute();
         const auto seat = retailCharacterSeatPosition(exitLeft, car->isLowVehicle(), {door[12], door[13], door[14]},
                                                       car->getRight(), car->getFront());
@@ -5605,18 +5742,21 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
         marked[k]->setPosition({stand[0] + 300.f * std::cos(ahead) - side * std::sin(ahead),
                                 stand[1] + 300.f * std::sin(ahead) + side * std::cos(ahead), stand[2]});
     }
-    for (int i = 0; i < 20; ++i) {
-        for (auto *car : marked) {
-            const auto front = car->getFront();
-            const float speed = 6.f - 0.2f * float(i);
-            for (auto *body : {car->body(), car->frontWheelBody(), car->rearWheelBody()}) {
-                body->WakeUp();
-                body->SetLinearVelocity({front[0] * speed, front[1] * speed});
+    const auto brakeHard = [&](const std::vector<RetailVehicle *> &cars) {
+        for (int i = 0; i < 20; ++i) {
+            for (auto *car : cars) {
+                const auto front = car->getFront();
+                const float speed = 6.f - 0.2f * float(i);
+                for (auto *body : {car->body(), car->frontWheelBody(), car->rearWheelBody()}) {
+                    body->WakeUp();
+                    body->SetLinearVelocity({front[0] * speed, front[1] * speed});
+                }
+                car->brake(1.f);
             }
-            car->brake(1.f);
+            frame();
         }
-        frame();
-    }
+    };
+    brakeHard(marked);
     for (auto *car : marked) {
         const auto &own = car->tireTrails();
         require(!own[0] && !own[1] && own[2] && own[3] && trailDraws.count(trailOf(own[2])) &&
@@ -5641,6 +5781,7 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     const std::array<std::size_t, 2> freed{trailOf(marked[0]->tireTrails()[2]), trailOf(marked[0]->tireTrails()[3])};
     const std::array<std::size_t, 2> kept{trailOf(marked[1]->tireTrails()[2]), trailOf(marked[1]->tireTrails()[3])};
     const auto life = trailManager.trail(freed[0]).headLife();
+    const std::weak_ptr<RetailLevelObject> second = marked[1]->weak_from_this();
     manager.lists().removeAndDestroy(marked[0]);
     for (int i = 0; i < 10; ++i)
         frame();
@@ -5654,22 +5795,47 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
     std::cout << "OG-651: trails drawn under two braking cars; one car destroyed while its trails fade\n";
     tapToLock(*app, *session, frame);
     // OG-663: a traffic car beside the Player burns for 5 s and explodes: its emitters in the camera's view are drawn.
+    // The nearest one can leave the street at once (its spawner takes it back), so it has to be there still after five frames.
     RetailVehicle *victim = nullptr;
-    float nearest = 0.f;
-    const auto at = player->getPosition();
-    for (auto *e = manager.lists().first(0); e; e = e->next())
-        if (auto *v = dynamic_cast<RetailVehicle *>(e); v && !v->name() && v->sceneNode() && v->body()) {
-            const auto q = v->getPosition();
-            const float distance = std::hypot(q[0] - at[0], q[1] - at[1]);
-            if (!victim || distance < nearest)
-                victim = v, nearest = distance;
+    std::set<const void *> gone;
+    const auto listed = [&](const RetailVehicle *car) {
+        for (auto *e = manager.lists().first(0); e; e = e->next())
+            if (auto *v = dynamic_cast<RetailVehicle *>(e); v && v == car)
+                return v->enabled() && !v->isDead() && !v->name() && v->sceneNode() && v->body();
+        return false;
+    };
+    while (!victim) {
+        float nearest = 0.f;
+        const auto at = player->getPosition();
+        for (auto *e = manager.lists().first(0); e; e = e->next())
+            if (auto *v = dynamic_cast<RetailVehicle *>(e); v && !gone.count(v) && listed(v)) {
+                const auto q = v->getPosition();
+                const float distance = std::hypot(q[0] - at[0], q[1] - at[1]);
+                if (!victim || distance < nearest)
+                    victim = v, nearest = distance;
+            }
+        require(victim != nullptr, "OG-663: a traffic car near the Player");
+        for (int i = 0; victim && i < 5; ++i) {
+            // The Player and his camera look at it from 600 cm.
+            const auto burning = victim->getPosition();
+            player->setPosition({burning[0] - 600, burning[1], burning[2]});
+            player->turnToward(RetailActorHeadingPoint{burning[0], burning[1], burning[2]});
+            player->sceneNode()->root().updateAbsolutePosition(true);
+            app->camera.enterMode(session->host().playerCameraHost(), 0, retailPlayerCameraObject, 0.f, 0);
+            frame();
+            if (!listed(victim))
+                gone.insert(std::exchange(victim, nullptr));
         }
-    require(victim != nullptr, "OG-663: a traffic car near the Player");
-    particleDraws = 0;
+    }
+    particleDraws = fireDraws = explosionDraws = 0;
+    burningScene = &victim->sceneNode()->root();
     victim->applyDamage(100000);
     for (int i = 0; i < 200; ++i)
         frame();
-    require(particleDraws > 0, "OG-663: the exploding car's particle nodes were drawn");
+    burningScene = nullptr;
+    std::cout << "OG-663: " << fireDraws << " draws in the burning car, " << explosionDraws << " of the explosion\n";
+    require(fireDraws > 0, "OG-663: the burning car's particle nodes were drawn");
+    require(explosionDraws > 0, "OG-663: the explosion's particle nodes were drawn");
     std::cout << "OG-663: " << particleDraws << " particle draws in the 200 frames of a car's 5 s fire and its explosion\n";
     og670UsedCarCategory(*session, manager);
     for (const auto &[kind, count] : fog.seen)
@@ -5679,10 +5845,19 @@ void retailStealOccupiedCar(const std::filesystem::path &directory) {
                              "explosion", "lock sign", "hidden or drawn Vehicle's light", "hidden or drawn Vehicle's siren"})
         require(fog.seen[kind] != 0, std::string("OG-746: no frame of the drive drew: ") + kind);
     require(fog.seen["Vehicle's fire"] + fog.seen["Vehicle's fire of a scene grabbed again"] != 0, "OG-746: the car's fire was drawn");
-    fog.grabbedAgain(*session);
     // The session ends with trails still fading: ~GS3DStuff's vehicles free them and the manager goes with the session.
-    require(trailManager.trail(kept[0]).visible() && trailManager.trail(kept[1]).visible(),
-            "OG-651: two trails are live at the session's teardown");
+    // The second car lays them anew, however long the checks above took.
+    require(!second.expired() && marked[1]->sceneNode() && marked[1]->body(), "OG-651: the second car is still there");
+    brakeHard({marked[1]});
+    const auto fading = [&] {
+        std::size_t count = 0;
+        for (std::size_t t = 0; t < trailManager.size(); ++t)
+            count += trailManager.trail(t).visible() && trailManager.trail(t).headLife() > 500;
+        return count;
+    };
+    require(fading() >= 2, "OG-651: the braking car's two trails are fresh");
+    fog.grabbedAgain(*session);
+    require(fading() >= 2, "OG-651: two trails are live at the session's teardown");
     session.reset();
     app->session = nullptr;
 }

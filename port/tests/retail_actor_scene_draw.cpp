@@ -1,7 +1,9 @@
 // OG-172: the RetailActorScene draw list (retail_actor_scene_draw.h) against its original
-// render contract (synthetic) and against the existing city_view actor draw inputs (--assets).
+// render contract (synthetic) and against the retail models computed anew in the test (--assets).
 #include "retail_actor_scene_draw.h"
-#include "city_view.h"
+#include "bres_mesh.h"
+#include "retail_collada_animator.h"
+#include "metatype_loader.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
@@ -126,6 +128,18 @@ void contracts() {
                 drawn.surfaces.at(0).tintAndCutoff[3] == (mode == CityMaterialMode::alphaReference ? 0.5f : 0.f),
                 "Registry alpha reference");
     }
+    // The second layer's image goes with the surface (no actor file of the game that is drawn here has one).
+    {
+        auto source = fixture(CityMaterialMode::solid);
+        source->model.materialCatalog[0].material.additionalTextures = {"second.tga"};
+        auto two = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+        auto twoPipeline = RetailActorDeformationPipeline::create(two);
+        const auto drawn = retailActorSceneDrawList(*two, twoPipeline.get(), registry);
+        require(drawn.surfaces.size() == 2, "OG-746: both meshes are drawn");
+        for (const auto& surface : drawn.surfaces)
+            require(surface.texture == "skin.tga" && surface.additionalTextures == std::vector<std::string>{"second.tga"},
+                    "OG-746: the second texture is the material's");
+    }
     // A type with no city Vulkan path (CCommonGLMaterialRenderer_UNSUPPORTED, id 18) throws.
     auto unsupported = std::make_shared<RetailActorScene>(
         RetailActorLoadedResource::create(fixture(static_cast<CityMaterialMode>(18))));
@@ -137,20 +151,180 @@ void contracts() {
     std::cout << "contracts passed\n";
 }
 
-// ---- --assets: equivalence with the existing city_view actor draw inputs ----
+// ---- --assets: the retail models, computed anew from their files ----
 
 using SurfaceKey = std::tuple<std::string, uint32_t, uint32_t>;
+using Double3 = std::array<double, 3>;
 
 SurfaceKey key(const CitySurface& surface) {
     return {surface.texture, static_cast<uint32_t>(surface.materialMode), surface.indexCount};
 }
 
+// The placement of a node in double precision, written here independently of retail_scene: `linear` maps a
+// column vector. The game's node quaternion turns the opposite way to the usual q v q* (ACTOR_POSE.md): the
+// matrix is that of the conjugate.
+struct Place {
+    std::array<Double3, 3> linear{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}; // rows
+    Double3 origin{};
+    Double3 turn(const Double3& v) const {
+        Double3 r{};
+        for (size_t row = 0; row < 3; ++row)
+            for (size_t column = 0; column < 3; ++column) r[row] += linear[row][column] * v[column];
+        return r;
+    }
+    Double3 point(const Double3& v) const {
+        auto r = turn(v);
+        for (size_t i = 0; i < 3; ++i) r[i] += origin[i];
+        return r;
+    }
+    Place operator*(const Place& child) const {
+        Place r;
+        for (size_t row = 0; row < 3; ++row)
+            for (size_t column = 0; column < 3; ++column) {
+                r.linear[row][column] = 0;
+                for (size_t i = 0; i < 3; ++i) r.linear[row][column] += linear[row][i] * child.linear[i][column];
+            }
+        r.origin = point(child.origin);
+        return r;
+    }
+};
+Place placeOf(const CityNode& node) {
+    const double x = -node.rotation[0], y = -node.rotation[1], z = -node.rotation[2], w = node.rotation[3];
+    const double s = 2 / (x * x + y * y + z * z + w * w);
+    Place r;
+    r.linear = {{{1 - s * (y * y + z * z), s * (x * y - z * w), s * (x * z + y * w)},
+                 {s * (x * y + z * w), 1 - s * (x * x + z * z), s * (y * z - x * w)},
+                 {s * (x * z - y * w), s * (y * z + x * w), 1 - s * (x * x + y * y)}}};
+    for (auto& row : r.linear)
+        for (size_t column = 0; column < 3; ++column) row[column] *= node.scale[column];
+    for (size_t i = 0; i < 3; ++i) r.origin[i] = node.translation[i];
+    return r;
+}
+Place placeOf(const std::array<float, 16>& m) { // The file's column-major matrix.
+    Place r;
+    for (size_t row = 0; row < 3; ++row) {
+        for (size_t column = 0; column < 3; ++column) r.linear[row][column] = m[column * 4 + row];
+        r.origin[row] = m[12 + row];
+    }
+    return r;
+}
+
+// What the file says the actor draws at rest: each node's geometry under the product of its parents' placements,
+// a skinned mesh as the weighted mean of joint * inverse bind * bind shape, and one surface for each mesh buffer.
+struct FileModel {
+    std::vector<CityVertex> vertices;
+    std::vector<uint32_t> indices;
+    std::vector<CitySurface> surfaces;
+};
+FileModel fileModel(ResourceFileSystem& files, const std::string& path) {
+    const auto model = loadCityScene(files, path);
+    const auto skins = loadCityActorSkins(model);
+    const auto wide = [](const std::array<float, 3>& v) { return Double3{v[0], v[1], v[2]}; };
+    const auto narrow = [](const Double3& v) {
+        return std::array<float, 3>{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+    };
+    std::vector<Place> places;
+    for (const auto& node : model.nodes)
+        places.push_back(node.parent < 0 ? placeOf(node) : places.at(static_cast<size_t>(node.parent)) * placeOf(node));
+    FileModel result;
+    for (size_t n = 0; n < model.nodes.size(); ++n) {
+        const auto& node = model.nodes[n];
+        for (size_t g = 0; g < node.geometry.size(); ++g) {
+            const auto& reference = node.geometry[g];
+            require(reference.sourcePath.empty(), path + ": geometry of another file");
+            const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
+                                           [&](const CityMesh& m) { return m.name == reference.meshName; });
+            require(mesh != model.meshes.end(), path + ": mesh " + reference.meshName);
+            const auto skin = std::find_if(skins.begin(), skins.end(),
+                                           [&](const CitySkin& s) { return s.meshName == mesh->name; });
+            const auto base = static_cast<uint32_t>(result.vertices.size());
+            for (size_t i = 0; i < mesh->positions.size(); ++i) {
+                CityVertex vertex{};
+                if (!mesh->texCoords.empty()) vertex.uv = mesh->texCoords[i];
+                if (!mesh->colors.empty()) vertex.color = mesh->colors[i];
+                if (!mesh->auxiliaryTexCoords.empty()) vertex.auxiliaryUv = mesh->auxiliaryTexCoords[i];
+                const auto position = wide(mesh->positions[i]);
+                const auto normal = mesh->normals.empty() ? Double3{} : wide(mesh->normals[i]);
+                Double3 drawn{}, turned{};
+                if (skin == skins.end()) {
+                    drawn = places[n].point(position);
+                    turned = places[n].turn(normal);
+                } else {
+                    double total = 0;
+                    for (const auto& influence : skin->vertices.at(i)) {
+                        const auto& joint = skin->joints.at(influence.joint);
+                        const auto matrix = places.at(joint.node) * placeOf(joint.inverseBind) * placeOf(skin->bindShape);
+                        const auto p = matrix.point(position), q = matrix.turn(normal);
+                        for (size_t c = 0; c < 3; ++c) {
+                            drawn[c] += influence.weight * p[c];
+                            turned[c] += influence.weight * q[c];
+                        }
+                        total += influence.weight;
+                    }
+                    for (size_t c = 0; c < 3; ++c) { drawn[c] /= total; turned[c] /= total; }
+                }
+                vertex.position = narrow(drawn);
+                const auto raw = narrow(turned);
+                if (!mesh->normals.empty()) {
+                    vertex.reflectionNormal = {raw[0], raw[1], raw[2], mesh->floatNormals ? 1.f : 0.f};
+                    if (skin == skins.end()) {
+                        // The inverse transpose of the placement: the cofactors over the determinant.
+                        const auto& m = places[n].linear;
+                        Double3 cofactors{};
+                        double determinant = 0;
+                        for (size_t r = 0; r < 3; ++r)
+                            for (size_t c = 0; c < 3; ++c) {
+                                const auto r1 = (r + 1) % 3, r2 = (r + 2) % 3, c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+                                const auto cofactor = m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1];
+                                cofactors[r] += cofactor * normal[c];
+                                if (r == 0) determinant += m[0][c] * cofactor;
+                            }
+                        for (auto& value : cofactors) value /= determinant;
+                        vertex.normal = narrow(cofactors);
+                    } else {
+                        vertex.normal = raw;
+                    }
+                }
+                result.vertices.push_back(vertex);
+            }
+            const auto surfaceNode = std::make_shared<CitySurfaceNode>(CitySurfaceNode{narrow(places[n].origin)});
+            surfaceNode->renderingLayer = node.name == "shadow-node" && g == 0 ? 1 : 0;
+            for (size_t b = 0; b < mesh->buffers.size(); ++b) {
+                const auto& buffer = mesh->buffers[b];
+                const auto firstIndex = static_cast<uint32_t>(result.indices.size());
+                require(buffer.indices.size() % 3 == 0, path + ": triangle list");
+                for (size_t t = 0; t < buffer.indices.size(); t += 3) {
+                    bool finite = true;
+                    for (size_t corner = t; corner < t + 3; ++corner)
+                        for (const float value : result.vertices.at(base + buffer.indices[corner]).position)
+                            finite = finite && std::isfinite(value);
+                    if (!finite) continue;
+                    for (size_t corner = t; corner < t + 3; ++corner) result.indices.push_back(base + buffer.indices[corner]);
+                }
+                const bool bound = b < reference.materials.size();
+                require(!bound || reference.materials[b].sourcePath.empty(), path + ": material of another file");
+                const auto& material = model.materials.at(bound ? reference.materials[b].name : buffer.material);
+                CitySurface surface{firstIndex, static_cast<uint32_t>(result.indices.size()) - firstIndex, material.texture,
+                    {1, 1, 1, material.mode == CityMaterialMode::alphaReference ? 0.5f : 0.f}, 0, UINT32_MAX, false};
+                surface.materialMode = material.mode;
+                surface.material = material.state;
+                surface.primaryStreamPresent = !mesh->colors.empty();
+                surface.node = surfaceNode;
+                surface.additionalTextures = material.additionalTextures;
+                surface.textureTransforms = material.textureTransforms;
+                result.surfaces.push_back(surface);
+            }
+        }
+    }
+    return result;
+}
+
 struct Stats {
     double position = 0, normal = 0, reflection = 0;
-    size_t surfaces = 0, triangles = 0, cityNonfinite = 0, actorNonfinite = 0; // index references
+    size_t surfaces = 0, triangles = 0, fileNonfinite = 0, actorNonfinite = 0; // index references
 };
 
-void compareSurface(const CityDrawData& city, const CitySurface& a, const RetailActorDrawList& actor,
+void compareSurface(const FileModel& file, const CitySurface& a, const RetailActorDrawList& actor,
                     const CitySurface& b, Stats& stats, const std::string& label) {
     require(a.texture == b.texture && a.materialMode == b.materialMode && a.indexCount == b.indexCount,
             label + ": surface identity");
@@ -166,14 +340,14 @@ void compareSurface(const CityDrawData& city, const CitySurface& a, const Retail
     const bool reflection = a.materialMode == CityMaterialMode::reflection ||
                             a.materialMode == CityMaterialMode::transparentReflection;
     for (uint32_t i = 0; i < a.indexCount; ++i) {
-        const auto& p = city.vertices.at(city.indices.at(a.firstIndex + i));
+        const auto& p = file.vertices.at(file.indices.at(a.firstIndex + i));
         const auto& q = actor.vertices.at(actor.indices.at(b.firstIndex + i));
         require(p.uv == q.uv && p.color == q.color && p.auxiliaryUv == q.auxiliaryUv, label + ": exact vertex attributes");
         const auto finite = [](const std::array<float, 3>& v) {
             return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
         };
         if (!finite(p.position) || !finite(q.position)) {
-            stats.cityNonfinite += !finite(p.position);
+            stats.fileNonfinite += !finite(p.position);
             stats.actorNonfinite += !finite(q.position);
             continue;
         }
@@ -188,22 +362,76 @@ void compareSurface(const CityDrawData& city, const CitySurface& a, const Retail
     stats.triangles += a.indexCount / 3;
 }
 
+// OG-746 (from the city's OG-691): Vehicle::Update steers and rolls the four wheel nodes that Vehicle::setupSceneNode finds.
+// Each wheel mesh is modelled around its axle, and the front ones around the point that they steer about, so a wheel that
+// turns stays where it is on the car. And the damage that a
+// collision stores (CCarMorphingMesh's two weights) draws the same triangles as the whole car, all of them finite.
+void wheelsTurnInPlace(RetailActorScene& scene, RetailActorDeformationPipeline& pipeline,
+                       const RetailMaterialRendererRegistry& registry, const std::string& path) {
+    const auto centres = [&] { // of the drawn wheels' boxes, by the wheel's node
+        const auto list = retailActorSceneDrawList(scene, &pipeline, registry);
+        std::map<const RetailActorSceneNode*, std::array<std::array<float, 3>, 2>> boxes;
+        for (const auto& r : list.registrations) {
+            const auto* wheel = r.node; // the outermost node of the wheel: "wheel_front_left-node" holds "wheel_front_left-node1"
+            const auto isWheel = [](const RetailActorSceneNode* n) {
+                return n && n->uid().rfind("wheel_", 0) == 0 && n->uid().size() > 5 &&
+                       n->uid().compare(n->uid().size() - 5, 5, "-node") == 0;
+            };
+            while (wheel && !isWheel(wheel)) wheel = wheel->parent();
+            if (!wheel) continue;
+            for (size_t v = r.vertexBase; v < r.vertexBase + (r.sourceEnd - r.sourceFirst); ++v) {
+                const auto& p = list.vertices.at(v).position;
+                auto& box = boxes.try_emplace(wheel, std::array<std::array<float, 3>, 2>{p, p}).first->second;
+                for (size_t c = 0; c < 3; ++c) box[0][c] = std::min(box[0][c], p[c]), box[1][c] = std::max(box[1][c], p[c]);
+            }
+        }
+        return boxes;
+    };
+    const auto rest = centres();
+    // In car_plymouth_flames.bdae the node of the left back wheel holds the meshes of both back wheels, and the right one's none.
+    const size_t holders = path == "./car_plymouth_flames.bdae" ? 3 : 4;
+    require(rest.size() == holders, path + ": the nodes of the drawn wheels");
+    for (const float steer : {-30.f, 0.f, 30.f})
+        for (const float roll : {0.f, 90.f, 180.f}) {
+            for (const auto* uid : {"wheel_front_left-node", "wheel_front_right-node", "wheel_back_left-node", "wheel_back_right-node"}) {
+                auto* wheel = scene.root().findUid(uid);
+                require(wheel && (rest.count(wheel) || holders == 3), path + ": " + uid);
+                const bool front = std::string(uid).find("front") != std::string::npos;
+                const float z = front ? steer * 0.0087266463f : 0.f, x = roll * 0.0087266463f; // half angles
+                // The wheel's roll about X first, then the steering about Z.
+                wheel->setRotation({std::cos(z) * std::sin(x), std::sin(z) * std::sin(x), std::sin(z) * std::cos(x),
+                                    std::cos(z) * std::cos(x)});
+            }
+            scene.root().updateAbsolutePosition(true);
+            for (const auto& [wheel, box] : centres())
+                for (size_t c = 0; c < 3; ++c)
+                    require(std::abs((box[0][c] + box[1][c]) - (rest.at(wheel)[0][c] + rest.at(wheel)[1][c])) < 2.f,
+                            path + ": a turned wheel leaves its place by more than 1 cm: " + wheel->uid());
+        }
+    const auto whole = retailActorSceneDrawList(scene, &pipeline, registry);
+    auto& morph = retailRootSceneNodeRecord(pipeline);
+    for (const size_t target : {0u, 1u}) morph.storeCarDamageWeight(target, 1.f);
+    const auto damaged = retailActorSceneDrawList(scene, &pipeline, registry);
+    require(damaged.indices == whole.indices, path + ": the damaged car draws the same triangles");
+    bool moved = false;
+    for (const auto index : damaged.indices) {
+        const auto& p = damaged.vertices.at(index).position;
+        require(std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]), path + ": a damaged car's drawn vertex");
+        moved = moved || p != whole.vertices.at(index).position;
+    }
+    require(moved, path + ": the damage changes the body");
+}
+
 void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistry& registry,
                   const std::string& path, bool vehicle) {
-    CityActor actor{};
-    actor.name = path;
-    actor.model = loadCityScene(files, path);
-    actor.skins = loadCityActorSkins(actor.model);
-    const CityAssets city{};
-    const auto draw = prepareCityActorModel(city, actor, vehicle);
+    const auto draw = fileModel(files, path);
 
     auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, path));
     auto pipeline = RetailActorDeformationPipeline::create(
         scene, vehicle ? RetailColladaFactory::carFactory : RetailColladaFactory::defaultFactory);
-    // The one layer difference is the shadow's first render child: the city path sets it in
-    // appendScene; in the original it is the shadow owner's setRenderingLayer(1) (Character via
+    // Only the shadow's first render child has a layer, 1; in the original it is the shadow owner's setRenderingLayer(1) (Character via
     // RetailActorGraph::registerShadow, Vehicle::setupSceneNode's first-child vt+0xec), not
-    // RetailActorScene construction. Prove it is the only one, then apply that owner's write.
+    // RetailActorScene construction. Prove that no node has one before, then apply that owner's write.
     auto list = retailActorSceneDrawList(*scene, pipeline.get(), registry);
     RetailActorSceneNode* shadow = nullptr;
     for (size_t i = 0; i < list.surfaces.size(); ++i) {
@@ -218,29 +446,25 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
 
     // Registration order differs only by construction order (DefaultFactory builds generated
     // instances before authored children); pair surfaces by identity in each order.
-    std::map<SurfaceKey, std::vector<size_t>> cityByKey, actorByKey;
-    for (size_t i = 0; i < draw.surfaces.size(); ++i) cityByKey[key(draw.surfaces[i])].push_back(i);
+    std::map<SurfaceKey, std::vector<size_t>> fileByKey, actorByKey;
+    for (size_t i = 0; i < draw.surfaces.size(); ++i) fileByKey[key(draw.surfaces[i])].push_back(i);
     for (size_t i = 0; i < list.surfaces.size(); ++i) actorByKey[key(list.surfaces[i])].push_back(i);
     require(draw.surfaces.size() == list.surfaces.size(), path + ": surface count " +
             std::to_string(draw.surfaces.size()) + " vs " + std::to_string(list.surfaces.size()));
-    require(cityByKey.size() == actorByKey.size(), path + ": surface identities");
-    // OG-185: city_view draws every skin (vehicle interiors and bodies included) through the
-    // rest-pose software-skinned stream, with the original node rotation sense, so there is one
-    // city variant and its static deviation from the actor path is 0.
+    require(fileByKey.size() == actorByKey.size(), path + ": surface identities");
     Stats stats;
-    double staticDeviation = 0;
     size_t layerDifferences = 0;
     std::map<std::string, std::array<double, 3>> actorCentroids;
     std::vector<std::string> divergent;
     // Equal-identity surfaces (the four wheels) pair greedily by least position error.
-    for (const auto& [k, indices] : cityByKey) {
+    for (const auto& [k, indices] : fileByKey) {
         const auto found = actorByKey.find(k);
         require(found != actorByKey.end() && found->second.size() == indices.size(), path + ": surface pairing");
         auto remaining = found->second;
         for (size_t j = 0; j < indices.size(); ++j) {
             const auto& a = draw.surfaces[indices[j]];
             // Pairing metric only (no checks): attribute mismatches rank last.
-            const auto errorOf = [&](const CityDrawData& source, size_t actorIndex) {
+            const auto errorOf = [&](const FileModel& source, size_t actorIndex) {
                 const auto& s = source.surfaces.at(indices[j]);
                 const auto& t = list.surfaces[actorIndex];
                 double worst = 0;
@@ -261,9 +485,7 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
             const auto before = stats.position;
             stats.position = 0;
             compareSurface(draw, a, list, b, stats, path + " " + std::get<0>(k));
-            const auto staticError = stats.position;
-            const auto error = staticError;
-            staticDeviation = std::max(staticDeviation, staticError);
+            const auto error = stats.position;
             const auto& registration = list.registrations[actorIndex];
             const auto centroid = [](const std::vector<CityVertex>& vertices, const std::vector<uint32_t>& indices,
                                      const CitySurface& surface) {
@@ -278,15 +500,15 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
                 const auto p = centroid(draw.vertices, draw.indices, a);
                 const auto& q = actorCentroids[registration.node->uid()];
                 divergent.push_back(registration.node->uid());
-                std::cout << "divergent {\"node\":" << std::quoted(registration.node->uid()) << ",\"cityCentroid\":["
+                std::cout << "divergent {\"node\":" << std::quoted(registration.node->uid()) << ",\"fileCentroid\":["
                           << p[0] << ',' << p[1] << ',' << p[2] << "],\"actorCentroid\":[" << q[0] << ',' << q[1] << ','
                           << q[2] << "]}\n";
             }
             std::cout << "surface {\"texture\":" << std::quoted(a.texture) << ",\"mode\":" << uint32_t(a.materialMode)
                       << ",\"indices\":" << a.indexCount << ",\"node\":" << std::quoted(registration.node->uid())
                       << ",\"skin\":" << (registration.worldIdentity ? "true" : "false")
-                      << ",\"cityLayer\":" << a.node->renderingLayer << ",\"actorLayer\":" << b.node->renderingLayer
-                      << ",\"maxPositionError\":" << error << ",\"staticPathError\":" << staticError << "}\n";
+                      << ",\"fileLayer\":" << a.node->renderingLayer << ",\"actorLayer\":" << b.node->renderingLayer
+                      << ",\"maxPositionError\":" << error << "}\n";
             stats.position = std::max(before, error);
             if (a.node->renderingLayer != b.node->renderingLayer) ++layerDifferences;
         }
@@ -302,8 +524,7 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
               << ",\"prepared\":" << prepared << std::setprecision(9)
               << ",\"maxPositionError\":" << stats.position << ",\"maxNormalError\":" << stats.normal
               << ",\"maxReflectionError\":" << stats.reflection << ",\"layerDifferences\":" << layerDifferences
-              << ",\"staticPathDeviation\":" << staticDeviation
-              << ",\"cityNonfinite\":" << stats.cityNonfinite << ",\"actorNonfinite\":" << stats.actorNonfinite
+              << ",\"fileNonfinite\":" << stats.fileNonfinite << ",\"actorNonfinite\":" << stats.actorNonfinite
               << ",\"divergentSurfaces\":" << divergent.size();
     // CColladaSkinnedMesh::skin keeps the original nonfinite arithmetic for a vertex whose
     // influences total zero (SKINNING.md). Every drawn vertex is nonfinite exactly when it is a
@@ -351,10 +572,9 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
     } else {
         require(nonfiniteVertices == 0, path + ": unexpected nonfinite skin output");
     }
-    // OG-185: both paths leave out every triangle with a nonfinite vertex through the one shared
-    // rule (cityAppendDrawnTriangles), so no drawn index on either side reaches a nonfinite
-    // position, and both drop the same number of triangles (32 on the limo body, else none).
-    require(stats.cityNonfinite == 0 && stats.actorNonfinite == 0, path + ": a drawn index reaches a nonfinite position");
+    // OG-185: a triangle with a nonfinite vertex is left out (cityAppendDrawnTriangles), so no drawn index
+    // reaches a nonfinite position: 32 triangles on the limo body, else none.
+    require(stats.fileNonfinite == 0 && stats.actorNonfinite == 0, path + ": a drawn index reaches a nonfinite position");
     const auto sourceTriangles = [&] {
         size_t total = 0;
         for (const auto& registration : list.registrations)
@@ -362,16 +582,16 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
         return total;
     }();
     const auto actorDropped = sourceTriangles - list.indices.size() / 3;
-    const auto cityDropped = sourceTriangles - draw.indices.size() / 3;
-    std::cout << "dropped {\"path\":" << std::quoted(path) << ",\"city\":" << cityDropped << ",\"actor\":" << actorDropped << "}\n";
-    require(cityDropped == actorDropped && actorDropped == (path == "./car_limo.bdae" ? 32u : 0u),
-            path + ": nonfinite triangles dropped equally on both paths");
-    // Positions: the city path composes its node transforms with retailSceneRelative and skins
-    // through retailSkinVertexRange; the actor path uses the cached absolute matrices and the
-    // deformation pipeline. Every surface, the limo's wheel_front_right included, is equal.
-    require(divergent.empty(), path + ": city surface differs from the actor path");
-    require(staticDeviation < 0.01, path + ": city path static deviation");
-    require(layerDifferences == 0, path + ": transparent-sort layers agree after the shadow owner's write");
+    const auto fileDropped = sourceTriangles - draw.indices.size() / 3;
+    std::cout << "dropped {\"path\":" << std::quoted(path) << ",\"file\":" << fileDropped << ",\"actor\":" << actorDropped << "}\n";
+    require(fileDropped == actorDropped && actorDropped == (path == "./car_limo.bdae" ? 32u : 0u),
+            path + ": nonfinite triangles left out");
+    // Every surface, the limo's wheel_front_right included, is where the file's own transforms put it.
+    require(divergent.empty(), path + ": surface differs from the model file");
+    require(stats.normal < 1e-3 && stats.reflection < 1e-3, path + ": normals differ from the model file: " +
+            std::to_string(stats.normal) + " " + std::to_string(stats.reflection));
+    require(layerDifferences == 0, path + ": only the shadow render child has layer 1 after the shadow owner's write");
+    if (vehicle) wheelsTurnInPlace(*scene, *pipeline, registry, path);
 }
 
 // OG-234: a retail vehicle drawn after the GS3DStuff::SetMaterialType 0x2dc0a5 calls Vehicle makes
@@ -421,7 +641,7 @@ void actualAssets(const std::filesystem::path& directory) {
     for (const auto& vehicle : loadCityVehicleMetatypes(files)) vehicles.insert(vehicle.model);
     for (const auto& model : vehicles) compareModel(files, registry, model, true);
     std::cout << "compared 2 Player models and " << vehicles.size() << " vehicle models\n";
-    require(!vehicles.empty(), "retail vehicle models");
+    require(vehicles.size() == 21, "the 21 vehicle models of the metatype records");
     vehicleMaterialTypes(files, registry, *vehicles.begin());
 }
 } // namespace

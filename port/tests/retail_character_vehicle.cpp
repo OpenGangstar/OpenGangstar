@@ -463,6 +463,29 @@ void oracleCases() {
     std::cout << "OG-362 transitions: " << count << " original cases\n";
 }
 
+// OG-746: the driver who gets out. No getOutOfVehicle row above has the Character himself at +696, where both arms end with
+// the compare (0x2f4f4c, 0x2f4f8c) that calls Vehicle::setDriver(NULL) 0x2f4f92 last; another driver stays.
+void driverGetsOut() {
+    for (const bool left : {true, false}) {
+        const auto ran = [&](const char *driver) {
+            Case c;
+            c.fn = "getOutOfVehicle";
+            c.args = {left, false};
+            c.vehicle = true;
+            c.driver = driver;
+            c.target = "none";
+            Recorder r(c);
+            run(r, c);
+            return std::make_pair(r.log, r.driverId == nullptr);
+        };
+        auto other = ran("npc");
+        const auto himself = ran("self");
+        require(!other.second && himself.second, "OG-746: getOutOfVehicle clears +696 of the driver himself only");
+        other.first.push_back("Vehicle::setDriver NULL");
+        require(himself.first == other.first, "OG-746: Vehicle::setDriver(NULL) is getOutOfVehicle's last call");
+    }
+}
+
 // The original NULL dereferences reach the interface rows, which throw (no silent default).
 void nullBoundaries() {
     Case c;
@@ -559,6 +582,7 @@ void selectors() {
 int main() {
     try {
         oracleCases();
+        driverGetsOut();
         nullBoundaries();
         selectors();
     } catch (const std::exception &e) {

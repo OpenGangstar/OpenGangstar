@@ -4,14 +4,15 @@
 // Synthetic: the createNode billboard selection by factory, the CustomBillboardSceneNode state
 // against RetailCustomBillboard for the same inputs, and the draw-list registration of a billboard.
 // --assets: every retail .bdae through RetailActorScene with each factory; every particle scene's
-// node against the existing particle port (cityParticleSystem + RetailParticleSystem::renderData,
-// the city path vulkan.cpp draws) over the same frames; every billboard-bearing library scene.
+// node against a particle system of its own (cityParticleSystem + RetailParticleSystem::renderData) over
+// the same frames; every billboard-bearing library scene.
 #include "retail_actor_scene_draw.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_resource.h"
-#include "city_particles.h"
-#include "city_view.h"
+#include "bres_animation.h"
 #include "filesystem.h"
+#include "retail_animation.h"
+#include "retail_particles.h"
 #include "retail_visibility.h"
 
 #include <algorithm>
@@ -200,9 +201,38 @@ bool vertexEqual(const CityVertex& a, const CityVertex& b) {
     return same(a.position, b.position) && same(a.uv, b.uv) && same(a.color, b.color) && same(a.normal, b.normal);
 }
 
-// The particle node against the existing port for the same inputs: cityParticleSystem over the
-// same decoded scene, driven with the node's AbsoluteTransformation and the same OnAnimate times,
-// and drawn through poseCityParticles (the vehicle-effect path vulkan.cpp uses).
+// The BirthRate the scene's animation library gives at `time`: SChannel+8 28 (constructAnimation 0x297495), read as
+// RetailColladaAnimator::applyAnimationValues reads it. An emitter without that track keeps the authored setting.
+float birthRateAt(const CityAnimationLibrary& library, float authored, std::int32_t time) {
+    const auto track = std::find_if(library.tracks.begin(), library.tracks.end(), [](const auto& t) {
+        return t.property == 28 && t.transform == CityAnimationTransform::emitterParameter;
+    });
+    if (track == library.tracks.end() || track->keys.empty()) return authored;
+    return sampleRetailAnimationLibraryTrack(*track, time, track->interpolationSelector
+        ? RetailAnimationInterpolation::linear : RetailAnimationInterpolation::step)[0];
+}
+
+// The four vertices and two triangles of each particle as the draw list must hold them: getRenderData
+// 0x2aa7a1's quads (position, normal, UV, the A8R8G8B8 color as RGBA) in the order of its index list.
+std::vector<CityVertex> expandedQuads(const RetailParticleSystem& system, const std::array<float, 16>& view,
+                                      std::uint32_t diffuse) {
+    std::vector<RetailParticleVertex> quads;
+    std::vector<std::uint16_t> indices;
+    system.renderData(view, diffuse, quads, indices);
+    require(quads.size() == system.particles().size() * 4 && indices.size() == system.particles().size() * 6,
+            "getRenderData: four vertices and two triangles for each particle");
+    std::vector<CityVertex> result;
+    for (const auto index : indices) {
+        const auto& quad = quads.at(index);
+        CityVertex vertex{quad.position, quad.uv, retailMaterialRgba(quad.color)};
+        vertex.normal = quad.normal;
+        result.push_back(vertex);
+    }
+    return result;
+}
+
+// The particle node against a second system for the same inputs: cityParticleSystem over the same decoded
+// scene, driven with the node's AbsoluteTransformation and the same OnAnimate times, and its quads.
 struct ParticleStats { std::size_t frames = 0, particleWords = 0, vertices = 0, draws = 0; };
 void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererRegistry& registry,
                       const std::string& path, ParticleStats& stats) {
@@ -226,10 +256,13 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
     require(material.mode == cityParticleMaterialMode(decodedMaterial.mode), path + ": prepareMaterial type conversion");
     require(!(node->materialOwner(0)->state().flags & 2), path + ": prepareMaterial setFlag(2, false)");
     require(material.state.diffuse == decodedMaterial.state.diffuse, path + ": material color84");
-    const auto cityTexture = cityParticleTexture(model);
+    // One texture: the material's, or the scene's one image where the material names none.
+    const auto sceneTexture = !decodedMaterial.texture.empty() ? decodedMaterial.texture
+                              : model.images.size() == 1       ? model.images.front() : std::string();
+    require(!sceneTexture.empty() && material.texture == sceneTexture, path + ": the particle's texture");
     std::cout << path << ": material type " << static_cast<uint32_t>(decodedMaterial.mode) << " -> "
-              << static_cast<uint32_t>(material.mode) << " texture '" << material.texture << "' city texture '"
-              << cityTexture << "' forces " << state.forceNames().size() << " bound " << state.boundForces().size() << '\n';
+              << static_cast<uint32_t>(material.mode) << " texture '" << material.texture << "' scene texture '"
+              << sceneTexture << "' forces " << state.forceNames().size() << " bound " << state.boundForces().size() << '\n';
 
     const std::array<float, 16> view{0.8f, 0.1f, -0.59f, 0, -0.3f, 0.95f, -0.08f, 0, 0.52f, 0.29f, 0.8f, 0,
                                      -120, 35, -900, 1};
@@ -246,6 +279,7 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
         return;
     }
     auto reference = cityParticleSystem(model);
+    const auto library = loadCityAnimationLibrary(files, path);
     auto* container = node->parent();
     const auto origin = container->position();
     std::vector<std::uint32_t> times;
@@ -256,8 +290,9 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
         container->setPosition({origin[0] + f * 3.5f, origin[1] - f, origin[2] + 0.25f * f});
         container->setRotation({0, 0, std::sin(f * 0.05f), std::cos(f * 0.05f)});
         // The authored SEmitter BirthRate is the BirthRate track's; the scene animator that drives
-        // it is unattached (PARTICLES.md), so the host sets it, as vulkan.cpp's vehicle effect does.
-        const auto birthRate = cityParticleBirthRate(model.particleEmitters[0], static_cast<int32_t>(times[frame] % 1000));
+        // it is unattached (PARTICLES.md), so the test sets the value that the animator would.
+        const auto birthRate = birthRateAt(library, model.particleEmitters[0].birthRate,
+                                           static_cast<std::int32_t>(times[frame] % 1000));
         node->particleSystem()->system().settings.birthRate = birthRate;
         reference.settings.birthRate = birthRate;
         scene.root().onAnimate(times[frame]);
@@ -324,8 +359,8 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
                                 .find("0x2ab2a0") != std::string::npos,
                     path + ": a driver without the particle calls stops");
         }
-        std::vector<CityVertex> city(b.size() * 6);
-        const auto written = poseCityParticles(reference, view, decodedMaterial.state.diffuse, city.data());
+        const auto quads = expandedQuads(reference, view, decodedMaterial.state.diffuse);
+        const auto written = quads.size();
         if (a.empty()) { require(list.surfaces.empty() && written == 0, path + ": empty"); continue; }
         require(list.surfaces.size() == 1 && list.registrations.at(0).node == node, path + ": one particle surface");
         const auto& surface = list.surfaces[0];
@@ -334,12 +369,12 @@ void compareParticles(ResourceFileSystem& files, const RetailMaterialRendererReg
         require(surface.materialMode == cityParticleMaterialMode(decodedMaterial.mode) && surface.material &&
                 surface.primaryStreamPresent, path + ": particle surface material");
         for (uint32_t i = 0; i < surface.indexCount; ++i)
-            require(vertexEqual(list.vertices.at(list.indices.at(surface.firstIndex + i)), city[i]),
-                    path + ": particle vertex equals poseCityParticles");
+            require(vertexEqual(list.vertices.at(list.indices.at(surface.firstIndex + i)), quads[i]),
+                    path + ": particle vertex equals the second system's quad");
         // No active camera: render 0x2ab2ea copies the identity matrix.
         const auto identity = retailActorSceneDrawList(scene, nullptr, registry, std::nullopt);
-        std::vector<CityVertex> plain(b.size() * 6);
-        poseCityParticles(reference, retailSceneIdentity, decodedMaterial.state.diffuse, plain.data());
+        const auto plain = expandedQuads(reference, retailSceneIdentity, decodedMaterial.state.diffuse);
+        require(identity.surfaces.at(0).indexCount == plain.size(), path + ": identity view index count");
         for (uint32_t i = 0; i < identity.surfaces.at(0).indexCount; ++i)
             require(vertexEqual(identity.vertices.at(identity.indices.at(i)), plain[i]), path + ": identity view");
         stats.vertices += list.vertices.size();
@@ -627,7 +662,7 @@ void actualAssets(const std::filesystem::path& directory) {
                              "./p_sand_00.bdae", "./p_sand_01.bdae"})
         compareParticles(files, registry, path, stats);
     std::cout << "particles: " << stats.frames << " frames, " << stats.particleWords << " particle words, "
-              << stats.draws << " draws, " << stats.vertices << " vertices identical to the existing port\n";
+              << stats.draws << " draws, " << stats.vertices << " vertices equal to the test's own quads\n";
 
     // blood_puddle: the collada::CLightSceneNode loads; its registration is unported.
     RetailActorScene puddle(RetailActorLoadedResource::load(files, "./blood_puddle.bdae"),

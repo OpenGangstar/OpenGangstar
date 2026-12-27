@@ -6614,9 +6614,118 @@ void synthetic() {
 }
 } // namespace
 
+// OG-746: the limits of CameraManager::processTouchRelease 0x333095. The recorded touches above keep clear of them.
+// 0x3330f2..0x3330f6: more than 0x1f3 (0x333210) ms since the touch is a drag; 0x3330fc, 0x333104: so is a sum of the
+// displacements (+0xa4, +0xa8) above 9; 0x333136..0x33313a: a tap at most 0x1f3 ms after the last one (+0x24) is a double tap.
+void releaseLimits() {
+    using Action = RetailCameraReleaseAction;
+    const auto release = [](RetailCameraManager& manager, uint32_t held, int16_t x, int16_t y, uint32_t at) {
+        RetailCameraTouchInput touch;
+        touch.id = 1;
+        touch.realTime = at - held;
+        touch.displacementX = x;
+        touch.displacementY = y;
+        manager.processTouch(touch);
+        RetailCameraReleaseInput input;
+        input.realTime = at;
+        return manager.processTouchRelease(input);
+    };
+    const auto one = [&](uint32_t held, int16_t x, int16_t y) {
+        RetailCameraManager manager;
+        manager.setTouchScreenInputs(true);
+        return release(manager, held, x, y, 10000);
+    };
+    require(one(499, 0, 0) == Action::tap && one(500, 0, 0) == Action::drag, "a touch of 499 ms is a tap, 500 ms a drag");
+    require(one(20, 9, 0) == Action::tap && one(20, 10, 0) == Action::drag && one(20, -9, 0) == Action::tap &&
+                one(20, -10, 0) == Action::drag,
+            "9 across is a tap, 10 a drag");
+    require(one(20, 0, 9) == Action::tap && one(20, 0, 10) == Action::drag && one(20, 0, -10) == Action::drag,
+            "9 down is a tap, 10 a drag");
+    for (const uint32_t between : {499u, 500u}) {
+        RetailCameraManager manager;
+        manager.setTouchScreenInputs(true);
+        require(release(manager, 20, 0, 0, 10000) == Action::tap, "the first tap");
+        require(release(manager, 20, 0, 0, 10000 + between) == (between == 499 ? Action::doubleTap : Action::tap),
+                "a second tap within 499 ms is a double tap");
+    }
+    // The three gates of processTouch 0x332bf1 and processTouchRelease (0x3330aa..0x3330cc): each alone lets nothing pass, and
+    // a release that a gate stops keeps the touch.
+    for (const int gate : {0, 1, 2, 3}) {
+        RetailCameraManager manager;
+        manager.setTouchScreenInputs(gate != 1);
+        RetailCameraTouchInput touch;
+        touch.id = 1;
+        touch.realTime = 9980;
+        touch.menuConsumedCursors = gate == 2;
+        touch.inCinematic = gate == 3;
+        manager.processTouch(touch);
+        manager.setTouchScreenInputs(true);
+        RetailCameraReleaseInput input;
+        input.realTime = 10000;
+        require(manager.processTouchRelease(input) == (gate ? Action::none : Action::tap),
+                "a touch without touch input, under a menu or in a cinematic is none");
+        RetailCameraManager held;
+        held.setTouchScreenInputs(true);
+        require(release(held, 20, 0, 0, 1000) == Action::tap, "a tap");
+        touch.menuConsumedCursors = touch.inCinematic = false;
+        held.processTouch(touch);
+        held.setTouchScreenInputs(gate != 1);
+        input.menuConsumedCursors = gate == 2;
+        input.inCinematic = gate == 3;
+        require(held.processTouchRelease(input) == (gate ? Action::ignored : Action::tap),
+                "a release without touch input, under a menu or in a cinematic does nothing");
+        if (gate) {
+            held.setTouchScreenInputs(true);
+            RetailCameraReleaseInput open;
+            open.realTime = 10010;
+            require(held.processTouchRelease(open) == Action::tap, "the touch outlives the release that did nothing");
+        }
+    }
+}
+
+// OG-746: two limits of which the recorded scenarios keep clear.
+// VehicleCamera::update 0x335849: its distance follows the car's acceleration only while the car's X axis is almost along the
+// view, beyond the doubles -0.9 (0x33595a..0x335960: toward sideDistance) and 0.9 (0x3359a8..0x3359ac: toward minDistance).
+// FPSCamera::zoom 0x3342ad: the pinch keeps the field of view between 6 (0x334380) and 50 degrees (0x334384).
+void cameraLimits() {
+    const auto distance = [](float cosine) {
+        TestHost host;
+        Object car;
+        car.front = {0, -1, 0};
+        car.right = {-1, 0, 0};
+        car.settings = {300, 500, 200, 100, 50};
+        host.objects[7] = car;
+        RetailVehicleCamera camera;
+        camera.init(host, 7, 0);
+        const V view = camera.getFacing(host);
+        const float flat = std::hypot(view[0], view[1]), sine = std::sqrt(1 - cosine * cosine);
+        const V along{view[0] / flat, view[1] / flat, 0};
+        host.at(7).basisX = {(cosine * along[0] - sine * along[1]) / flat, (cosine * along[1] + sine * along[0]) / flat, 0};
+        host.at(7).speed = 100;
+        camera.distance = 400;
+        camera.previousSpeed = 0;
+        camera.update(host, 0.1f);
+        return camera.distance;
+    };
+    require(distance(-0.89f) == 400 && std::abs(distance(-0.91f) - 405) < 1e-3f,
+            "VehicleCamera: 500 * 100 / 1000 * 0.1 farther only beyond -0.9");
+    require(distance(0.89f) == 400 && std::abs(distance(0.91f) - 397) < 1e-3f,
+            "VehicleCamera: 300 * 100 / 1000 * 0.1 nearer only beyond 0.9");
+    RetailFpsCamera sight;
+    RetailCameraNode node;
+    const auto pinch = [&](int16_t apart) {
+        sight.zoom(node, std::vector<RetailCameraTouchPoint>{{0, 0}, {apart, 0}});
+        return sight.zoomFov;
+    };
+    require(pinch(300) == 20 && std::abs(pinch(430) - 7) < 1e-5f && pinch(445) == 6 && pinch(440) == 6.5f && pinch(0) == 50,
+            "FPSCamera::zoom: 6 to 50 degrees");
+}
+
 int main() {
     try {
         synthetic();
+        releaseLimits();
+        cameraLimits();
         const size_t words = replayScenarios() + replayLeaves();
         std::cout << "retail_camera: " << words << " original words matched\n";
         return 0;

@@ -42,3 +42,7 @@ Keep completed records and dependency evidence so another session can resume
 without repeating work. A successful build or an individual milestone does not
 complete the native-port goal. Validation uses automated checks and short startup
 smoke tests, never manual mission progression.
+
+The test `private_desktop` runs as a single copy only, and no more than 4 game or
+window processes run at once, over all agents together. 18 parallel copies stalled
+the text services of the whole Windows session for four minutes.

@@ -1369,7 +1369,17 @@ void retail(const std::filesystem::path &directory) {
             require(passes.solidCount == mesh->materialCount() && !passes.transparentCount,
                     "type 0 (SOLID) registers in the solid pass again");
         }
-        host.setAlpha(scene, 255, 0);
+        // GS3DStuff::SetAlpha 0x2df34d: the alpha byte of colour 0 (SMaterial's diffuse) of each mesh node's first material.
+        std::vector<std::uint32_t> colours;
+        for (const auto *mesh : meshes)
+            colours.push_back(mesh->materialOwner(0)->state().diffuse);
+        for (const std::uint8_t alpha : {std::uint8_t(0x40), std::uint8_t(0), std::uint8_t(255)}) {
+            host.setAlpha(scene, alpha, 0);
+            for (std::size_t i = 0; i < meshes.size(); ++i)
+                require(meshes[i]->materialOwner(0)->state().diffuse ==
+                            ((colours[i] & 0x00ffffffu) | std::uint32_t(alpha) << 24),
+                        "OG-746: SetAlpha stores the alpha of the NPC's meshes and keeps the colour");
+        }
         std::cout << "SetMaterialType / SetAlpha: ok\n";
     }
 

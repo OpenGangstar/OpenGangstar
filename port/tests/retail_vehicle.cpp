@@ -425,7 +425,9 @@ struct Host : RetailVehicleHost {
         if (aiEvents)
             aiEvents->raise(RetailAiEvent(20, 0, &v)); // EvVehicleDestroyed{vehicle +8}
     }
+    std::vector<std::int32_t> raisedVehicleEvents;
     void raiseVehicleEvent(RetailVehicle &v, std::int32_t type) override {
+        raisedVehicleEvents.push_back(type);
         put({55u, std::uint32_t(type)});
         if (aiEvents)
             aiEvents->raise(RetailAiEvent(19, type, &v)); // EvNPCVehicle{type +8, vehicle +12}
@@ -3211,6 +3213,41 @@ void pursuitRanges() {
     }
 }
 
+// OG-746: a pursuer (+344 0x1000 and 0x4000) that is nearer than 15 m to its destination (distance^2 < 2250000, 0x3125cc with
+// the literal at 0x3127b4) raises EvNPCVehicle 24 (0x31260a) when its target is slower than 30 (0x3125e2, literal 0x3127b8).
+// Event 18 comes first: the target is seen.
+void pursuerIsNear() {
+    struct Row {
+        float distance, speed;
+        bool raised;
+    };
+    for (const Row row : {Row{1499, 29.99f, true}, {1499, 30, false}, {1499, 20, true}, {1501, 20, false}}) {
+        OriginalEvent start{0, 5, 0, 0, 0, 0};
+        auto t = originalScenarios109[0];
+        t.frames = 2;
+        t.events = &start;
+        t.eventCount = 1;
+        std::vector<std::int32_t> raised;
+        run109(t, false, {}, [&](int frame, RetailVehicle &v, Host &host) {
+            if (frame == 0) {
+                const auto at = v.getPosition();
+                auto &target = *const_cast<RetailLevelObject *>(host.playerIdentity); // it has a scene, which 0x5000 needs
+                target.setPosition({at[0], at[1] + row.distance, at[2]});
+                v.setAiTarget(&target);
+                v.aiFlags() |= 0x3800u;
+                host.visible = true;
+                host.targetSpeed = row.speed;
+                host.raisedVehicleEvents.clear();
+            } else {
+                raised = host.raisedVehicleEvents;
+            }
+        });
+        require(raised == (row.raised ? std::vector<std::int32_t>{18, 24} : std::vector<std::int32_t>{18}),
+                "OG-746: a pursuer " + std::to_string(row.distance) + " cm from its target of speed " + std::to_string(row.speed) +
+                    " raised " + std::to_string(raised.size()) + " events, the last " + std::to_string(raised.empty() ? 0 : raised.back()));
+    }
+}
+
 // UpdatePhysic's tail 0x30e924..0x30ea3a on a car with both light mounts (+848 / +852). While +344 has bit 2 (the brake)
 // and the body's rear damage is below 0.35 (__aeabi_dcmplt with 0x3fd6666666666666, 0x30e95a), the mounts follow the
 // springs (+0x28 of the array +748 for the rear, 0x30e990; +0x1c for the front, 0x30e9d0) and +132 chooses the lights:
@@ -3954,6 +3991,7 @@ int main(int argc, char **argv) {
         std::cout << "Vehicle::UpdatePhysic light tail: " << lightTail() << " frames.\n";
         raceSpeed();
         pursuitRanges();
+        pursuerIsNear();
         // OG-356 review: a replayed explode raises EvVehicleDestroyed before its +421 store (0x31328e < 0x3132b2).
         require(Host::freshExplodeRecords > 0, "a replayed Vehicle::explode raised EvVehicleDestroyed with +421 still 0");
         std::cout << "Vehicle physics matched original execution: " << std::size(originalScenarios) << " scenarios, "

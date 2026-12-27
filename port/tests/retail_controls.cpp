@@ -596,6 +596,52 @@ void nativeHandlers()
     require(threw, "a driving event without a vehicle throws");
 }
 
+// The four times of the attack button, each at its last and first millisecond: the end of combat 5000 ms after the last
+// input (0x32d78e, literal 0x32d8ac: blo), a punch up to 500 ms after the last release (0x32d7b6: bls), the stick again 250 ms
+// after a shot's release (0x32d836: blo) and a hold of 500 ms (0x32e72e: blo).
+void attackTimes()
+{
+    std::vector<Row> rows;
+    trace = &rows;
+    const auto run = [](int32_t weapon, uint32_t elapsed, const auto& prepare, const auto& result) {
+        Host host;
+        host.set(0, weapon);
+        RetailEventManager events;
+        RetailControlManager manager(host, events);
+        manager.combatTimestamp = 1000;
+        prepare(host, manager);
+        host.time = 1000 + elapsed;
+        manager.update();
+        return bool(result(host, manager));
+    };
+    const auto combat = [&](uint32_t elapsed) {
+        return run(1, elapsed, [](Host& host, RetailControlManager&) { host.combatMode = true; },
+                   [](Host& host, RetailControlManager&) { return host.combatMode; });
+    };
+    require(combat(4999) && !combat(5000), "combat ends 5000 ms after the last input");
+    const auto recent = [&](uint32_t elapsed) {
+        return run(0, elapsed, [](Host&, RetailControlManager& manager) { manager.meleeReleaseTime = 1000; },
+                   [](Host&, RetailControlManager& manager) { return manager.meleeRecent; });
+    };
+    require(recent(500) && !recent(501), "a punch is recent up to 500 ms after its release");
+    const auto stick = [&](uint32_t elapsed) {
+        return run(1, elapsed, [](Host&, RetailControlManager& manager) {
+                       manager.attackReleaseTime = 1000;
+                       manager.onFoot().stickEnabled = false;
+                   }, [](Host&, RetailControlManager& manager) { return manager.onFoot().stickEnabled; });
+    };
+    require(!stick(249) && stick(250), "the stick works again 250 ms after a shot's release");
+    const auto held = [&](uint32_t elapsed) {
+        return run(1, elapsed, [](Host&, RetailControlManager& manager) { manager.attackPressTimestamp = 1000; },
+                   [](Host&, RetailControlManager& manager) {
+                       manager.events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::held, 0));
+                       return manager.attackHeldLong;
+                   });
+    };
+    require(!held(499) && held(500), "a hold is long from 500 ms on");
+    trace = nullptr;
+}
+
 // OG-525: CDrivingControlHandler over an owner other than RetailControlManager (RetailDrivingControls, as the CityRender
 // player's): activate 0x32d98d reads the owner's host's player vehicle and attaches to the owner's EventManager; onEvent
 // 0x32da91 drops every button under the owner's isLocked and the host's cinematic; buttons 4 / 5 reach
@@ -985,6 +1031,21 @@ void padControls()
     pad.frame(walk);
     walk.play = true;
     require(raised(pad.frame(walk)) == "W-" && raised(pad.frame(walk)).empty(), "the walk stops after the lock");
+    // Driving, the left stick is the wheel's finger, to the side it is pushed to.
+    {
+        RetailControlInput wheel;
+        const auto car = driveFrame();
+        for (const float side : {0.5f, -0.5f}) {
+            RetailControlInput::Gamepad push;
+            push.leftX = side;
+            wheel.gamepad(push);
+            int32_t x = 0;
+            for (int i = 0; i < 4; ++i)
+                for (const auto& op : wheel.frame(car).touches)
+                    if (op.kind == ControlOp::moved && op.externalId == steerFinger) x = op.x;
+            require(x == 75 + int32_t(42 * side), "OG-746: half the stick is half the wheel's reach to its own side");
+        }
+    }
     // The trigger is analog on the vertical slide.
     auto drive = driveFrame();
     RetailControlTarget slide;
@@ -1156,6 +1217,14 @@ void cameraReleasePoint(const RetailSprite* sprite)
     receiver.inputs.realTime = 1000;
     retailHudRouteTouches(elements, hudScreen, &receiver, 33);
     require(camera.isUsed() && camera.touchPoint == std::array<int32_t, 2>{300, 120}, "camera receives the touch");
+    // CameraManager::processTouch counts the finger's way on each axis for itself (+4 / +6 of getTouchDisplacement).
+    screen.touchMoved(Point2D<short>(302, 119), slot);
+    receiver.inputs.realTime = 1050;
+    retailHudRouteTouches(elements, hudScreen, &receiver, 33);
+    require(camera.dragX == 2 && camera.dragY == 1, "OG-746: the camera did not get the finger's way across and down: " +
+                                                        std::to_string(camera.dragX) + ", " + std::to_string(camera.dragY));
+    screen.touchMoved(Point2D<short>(300, 120), slot);
+    retailHudRouteTouches(elements, hudScreen, &receiver, 33);
     screen.touchEnded(Point2D<short>(301, 121), slot);
     receiver.inputs.realTime = 1100;
     retailHudRouteTouches(elements, hudScreen, &receiver, 33);
@@ -1404,6 +1473,7 @@ int wmain(int argc, wchar_t** argv)
 {
     try {
         nativeHandlers();
+        attackTimes();
         drivingControlsOwner();
         platformMapping();
         cameraReleasePoint(nullptr);

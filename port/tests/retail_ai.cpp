@@ -758,6 +758,54 @@ int runNpcOps()
     return bad;
 }
 
+// NPC::_detect 0x2ff181 at its limits, for an NPC that looks along +Y and has a search radius of 1000. It notices a target that
+// it can see at most 1.5 rad beside its view (0x2ff48a, literal 0x3fc00000) or at most a quarter of the radius away (0x2ff49a,
+// 0.0625 of the square), and arrests the marked Player at most 200 cm away (0x2ff506, literal 40000).
+int detectLimits()
+{
+    int bad = 0;
+    const auto rows = [](RetailAiPoint offset, std::uint32_t kind) {
+        OpsLog log;
+        FakeDetect d(log);
+        d.kind = kind;
+        d.target = kind == 4 ? 10u : 3u;
+        d.playerFlags = kind == 4 ? 0x80000000u : 0u;
+        d.seen = true;
+        for (std::size_t k = 0; k < 3; ++k)
+            d.targetPos[k] = d.npcPos[k] + offset[k];
+        retailNpcDetect(d, d);
+        return log.rows;
+    };
+    const auto check = [&](const char *what, bool result, bool expected) {
+        if (result != expected) {
+            ++bad;
+            std::printf("NPC::_detect limit: %s\n", what);
+        }
+    };
+    const auto noticed = [&](RetailAiPoint offset) {
+        for (const Row &row : rows(offset, 2))
+            if (row == Row{2, 16, 18, 2})
+                return true;
+        return false;
+    };
+    const auto arrested = [&](RetailAiPoint offset) {
+        for (const Row &row : rows(offset, 4))
+            if (row == Row{7, 2})
+                return true;
+        return false;
+    };
+    const auto beside = [](double angle) { // 500 cm away
+        return RetailAiPoint{static_cast<float>(500 * std::sin(angle)), static_cast<float>(500 * std::cos(angle)), 0};
+    };
+    check("1.49 rad beside the view", noticed(beside(1.49)), true);
+    check("1.51 rad beside the view", noticed(beside(1.51)), false);
+    check("250 cm behind", noticed({0, -250, 0}), true);
+    check("251 cm behind", noticed({0, -251, 0}), false);
+    check("the Player at 200 cm", arrested({0, 200, 0}), true);
+    check("the Player at 201 cm", arrested({0, 201, 0}), false);
+    return bad;
+}
+
 // ---- OG-533: CivAgressiveController and GuardController paths, written from the arm1136jf-s text of
 // libsanangeles.so (build/reviews/OG-533/arm): CivAgressiveController onEvent 0x34084d, switchState 0x3408a9,
 // ctor 0x340985, D2 0x340945; GuardController onEvent 0x341f31, switchState 0x3420cd (jump table 0x431814:
@@ -1285,6 +1333,7 @@ int runOg533()
 int main()
 {
     failures += runNpcOps();
+    failures += detectLimits();
     failures += runOg533();
     const unsigned int *p = retailAiOriginal;
     const unsigned int cases = *p++;

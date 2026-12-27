@@ -116,6 +116,13 @@ void nativeChecks() {
     require(body->GetMass() == 0.01f && body->GetShapeList()->GetFilterData().categoryBits == 2 &&
                 body->GetShapeList()->GetFilterData().maskBits == 0xffff,
             "ctor body");
+    // OG-746: the b2BodyDef of 0x3038ca..0x3038fa allows sleep, unlike PhysicAttributes::CreateBody's: at rest for Box2D's
+    // half a second (b2_timeToSleep) the Player's body sleeps.
+    require(!body->IsSleeping(), "OG-746: the Player's body starts awake");
+    for (int i = 0; i < 20; ++i)
+        w.physicsWorld.Step(0.033f, 10);
+    require(body->IsSleeping(), "OG-746: the Player's body at rest does not sleep");
+    body->WakeUp();
     const Lines first{"ScriptManager::freezeRunningScripts(-1)", "ScriptManager::unlockFrozenScripts",
                       "WantedLevelManager::resetWantedLevel", "constructScene(./char_pthug.bdae)",
                       "Character::bindAnimation(Bip01-node)", "GS3DStuff::SetMaterialFiltering(0,1)",

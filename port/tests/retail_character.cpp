@@ -2052,6 +2052,22 @@ void checkDestinationUsesGetPositionZ() {
     w.physicsWorld.DestroyBody(wall);
 }
 
+// OG-746: the end of Character::Update's exit (0x2f4154): a man who has got out of a car collides again.
+void exitRestoresCollisions() {
+    World w;
+    Rig r(w, "body=1;anim=36;exitPending=1");
+    auto *body = r.c.characterPhysics()->actor().body();
+    require(body && body->GetShapeList(), "OG-746: the Character has a shape");
+    const auto solid = body->GetShapeList()->GetFilterData();
+    r.c.removeCollisions();
+    require(solid.maskBits == 0xffff && body->GetShapeList()->GetFilterData().maskBits == 0, "OG-746: in the car nothing meets him");
+    r.c.RetailCharacter::update(16);
+    const auto after = body->GetShapeList()->GetFilterData();
+    require(!r.c.exitPendingFlag() && after.maskBits == 0xffff && after.categoryBits == solid.categoryBits &&
+                after.groupIndex == solid.groupIndex,
+            "OG-746: Character::Update did not give the collisions back");
+}
+
 // ------------------------------------------------------------------ OG-614 Character::updateAnimation 0x2f3489
 // The one body (retailCharacterUpdateAnimation over RetailCharacterAnimationHost) against values hand-checked from
 // the ARM listing (port/build/reviews/OG-614/arm/Character_updateAnimation_0x2f3489.txt). The root track is linear
@@ -2310,6 +2326,7 @@ int main() {
         checkedDomains();
         levelObjectPositionIsCachedAbsolute();
         checkDestinationUsesGetPositionZ();
+        exitRestoresCollisions();
         updateAnimationSharedBody();
     } catch (const std::exception &e) {
         std::cerr << "FAILED: " << e.what() << "\n";

@@ -723,12 +723,15 @@ void grabUpdateDrop() {
     {
         Prep p(0, true, Scene::none);
         void **params = nullptr;
+        // OG-746: 0x316c8a..0x316ca2 set all three flags, whatever the scene's last user left.
+        for (const std::uint32_t flag : {2u, 4u, 16u})
+            setRetailActorMaterialFlag(p.w.pools.pool(3).node(0).scene().root(), flag, false);
         replay(p.w, *p.o, "grabSceneNode pool=3 scene=False id=5", [&] { p.o->RetailLevelObject::grabSceneNode(5, &params); });
         auto &root = p.o->sceneNode()->root();
         require(params && params == p.w.pools.pool(3).node(0).parameters() && p.w.pools.pool(3).used() == 1,
                 "Pool grab with id=5 parameters out");
         require(root.locallyVisible() && root.position() == std::array<float, 3>{0, 0, 0} &&
-                    (meshMaterial(*p.o->sceneNode()).flags & 16) && (meshMaterial(*p.o->sceneNode()).vertexColorControl & 1),
+                    (meshMaterial(*p.o->sceneNode()).flags & 2) && (meshMaterial(*p.o->sceneNode()).flags & 16) && (meshMaterial(*p.o->sceneNode()).vertexColorControl & 1),
                 "Grab resets position, sets material flags 2/4/16 and shows the node");
     }
     for (int pool : {255, 3})

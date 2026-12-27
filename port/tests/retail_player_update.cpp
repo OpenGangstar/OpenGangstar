@@ -270,6 +270,23 @@ void turnInWalkChecks() {
     for (const std::uint32_t still : {0x1u, 0x8001u})
         require(turned(still) == std::make_pair(std::int32_t(165), false), "OG-721: without a walk the turn ends in the idle");
 }
+// OG-746: a walk of the script arrives (0x305188..0x305670) when the square of the distance is below +0x7c, 100 cm at first:
+// the walk's bit goes, stop() runs and Character::startTurn(8.0, literal 0x305770) begins the turn.
+void walkArrivalChecks() {
+    for (const float distance : {99.f, 101.f}) {
+        DeviationWorld d(0x8001u, 202, -1, 200);
+        auto &m = d.player->movementState();
+        require(m.destinationLimitSquared == 10000, "OG-746: Character's own limit is 100 cm");
+        const auto at = d.player->getPosition();
+        m.destinationCm = {at[0] + distance, at[1], at[2] + 50.f}; // the height does not count (0x305150)
+        m.turnDirection = {0.f, 1.f, 0.f};
+        m.turnSpeed = 0.f;
+        d.frame(false, true);
+        const bool there = distance < 100.f;
+        require(((m.movementFlags & 0x8000u) == 0) == there && m.turnSpeed == (there ? 8.f : 0.f),
+                "OG-746: a walk of " + std::to_string(distance) + " cm: turn speed " + std::to_string(m.turnSpeed));
+    }
+}
 // OG-742: a scripted walk of a cinematic whose Player an NPC blocks. The original stands there for ever.
 struct BlockedWalk : DeviationWorld {
     RetailPhysicsOwnerState otherOwner;
@@ -593,6 +610,7 @@ int main(int argc, char **argv) {
         wrapChecks();
         deathClipChecks();
         turnInWalkChecks();
+        walkArrivalChecks();
         blockedWalkChecks();
         lostHitLockChecks();
         lostTargetChecks();

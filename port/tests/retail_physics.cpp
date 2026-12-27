@@ -409,6 +409,52 @@ void checkOverlappingCars()
     require(apart > 1.8f - 3 * b2_linearSlop && apart < 1.85f, "OG-748: overlapping cars were not pushed apart to their sides.");
     require(std::abs(run(400) - 1.4f) < 0.001f, "OG-748: a car above another one moved it.");
 }
+// OG-746 (from the city's OG-419): a car that is made inside a static wall. Box2D's position correction pushes it out along
+// the wall's normal by the overlap less the slop, without a turn. If the heights do not meet when the pair is made, the
+// contact is null for good: the filter is not asked again, and the car stays, even after the heights meet.
+void checkCarInsideWall()
+{
+    struct Result { b2Vec2 position; float angle; };
+    const auto run = [](float overlap, float wallBottom, bool meetLater) {
+        RetailPhysicsOwnerState owner{3, 0, 0, 0};
+        RetailPhysicsBodyData wallData{nullptr, std::nullopt, {wallBottom, wallBottom + 600, 0, 0}, false};
+        RetailPhysicsBodyData carData{&owner, RetailPhysicsZBounds{0, 150}, {0, 0, 0, 0}, false};
+        RetailContactFilter filter(nullptr, {});
+        b2World world(bounds(), b2Vec2(0, 0), true);
+        world.SetPositionCorrection(true);
+        world.SetContinuousPhysics(false);
+        world.SetContactFilter(&filter);
+        b2BodyDef wall;
+        wall.position.Set(0, -0.5f); // 20 m by 1 m, its face at y = 0
+        wall.userData = &wallData;
+        b2PolygonDef box;
+        box.SetAsBox(10, 0.5f);
+        box.filter = shapeFilter(0, 0xffff, 1);
+        world.CreateBody(&wall)->CreateShape(&box);
+        b2BodyDef car;
+        car.position.Set(0, 2.2f - overlap);
+        car.userData = &carData;
+        auto* body = world.CreateBody(&car);
+        box.SetAsBox(0.9f, 2.2f);
+        box.density = 1;
+        box.filter = shapeFilter(2, 0xffff, 1); // the wall's height group
+        body->CreateShape(&box);
+        body->SetMassFromShapes();
+        world.Step(1.f / 60, 10);
+        if (meetLater) wallData.heightsCm = {0, 600, 0, 0};
+        for (int i = 0; i < 90; ++i) world.Step(1.f / 60, 10);
+        return Result{body->GetPosition(), body->GetAngle()};
+    };
+    for (const float overlap : {0.1f, 0.4f, 0.8f}) {
+        const auto pushed = run(overlap, -100, false);
+        const float left = 2.2f - pushed.position.y;
+        require(left > 0 && left < 1.5f * b2_linearSlop && std::abs(pushed.position.x) < 0.001f && std::abs(pushed.angle) < 0.001f,
+                ("OG-746: a car inside a wall was not pushed straight out of it: " + std::to_string(overlap) + " m deep, then " +
+                    std::to_string(left) + ", " + std::to_string(pushed.position.x) + " aside, angle " + std::to_string(pushed.angle)).c_str());
+        const auto refused = run(overlap, 400, true);
+        require(std::abs(refused.position.y - (2.2f - overlap)) < 0.001f, "OG-746: a wall that was refused at first pushed the car.");
+    }
+}
 // Controlled original virtual-call seam. Concrete retained-scene/body tests live
 // in retail_actor_physics_test; this fixture isolates dispatch timing on real shapes.
 struct LiveReads final : RetailPhysicsOwnerReads, RetailPhysicsNodeReads {
@@ -720,6 +766,7 @@ int main(int argc, char** argv)
         checkPassesNpcs();
         checkNativeWorldIntegration();
         checkOverlappingCars();
+        checkCarInsideWall();
         checkLiveDispatch();
         checkLiveBindingErrors();
         checkOriginalPairs();

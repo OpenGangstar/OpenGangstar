@@ -1449,16 +1449,14 @@ if(MSVC)
     set_source_files_properties(retail_actor_scene_draw.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
 endif()
 if(BUILD_TESTING)
-    add_executable(retail_actor_scene_draw_test tests/retail_actor_scene_draw.cpp city_view.cpp
-        world_static_batches.cpp)
+    add_executable(retail_actor_scene_draw_test tests/retail_actor_scene_draw.cpp)
     target_link_libraries(retail_actor_scene_draw_test PRIVATE opengangstar_physics opengangstar_assets)
     add_test(NAME retail_actor_scene_draw COMMAND retail_actor_scene_draw_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_actor_scene_draw_assets COMMAND retail_actor_scene_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
     # OG-231 particle/force/light/billboard nodes of RetailActorScene.
-    add_executable(retail_actor_scene_particles_test tests/retail_actor_scene_particles.cpp city_view.cpp
-        world_static_batches.cpp)
+    add_executable(retail_actor_scene_particles_test tests/retail_actor_scene_particles.cpp)
     target_link_libraries(retail_actor_scene_particles_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)
         target_compile_options(retail_actor_scene_particles_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
@@ -2649,8 +2647,8 @@ if(BUILD_TESTING)
     add_test(NAME world_host_npc_combat_binding COMMAND world_host_npc_combat_binding_test)
     # OG-423: city_view.cpp's NPC::acquireTarget calls the ported getAttackableTarget (this file), so every test
     # that builds city_view.cpp links the session library.
-    foreach(city_view_test city_collision_test city_vehicle_steering_test retail_actor_scene_draw_test
-            retail_actor_scene_particles_test city_actor_canonical_test city_fog_producers_test)
+    foreach(city_view_test city_collision_test city_vehicle_steering_test
+            city_actor_canonical_test city_fog_producers_test)
         target_link_libraries(${city_view_test} PRIVATE opengangstar_session)
     endforeach()
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)

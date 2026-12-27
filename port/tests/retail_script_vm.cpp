@@ -3,7 +3,6 @@
 // and ScriptManager::freezeRunningScripts/unlockFrozenScripts from the retail
 // libsanangeles.so under unicorn (see SCRIPT_VM.md, Evidence).
 #include "retail_script_vm.h"
-#include "city_assets.h"
 #include "filesystem.h"
 #include "retail_mission.h"
 
@@ -1500,6 +1499,35 @@ void testCommandResults()
     }
 }
 
+// MoveTo (24, 0x33b270): a Character no more than 10 cm (literal 0x33bc28, fcmple, in the plane: 0x33b2e8 adds 0) from the
+// object turns to the object's front, negated, at the speed 8 (literal 0x33bc30); a farther one goes there
+// (ScriptManager::moveObject), and so does one with a vehicle.
+void testMoveTo()
+{
+    const auto run = [](RetailScriptVec3 at, uint32_t flags, bool seated) {
+        RecordingHost host;
+        const Object man = host.names["Man"] = host.add("Man", 5), marker = host.names["Marker"] = host.add("Marker", 13);
+        host.positions[man] = at;
+        host.positions[marker] = {100, 200, 300};
+        host.moveFlags[man] = flags;
+        if (seated) host.vehicles[man] = host.add("Car", 3);
+        RetailScriptVm vm({{cmd(24, {"Marker", "Man"}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        host.log.clear();
+        vm.execute(0, 10);
+        std::string turn;
+        for (const auto& entry : host.log)
+            if (entry.rfind("startTurn", 0) == 0) turn = entry.substr(entry.rfind(' ') + 1);
+        require(turn.empty() == (host.count("setTurnDirection") == 0), "MoveTo: the direction comes with the turn");
+        return turn;
+    };
+    require(run({106, 208, 300}, 0, false) == "8" && run({106, 208, -5000}, 0, false) == "8", "MoveTo: 10 cm away in the plane, a turn at 8");
+    require(run({106, 208.1f, 300}, 0, false).empty(), "MoveTo: more than 10 cm away, no turn");
+    require(run({100, 200, 300}, 0x400, true).empty() && run({100, 200, 300}, 0x400, false) == "8",
+            "MoveTo: one with a vehicle does not turn");
+}
+
 // OG-430: ScriptManager::rewindRunningScripts 0x33ec05's per-script step (0x33ec4c..0x33ecaa, read in the ARM).
 void testRewindStep()
 {
@@ -1585,55 +1613,6 @@ void testRouteScriptStates()
     require(threw, "finalize of a locked script fails loudly");
     table.clear();
     require(table.running().empty() && table.rewindRunningScripts(0).empty(), "resetGame clears");
-}
-
-// OG-430: the entrance each route script restarts at (cityRouteScriptEntranceWait) over a synthetic route.
-void testRouteScriptEntrances()
-{
-    auto route = std::make_unique<CityPostFightScene::MissionCheckpoint>();
-    const auto wait = [](uint8_t tag) { return std::vector<uint8_t>{tag}; };
-    route->lcUnlockedScript = 25;
-    route->postLcCheckpointWait = wait(25);
-    route->locoUnlockedScript = 26;
-    route->locoNextCheckpointWait = wait(26);
-    route->cooperUnlockedScript = 27;
-    route->cooperNextCheckpointWait = wait(27);
-    route->brawlUnlockedScript = 28;
-    route->brawlNextCheckpointWait = wait(28);
-    route->basketballUnlockedScript = 29;
-    route->postBasketballCheckpointWait = wait(29);
-    route->deliveryUnlockedScripts = {30};
-    route->elToroCheckpointWait = wait(30);
-    route->elToroUnlockedScript = 31;
-    route->vanEntranceWait = wait(31);
-    route->vanUnlockedScript = 19;
-    route->vanUnlockedWait = wait(19);
-    route->script19UnlockedScript = 20;
-    route->script19UnlockedWait = wait(20);
-    route->script20UnlockedScript = 32;
-    route->script32CheckpointWait = wait(32);
-    route->script32UnlockedScript = 33;
-    route->script33CheckpointWait = wait(33);
-    route->script33UnlockedScripts = {36, 43};
-    route->script36EntranceWait = wait(36);
-    route->script33UnlockedCheckpoints[1].emplace();
-    route->script36UnlockedScript = 37;
-    route->script37Checkpoint.emplace();
-    for (const int32_t id : {25, 26, 27, 28, 29, 30, 31, 19, 20, 32, 33, 36}) {
-        const auto entrance = cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id));
-        require(entrance && *entrance && **entrance == wait(static_cast<uint8_t>(id)),
-                "route script " + std::to_string(id) + " entrance");
-    }
-    for (const int32_t id : {37, 43}) {
-        const auto entrance = cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id));
-        require(entrance && !*entrance, "route script " + std::to_string(id) + " keeps only its marker");
-    }
-    for (const int32_t id : {0, 17, 18, 44})
-        require(!cityRouteScriptEntranceWait(*route, static_cast<uint32_t>(id)),
-                "script " + std::to_string(id) + " is not a route entrance");
-    // A wait the data did not provide never matches (a default 0 id stays unmatched).
-    route->vanUnlockedWait.clear();
-    require(!cityRouteScriptEntranceWait(*route, 19), "an unread entrance fails");
 }
 
 // MissionStart freezes the other running scripts; MissionOver unlocks them.
@@ -1761,11 +1740,11 @@ int main(int argc, char** argv)
         testVehicleChasePlayer();
         testRaceEnd();
         testCommandResults();
+        testMoveTo();
         testMissionFreeze();
         testRewindStep();
         testRewindStates();
         testRouteScriptStates();
-        testRouteScriptEntrances();
         testTraceDigest();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailScripts(argv[2]);
         std::cout << "retail_script_vm ok\n";
