@@ -343,7 +343,7 @@ step dereferences, is now present in all four). Counts: see OG-142 below.
   Lock-not-targeted explode path, door closing with an open door and the
   `unknown511` stop-drag interaction with braking. The skid (123), brake (106)
   and landing/impact sounds are reached in `drive-player`. The original leaves `unknown960` (fade timer)
-  uninitialised until `repair`/`OnDespawn`; native starts it at 0.
+  uninitialised until `repair`/`OnDespawn`; native starts it at -5000 (see "The wreck of a car that was never repaired").
 * `LevelObject::showHighlight(-1)` is the OG-106 native and is not logged;
   `lrand48` is a deterministic host stand-in on both sides (bionic's state is
   not modelled).
@@ -5124,3 +5124,15 @@ The review added rows of its own (`tests/retail_vehicle_og756_review_original.in
 A last case drives a car into a wall until it is a wreck: 36 collisions, smoke at 139 of 500, fire at 0, the explosion after
 5 seconds of fire, and nothing but contacts takes health from it. `retail_physics_test` compares 700 random pairs with
 `ContactFilter::ShouldCollide` 0x31dc7d.
+
+## The wreck of a car that was never repaired (OG-536, deviation)
+
+The fade timer (+960) of a wreck without a name counts up in `Vehicle::Update` 0x313b01. The wreck fades from 0 to 3000 and is then
+gone. `repair` 0x30b9a5 (also called by `enable`, `disable` and `OnDespawn`) and `OnDespawn` 0x310e75 store -5000, so such a wreck
+lies for 5 seconds first. The Android constructor 0x30a955 does not store the word, and `OnSpawn` 0x30bbbd does not call `repair`.
+A traffic car in its first life therefore fades from whatever its memory held. The port cannot copy that, and until OG-536 it
+started at 0: the wreck faded at once.
+
+The port starts at -5000. It is the only value the game ever stores there, and the constructor of the iPad version stores it too.
+Every wreck without a name now lies for 5 seconds and fades in 3. `--car-damage-smoke-test` shoots a car in its first life and
+checks both times.

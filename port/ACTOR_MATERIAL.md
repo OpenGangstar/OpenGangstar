@@ -101,8 +101,16 @@ Checked domain: a bound layer setTexture has not written is the decoded image,
 whose driver ITexture identity is not modelled (actor images are not
 CTextureManager entries), so the first store to a bound layer always differs
 (the original compares it with the decoded image's ITexture, SImage+0x10).
-The store stays, layer 0 included: see "OG-599" below. Any renderer use of
-the stored layer word remains unported with the dynamic image path below.
+The store stays, layer 0 included: see "OG-599" below.
+
+OG-536: `SessionFrameRenderer` draws the stored word of layer 0. All 17 material
+renderers of the original (the 15 of CCommonGLMaterialRenderer, the game's
+VERTEX_COLOR_ALPHA and GameSWF's) pass a layer's stored word to setTexture 0x2c6df5, SOLID at
+0x2cbebe. The only stores on an actor's material are the three of Vehicle
+(repair, Update, explode), all on layer 0 and all from +408 / +412. The other
+callers of setMaterialTexture 0x272929 are the sky box, the sun's glow and the
+trail (CSceneNodeAnimatorTexture 0x287c9d is Irrlicht's own), whose nodes are
+not actors. Nothing stores layer 1 to 3 of an actor.
 
 ## OG-599: a layer-0 store stays (CMaterial::get does not re-bind)
 

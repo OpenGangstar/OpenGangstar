@@ -105,6 +105,15 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     // The picture was made again, with another size or format.
     void target();
     const RetailWorldSession& owner() const { return session; }
+    // OG-536: one actor draw as it goes to the device, in the frame's order.
+    struct ActorDraw {
+        const RetailActorSceneNode* node = nullptr;
+        std::string texture;
+        CityMaterialMode mode = CityMaterialMode::solid;
+        CityFragmentConstants fragment{};
+        bool skin = false, particles = false;
+    };
+    std::function<void(const ActorDraw&)> actorDrawn; // set by a smoke only
     // OG-648: the GL state the driver's calls leave between frames, for the renderer of the next device.
     struct DriverState {
         const RetailWorldSession* owner = nullptr;
@@ -140,6 +149,7 @@ class SessionFrameRenderer final : public CityMaterialPipelines {
     };
     void buffer(VkBuffer& handle, VkDeviceMemory& memory, VkDeviceSize size, VkBufferUsageFlags usage);
     std::string streamTextureName(uint32_t identity) const;
+    std::string storedTextureName(const void* word) const;
     const CityTexture& texture(const std::string& name);
     void actorBinding(const CitySurface& surface);
     void reserveDriverSet();

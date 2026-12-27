@@ -132,7 +132,7 @@ struct RetailVehicleState {
     float wheelSpin = 0;             // init980
     std::int32_t waitElapsed = 0;    // +400
     std::int32_t deathTimer = 0;     // unknown924
-    std::int32_t fadeTimer = 0;      // unknown960
+    std::int32_t fadeTimer = -5000;  // unknown960: the constructor leaves it uninitialised; repair and OnDespawn store -5000
     bool exploding = false, explosionFinished = false; // +900 / +901
     std::uint8_t explosionFlag = 0;  // +421
     bool skidSoundPlaying = false;   // +793

@@ -350,6 +350,7 @@ int wmain(int argc, wchar_t** argv)
     bool sessionKeysTest = false;  // OG-677: --session-keys-smoke-test
     bool menuKeysTest = false;     // OG-705: --menu-keys-smoke-test
     bool focusPauseTest = false;   // OG-724: --focus-pause-smoke-test
+    bool carDamageTest = false;    // OG-536: --car-damage-smoke-test
     SessionScriptCheckRequest scriptCheck; // OG-748: --session-script-smoke-test
     std::filesystem::path texture;
     std::filesystem::path saves;
@@ -451,6 +452,11 @@ int wmain(int argc, wchar_t** argv)
                 smokeTest = true;
                 openingSmokeTest = true;
                 focusPauseTest = true;
+            } else if (std::wcscmp(argv[i], L"--car-damage-smoke-test") == 0) {
+                // OG-536: Continue on the street, then a car is shot until it is a wreck and gone (session_damage_smoke.h).
+                smokeTest = true;
+                openingSmokeTest = true;
+                carDamageTest = true;
             } else if (std::wcscmp(argv[i], L"--saved-options-smoke-test") == 0) {
                 // OG-647: Continue over a saved Gangstar2.preferences whose options are not the
                 // defaults, over a fresh --save-dir. With --drive-radio-smoke-test, that drive uses the options' slides.
@@ -476,7 +482,7 @@ int wmain(int argc, wchar_t** argv)
                                          "--mission-start-smoke-test, --drive-radio-smoke-test, --saved-options-smoke-test, "
                                          "--skip-aim-smoke-test, --prison-smoke-test, --session-keys-smoke-test, "
                                          "--session-script-smoke-test <script>[:<case>], --menu-keys-smoke-test, "
-                                         "--focus-pause-smoke-test, --retail-session, --error-dialog, or "
+                                         "--focus-pause-smoke-test, --car-damage-smoke-test, --retail-session, --error-dialog, or "
                                          "--texture <file>.");
             }
         }
@@ -517,6 +523,10 @@ int wmain(int argc, wchar_t** argv)
         if (savedOptionsTest && (quitToMenuTest || pauseResumeTest || missionStartTest || continueTest || continueFallbackEmpty))
             throw std::runtime_error("--saved-options-smoke-test runs Continue over its own options file alone, or gives the options "
                                      "to --drive-radio-smoke-test.");
+        if (carDamageTest && (quitToMenuTest || pauseResumeTest || missionStartTest || driveRadioTest || skipAimTest ||
+                              savedOptionsTest || continueTest || continueFallbackEmpty || prisonTest || sessionKeysTest ||
+                              menuKeysTest || focusPauseTest || scriptCheck.script >= 0))
+            throw std::runtime_error("--car-damage-smoke-test runs Continue alone.");
         // OG-474: --continue-smoke-test: Continue on the session over a real Gangstar2.sav
         // (presentStartup's sessionContinueTest, writeSessionContinueSave). OG-476: with
         // --continue-fallback-smoke-test, over a Gangstar2.sav LoadAndApply refuses (writeSessionContinueFallbackSave).
@@ -526,7 +536,7 @@ int wmain(int argc, wchar_t** argv)
         const bool sessionNewGameSmoke = openingSmokeTest && !continueTest && !continueFallbackEmpty &&
                                          !quitToMenuTest && !pauseResumeTest && !missionStartTest && !driveRadioTest &&
                                          !savedOptionsTest && !skipAimTest && !prisonTest && !sessionKeysTest &&
-                                         !menuKeysTest && !focusPauseTest && scriptCheck.script < 0;
+                                         !menuKeysTest && !focusPauseTest && !carDamageTest && scriptCheck.script < 0;
         // OG-476 review: that run's New Game writes Gangstar2.sav (Mission::start's SaveGame::SampleAndSave), so a
         // given --save-dir must be fresh: a directory that already holds files (a user's saves) is refused.
         if (sessionNewGameSmoke && !saves.empty() && !isFreshSaveDirectory(saves))
@@ -540,6 +550,7 @@ int wmain(int argc, wchar_t** argv)
         if (sessionKeysTest) requireFreshSaveDirectory(saves, "--session-keys-smoke-test");
         if (skipAimTest) requireFreshSaveDirectory(saves, "--skip-aim-smoke-test");
         if (scriptCheck.script >= 0) requireFreshSaveDirectory(saves, "--session-script-smoke-test");
+        if (carDamageTest) requireFreshSaveDirectory(saves, "--car-damage-smoke-test");
         if (savedOptionsTest) requireFreshSaveDirectory(saves, "--saved-options-smoke-test");
         if (saves.empty() && !smokeTest && texture.empty()) saves = defaultSaveDirectory();
         // OG-684: a player's likely mistakes, in words that say what to do.
@@ -571,6 +582,7 @@ int wmain(int argc, wchar_t** argv)
         if (missionStartTest) writeMissionStartSave(assets, saves);
         if (prisonTest) writePrisonSave(assets, saves);
         if (scriptCheck.script >= 0) writeSessionScriptSave(assets, scriptCheck.script);
+        if (carDamageTest) writeSessionScriptSave(assets, 18); // it waits at a checkpoint and shows no cinematic
         if (continueFallbackEmpty) writeSessionContinueFallbackSave(assets, saves, *continueFallbackEmpty);
         if (!language) {
             try {
@@ -644,6 +656,7 @@ int wmain(int argc, wchar_t** argv)
             smokes.sessionKeysTest = sessionKeysTest;
             smokes.menuKeysTest = menuKeysTest;
             smokes.focusPauseTest = focusPauseTest;
+            smokes.carDamageTest = carDamageTest;
             if (scriptCheck.script >= 0) smokes.scriptCheck = &scriptCheck;
             presentStartup(window.get(), logo, movie, *splash, touch, assets, smokeTest,
                            language.value_or(RetailLanguage::english), smokes, &pause);

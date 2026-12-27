@@ -3747,6 +3747,9 @@ void stageRows(Counts &counts) {
         rig->host.nodes = scenario.nodes;
         auto playerObject = std::make_shared<RetailLevelObject>(rig->level);
         rig->host.playerIdentity = playerObject.get();
+        // The rows start +960 at 0, the port at -5000 (VEHICLE.md "The wreck of a car that was never repaired"). The 5 seconds
+        // pass here at once when the car is a wreck; until then the port's +960 is 5000 less.
+        std::int32_t early = 5000;
         for (const auto &frame : scenario.frames) {
             const auto fail = [&](const char *what) {
                 throw std::runtime_error("OG-756 review stage frame " + std::to_string(counts.frames) + ": " + what +
@@ -3755,13 +3758,18 @@ void stageRows(Counts &counts) {
             if (frame.in[0] != -1000000)
                 v.setHealth(frame.in[0]);
             rig->host.channel = frame.in[2];
-            if (frame.in[3])
+            if (frame.in[3]) {
                 v.postExplosion();
+                if (!scenario.named && early) {
+                    v.update(early);
+                    early = 0;
+                }
+            }
             rig->log.clear();
             v.update(frame.in[1]);
             const auto s = v.state();
             const std::array<std::uint32_t, 7> after{std::uint32_t(v.getHealth()), std::uint32_t(v.contactState().rocketContactWord924),
-                                                     s.skidSoundPlaying, s.damageTexture, s.exploding, std::uint32_t(s.fadeTimer),
+                                                     s.skidSoundPlaying, s.damageTexture, s.exploding, std::uint32_t(s.fadeTimer + early),
                                                      v.flags() & 0x800u};
             constexpr const char *names[]{"health", "+924", "+793", "+420", "+900", "+960", "+4 bit 0x800"};
             for (std::size_t i = 0; i < after.size(); ++i)

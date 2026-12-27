@@ -32,6 +32,7 @@ struct SessionSmokeOptions {
     bool sessionKeysTest = false;
     bool menuKeysTest = false;
     bool focusPauseTest = false;
+    bool carDamageTest = false;
     const SessionScriptCheckRequest* scriptCheck = nullptr;
 };
 

@@ -11,6 +11,7 @@
 #include "retail_mission.h"
 #include "retail_save.h"
 #include "retail_script_vm.h"
+#include "session_damage_smoke.h"
 #include "startup_logo.h"
 #include "startup_movie_skip.h"
 #include "StateMachine.h"
@@ -2600,6 +2601,19 @@ struct SessionSmokes : SessionSmokeOptions, SessionSmokeLoop {
                                   [&] { return sessionFrameResult.digest; });
             if (request.variant == "arrest-seated" && !pullOuts)
                 throw std::runtime_error("Script check: nobody pulled the player out of the car.");
+            quitApplication();
+            return;
+        }
+        if (openingSmokeTest && carDamageTest) { // OG-536
+            sessionContinue(readSessionSave());
+            auto& session = applicationWorld->session();
+            runSession("GS3DStuff", [&] { return session.gameState() != nullptr; });
+            runSessionCarDamageSmoke({session, *touch, window, applicationHud->hud, *menu, applicationWorld->soundManager(),
+                                      machine, applicationWorld->cameraManager(), [&] {
+                                          smokeClock.advance(33);
+                                          updateWorld(33);
+                                      }},
+                                     *sessionFrame);
             quitApplication();
             return;
         }

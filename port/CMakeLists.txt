@@ -153,6 +153,7 @@ add_executable(gangstar-wch
     application_world.cpp
     session_frame_renderer.cpp
     session_script_checks.cpp
+    session_damage_smoke.cpp
     session_smokes.cpp
     error_report.cpp
     intro_movie.cpp
@@ -2993,6 +2994,14 @@ if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         set_tests_properties(focus_pause_${mode} PROPERTIES
             SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     endforeach()
+    # OG-536: a car is shot until it burns, explodes and is gone, and drawn in every stage (STATE_MACHINE.md "A damaged car").
+    add_test(NAME retail_session_car_damage COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
+        "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan_validation/$<CONFIG>/car-damage-smoke-test"
+        "-DMODE=--car-damage-smoke-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_validation.cmake")
+    set_tests_properties(retail_session_car_damage PROPERTIES
+        SKIP_REGULAR_EXPRESSION "OG-445 skip: " RUN_SERIAL TRUE)
     # OG-664: the drive above, then the game closed while the player sits in the car (ApplicationWorld::quit's refresh).
     add_test(NAME retail_session_close_in_car COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:gangstar-wch>"
         "-DASSETS=${OPENGANGSTAR_RETAIL_ASSETS}"

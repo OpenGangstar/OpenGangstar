@@ -454,6 +454,29 @@ closes the window, ends the Windows session, and loses the display device or the
 closes a caption while the pause menu opens. It never activates the window. `OPENGANGSTAR_OG724_SOAK=<seed>:<frames>[:1]` does it at random times under the random input of the other soaks.
 `window_pause_test` holds the reasons, `retail_application_test` the order of the calls.
 
+## A damaged car (OG-536)
+
+`--car-damage-smoke-test` (ctest `retail_session_car_damage`) continues a game on the street and shoots a car of the traffic with
+the player's own gun until the car burns, explodes and is gone. It writes nothing into the car. Every frame's draws of that car
+are compared with the rules of `Vehicle::Update` 0x313b01, `explode` 0x3130a1 and `postExplosion` 0x30a2ad:
+
+| Stage | Begins | Drawn |
+| --- | --- | --- |
+| intact | | body and wheels with `car_texture.tga`, white |
+| damaged | health / full health < 0.3 | body and wheels with `car_texture_damage.tga`, smoke (type 25) |
+| burning | health 0 or less | the same with fire (type 13) |
+| exploding | 5000 ms of burning | colour 25, 25, 35, lighting flag off, the interior too |
+| wreck | the explosion's animation ends; it lies for 5000 ms (VEHICLE.md "The wreck of a car that was never repaired") | no wheels |
+| fading | the fade timer passes 0 | type 25, alpha 255 to 0 in 3000 ms, then the car is gone |
+
+The wheels change with the body because `prepareMaterial` 0x2a2cb1 gives nodes that name the same material one material of
+the scene's library.
+
+The smoke also compares, in every frame, the layer-0 textures in the order in which `drawAll` 0x2d87a9 sorted the actors'
+materials with the textures of the draws that reach the device. Until OG-536 they differed for a damaged car: the sort read the
+texture that `setTexture` stored (OG-599), but `SessionFrameRenderer` drew the one of the car's file, so a damaged car looked
+new. The original's material renderers bind the stored word (SOLID 0x2cbea9 passes `*(material + 8)` to `setTexture` 0x2c6df5).
+
 ## Tests
 
 `retail_state_machine` compares, against `retail_state_machine_original.inc` (234 rows, unicorn

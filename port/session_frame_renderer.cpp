@@ -253,6 +253,18 @@ std::string SessionFrameRenderer::streamTextureName(uint32_t identity) const
     return index < stream.textures.size() ? stream.textures[index] : extension[index - stream.textures.size()];
 }
 
+// The word a SMaterial::setTexture stored on an actor's material, one of the driver's records, as its name; NULL is empty.
+// findTexture 0x2b852d gives one ITexture per file, so "./car_texture.tga" is the car BRES files' own car_texture.tga.
+std::string SessionFrameRenderer::storedTextureName(const void* word) const
+{
+    if (!word) return {};
+    const auto& loaded = session.boundary().driver().textures;
+    for (uint64_t id = 1; id <= loaded.size(); ++id)
+        if (const auto* record = loaded.texture(id); record == word)
+            return record->name.rfind("./", 0) == 0 ? record->name.substr(2) : record->name;
+    throw std::logic_error("SMaterial::setTexture 0x21d7e5 stored a texture that is not one of the video driver's records.");
+}
+
 // A material texture by name, loaded through the city texture path at its first use (the driver records' textures).
 const CityTexture& SessionFrameRenderer::texture(const std::string& name)
 {
@@ -598,7 +610,11 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
                 else
                     retailActorDrawListMesh(actorDraws, *actorRenderers, *record.actor, record.buffer, record.world,
                                             *record.actorMaterial);
-                const auto& surface = actorDraws.surfaces.back();
+                auto& surface = actorDraws.surfaces.back();
+                // OG-536: the material renderers bind SMaterial +8 (SOLID 0x2cbea9: setTexture(0, *(material + 8)) 0x2cbebe),
+                // so a setTexture store is what is drawn: a damaged car body's car_texture_damage. No code of the game stores
+                // another layer than 0 that changes a word (ACTOR_MATERIAL.md "Texture layers (OG-273)").
+                if (const auto word = record.actorMaterial->texture(0)) surface.texture = storedTextureName(*word);
                 Command command;
                 command.pipeline = pipelineFor(surface);
                 actorBinding(surface);
@@ -624,6 +640,8 @@ SessionFrameRenderer::Result SessionFrameRenderer::prepare()
                 sessionFrameDigest(digest, actorDraws.indices.data() + surface.firstIndex,
                                    size_t(surface.indexCount) * sizeof(uint32_t));
                 if (command.indexCount) place(command, particles ? 7 : skin ? 5 : 4);
+                if (command.indexCount && actorDrawn)
+                    actorDrawn({record.actor, surface.texture, surface.materialMode, command.fragment, skin, particles});
                 break;
             }
             const auto range = batches->billboardMesh(record.node);
