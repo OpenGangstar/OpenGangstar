@@ -469,13 +469,11 @@ void poolReuse() {
         require(actors.back()->heightController().groupIndex() == int(i + 1),
                 "Actor uses real shared50slot pool");
     }
-    bool failed = false;
-    try {
-        RetailActorPhysics overflow(terrain, world, owners[50]);
-    } catch (const std::runtime_error&) {
-        failed = true;
-    }
-    require(failed && world.GetBodyCount() == 1, "Pool exhaustion creates no stray actor body");
+    // OG-760: the pool grows (tests/retail_deviations.cpp).
+    RetailPhysicsOwnerState extra{5, 0, 0, 0};
+    RetailActorPhysics fiftyFirst(terrain, world, extra);
+    require(fiftyFirst.heightController().groupIndex() == 51 && world.GetBodyCount() == 1,
+            "The fifty-first actor has a group of its own");
     actors.clear();
     RetailActorPhysics reused(terrain, world, owners[0]);
     require(reused.heightController().groupIndex() == 1, "Actor cleanup releases owned height pool identity");

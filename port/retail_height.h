@@ -83,7 +83,7 @@ class RetailHeightTerrain {
     RetailHeightSceneNode defaultNode;
     const RetailHeightSceneNode* globalNode = nullptr;
     std::vector<std::vector<std::uint16_t>> visits;
-    std::array<bool, 50> pool{};
+    std::vector<bool> pool = std::vector<bool>(50); // s_PoolID; grows past 50 (OG-760)
     std::uint16_t currentUsed = 0;
     void validate(CityNavigation::TriangleRef) const;
     std::array<std::uint16_t, 3> indices(CityNavigation::TriangleRef) const;
@@ -105,16 +105,21 @@ class RetailHeightTerrain {
 // World and terrain must outlive this object; destroy outside world.Step.
 // suppliedBody is exactly the constructor-supplied PhysicAttributes body. A
 // later actor body is not implicitly substituted. Its lifetime is the caller's.
-// More than twelve eligible strips, or a polygon outside the actual world proxy
-// range, throws before replacing existing bodies. Bounds use the real native
-// polygon OBB and authoritative world predicate; no proxy is silently omitted.
-// Slot geometry/cache and shared query markers may already have changed: this
-// is an explicit unsupported geometry/capacity error, not a resumable transaction. Reset
-// or reinitialize from known state before another query. World callbacks must
-// not throw. Metadata remains alive through native DestroyBody callbacks.
+// OG-760, deliberate deviations where the original loses memory or reads what it never wrote:
+// - The pool index. When all 50 are taken the original constructor 0x31b29c leaves the index unwritten
+//   (0x31b34c..0x31b362). Here the pool grows, so each controller keeps a group index of its own.
+// - A slot's cliff bodies. AddCollisionShapes 0x31e284 creates a body past the twelfth, finds no free place
+//   for it and loses it: it stays in the world for good. Here it is destroyed with the slot's others. The
+//   duplicate test sees the first twelve alone, as in the original.
+// - A cliff outside the world's range. The original's Release Box2D makes a shape without a proxy, which
+//   nothing can touch; Debug builds of Box2D assert. Here the body is made without a shape. Bounds use the
+//   real native polygon OBB and the world's own predicate.
+// Each writes one line to the log the first time. World callbacks must not throw. Metadata remains alive
+// through native DestroyBody callbacks.
 class RetailHeightController {
   public:
     static constexpr float noHeight = 999999.f;
+    static constexpr std::size_t trackedCliffBodies = 12; // PhysicInfo +0x58
     RetailHeightController(RetailHeightTerrain&, b2World&, std::size_t slots = 1,
                            b2Body* suppliedBody = nullptr, RetailJumpController* jump = nullptr);
     ~RetailHeightController();

@@ -413,16 +413,11 @@ void capacity() {
     RetailHeightController height(terrain, world);
     height.initializeSelected(0, {0, 0}, {0, -10, 0});
     const auto before = world.GetBodyCount();
-    bool rejected = false;
-    try {
-        height.initializeSelected(0, {0, 0}, {0, 10, 0});
-    } catch (const std::runtime_error& e) {
-        rejected = std::string(e.what()).find("capacity") != std::string::npos;
-    }
-    require(rejected && world.GetBodyCount() == before && height.bodies(0).empty(),
-            "Capacity preflight creates no leaked or truncated colliders");
-    require(height.state(0).cached[1] == 10 && height.state(0).changed,
-            "Capacity error does not roll back slot mutation");
+    // OG-760: the thirteenth body stays the slot's (retail_height.h; tests/retail_deviations.cpp).
+    height.initializeSelected(0, {0, 0}, {0, 10, 0});
+    require(world.GetBodyCount() == before + 13 && height.bodies(0).size() == 13,
+            "A thirteenth cliff body is kept with the slot's others");
+    require(height.state(0).cached[1] == 10 && height.state(0).changed, "The slot is selected as with fewer cliffs");
 }
 void shortEdgeOracleCases() {
     const auto scalar = [](uint32_t bits) {
@@ -762,7 +757,6 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
     }
     RetailHeightController colliders(terrain, world);
     size_t shapes = 0, maximum = 0, capacityFailures = 0, rangeFailures = 0, frozen = 0;
-    std::string firstRangeFailure;
     for (size_t b = 0; b < mesh.buffers.size(); ++b)
         for (size_t off = 0; off < mesh.buffers[b].indices.size(); off += 3) {
             const auto& ids = mesh.buffers[b].indices;
@@ -774,22 +768,18 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
                 continue;
             const RetailHeightPoint point{(a[0] + v[0] + c[0]) / 3.f, (a[1] + v[1] + c[1]) / 3.f,
                                           (a[2] + v[2] + c[2]) / 3.f};
-            try {
-                colliders.initializeSelected(0, {static_cast<uint16_t>(b), static_cast<uint16_t>(off)},
-                                             point);
-            } catch (const std::runtime_error& error) {
-                if (std::string(error.what()).find("outside world proxy range") != std::string::npos) {
-                    ++rangeFailures;
-                    if (dump)
-                        std::cout << "range-error " << error.what() << '\n';
-                    if (firstRangeFailure.empty())
-                        firstRangeFailure = error.what();
-                    colliders.reset();
-                } else if (std::string(error.what()).find("capacity") != std::string::npos) {
-                    ++capacityFailures;
-                    colliders.reset();
-                } else
-                    throw;
+            colliders.initializeSelected(0, {static_cast<uint16_t>(b), static_cast<uint16_t>(off)}, point);
+            // OG-760: a cliff outside the world is a body without a shape; a thirteenth body is kept.
+            capacityFailures += colliders.bodies(0).size() > RetailHeightController::trackedCliffBodies;
+            const auto shapeless = std::count_if(colliders.bodies(0).begin(), colliders.bodies(0).end(),
+                                                 [](b2Body* body) { return !body->GetShapeList(); });
+            if (shapeless) {
+                ++rangeFailures;
+                if (dump)
+                    std::cout << "range-error " << b << ':' << off << '\n';
+                require(world.GetProxyCount() == static_cast<int>(colliders.bodies(0).size() - shapeless),
+                        "The other cliffs of the slot collide");
+                colliders.reset();
             }
             require(world.GetBodyCount() == 1 + static_cast<int>(colliders.bodies(0).size()),
                     "Retail cliff audit body ownership");
@@ -802,10 +792,8 @@ void retailAssets(const std::filesystem::path& root, bool dump, bool initializat
                     ++frozen;
         }
     std::cout << "Retail cliff enumeration: " << shapes << " body instances, max " << maximum << " per slot, "
-              << capacityFailures << " explicit capacity errors, " << rangeFailures
-              << " explicit range errors, " << frozen << " frozen instances.\n";
-    if (!firstRangeFailure.empty())
-        std::cout << firstRangeFailure << '\n';
+              << capacityFailures << " slots with more than 12, " << rangeFailures
+              << " slots with a cliff outside the world, " << frozen << " frozen instances.\n";
     require(!capacityFailures, "Retail supplied terrain exceeds supported local-body capacity");
     require(rangeFailures == 254 && shapes == 16330, "Original-world supplied cliff compatibility count");
     // Test-only expanded bounds: validate all native polygon construction and
@@ -849,22 +837,14 @@ void outsideWorld() {
     height.initializeSelected(0, {0, 0}, {50, 10, 0});
     require(height.bodies(0).size() == 1 && world.GetProxyCount() == 1,
             "Range fixture has initial real collider");
-    auto* previous = height.bodies(0).front();
-    bool rejected = false;
-    try {
-        height.initializeSelected(0, {0, 3}, {220050, 10, 0});
-    } catch (const std::runtime_error& error) {
-        rejected = std::string(error.what()).find("outside world proxy range") != std::string::npos;
-    }
-    require(rejected, "Outside native cliff reports explicit unsupported range");
-    require(height.bodies(0).size() == 1 && height.bodies(0).front() == previous &&
-                world.GetProxyCount() == 1,
-            "Outside preflight preserves older bodies and real proxies");
+    // OG-760: a body without a shape, as the original's shape without a proxy (tests/retail_deviations.cpp).
+    height.initializeSelected(0, {0, 3}, {220050, 10, 0});
+    require(height.bodies(0).size() == 1 && !height.bodies(0).front()->GetShapeList() && world.GetProxyCount() == 0,
+            "A cliff outside the world replaces the older bodies and touches nothing");
     require(height.state(0).triangle.indexOffset == 3 && height.state(0).cached[0] == 220050,
-            "Range failure explicitly retains partially changed query state");
+            "The slot is selected as inside the world");
     height.reset();
-    require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0,
-            "Range failure reset releases preserved ownership");
+    require(world.GetBodyCount() == 1 && world.GetProxyCount() == 0, "Reset releases the body");
 }
 
 void cliffs() {
@@ -930,13 +910,10 @@ void translationAndPool() {
     std::vector<std::unique_ptr<RetailHeightController>> actors;
     for (size_t i = 0; i < 49; ++i)
         actors.push_back(std::make_unique<RetailHeightController>(terrain, world));
-    bool exhausted = false;
-    try {
-        RetailHeightController tooMany(terrain, world);
-    } catch (const std::runtime_error&) {
-        exhausted = true;
+    {
+        RetailHeightController fiftyFirst(terrain, world); // OG-760: the pool grows
+        require(fiftyFirst.groupIndex() == 51, "The fifty-first controller has a group of its own");
     }
-    require(exhausted, "Pool exhaustion is explicit");
     actors.pop_back();
     RetailHeightController reused(terrain, world);
     require(reused.groupIndex() == 50, "Released pool slot reused");

@@ -290,15 +290,13 @@ void ownershipAndErrors() {
         failed = true;
     }
     require(failed, "Negative lrand48 result is a binding error");
+    // OG-760: nothing behind the cached edge: the walk starts again (tests/retail_deviations.cpp).
     slot.randomEdge.edge = 1;
     slot.randomEdge.triangle = {0, 0};
-    failed = false;
-    try {
-        query.next(slot, 0, {});
-    } catch (const std::runtime_error &) {
-        failed = true;
-    }
-    require(failed, "Absent cached neighbor is explicit original undefined binding");
+    const auto consumed = random.consumed;
+    query.next(slot, 0, {});
+    require(slot.randomEdge.triangle.buffer == slot.triangle.buffer && random.consumed == consumed + 1,
+            "Absent cached neighbor starts the walk again with one RNG call");
     Fixture none;
     RetailHeightTerrain noNeighbors(none.mesh, none.nav);
     Random far;
@@ -306,14 +304,9 @@ void ownershipAndErrors() {
     RetailRandomPosition fallback(noNeighbors, far);
     slot.randomEdge = {};
     slot.triangle = {2, 0};
-    failed = false;
-    try {
-        fallback.next(slot, 0, {1000000, 1000000, 1000000});
-    } catch (const std::runtime_error &) {
-        failed = true;
-    }
-    require(failed && far.consumed == 2,
-            "No initialized fallback triangle is explicit after exact two RNG calls");
+    // OG-760: GetRandomDestination 0x31abd4 answers (0, 0, 0) when nothing is in reach.
+    require(fallback.next(slot, 0, {1000000, 1000000, 1000000}) == Point{} && far.consumed == 2,
+            "The fallback out of reach is the original's zero point after exact two RNG calls");
     RetailHeightSceneNode live;
     live.type = retailSceneMeshType;
     live.mesh = &f.mesh;

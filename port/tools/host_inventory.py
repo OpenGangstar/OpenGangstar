@@ -806,6 +806,8 @@ class ThrowIndex:
                 self.free[f['name']].append(f)
         self.helpers = defaultdict(list)  # name -> throwing helper functions
         self.unresolved = set()
+        self._overridden = None  # session_overrides
+        self.rest = {}  # file -> its evidence row for the rest of its throws (REST)
         self._hooks = None
         self._members, self._targs, self.aliases = {}, {}, {}
         for rel, s in P['texts'].items():
@@ -844,6 +846,7 @@ class ThrowIndex:
                 if stack:
                     self.nested[id(stack[-1])].append(f)
                 stack.append(f)
+        self.called_helpers = set()
         for f in self.fns:
             f['sites'] = self._sites(f) + self._counted_sites(f)
 
@@ -883,6 +886,7 @@ class ThrowIndex:
                 helper = self.helper_at(f, re.match(r'\w+', m.group()).group(), s[max(0, p - 80):p])
                 if helper is None or helper is f:
                     continue
+                self.called_helpers.add(id(helper))
                 recv = re.search(r'[\w:]+\s*(?:\.|->|::)\s*$', s[:p])
                 p = recv.start() if recv else p
             q, d = m.start(), 0
@@ -1166,7 +1170,13 @@ class ThrowIndex:
         """An undecided site for a body that forwards to a function the tool cannot find by type, when some production
         body of that name on the path may throw for more than a guard; None when none does, whichever it is."""
         name = g['fwd_name']
-        bad = sorted({h['qual'] for h in self.fns if h['name'] == name and h is not g and path in h['paths']
+        if self._overridden is None:
+            self._overridden = session_overrides(self.P)
+
+        def replaced(h):  # OG-760: a virtual function that only throws and that every session class overrides
+            return path == 'session' and h['cls'] and h['sites'] and all(s['control'] == 'always' for s in h['sites']) \
+                and self._overridden(h['cls'], name)
+        bad = sorted({h['qual'] for h in self.fns if h['name'] == name and h is not g and path in h['paths'] and not replaced(h)
                       and not (path_mark(h, path) or {}).get('mark') in ('guard', 'noop', 'unreachable', 'not-applicable', 'forwards')
                       and (path_mark(h, path) or any(s['cls'] in UNFINISHED for s in h['sites']))})
         if not bad:
@@ -1273,6 +1283,17 @@ def path_mark(f, path):
 # function, whose throws then count, and its own throws, if any, are checks.
 MARKS = ('guard', 'noop', 'unreachable', 'not-applicable', 'deviation', 'gap', 'forwards')
 EVIDENCE_COLUMNS = ['mark', 'path', 'file', 'function', 'hash', 'evidence', 'anchors', 'reason']
+# OG-760: a `guard` row whose function is `*` settles the `undecided` session throws of one file that lie outside the
+# host methods and that no other row or rule settles. Its hash is rest_hash over exactly those throws, so a new, a
+# changed or a removed one makes the row stale. It never settles a throw whose text says "not ported".
+REST = '*'
+
+
+def rest_hash(sites):
+    """The hash of a file's list of (function, throw): independent of their order, lines and white space."""
+    lines = sorted('|'.join((f['qual'], s['control'], re.sub(r'\s+', '', s['condition']), re.sub(r'\s+', '', s['text'])))
+                   for f, s in sites)
+    return hashlib.sha1('\n'.join(lines).encode('utf-8')).hexdigest()[:12]
 
 
 def load_evidence_rows(path):
@@ -1316,6 +1337,14 @@ def apply_evidence(T, rows):
             continue
         if not re.search(r'\bOG-\d+\b', r['evidence']) or not r['reason'].strip():
             errors.append(where + 'no ticket or audit reference (OG-nnn), or no reason')
+            continue
+        if r['function'] == REST:  # settled in session_throws, once the host methods' bodies are known
+            if (r['mark'], r['path'], r['anchors']) != ('guard', 'session', ''):
+                errors.append(where + f"a row for the rest of a file ({REST}) is a guard row of the session path without anchors")
+            elif r['file'] in T.rest:
+                errors.append(where + f"{r['file']} already has a row for the rest of its throws (row {T.rest[r['file']]['row']})")
+            else:
+                T.rest[r['file']] = r
             continue
         f, err = find(r['file'], r['function'], r['hash'], 'the marked body')
         if err:
@@ -2271,6 +2300,7 @@ def body_verdict(P, port, f, path, impl_functions):
     classes = {m['mark'] for m in marks} | {s['cls'] for s in sites}
     cls = next((c for c in SEVERITY if c in classes), None)
     P.setdefault('host_bodies', set()).update(id(g) for g in chain)
+    P.setdefault('path_bodies', {p: set() for p in PATHS})[path].update(id(g) for g in chain)
     last = chain[-1]
     inner = last['code'].strip()[1:-1].strip()
     empty = cls is None and (inner == '' or bool(VOID_ONLY.match(inner)))
@@ -2449,6 +2479,84 @@ def unbound_owners(T):
     return [(c + '::' + m, v[0], v[1]) for (c, m), v in found.items() if v]
 
 
+def session_overrides(P):
+    """OG-760: (class, method) -> True when every class of the session path that derives from `class` overrides
+    `method`, itself or through a base below `class`. An abstract interface between them does not count; a class that
+    nothing derives from has no answer."""
+    def on_session(rel):
+        return not rel.startswith('tests/') and not rel.startswith(CITY_FILES)
+    derived, bases = defaultdict(set), defaultdict(set)
+    for i in P['impls']:
+        if on_session(i['file']) and (i['file'], i['cls']) not in CITY_ONLY and (i['file'], i['cls']) not in FALLBACK:
+            for b in i['bases']:
+                derived[b].add(i['cls'])
+                bases[i['cls']].add(b)
+    own = defaultdict(set)
+    for i in P['impls']:
+        if not i['file'].startswith('tests/'):
+            own[i['cls']] |= set(i['methods'])
+
+    def answer(cls, method):
+        found, work, seen = False, sorted(derived[cls]), set()
+        while work:
+            c = work.pop()
+            if c in seen or method in own[c]:
+                found = found or method in own[c]
+                continue
+            seen.add(c)
+            if c not in P['ifaces'] or not derived[c]:
+                return False
+            work += sorted(derived[c])
+        return found
+    return answer
+
+
+def session_throws(P):
+    """OG-760: [(function, site, class)] of the throws on the session path that no host method runs through. Settled:
+      marked      an evidence row for the function
+      helper      the body of a throwing helper; each of its calls is classified where it stands
+      overridden  a virtual function that only throws, and every session class overrides it
+      reviewed    the file's row for the rest of its throws (REST), whose hash holds
+    Anything else keeps its class: `guard` by a rule, `gap`, `unported` or `undecided`, and the last three are open.
+    A stale REST row is an evidence error."""
+    T = P['throws']
+    helpers = {id(f) for fs in T.helpers.values() for f in fs} & T.called_helpers
+    overridden = session_overrides(P)
+    inside = P.get('path_bodies', {}).get('session', set())
+    out, rest = [], defaultdict(list)
+    for f in T.fns:
+        if 'session' not in f['paths'] or id(f) in inside:
+            continue
+        mark = path_mark(f, 'session')
+        if mark and mark['mark'] == 'gap':
+            out.append((f, dict(line=f['line'], text=mark['reason'], control='-', condition=''), 'gap'))
+        for s in f['sites']:
+            cls = s['cls']
+            if mark:
+                cls = 'marked'
+            elif cls in UNFINISHED:
+                if id(f) in helpers:
+                    cls = 'helper'
+                elif s['control'] == 'always' and f['cls'] and overridden(f['cls'], f['name']):
+                    cls = 'overridden'
+                elif cls == 'undecided':
+                    rest[f['file']].append((f, s))
+            out.append((f, s, cls))
+    settled = set()
+    for file in sorted(set(rest) | set(T.rest)):
+        r, now = T.rest.get(file), rest_hash(rest[file]) if rest.get(file) else None
+        if r is None:
+            continue
+        if now != r['hash']:
+            P['evidence_errors'].append(
+                f"evidence row {r['row']}: the undecided throws of {file} outside host methods changed (recorded {r['hash']}, "
+                + (f"now {now}, {len(rest[file])} throws); read the new or changed ones, then write the new hash" if now else
+                   'now none); delete the row'))
+        else:
+            settled |= {id(s) for _, s in rest[file]}
+    return [(f, s, 'reviewed' if id(s) in settled else cls) for f, s, cls in out]
+
+
 def split_top_level(s, sep):
     """The parts of `s` between the separators that stand in no bracket."""
     parts, depth, begin = [], 0, 0
@@ -2605,7 +2713,10 @@ APP_DUP = {
 FRONTEND = {'RetailMenuHost', 'RetailMenuMapHost', 'RetailRenderFXHost', 'RetailFxEventListener'}
 STATUSES = ['routed', 'guarded', 'documented-noop', 'deviation', 'unreachable', 'partial', 'strict', 'noop', 'unbound']
 OPEN = ('partial', 'strict', 'noop', 'unbound')
-GATE = ('strict', 'noop', 'unbound')
+# OG-760: `partial` stays in the gate, and a seam's method too: its session bodies are read like a host method's. The
+# session does not need a body for a seam method (`none`), so `unbound` and `adapter` are the host methods' alone.
+GATE = ('partial', 'strict', 'noop', 'unbound', 'adapter')
+SEAM_GATE = ('partial', 'strict', 'noop')
 
 
 def path_record(p):
@@ -2706,7 +2817,10 @@ def assemble(P, recs, port, queue_path):
     reach_files, reach = session_reach(P, port, host_ifaces)
     for r in out:
         r['session_reachable'] = r['interface'] in reach
-        if r['role'] == 'host' and r['session_reachable'] and r['paths']['session']['status'] in GATE:
+        status = r['paths']['session']['status']
+        if r['role'] != 'host' and status in SEAM_GATE:
+            r['gate_owner_tasks'], r['gate_owner_rule'] = [], None
+        elif r['role'] == 'host' and r['session_reachable'] and status in GATE:
             ids, why = owners_for(Q, r, cluster_task)
             r['gate_owner_tasks'] = ids
             r['gate_owner_rule'] = why
@@ -2732,6 +2846,10 @@ def assemble(P, recs, port, queue_path):
             if cls == 'unported' and 'gap' not in marks:
                 outside.append(OrderedDict(at=f"{f['file']}:{s['line']}", function=f['qual'], paths=list(f['paths']),
                                            cls=cls, control=s['control'], text=s['text'][:200]))
+    # OG-760: the session's, each settled or open.
+    session = session_throws(P)
+    session_open = [OrderedDict(at=f"{f['file']}:{s['line']}", function=f['qual'], cls=cls, control=s['control'],
+                                text=s['text'][:200]) for f, s, cls in session if cls in UNFINISHED]
 
     clusters = []
     for cid, c in CL.items():
@@ -2785,16 +2903,20 @@ def assemble(P, recs, port, queue_path):
         session_reachable_host_interfaces=sorted({r['interface'] for r in host if r['session_reachable']}),
         session_reachable_host_methods=sum(1 for r in host if r['session_reachable']),
         gate_methods=len(gate),
+        gate_seam_methods=sum(1 for r in gate if r['role'] != 'host'),
+        gate_throws=len(session_open),
+        session_throws=OrderedDict(sorted(Counter(cls for _, _, cls in session).items())),
         session_unbound_owners=[OrderedDict(member=m, setters=w, tested_at=at) for m, w, at in unbound_owners(P['throws'])],
         session_unfilled_hooks=[OrderedDict(member=m, constructed_at=made,
                                             tested_at=[f"{f['file']}:{t['line']}" for f, t in tests])
                                 for m, made, tests in unfilled_hooks(P['throws'])],
         gate_by_status=OrderedDict((s, sum(1 for r in gate if r['paths']['session']['status'] == s)) for s in GATE),
-        gate_by_cluster=dict(sorted(Counter(r['cluster'] for r in gate).items())),
-        gate_without_owner_task=sum(1 for r in gate if not r['gate_owner_tasks']),
+        gate_by_cluster=dict(sorted(Counter(r['cluster'] or 'seam' for r in gate).items())),
+        gate_without_owner_task=sum(1 for r in gate if r['role'] == 'host' and not r['gate_owner_tasks']),
     )
     return OrderedDict(generated_from='port/tools/host_inventory.py (OG-287; successor of the OG-184 scripts)',
                        totals=totals, methods=out, clusters=clusters, throws_outside_host_methods=outside,
+                       session_throws_open=session_open,
                        throws_outside_by_file=OrderedDict(
                            (f, OrderedDict(sorted(c.items()))) for f, c in sorted(by_file.items())),
                        evidence=[OrderedDict((k, r[k]) for k in EVIDENCE_COLUMNS) for r in P['evidence']])
@@ -3002,7 +3124,11 @@ def gen_sections(d, notes=None):
     cr = t['cluster_rule_counts']
     w(f"| Host methods by cluster rule: {' / '.join(cr)} | {' / '.join(str(v) for v in cr.values())} |")
     w(f"| Host interfaces / methods reachable from RetailWorldSession | {len(t['session_reachable_host_interfaces'])} / {t['session_reachable_host_methods']} |")
-    w(f"| **Acceptance gate: reachable host methods still strict / noop / unbound** | **{t['gate_methods']}** |")
+    w(f"| **Acceptance gate: methods open on the session path ({' / '.join(GATE)})** | **{t['gate_methods']}** |")
+    w(f"| of which seam methods | {t['gate_seam_methods']} |")
+    w(f"| **Acceptance gate: open session throws outside host methods ({' / '.join(UNFINISHED)})** | **{t['gate_throws']}** |")
+    st = t['session_throws']
+    w(f"| Session throws outside host methods: {' / '.join(st)} | {' / '.join(str(v) for v in st.values())} |")
     w(f"| Clusters | {t['clusters']} |")
     w('')
     w('Status (OG-656). A method has one status: the one of the bodies that the program can run. The program has one')
@@ -3051,10 +3177,18 @@ def gen_sections(d, notes=None):
     w('* Whether play reaches an `unported` or `undecided` throw. That needs a trace of the callers and an evidence row.')
     w('* A forward whose receiver type is not found in the sources (`forward_unresolved` in the JSON): the callee is')
     w('  not looked at. When a body of that name on the path has a throw that is not a guard, the method is')
-    w('  `undecided`; when none has, the forward is harmless whichever body it reaches. The totals count these methods.')
+    w('  `undecided`; when none has, the forward is harmless whichever body it reaches (a throwing default that every')
+    w('  session class overrides is no such body). The totals count these methods.')
     w('* Other throws in functions that a body calls without forwarding to them: `undecided` ones, and all of them more')
     w('  than one call deep or in another class. "Throws outside host methods" lists those whose text says "not ported",')
     w('  and counts the rest by file.\n')
+    w('Throws of the session path outside host methods (OG-760, `session_throws`). `guard`, `gap`, `unported` and')
+    w('`undecided` are the classes above, and the last three are open: the gate counts them. Settled are: `marked`, by an')
+    w('evidence row for the function; `helper`, the body of a throwing helper, because each call of it is classified where')
+    w('it stands; `overridden`, a virtual function that only throws and that every session class overrides; `reviewed`, by')
+    w('the evidence row for the rest of the file. That row has the function `*` and the hash of the list of these throws')
+    w('(function, condition and text), so it is stale when one is added, changed or removed. It cannot settle an')
+    w('`unported` throw: that needs a row for its function.\n')
     w('Evidence rows are in port/host_inventory_evidence.tsv. Each needs an OG ticket or audit reference and a reason,')
     w('names one body and its path, and carries a hash of that body (comments and white space do not count).')
     w('`anchors` can pin other bodies that the reason rests on. When a marked body or an anchor changes or disappears,')
@@ -3188,8 +3322,10 @@ def gen_sections(d, notes=None):
 
     L = []
     w = L.append
-    w('## Acceptance gate: open host methods reachable from RetailWorldSession\n')
-    w('Gate: no host method reachable from the session is `strict`, `noop` or `unbound`. Reach is')
+    w('## Acceptance gate: open work of RetailWorldSession\n')
+    w('Gate: no host method reachable from the session is `partial`, `strict`, `noop`, `unbound` or `adapter` on the')
+    w('session path, no seam method is `partial`, `strict` or `noop` there, and no throw of the session path outside')
+    w('host methods is `gap`, `unported` or `undecided`. Reach is')
     w('interface-level and conservative: a host interface is reachable when its name appears in')
     w(', '.join(f"`{f}`" for f in t['session_reach_files']) + ' (world_session.h/.cpp and the world_host_*.h')
     w('headers they include, transitively), or it is a base of one that does. Every method of a reachable')
@@ -3215,6 +3351,21 @@ def gen_sections(d, notes=None):
                 own += f" ({r['gate_owner_rule']})"
             p = r['paths']['session']
             w(f"| `{r['interface']}::{r['method']}` | {path_key(p)} | {where_txt(r)} | {esc(own)} |")
+        w('')
+    seam = [r for r in gate if r['role'] != 'host']
+    if seam:
+        w(f"### Gate seam methods ({len(seam)})\n")
+        w('| Interface::method | Status | Strict stop / detail |')
+        w('| --- | --- | --- |')
+        for r in seam:
+            w(f"| `{r['interface']}::{r['method']}` | {path_key(r['paths']['session'])} | {where_txt(r)} |")
+        w('')
+    if d['session_throws_open']:
+        w(f"### Gate throws outside host methods ({len(d['session_throws_open'])})\n")
+        w('| Function | At | Class | Text |')
+        w('| --- | --- | --- | --- |')
+        for o in d['session_throws_open']:
+            w(f"| `{o['function']}` | {o['at']} | {o['cls']} | {esc(o['text'][:120]) or '(no text)'} |")
         w('')
     S['gate'] = L
 
@@ -3304,12 +3455,13 @@ def gen_sections(d, notes=None):
     L = []
     w = L.append
     w('## Seam interfaces: methods with a non-native branch (native partial blockers)\n')
-    w('| Interface::method | Status | Production implementation | Strict stop / detail |')
-    w('| --- | --- | --- | --- |')
+    w('| Interface::method | Status | On the session path | Production implementation | Strict stop / detail |')
+    w('| --- | --- | --- | --- | --- |')
     for r in ms:
         if r['role'] == 'seam' and r['status'] != 'routed':
             impl = '; '.join(sorted({f"{e['cls']}:{e['kind']}" for e in r['production_implementations']})) or '-'
-            w(f"| `{r['interface']}::{r['method']}` | {r['status']} | {esc(impl)} | {where_txt(r)} |")
+            w(f"| `{r['interface']}::{r['method']}` | {r['status']} | {path_key(r['paths']['session'])} | {esc(impl)} | "
+              f"{where_txt(r)} |")
     w('')
     S['seam'] = L
 
@@ -3537,6 +3689,11 @@ def main():
             print('  ' + err)
         sys.exit(1)
     d = assemble(P, recs, port, queue)
+    if P['evidence_errors']:  # the rows for the rest of a file, which need the host methods' bodies
+        print(f'{evidence}: {len(P["evidence_errors"])} stale or invalid rows; nothing was written')
+        for err in P['evidence_errors']:
+            print('  ' + err)
+        sys.exit(1)
     verify_throws(P)
     verify(d)
     old_md = open(mpath, encoding='utf-8').read() if os.path.exists(mpath) else '# Host inventory\n'
@@ -3563,7 +3720,8 @@ def main():
     t = d['totals']
     print('interfaces', t['interfaces'], 'methods', t['pure_virtual_methods'], 'host', t['host_interfaces'], '/',
           t['host_methods'], 'status', dict(t['host_by_status']), 'gate', t['gate_methods'],
-          'open by reason', dict(t['host_open_by_reason']))
+          'open by reason', dict(t['host_open_by_reason']), 'gate throws', t['gate_throws'],
+          'session throws', dict(t['session_throws']))
 
 
 if __name__ == '__main__':

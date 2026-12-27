@@ -219,6 +219,11 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
 * The Character vehicle transitions that switchMoveAnimation reaches are required: hijacked,
   positionInVehicle, exitVehicle, getInVehicle, closeVehicleDoorFromInside and throwOutDriver.
   So are `AIManager::addAI(Vehicle*)` and the Vehicle fields of the seat completion (OG-142).
+  The NPC binding has all six. On the Player only positionInVehicle runs (PLAYER.md, "OG-760").
+* Words of NPC that Character reads: +424 (faction), +428 (category) and +356 (flags). The original reads them only
+  behind a test for category 5 (NPC): setReloadWeaponAnimation 0x2f1fc0, goToCombatIdle 0x2f25be, ready 0x2f277e,
+  shoot 0x2f5cc8, exitVehicle 0x2f60ec, switchMoveAnimation 0x2f66b6 and punched 0x2f6d22. The Player has category 8,
+  so his answers to these reads are refusals (OG-760).
 * `NPC::isHostileTo`, `notifyTargeted`, `PlayerTest::shoot` and the Player combat paths.
 * No production world constructs the combat bindings yet. The world must own one
   `RetailNpcCombatBinding` per NPC and one `RetailCombatWeaponBinding` per weapon object.

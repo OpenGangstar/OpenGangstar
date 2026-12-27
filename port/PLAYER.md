@@ -243,9 +243,29 @@ OG-318: the K07 host part (world_host_player_script.cpp) now runs Character::pos
 0x2f4a79 on the Player (oracle: tests/world_host_player_script_seat.inc, 240 original cases),
 the Vehicle field reads of vehicleFields (0x307e15 / 0x307e1d / 0x307e25 / 0x307e79, +0x2b8,
 +308 / +312 / +1006) and ScriptManager::playerDrives 0x33d141 (RetailScriptManager::playerDrives;
-the production binding of the application ScriptManager is pending). PlayerTest::justStoleCar
-0x301759 with a Vehicle still throws: RetailVehicle has no +0x1f8 stolen byte, getUniqueId or
-public resetPreviousPos.
+RetailWorldPlayerScript binds it in the session). PlayerTest::justStoleCar 0x301759 is ported there too.
+
+## OG-760: how the Player leaves a car
+
+The Character transitions of COMBAT.md (hijacked 0x2f64b9, exitVehicle 0x2f6001, throwOutDriver 0x2f4cf9,
+getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921) never run with the Player as `this`. Every call of them
+leads back to NPC::Update 0x2ffe0d: through NPC::switchAnim 0x2fd995 (called at 0x3005a2), Character::switchAnimation
+0x2f6af1 (0x2fd99a) and switchMoveAnimation 0x2f661d (0x2f6b1c), or through Character::enterVehicle 0x2f50c9
+(0x30071a, 0x300970). NPC::Update is only in the vtable of NPC. So `RetailWorldPlayerCombat` refuses the five calls.
+
+The Player gets in through PlayerTest::startDriving (after updateCarInteraction 0x30406d or CControlManager::enterCar
+0x32d3ac) and gets out through PlayerTest::stopDriving 0x304701. Each of its callers has its place in the session:
+
+| Caller in the original | When | Port | Test |
+| --- | --- | --- | --- |
+| Character::throwOutDriver 0x2f4d6e, with the NPC as `this` | an NPC (gang member, policeman) pulls the Player out | retail_character_vehicle.cpp, world_host_npc_combat_binding.cpp | retail_character_vehicle (original cases "throwOutDriver") |
+| CDrivingControlHandler::onEvent 0x32dd2a, 0x32e190, 0x32e216 | the exit button | retail_controls.cpp, world_host_controls_foot.cpp | world_host_controls_drive (original cases), world_host_controls_foot |
+| PlayerTest::teleportTo 0x304968 | teleport, respawn after death or arrest | retail_player.cpp | retail_player (original cases of teleportTo) |
+| Vehicle::disable 0x3110fc | the car is disabled by a script or an explosion | world_host_script_objects.cpp, world_host_vehicle_physics.cpp | retail_vehicle, world_host_script_objects (original cases) |
+| ~Vehicle 0x311454, 0x311696 | the car is destroyed | world_host_vehicle_physics.cpp | world_host_player_vehicle |
+| Script::executeCommand 0x33bfaa, 0x33c78a | ActorGetOut (39): while blocking commands are skipped, otherwise | world_host_script_player.cpp | retail_script_get_out |
+| Script::executeCommand 0x33cb10 | the end of a checkpoint (64, 105) while the Player gets out | world_host_script_player.cpp | retail_script_vm (OG-708) |
+| ScriptManager::moveObject 0x33f1d6 | a script moves the Player | world_host_script_flow.cpp | retail_player (OG-635) |
 
 ## OG-700: a Player who dies on the way into a car (deviation)
 

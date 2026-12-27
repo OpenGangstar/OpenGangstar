@@ -410,3 +410,31 @@ Tests: `retail_npc` (the constructor's value, and an uncleaned dead NPC: first f
 `world_host_npc_assets` (the driver that `Vehicle::initializeDriver` spawns) and `retail_actor_scene_particles_assets`
 (the driver calls, their order, the vertices with and without a camera, no draw without particles, and the conversion
 against the switch-off list, for every retail particle scene).
+
+## OG-760: where the original leaves its own memory (deviations)
+
+At these places the original reads or writes memory that is not its own, or uses a value that it never wrote. Before OG-760
+the port stopped the game there. Now it goes on with a defined result. Each deviation writes one line that begins with
+"Deviation (reported once)" to the log the first time (retail_deviation_log.h). tests/retail_deviations.cpp covers them.
+
+| Place | Original | Port |
+| --- | --- | --- |
+| Random walk of a car: nothing behind the edge that the last call chose (GetNextRandomPos 0x31cf74) | goes on with triangle 0xffff of buffer 0xffff, takes the word 256 KB past s_neighbors for a pointer and reads through it: a crash, or a walk over other data | the walk starts again from the triangle under the car, as its first call does, with the same one lrand48 roll |
+| The same function: the hop over an edge without a neighbor (0x31d5ba) | reads s_neighbors[0xffff] | the car stays on its side and keeps the edge |
+| GetRandomDestination 0x31aa5c for a caller that needs the triangle (no free car door, side missions): nothing scores below 1e9, which is 316 m for the range 0, 0 | returns the point (0, 0, 0) and leaves the triangle unwritten (0x31abd4) | the best triangle, however far |
+| PhysicAttributes 0x31b29c: all 50 places of s_PoolID are taken | leaves the pool index unwritten (0x31b34c..0x31b362); the group index of its shapes is random, and the destructor clears a byte at a random place | the pool grows; each object has a group index of its own |
+| AddCollisionShapes 0x31e284: a thirteenth cliff body | creates it, finds no free place of the 12 and loses it: it stays in the world for good | it collides as the others do and goes with them |
+| The same function: a cliff outside the b2World (2000 m) | the shape gets no proxy, so nothing touches it | a body without a shape |
+
+Who can come there:
+
+- The walk: a car whose AI starts while it stands off the road (pushed, parked or left there) on a cliff, a sidewalk or a
+  building base. No walk that starts on a road or an intersection comes there, and no pedestrian does.
+- The far destination: 392 triangles of the city, cliffs and building bases, are 316 m and more from every sidewalk. No road is.
+- The pool: the street spawns at most 6 at a time, but mission objects come on top of it, so no limit of the game excludes
+  50. The largest count in the script checks was 18.
+- The cliffs: no triangle of the city needs more than 12 or has one outside the world (retail_asset_limits_assets).
+
+Two results are the original's own and no deviation. A pedestrian without a permitted edge, 316 m and more from every
+sidewalk, sets out for the point (0, 0, 0); the port used to stop. `Ammo::drawNumber` 0x325edc paints the first five digits of
+a reserve of six and more (0x325f18); the port used to stop there too.

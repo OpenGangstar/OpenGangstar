@@ -402,10 +402,11 @@ namespace {
 void drawNumber(const RetailSprite& sprite, int32_t value, const std::array<int32_t, 10>& digits,
                 std::optional<int32_t> minusFrame, int32_t& x, int32_t y, int32_t spacing, RetailHudDrawList& out)
 {
-    // Six or more characters overflow the retail buffer.
-    if (value < (minusFrame ? -9999 : 0) || value > 99999)
-        throw std::out_of_range("Ammo::drawNumber count outside " + std::string(minusFrame ? "-9999" : "0") + "..99999.");
-    const auto text = std::to_string(value);
+    // OG-760: the buffer is at sp+0xb of a 0x14-byte frame, so nine bytes are free, and the length loop stops at five
+    // (0x325f18): of a longer number the first five digits are painted.
+    if (value < (minusFrame ? -9999 : 0))
+        throw std::out_of_range("Ammo::drawNumber count below " + std::string(minusFrame ? "-9999." : "0."));
+    const auto text = std::to_string(value).substr(0, 5);
     for (auto it = text.rbegin(); it != text.rend(); ++it) {
         const auto frame = *it == '-' ? *minusFrame : digits[size_t(*it - '0')];
         x -= spacing + retailSpriteFrameWidth(sprite, frame);

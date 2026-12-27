@@ -26,7 +26,8 @@ class RetailRandomPosition {
     // 0x31aa5d (static): one shared lrand48 roll, then the scan of `material`'s navigation buffer
     // for a triangle centre between minimum and maximum of `position` (else the nearest to their
     // mean). `offset` is output only (the index offset of the chosen triangle); the original never
-    // reads its input value. Callers: GetNextRandomPos 0x31cf75 (next() above), the no-door exit of
+    // reads its input value. When every triangle is out of the original's reach (316 m for the range 0, 0) the best one is
+    // taken all the same, and one line goes to the log (OG-760, a deliberate deviation). Callers: GetNextRandomPos 0x31cf75 (next() above), the no-door exit of
     // CDrivingControlHandler::onEvent 0x32e248 (K25) and the side missions' addCheckpoint.
     RetailHeightPoint randomDestination(std::uint16_t material, std::uint16_t& offset,
                                         const RetailHeightPoint& position, float minimum, float maximum);
@@ -36,6 +37,12 @@ class RetailRandomPosition {
     RetailRandomPositionSource& random;
     std::array<std::vector<float>, 2> costs;
     std::uint32_t roll();
+    struct Scan {
+        std::uint16_t offset = 0;
+        RetailHeightPoint point{};
+        bool inReach = false; // the original's score below 1e9
+    };
+    Scan scanDestination(std::uint16_t material, const RetailHeightPoint& position, float minimum, float maximum);
     CityNavigation::TriangleRef neighbor(CityNavigation::TriangleRef, std::size_t edge) const;
     std::uint8_t wrongWay(CityNavigation::TriangleRef) const;
     RetailHeightPoint vertex(CityNavigation::TriangleRef, std::size_t corner) const;

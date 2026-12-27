@@ -1,4 +1,5 @@
 #include "retail_height.h"
+#include "retail_deviation_log.h"
 #include "retail_jump.h"
 #include "retail_libgcc.h"
 #include "Common/b2BlockAllocator.h"
@@ -294,8 +295,11 @@ RetailHeightController::RetailHeightController(RetailHeightTerrain& terrain, b2W
             terrain.pool[i] = true;
             break;
         }
-    if (poolIndex < 0)
-        throw std::runtime_error("Retail height pool exhausted.");
+    if (poolIndex < 0) { // OG-760 (retail_height.h)
+        poolIndex = static_cast<int>(terrain.pool.size());
+        terrain.pool.push_back(true);
+        retailReportDeviation("PhysicAttributes 0x31b29c, s_PoolID", "all 50 pool places are taken; the pool grows.");
+    }
     // OG-196: PhysicAttributes(int, b2Body*) 0x31b29d runs PhysicInfo() -> Reset(0) 0x319cd5 on every
     // slot, which stores onGround (+0x88) = wasOnGround (+0x89) = 1; the constructor writes neither
     // again (og196_oracle.py: every slot 1 / 1). Only ResetPhysicInfo (reset()) clears slots >= 1.
@@ -640,13 +644,15 @@ void RetailHeightController::updateEdges(size_t slot) {
                 bool duplicate = false;
                 for (size_t other = 0; other < owned.size(); ++other)
                     if (other != slot)
-                        for (auto* body : owned[other].bodies)
+                        for (size_t i = 0; i < std::min(owned[other].bodies.size(), trackedCliffBodies); ++i) {
+                            const auto* body = owned[other].bodies[i];
                             if (body->GetPosition().x == anchor[0] / 100.f &&
                                 body->GetPosition().y == anchor[1] / 100.f)
                                 duplicate = true;
-                for (const auto& previous : strips)
-                    if (previous.start[0] / 100.f == anchor[0] / 100.f &&
-                        previous.start[1] / 100.f == anchor[1] / 100.f)
+                        }
+                for (size_t i = 0; i < std::min(strips.size(), trackedCliffBodies); ++i)
+                    if (strips[i].start[0] / 100.f == anchor[0] / 100.f &&
+                        strips[i].start[1] / 100.f == anchor[1] / 100.f)
                         duplicate = true;
                 if (duplicate)
                     continue;
@@ -660,10 +666,11 @@ void RetailHeightController::updateEdges(size_t slot) {
                             upper = std::max({v[0][2], v[1][2], v[2][2]});
                 strips.push_back(
                     {anchor, delta, normal, lower, upper, states.size() > 1 ? 100.f : 10.f, face, key, e});
-                // Reviewed safety adaptation: preflight all strips before touching
-                // existing bodies. Never allocate an untracked thirteenth body.
-                if (strips.size() > 12)
-                    throw std::runtime_error("Retail height local cliff capacity exceeded.");
+                if (strips.size() == trackedCliffBodies + 1) // OG-760 (retail_height.h)
+                    retailReportDeviation("AddCollisionShapes 0x31e284, thirteenth body",
+                                          "triangle " + std::to_string(state.triangle.buffer) + ":" +
+                                              std::to_string(state.triangle.indexOffset) +
+                                              " has more than 12 cliffs; the others are kept too.");
             }
         }
     };
@@ -698,10 +705,10 @@ void RetailHeightController::updateEdges(size_t slot) {
         polygon.vertices[3].Set(0, 0);
         return polygon;
     };
-    // Reviewed safety adaptation: upstream Release would silently retain a
-    // shape with no proxy; Debug asserts. Ask the actual world before replacing
-    // existing bodies, using the actual native polygon's OBB, not corner bounds.
+    // Ask the actual world, with the actual native polygon's OBB and not its corners, whether the shape
+    // would get a proxy (OG-760, retail_height.h).
     b2BlockAllocator probeAllocator;
+    std::vector<bool> inRange;
     for (const auto& strip : strips) {
         const auto polygon = polygonFor(strip);
         auto* probe = ShapeProbe::Create(&polygon, &probeAllocator);
@@ -713,15 +720,16 @@ void RetailHeightController::updateEdges(size_t slot) {
         b2AABB aabb;
         probe->ComputeAABB(&aabb, transform);
         ShapeProbe::Destroy(probe, &probeAllocator);
-        if (!world.InRange(aabb)) {
+        inRange.push_back(world.InRange(aabb));
+        if (!inRange.back()) {
             std::ostringstream message;
-            message << "Retail height cliff outside world proxy range: selected " << state.triangle.buffer
+            message << "selected " << state.triangle.buffer
                     << ':' << state.triangle.indexOffset << ", cliff " << strip.face.buffer << ':'
                     << strip.face.indexOffset << ", key " << strip.key << ", incident " << strip.edge
                     << ", anchor cm (" << strip.start[0] << ',' << strip.start[1] << "), AABB m ("
                     << aabb.lowerBound.x << ',' << aabb.lowerBound.y << ")-(" << aabb.upperBound.x << ','
                     << aabb.upperBound.y << ").";
-            throw std::runtime_error(message.str());
+            retailReportDeviation("AddCollisionShapes 0x31e284, cliff outside the world", message.str());
         }
     }
     destroy(slot);
@@ -729,7 +737,8 @@ void RetailHeightController::updateEdges(size_t slot) {
     storage.metadata.reserve(strips.size());
     storage.bodies.reserve(strips.size());
     try {
-        for (const auto& strip : strips) {
+        for (size_t i = 0; i < strips.size(); ++i) {
+            const auto& strip = strips[i];
             auto metadata = std::make_unique<RetailPhysicsBodyData>(
                 RetailPhysicsBodyData{nullptr, std::nullopt, {strip.lower, strip.upper, 0, 0}, false});
             b2BodyDef body;
@@ -740,6 +749,8 @@ void RetailHeightController::updateEdges(size_t slot) {
                 throw std::runtime_error("Could not allocate retail cliff body.");
             storage.metadata.push_back(std::move(metadata));
             storage.bodies.push_back(created);
+            if (!inRange[i])
+                continue;
             auto polygon = polygonFor(strip);
             if (!created->CreateShape(&polygon))
                 throw std::runtime_error("Could not allocate retail cliff shape.");

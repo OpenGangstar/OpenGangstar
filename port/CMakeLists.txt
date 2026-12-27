@@ -594,6 +594,18 @@ if(BUILD_TESTING)
     add_executable(retail_asset_audit tests/retail_asset_audit.cpp)
     target_link_libraries(retail_asset_audit PRIVATE opengangstar_session)
 
+    # OG-760: the places where the original leaves its own memory and the port goes on with a defined result.
+    add_executable(retail_deviations_test tests/retail_deviations.cpp)
+    target_link_libraries(retail_deviations_test PRIVATE opengangstar_session)
+    add_test(NAME retail_deviations COMMAND retail_deviations_test)
+
+    # OG-760: no file of the game data holds a content that the port stops on.
+    add_executable(retail_asset_limits_test tests/retail_asset_limits.cpp)
+    target_link_libraries(retail_asset_limits_test PRIVATE opengangstar_session)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_asset_limits_assets COMMAND retail_asset_limits_test "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+
     add_executable(retail_audio_test tests/retail_audio.cpp)
     target_link_libraries(retail_audio_test PRIVATE opengangstar_assets)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS) # OG-679: the calls alone, without an output device
@@ -748,6 +760,13 @@ if(BUILD_TESTING)
         target_compile_options(retail_script_vm_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_script_vm COMMAND retail_script_vm_test)
+    # OG-760: ActorGetOut (39) for the Player (tests/retail_script_vm.cpp is compiled in).
+    add_executable(retail_script_get_out_test tests/retail_script_get_out.cpp)
+    target_link_libraries(retail_script_get_out_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_script_get_out_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_script_get_out COMMAND retail_script_get_out_test)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_script_vm_assets COMMAND retail_script_vm_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
         # OG-746: the camera commands of every retail script (tests/retail_script_vm.cpp is compiled in).

@@ -3,13 +3,17 @@
 
     python -I port/tools/test_host_inventory.py
 """
+import contextlib
 import importlib.util
+import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.environ.get('HOST_INVENTORY_TOOL', os.path.join(HERE, 'host_inventory.py'))  # a mutated copy, for the mutation run
@@ -410,6 +414,128 @@ class Evidence(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stderr)
             self.assertRegex(r.stdout, r'evidence row 2: the marked body .* changed')
             self.assertFalse(os.path.exists(os.path.join(port.dir, 'host_inventory.json')))
+
+
+LOOSE = '#include "retail_thing.h"\nvoid loose(int n) {\n    %s\n}\n'
+BASE = ('class Base {\npublic:\n    virtual ~Base() = default;\n    virtual int size(int n) { throw std::logic_error("Base::size."); }\n'
+        '};\nclass First : public Base {\npublic:\n    %s\n};\nclass Second final : public First {\npublic:\n    %s\n};\n')
+SIZE = 'int size(int n) override { return n; }'
+
+
+class Gate(unittest.TestCase):
+    """OG-760: the gate counts seam methods, `partial` ones and the session's throws outside host methods."""
+
+    def setUp(self):  # the table names interfaces of the real tree
+        patch = mock.patch.object(H, 'SEAM_EXTRA', {'PartSeam'})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def result(self, extra, evidence=()):
+        thing = re.sub(r'\[\[noreturn\]\].*\n', '', SESSION) % 'total += n;'  # no throw besides those of `extra`
+        port = Port(extra={'world_host_thing.cpp': thing, **extra}, evidence=evidence)
+        port.build()
+        self.d = H.assemble(port.P, port.recs, port.dir, None)
+        self.errors = port.P['evidence_errors']
+        return self.d['totals']
+
+    def loose(self, body, evidence=(), file='retail_loose.cpp'):
+        t = self.result(extra={file: LOOSE % body}, evidence=evidence)
+        return t['gate_throws'], [o['cls'] for o in self.d['session_throws_open']]
+
+    def rest(self, body):
+        """The hash of the rest of the loose file with this body."""
+        port = Port(extra={'retail_loose.cpp': LOOSE % body})
+        port.build()
+        return H.rest_hash([(f, s) for f in port.P['throws'].fns if f['file'] == 'retail_loose.cpp'
+                            for s in f['sites'] if s['cls'] == 'undecided'])
+
+    def test_seam_method_enters_the_gate(self):
+        strict = 'throw std::logic_error("Part::part is not ported.");'
+        seam = {'retail_part.h': 'class PartSeam {\npublic:\n    virtual ~PartSeam() = default;\n    virtual void go(int n) = 0;\n};\n',
+                'retail_part.cpp': '#include "retail_part.h"\nclass Going final : public PartSeam {\n'
+                                   '    void go(int n) override { %s }\n    int total = 0;\n};\n'}
+        t = self.result(extra=dict(seam, **{'retail_part.cpp': seam['retail_part.cpp'] % 'total += n;'}))
+        self.assertEqual(t['gate_seam_methods'], 0)
+        t = self.result(extra=dict(seam, **{'retail_part.cpp': seam['retail_part.cpp'] % strict}))
+        self.assertEqual(t['gate_seam_methods'], 1)
+        self.assertGreaterEqual(t['gate_methods'], 1)
+        t = self.result(extra=dict(seam, **{'retail_part.cpp': seam['retail_part.cpp'] % ('if (n == 7) ' + strict + ' total += n;')}))
+        self.assertEqual(t['gate_seam_methods'], 1)  # partial
+
+    def test_loose_throws(self):
+        self.assertEqual(self.loose('if (n == 7) throw std::logic_error("loose.");'), (1, ['undecided']))
+        self.assertEqual(self.loose('if (n == 7) throw std::logic_error("loose 7 is not ported.");'), (1, ['unported']))
+        self.assertEqual(self.loose('if (n == 7) throw std::logic_error("loose.");', file='city_loose.cpp'), (0, []))
+
+    def test_rest_row_settles_the_file(self):
+        body = 'if (n == 7) throw std::logic_error("loose.");'
+        ev = [row('guard', self.rest(body), file='retail_loose.cpp', function='*')]
+        self.assertEqual(self.loose(body, ev), (0, []))
+        self.assertEqual((self.errors, self.d['totals']['session_throws'].get('reviewed')), ([], 1))
+        self.assertEqual(self.loose('/* moved */\n    ' + body, ev), (0, []))
+        self.assertEqual(self.errors, [])
+
+    def test_rest_row_goes_stale(self):
+        body = 'if (n == 7) throw std::logic_error("loose.");'
+        ev = [row('guard', self.rest(body), file='retail_loose.cpp', function='*')]
+        for changed in (body + ' if (n == 9) throw std::logic_error("another.");', body.replace('7', '8'),
+                        body.replace('loose.', 'other.')):
+            self.assertGreaterEqual(self.loose(changed, ev)[0], 1)
+            self.assertRegex(self.errors[0], r'undecided throws of retail_loose\.cpp .* changed .*now [0-9a-f]{12}, \d throws')
+        self.loose('(void)n;', ev)
+        self.assertRegex(self.errors[0], r'retail_loose\.cpp .* now none\); delete the row')
+
+    def test_rest_row_does_not_settle_an_unported_throw(self):
+        body = 'if (n == 7) throw std::logic_error("loose."); if (n == 8) throw std::logic_error("loose 8 is not ported.");'
+        ev = [row('guard', self.rest(body), file='retail_loose.cpp', function='*')]
+        self.assertEqual(self.loose(body, ev), (1, ['unported']))
+        self.assertEqual(self.errors, [])
+
+    def test_malformed_rest_rows(self):
+        body = 'if (n == 7) throw std::logic_error("loose.");'
+        good = row('guard', self.rest(body), file='retail_loose.cpp', function='*')
+        for bad in (dict(mark='unreachable'), dict(anchors='a.cpp f=000000000000')):
+            r = [bad.get(c, v) for c, v in zip(H.EVIDENCE_COLUMNS, good)]
+            self.assertEqual(self.loose(body, [r])[0], 1)
+            self.assertRegex(self.errors[0], 'guard row of the session path without anchors')
+        self.assertEqual(self.loose(body, [['cityrender' if c == 'path' else v for c, v in zip(H.EVIDENCE_COLUMNS, good)]])[0], 1)
+        self.assertRegex(self.errors[0], 'unknown mark or path')
+        self.loose(body, [good, good])
+        self.assertRegex(self.errors[0], 'already has a row for the rest of its throws')
+
+    def test_function_row_settles_its_throws(self):
+        body = 'if (n == 7) throw std::logic_error("loose 7 is not ported.");'
+        digest = Port(extra={'retail_loose.cpp': LOOSE % body}).hash('loose')
+        self.assertEqual(self.loose(body, [row('unreachable', digest, file='retail_loose.cpp', function='loose')]), (0, []))
+        self.assertEqual(self.loose(body, [row('gap', digest, file='retail_loose.cpp', function='loose')]), (1, ['gap']))
+
+    def test_helper_counts_where_it_is_called(self):
+        helper = '[[noreturn]] void stop(const char *what) { throw std::logic_error(what); }\n'
+        t = self.result(extra={'retail_loose.cpp': helper + LOOSE % 'if (n == 7) stop("loose.");'})
+        self.assertEqual((t['gate_throws'], self.d['session_throws_open'][0]['function']), (1, 'loose'))
+        self.assertEqual(t['session_throws'].get('helper'), 1)
+
+    def test_overridden_default(self):
+        for first, second, want in ((SIZE, '', 0), ('', SIZE, 1), ('', '', 1)):
+            t = self.result(extra={'retail_base.h': BASE % (first, second)})
+            self.assertEqual(t['gate_throws'], want, (first, second))
+        # A default that nothing overrides because nothing derives from the class stays open.
+        t = self.result(extra={'retail_base.h': BASE[:BASE.index('class First')]})
+        self.assertEqual(t['gate_throws'], 1)
+
+    def test_command_stops_on_a_stale_rest_row(self):
+        port = Port(extra={'retail_loose.cpp': LOOSE % 'if (n == 7) throw std::logic_error("loose.");'})
+        ev = os.path.join(port.tmp.name, 'evidence.tsv')
+        with open(ev, 'w', encoding='utf-8') as f:
+            f.write('\t'.join(H.EVIDENCE_COLUMNS) + '\n' +
+                    '\t'.join(row('guard', '0' * 12, file='retail_loose.cpp', function='*')) + '\n')
+        argv = [TOOL, '--port', port.dir, '--functions', port.functions, '--evidence', ev]
+        out = io.StringIO()
+        with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            H.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertRegex(out.getvalue(), r'undecided throws of retail_loose\.cpp')
+        self.assertFalse(os.path.exists(os.path.join(port.dir, 'host_inventory.json')))
 
 
 if __name__ == '__main__':

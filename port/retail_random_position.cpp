@@ -1,7 +1,10 @@
 #include "retail_random_position.h"
+#include "retail_deviation_log.h"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using Point = RetailHeightPoint;
@@ -74,6 +77,20 @@ Point RetailRandomPosition::center(Ref ref) const {
 }
 Point RetailRandomPosition::randomDestination(std::uint16_t buffer, std::uint16_t& offset,
                                                const Point& position, float minimum, float maximum) {
+    const auto scan = scanDestination(buffer, position, minimum, maximum);
+    if (!scan.inReach) {
+        // OG-760, a deliberate deviation (NPC.md "OG-760"): the original returns the point (0, 0, 0) and leaves the
+        // caller's triangle unwritten (0x31abd4): the Player who finds no free car door would stand at the origin of the
+        // city, on a triangle that is a leftover of the stack. The best triangle is taken, however far it is.
+        retailReportDeviation("GetRandomDestination 0x31aa5c", "no triangle of buffer " + std::to_string(buffer) +
+                                                                   " within reach of the search; the nearest is taken.");
+    }
+    offset = scan.offset;
+    return scan.point;
+}
+
+RetailRandomPosition::Scan RetailRandomPosition::scanDestination(std::uint16_t buffer, const Point& position,
+                                                                 float minimum, float maximum) {
     const auto count = terrain.mesh.buffers.at(buffer).indices.size();
     const auto randomValue = roll(); // Original consumes before reading the count.
     if (!count) throw std::runtime_error("Original random destination divides by an empty index count.");
@@ -81,24 +98,21 @@ Point RetailRandomPosition::randomDestination(std::uint16_t buffer, std::uint16_
     const auto triangles = count / 3;
     const float minSquared = minimum * minimum, maxSquared = maximum * maximum;
     const float middleSquared = (minSquared + maxSquared) * .5f;
-    float bestScore = 1000000000.f;
-    Point best{};
-    bool found = false;
+    constexpr float reach = 1000000000.f; // 0x31ad28: the original keeps no score from here on
+    Scan best;
+    float bestScore = std::numeric_limits<float>::infinity();
     std::size_t current = start > 1 ? start : 0;
     for (;;) {
         const auto off = static_cast<std::uint16_t>(current * 3);
         const auto candidate = center({buffer, off});
         const float distance = distanceSquared(candidate, position);
         if (minSquared <= distance && maxSquared >= distance) {
-            offset = off;
-            return candidate;
+            return {off, candidate, true};
         }
         const float score = std::abs(distance - middleSquared);
         if (score < bestScore) {
-            offset = off;
             bestScore = score;
-            best = candidate;
-            found = true;
+            best = {off, candidate, score < reach};
         }
         ++current;
         // Literal asymmetric original scan. For a start>=2 it omits the
@@ -108,8 +122,6 @@ Point RetailRandomPosition::randomDestination(std::uint16_t buffer, std::uint16_
             if (current >= triangles) current = 0;
         } else if (current >= triangles) break;
     }
-    if (!found)
-        throw std::runtime_error("Original random destination leaves its output triangle uninitialized.");
     return best;
 }
 
@@ -127,12 +139,20 @@ Point RetailRandomPosition::next(RetailHeightState& state, int mode, Point posit
         throw std::invalid_argument("Original random-position cost mode is outside its two-entry table.");
     terrain.validate(state.triangle);
     auto& cursor = state.randomEdge;
+    if (cursor.edge != UINT16_MAX && neighbor(cursor.triangle, cursor.edge).indexOffset == UINT16_MAX) {
+        // OG-760, a deliberate deviation (NPC.md "OG-760"): nothing lies behind the edge that the last call chose. The
+        // original goes on with triangle 0xffff of buffer 0xffff, takes a word 256 KB past s_neighbors for a pointer and
+        // reads through it. The walk ends here: it starts again from the triangle under the actor, as the first walk does.
+        retailReportDeviation("GetNextRandomPos 0x31cf74, stored edge",
+                              "no neighbor behind edge " + std::to_string(cursor.edge) + " of triangle " +
+                                  std::to_string(cursor.triangle.buffer) + ":" +
+                                  std::to_string(cursor.triangle.indexOffset) + "; the walk starts again.");
+        cursor.edge = UINT16_MAX;
+        cursor.triangle = {UINT16_MAX, UINT16_MAX};
+    }
     const auto previousOffset = cursor.triangle.indexOffset;
     if (cursor.edge != UINT16_MAX) {
-        const auto target = neighbor(cursor.triangle, cursor.edge);
-        if (target.indexOffset == UINT16_MAX)
-            throw std::runtime_error("Original cached random edge crosses an absent neighbor.");
-        cursor.triangle = target;
+        cursor.triangle = neighbor(cursor.triangle, cursor.edge);
     } else {
         float closest = 9999999.f;
         std::uint16_t edge = 0;
@@ -166,11 +186,12 @@ Point RetailRandomPosition::next(RetailHeightState& state, int mode, Point posit
     }
     if (mode == 0 && chosen == -1) {
         const auto sidewalk = static_cast<std::uint16_t>(terrain.navigation.materialBuffers[1]);
-        auto offset = cursor.triangle.indexOffset;
-        const auto result = randomDestination(sidewalk, offset, position, 0, 0);
-        cursor.triangle = {sidewalk, offset};
+        const auto scan = scanDestination(sidewalk, position, 0, 0);
+        // 316 m or more from every sidewalk, GetRandomDestination returns the point (0, 0, 0) and does not write the
+        // cursor's index offset (0x31abd4). The walker sets out for it, as in the original.
+        cursor.triangle = {sidewalk, scan.inReach ? scan.offset : cursor.triangle.indexOffset};
         cursor.edge = UINT16_MAX;
-        return result;
+        return scan.inReach ? scan.point : Point{};
     }
     // Original mode1/no-choice defaults to edge0 and comparison ordinal1.
     if (chosen < 0) chosen = 0;
@@ -179,14 +200,22 @@ Point RetailRandomPosition::next(RetailHeightState& state, int mode, Point posit
     } else {
         const auto old = cursor.triangle;
         const auto target = neighbor(old, static_cast<std::size_t>(chosen));
-        if (target.indexOffset == UINT16_MAX)
-            throw std::runtime_error("Original vehicle random edge crosses an absent neighbor.");
-        cursor.triangle = target;
-        for (std::size_t e = 0; e < 3; ++e) {
-            const auto back = neighbor(target, e);
-            if (back.indexOffset == old.indexOffset && back.buffer == old.buffer) {
-                cursor.edge = static_cast<std::uint16_t>((e + 1) % 3);
-                break;
+        if (target.indexOffset == UINT16_MAX) {
+            // OG-760, a deliberate deviation: the hop over this edge has no triangle to land on, and the original reads
+            // s_neighbors[0xffff] at 0x31d5ba. The car stays on this side: the edge is kept as every other chosen edge is.
+            retailReportDeviation("GetNextRandomPos 0x31cf74, hop",
+                                  "no neighbor behind edge " + std::to_string(chosen) + " of triangle " +
+                                      std::to_string(old.buffer) + ":" + std::to_string(old.indexOffset) +
+                                      "; the car stays on this side.");
+            cursor.edge = static_cast<std::uint16_t>(chosen);
+        } else {
+            cursor.triangle = target;
+            for (std::size_t e = 0; e < 3; ++e) {
+                const auto back = neighbor(target, e);
+                if (back.indexOffset == old.indexOffset && back.buffer == old.buffer) {
+                    cursor.edge = static_cast<std::uint16_t>((e + 1) % 3);
+                    break;
+                }
             }
         }
     }

@@ -281,7 +281,7 @@
       ],
       "assigned_agent": "/root/worker_2",
       "baseline": "feb6317",
-      "status": "BLOCKED",
+      "status": "DONE",
       "validation": [
         "Focused timeline tests for ordering at equal timestamps, completion, skip and actor reset/disable precedence.",
         "Retail scripts32,33,36 resource validation; preserve NPC semantics and scripted player movement.",
@@ -295,7 +295,8 @@
         "review": "No unsafe static-delay change integrated."
       },
       "reservations_active": false,
-      "reservation_release_reason": "Orchestrator explicitly cancelled this no-edit implementation assignment after reviewing the scheduler blocker; resources reallocated to prerequisite OG-007."
+      "reservation_release_reason": "Orchestrator explicitly cancelled this no-edit implementation assignment after reviewing the scheduler blocker; resources reallocated to prerequisite OG-007.",
+      "notes": " Closed 2026-12-28: the work is done; evidence in OG-761/review/review.md."
     },
     {
       "id": "OG-006",
@@ -2218,13 +2219,14 @@
       ],
       "assigned_agent": null,
       "baseline": null,
-      "status": "BLOCKED",
+      "status": "DONE",
       "reservations_active": false,
       "validation": [
         "Real actor/root identities and native shared-world movement continue independently of waiting scripts.",
         "Original update/height/jump/scene order and nonuniform animation sampling; no fake casts or empty hosts.",
         "Relevant native subsystem/original-reference tests, asset enumeration and startup checks; no manual progression."
-      ]
+      ],
+      "notes": " Closed 2026-12-28: the work is done; evidence in OG-761/review/review.md."
     },
     {
       "id": "OG-041",
@@ -5685,11 +5687,12 @@
         "Production Vehicle instance not yet constructed by city_view (needs OG-136 world loading + production integration)."
       ],
       "baseline": null,
-      "status": "BLOCKED",
+      "status": "DONE",
       "validation": [
         "Smoke test",
         "x64 R+D CTest"
-      ]
+      ],
+      "notes": " Closed 2026-12-28: the work is done; evidence in OG-761/review/review.md."
     },
     {
       "id": "OG-136",
@@ -6115,10 +6118,11 @@
         "OG-186..OG-230 host clusters (1176 open host methods; port/HOST_INVENTORY.md)"
       ],
       "baseline": "068cf2a",
-      "status": "BLOCKED",
+      "status": "DONE",
       "evidence": "port/build/reviews/OG-151/native_world_load.trace (22909 lines; 6297 objects: SpawnPoint 3133, Transformation 1529, SceneCamera 950, Checkpoint 359, NPC 118, Item 92, Path 84, Vehicle 21, Shop 11).",
       "partial_integration": "Session library opengangstar_session (retail_controls, win32_touch, TouchScreenBase, retail_session); session host mainMenuGameContinue and setScriptPlayer on native owners; WORLD_LOAD.md production blocker list. 117/117 Release+Debug, opening smoke exit 0.",
-      "acceptance_decision": "Production acceptance requires every host method reachable by construction to be real (no throwing or stubbed host methods), per the port rules: all 534 methods needed to construct RetailSessionHost, not only the 87+15 reached during load."
+      "acceptance_decision": "Production acceptance requires every host method reachable by construction to be real (no throwing or stubbed host methods), per the port rules: all 534 methods needed to construct RetailSessionHost, not only the 87+15 reached during load.",
+      "notes": " Closed 2026-12-28: the work is done; evidence in OG-761/review/review.md."
     },
     {
       "id": "OG-152",
@@ -10911,7 +10915,7 @@
       "id": "OG-536",
       "status": "IN_PROGRESS",
       "description": "Retail-session smoke with a damaged car so the OG-515 layer-0 re-sync after setTexture is exercised end to end (OG-515 review FU-2).",
-      "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap."
+      "notes": "OG-599 review: no smoke sorts a damaged body (expl runs without --retail-session: 0 setBodyTexture, 0 actorMaterialWords); only og599BodyStore pins the damaged order. This smoke closes that gap. The smoke found a fault: damaged cars were drawn with the intact texture. Fixed; wrecks stay 5 s before they fade (decision: fadeTimer starts at -5000). In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
     },
     {
       "id": "OG-537",
@@ -11181,7 +11185,7 @@
       "id": "OG-581",
       "status": "IN_PROGRESS",
       "description": "Smoke that completes an achievement so the live Menus::Achievement popup (widget 10, sound 0xd9, 5000 ms) is exercised end to end; also check the swf frame-label path for help-icon categories 3..12.",
-      "notes": "From the OG-401 review; only unit tests cover the popup today."
+      "notes": "From the OG-401 review; only unit tests cover the popup today. Smoke written, no fault found. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
     },
     {
       "id": "OG-582",
@@ -12171,7 +12175,7 @@
       "id": "OG-746",
       "status": "IN_PROGRESS",
       "description": "Remove the city game (CityRender): its rendering, playback, smokes, tests, documents and the launcher choice. Keep what the retail session uses (city_assets, city_particles, parts of city_view and vulkan.cpp) and give it fitting names. The program then starts the retail session without an option. Do not touch players' OpenGangstar.sav files.",
-      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748. Steps 1, 2a, 2b, 3b delivered (port/build/reviews/OG-746/steps-a/); in independent review. Steps 1 to 3b reviewed and accepted (steps-a/review/); wait for the next batch. Step 3c in work: the remaining kept tests that use city code. Step 3c delivered (steps-c/), in review. Steps 2c and 4 in work. Steps 1 to 3b landed in BATCH259. Step 3c reviewed, 13 missing proofs added (steps-c/review/). Step 3d in work: last three tests, open rows of proofs.tsv. Steps 2c and 4 written (steps-2c4/), in review: CityRender is out of the program and the launcher. Step 3d written (steps-d/), in review; the same agent then writes step 5, the deletion of the city_* files. Steps 2c and 4 reviewed (steps-2c4/review/); steps 3c, 2c and 4 run in BATCH260. Steps 3c, 2c and 4 landed in BATCH260."
+      "notes": "User decision, 2026-12-25. Plan first; the removal itself after OG-724 and OG-738 to OG-743 have landed. Plan in work (port/build/reviews/OG-746/). Plan delivered (plan.md); step 3a is OG-748. Steps 1, 2a, 2b, 3b delivered (port/build/reviews/OG-746/steps-a/); in independent review. Steps 1 to 3b reviewed and accepted (steps-a/review/); wait for the next batch. Step 3c in work: the remaining kept tests that use city code. Step 3c delivered (steps-c/), in review. Steps 2c and 4 in work. Steps 1 to 3b landed in BATCH259. Step 3c reviewed, 13 missing proofs added (steps-c/review/). Step 3d in work: last three tests, open rows of proofs.tsv. Steps 2c and 4 written (steps-2c4/), in review: CityRender is out of the program and the launcher. Step 3d written (steps-d/), in review; the same agent then writes step 5, the deletion of the city_* files. Steps 2c and 4 reviewed (steps-2c4/review/); steps 3c, 2c and 4 run in BATCH260. Steps 3c, 2c and 4 landed in BATCH260. Step 3d reviewed. Step 5 written (35 city files, 48,352 lines deleted), in review; the reviewer also judges the 1,380 functions that the program does not reach (steps 6 and 7). Steps 3d and 5 (the 35 files are deleted) landed with BATCH261; steps 6 and 7 follow OG-746/step6/order.md."
     },
     {
       "id": "OG-747",
@@ -12253,39 +12257,39 @@
     },
     {
       "id": "OG-760",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Session: decide every throw and seam row that the inventory calls unported or undecided on the session path although it counts it as not reached (RetailCharacterCombat::combatThrowOutDriver, combatHijacked, combatExitVehicle and others; throws outside host methods). Prove from the original whether play can reach it; implement what can be reached, correct the record of the rest.",
-      "notes": "From the check of the OG-746 plan: the city game's 17 gaps go with it, but these rows are the session's. Written: 86 method rows and 864 throws decided, no real gap; the gate counts them now. In review, with the places where the port stops and the original plays on (random walk of cars off the road, 50 physics objects, 13th cliff body). Reviewed with changes (OG-760/review/): five stops that play can reach are gone (random walk of cars and pedestrians far from a sidewalk, pool of 50, six digits of ammunition), each recorded as in NPC.md. Waits for the next batch."
+      "notes": "From the check of the OG-746 plan: the city game's 17 gaps go with it, but these rows are the session's. Written: 86 method rows and 864 throws decided, no real gap; the gate counts them now. In review, with the places where the port stops and the original plays on (random walk of cars off the road, 50 physics objects, 13th cliff body). Reviewed with changes (OG-760/review/): five stops that play can reach are gone (random walk of cars and pedestrians far from a sidewalk, pool of 50, six digits of ammunition), each recorded as in NPC.md. Waits for the next batch. Landed with BATCH261 (2026-12-28)."
     },
     {
       "id": "OG-761",
       "status": "IN_PROGRESS",
       "description": "STATUS.md still has old statements (unresolved systems that are finished since). Rewrite it as a true, short record: implemented, partial, validated, unresolved, deviations, limits.",
-      "notes": "With the document part of OG-746 step 8, and a check of the BLOCKED tickets. Written (82 documents), review after the code of OG-746 and OG-760 is settled. BLOCKED tickets: OG-005 obsolete, OG-040, OG-135, OG-151 done (evidence in OG-761/notes.md)."
+      "notes": "With the document part of OG-746 step 8, and a check of the BLOCKED tickets. Written (82 documents), review after the code of OG-746 and OG-760 is settled. BLOCKED tickets: OG-005 obsolete, OG-040, OG-135, OG-151 done (evidence in OG-761/notes.md). Reviewed (OG-761/review/); waits for the batch after BATCH261. Left: evidence rows and generated files at the landing, comments and tool texts of review.md section 5."
     },
     {
       "id": "OG-762",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "A missing or lost sound device ends the running game (Voice in retail_audio.cpp throws, nothing catches it in play). The game must go on silently and get its sound back when a device is there again.",
-      "notes": "Found by OG-761 in the code. Fixed (silence, a new try each second, sounds go on where they would be), in review."
+      "notes": "Found by OG-761 in the code. Fixed (silence, a new try each second, sounds go on where they would be), in review. Reviewed (OG-762/review/); waits for the next batch. Landed with BATCH261 (2026-12-28)."
     },
     {
       "id": "OG-763",
       "status": "IN_PROGRESS",
       "description": "The intro (about 70 seconds) cannot be skipped. Find out from the original whether and how it can be skipped there, and do the same.",
-      "notes": "Found by OG-761. Needs startup_loop.*, after OG-746 steps 2c/4."
+      "notes": "Found by OG-761. Needs startup_loop.*, after OG-746 steps 2c/4. The original: from 7 s on a tap shows a skip button. The port does the same now. In review. Reviewed (OG-763/review/); waits for the batch after BATCH261."
     },
     {
       "id": "OG-764",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "description": "Two unknown facts about the original: which camera is active at the second load in one process; whether the second vertex colour stream (51 meshes) is used when drawing.",
-      "notes": "Found by OG-761. Answered: no active camera at the second load, as in the port; the second colour stream is never drawn. In review with OG-762."
+      "notes": "Found by OG-761. Answered: no active camera at the second load, as in the port; the second colour stream is never drawn. In review with OG-762. Reviewed (OG-762/review/); waits for the next batch. Landed with BATCH261 (2026-12-28)."
     },
     {
       "id": "OG-765",
       "status": "IN_PROGRESS",
       "description": "Judge each of the 1083 throws of the inventory's class guard: a stop that play can reach where the original plays on must go. A comment alone must not make an empty method pass the gate.",
-      "notes": "From the review of OG-760."
+      "notes": "From the review of OG-760. Written: 1,617 guards, none reachable; the stress test found another stop (a destroyed scene node in the list of visible nodes while the pause menu opens), fixed. 1,476 guards were judged by their text only: the review samples them. The review also judges six stops that the OG-760 review left open (camera object, closest shop, two raycast bodies, spawn pool, mission scripts without a mission)."
     }
   ],
   "orchestrator_resources": [
